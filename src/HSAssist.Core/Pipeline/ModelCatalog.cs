@@ -14,7 +14,8 @@ public sealed class ModelCatalog
     public const string BeatThis = "beat_this";
     public const string HtDemucsDrums = "htdemucs_ft_drums";
     public const string BsRoformerSw = "bs_roformer_sw";
-    public const string DrumSep = "drumsep";
+    public const string DrumSep4 = "drumsep";
+    public const string DrumSep6 = "drumsep6";
 
     private readonly string _root;
     private readonly OnnxSessionFactory _sessions;
@@ -45,6 +46,13 @@ public sealed class ModelCatalog
                 "https://huggingface.co/Ryan5453/unblend"),
             new SpectrogramSegmentModel(_sessions, File(id, "bs_roformer_sw_fp32.onnx")),
             new ChunkingOptions(overlap, shifts)),
+
+        DrumSep6 => new ChunkedSeparator(
+            new ModelInfo(id, "DrumSep MDX23C (6 stems: kick, snare, toms, hh, ride, crash)",
+                "Not stated by the authors (non-commercial use)", "https://github.com/openmirlab/mdxnet-infer"),
+            new Mdx23cSegmentModel(_sessions, File(id, "drumsep_mdx23c_6stem.onnx")),
+            // The authors' inference covers every sample with 4 overlapping chunks; 0.75 overlap matches that.
+            new ChunkingOptions(Math.Max(overlap, 0.75), shifts)),
 
         _ => throw new ArgumentException($"Unknown separator '{id}'.", nameof(id)),
     };

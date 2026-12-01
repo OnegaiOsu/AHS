@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text.Json;
+using HSAssist.Core;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Beats;
+using HSAssist.Core.Midi;
 using HSAssist.Core.Evaluation;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
@@ -70,8 +72,105 @@ public static class Commands
         Console.WriteLine($"  wrote {outDir}");
     }
 
-    public static void Drums(string audioPath, RunSettings settings) =>
-        throw new NotImplementedException("The drum pipeline is not wired up yet.");
+    private const string DecodeStage = "Decode audio";
+    private const string WriteStage = "Write MIDI and audio";
+
+    public static void Drums(string audioPath, RunSettings settings, DrumPipeline pipeline)
+    {
+        string outDir = Paths.SongOutputFolder(settings.OutputRoot, audioPath);
+        Directory.CreateDirectory(outDir);
+        string[] stages = [DecodeStage, .. DrumPipeline.Stages, WriteStage];
+
+        var (mix, result, decodeSeconds, writeSeconds) = RunView.Track(Path.GetFileName(outDir), stages, report =>
+        {
+            var timer = Stopwatch.StartNew();
+            report(DecodeStage, 0);
+            var mix = AudioFile.Read(audioPath);
+            double decodeSeconds = timer.Elapsed.TotalSeconds;
+            report(DecodeStage, 1, $"{mix.DurationSeconds:F0} s at {mix.SampleRate} Hz");
+
+            var result = pipeline.Run(mix, new SyncProgress<PipelineProgress>(p => report(p.Stage, p.Fraction, p.Detail)));
+
+            timer.Restart();
+            var grid = result.Alignment.Grid;
+            var files = new List<(string Name, Action Write)>
+            {
+                ("drums.mid", () => DrumMidiWriter.Write(Path.Combine(outDir, "drums.mid"), result.Hits, grid)),
+                ("drums.wav", () => AudioFile.WriteWav(Path.Combine(outDir, "drums.wav"), result.DrumStem)),
+                ("song_aligned_to_midi.wav", () => AudioFile.WriteWav(Path.Combine(outDir, "song_aligned_to_midi.wav"),
+                    PadStart(mix, DrumMidiWriter.AudioOffsetSeconds(grid)))),
+                ("preview_hits_over_song.wav", () => AudioFile.WriteWav(Path.Combine(outDir, "preview_hits_over_song.wav"),
+                    DrumPreviewSynth.OverSong(mix, result.Hits))),
+                ("beats_click.wav", () => AudioFile.WriteWav(Path.Combine(outDir, "beats_click.wav"), BeatStage.RenderClicks(mix, grid))),
+            };
+            files.AddRange(result.MemberDrumStems.Select(m => ($"drums_{m.Key}.wav",
+                (Action)(() => AudioFile.WriteWav(Path.Combine(outDir, $"drums_{m.Key}.wav"), m.Value)))));
+            files.AddRange(result.Kit.Names.Select(stem => ($"kit_{stem}.wav",
+                (Action)(() => AudioFile.WriteWav(Path.Combine(outDir, $"kit_{stem}.wav"), result.Kit[stem])))));
+            for (int i = 0; i < files.Count; i++)
+            {
+                report(WriteStage, (double)i / files.Count, files[i].Name);
+                files[i].Write();
+            }
+            report(WriteStage, 1, $"{files.Count} files");
+            return (mix, result, decodeSeconds, timer.Elapsed.TotalSeconds);
+        });
+
+        var grid = result.Alignment.Grid;
+        double offset = DrumMidiWriter.AudioOffsetSeconds(grid);
+        Console.WriteLine($"  Grid: {Describe(grid)}");
+        Console.WriteLine($"  Grid check: {result.Alignment.Note}");
+
+        var lanes = result.Hits.GroupBy(h => h.Lane).OrderBy(g => g.Key)
+            .ToDictionary(g => g.Key.ToString(), g => new
+            {
+                hits = g.Count(),
+                snapped = g.Count(h => h.SnappedTime is not null),
+                offGrid = g.Count(h => h.Flag == "off-grid"),
+                meanVelocity = Math.Round(g.Average(h => h.Velocity), 2),
+            });
+        Console.WriteLine("  Hits: " + string.Join(", ", lanes.Select(l => $"{l.Key} {l.Value.hits}")));
+
+        var report = new Dictionary<string, object?>
+        {
+            ["audio"] = audioPath,
+            ["durationSeconds"] = mix.DurationSeconds,
+            ["device"] = settings.Device.ToString(),
+            ["timings"] = result.Timings.Append(new StageTiming("decode", decodeSeconds)).Append(new StageTiming("write files", writeSeconds)),
+            ["realTimeFactor"] = result.Timings.Sum(t => t.Seconds) / mix.DurationSeconds,
+            ["grid"] = GridSummary(grid),
+            ["gridCheck"] = new { result.Alignment.OffsetSeconds, result.Alignment.Evidence, result.Alignment.Note },
+            ["midiAudioOffsetSeconds"] = offset,
+            ["lanes"] = lanes,
+        };
+        var reference = OsuTimingReference.FindFor(audioPath, mix.DurationSeconds);
+        if (reference is not null)
+            report["osuReference"] = ScoreAgainst(reference, result.Beats);
+
+        File.WriteAllText(Path.Combine(outDir, "report.json"), JsonSerializer.Serialize(report, Json));
+        File.WriteAllText(Path.Combine(outDir, "hits.json"), JsonSerializer.Serialize(result.Hits.Select(h => new
+        {
+            lane = h.Lane.ToString(),
+            time = Math.Round(h.Time, 4),
+            snapped = h.SnappedTime is null ? (double?)null : Math.Round(h.SnappedTime.Value, 4),
+            velocity = Math.Round(h.Velocity, 3),
+            confidence = Math.Round(h.Confidence, 3),
+            h.Flag,
+        }), Json));
+        Console.WriteLine($"  Total {result.Timings.Sum(t => t.Seconds) + decodeSeconds + writeSeconds:F1} s for {mix.DurationSeconds:F0} s of audio. Output: {outDir}");
+    }
+
+    private static AudioBuffer PadStart(AudioBuffer audio, double seconds)
+    {
+        int pad = (int)Math.Round(seconds * audio.SampleRate);
+        var channels = audio.Channels.Select(ch =>
+        {
+            var padded = new float[pad + ch.Length];
+            Array.Copy(ch, 0, padded, pad, ch.Length);
+            return padded;
+        }).ToArray();
+        return new AudioBuffer(audio.SampleRate, channels);
+    }
 
     private static Dictionary<string, BeatScore> ScoreAgainst(OsuTimingReference reference, BeatAnalysis beats)
     {

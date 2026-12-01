@@ -68,6 +68,22 @@ public sealed class BeatGrid
         return beats[i] + (beatPosition - i) * (beats[i + 1] - beats[i]);
     }
 
+    /// <summary>The same grid moved later by <paramref name="seconds"/> (earlier when negative).</summary>
+    public BeatGrid Shifted(double seconds)
+    {
+        var times = BeatTimes.Select(t => t + seconds).ToList();
+        // Keep beat 0 at or before the start of the audio by adding one bar in front if needed.
+        if (times[0] > 0)
+        {
+            double period = times[1] - times[0];
+            for (int i = 0; i < BeatsPerBar; i++) times.Insert(0, times[0] - period);
+            return new BeatGrid(times, BeatsPerBar,
+                Segments.Select(s => s with { FirstBeat = s.FirstBeat + BeatsPerBar, LastBeat = s.LastBeat + BeatsPerBar }).ToList(),
+                DurationSeconds);
+        }
+        return new BeatGrid(times, BeatsPerBar, Segments, DurationSeconds);
+    }
+
     /// <summary>The tempo segment containing a beat, or null for extrapolated beats outside all segments.</summary>
     public TempoSegment? SegmentOf(int beat) => Segments.FirstOrDefault(s => beat >= s.FirstBeat && beat <= s.LastBeat);
 }

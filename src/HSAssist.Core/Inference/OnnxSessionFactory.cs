@@ -15,8 +15,17 @@ public enum InferenceDevice
 /// </summary>
 public sealed class OnnxSessionFactory
 {
+    private static readonly Lazy<OrtEnv> Environment = new(() =>
+    {
+        // Created once per process, before any session. Warnings such as ScatterND's
+        // "only correct if indices are not duplicated" (always true for these models) are noise here.
+        var options = new EnvironmentCreationOptions { logId = "HSAssist", logLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR };
+        return OrtEnv.CreateInstanceWithOptions(ref options);
+    });
+
     public OnnxSessionFactory(InferenceDevice device, int gpuId = 0)
     {
+        _ = Environment.Value;
         Device = device;
         GpuId = gpuId;
     }
@@ -42,8 +51,9 @@ public sealed class OnnxSessionFactory
             cuda.UpdateOptions(new Dictionary<string, string>
             {
                 ["device_id"] = GpuId.ToString(),
-                // Pick the fastest convolution kernels once per shape; results are identical.
-                ["cudnn_conv_algo_search"] = "EXHAUSTIVE",
+                // Heuristic kernel choice: exhaustive search re-benchmarks every new input shape, which
+                // made the variable-length beat tracker 5x slower in testing.
+                ["cudnn_conv_algo_search"] = "HEURISTIC",
                 ["arena_extend_strategy"] = "kSameAsRequested",
             });
             options.AppendExecutionProvider_CUDA(cuda);

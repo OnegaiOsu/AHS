@@ -1,6 +1,9 @@
 ﻿using System.Diagnostics;
 using HSAssist.Cli;
+using System.Globalization;
+using HSAssist.Core.Drums;
 using HSAssist.Core.Inference;
+using HSAssist.Core.Pipeline;
 
 var arguments = CommandLine.Parse(args);
 if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
@@ -17,6 +20,10 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
           --models <dir>     Model folder (default: models/ in the repository)
           --device cuda|cpu  Inference device (default: cuda)
           --shifts <n>       Random-shift passes per separator (default: 1)
+          --drum-models <m>  Drum-stem ensemble, id=weight list
+                             (default: htdemucs_ft_drums=1,bs_roformer_sw=1)
+          --kit <id>         Kit splitter: drumsep6 (default) or drumsep
+          --quantize <mode>  auto (steady tempo only, default), on, off
         """);
     return arguments.Command is "help" ? 0 : 1;
 }
@@ -35,6 +42,19 @@ var settings = new RunSettings(
     Device: device,
     Shifts: int.Parse(arguments.Get("shifts", "1")));
 
+DrumPipeline? pipeline = null;
+if (arguments.Command == "drums")
+{
+    var ensemble = arguments.Get("drum-models", $"{ModelCatalog.HtDemucsDrums}=1,{ModelCatalog.BsRoformerSw}=1")
+        .Split(',', StringSplitOptions.RemoveEmptyEntries)
+        .Select(part => part.Split('='))
+        .ToDictionary(kv => kv[0].Trim(), kv => kv.Length > 1 ? double.Parse(kv[1], CultureInfo.InvariantCulture) : 1.0);
+    var quantize = Enum.Parse<QuantizeMode>(arguments.Get("quantize", "auto"), ignoreCase: true);
+    pipeline = new DrumPipeline(
+        new ModelCatalog(settings.ModelsDirectory, new OnnxSessionFactory(settings.Device)),
+        new DrumPipelineOptions(ensemble, arguments.Get("kit", ModelCatalog.DrumSep6), settings.Shifts, new QuantizeOptions(quantize)));
+}
+
 var total = Stopwatch.StartNew();
 int failures = 0;
 foreach (string audioPath in arguments.Positional)
@@ -47,7 +67,7 @@ foreach (string audioPath in arguments.Positional)
                 Commands.Beats(audioPath, settings);
                 break;
             case "drums":
-                Commands.Drums(audioPath, settings);
+                Commands.Drums(audioPath, settings, pipeline!);
                 break;
             default:
                 Console.Error.WriteLine($"Unknown command '{arguments.Command}'.");
@@ -61,5 +81,6 @@ foreach (string audioPath in arguments.Positional)
         Console.Error.WriteLine($"FAILED {audioPath}: {ex}");
     }
 }
+pipeline?.Dispose();
 Console.WriteLine($"Done in {total.Elapsed.TotalSeconds:F1} s{(failures > 0 ? $", {failures} failed" : "")}.");
 return failures == 0 ? 0 : 1;

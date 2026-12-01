@@ -21,11 +21,17 @@ public sealed record Tensor(float[] Data, long[] Shape)
 public sealed class OnnxModel : IDisposable
 {
     private readonly InferenceSession _session;
+    private readonly string? _shrinkArenaAfterRun;
 
     public OnnxModel(OnnxSessionFactory factory, string path)
     {
         Path = path;
         _session = factory.Create(path);
+        // Give the GPU memory a run used back after the run. Several large models stay loaded
+        // (one per pipeline stage); without this each keeps its peak working memory reserved,
+        // and together they overflowed the 16 GB card into much slower shared system memory.
+        if (factory.Device == InferenceDevice.Cuda)
+            _shrinkArenaAfterRun = $"gpu:{factory.GpuId}";
     }
 
     public string Path { get; }
@@ -42,6 +48,8 @@ public sealed class OnnxModel : IDisposable
                 inputValues.Add(OrtValue.CreateTensorValueFromMemory(tensor.Data, tensor.Shape));
 
             using var runOptions = new RunOptions();
+            if (_shrinkArenaAfterRun is not null)
+                runOptions.AddRunConfigEntry("memory.enable_memory_arena_shrinkage", _shrinkArenaAfterRun);
             using var results = _session.Run(runOptions, inputs.Keys.ToArray(), inputValues, outputNames);
 
             var outputs = new Dictionary<string, Tensor>(outputNames.Length);
