@@ -71,7 +71,8 @@ for folder_a, folder_b in pairs:
     offset = estimate_offset(hits_a, hits_b)
     for h in hits_a:
         h["time"] += offset
-    note = f"  ({label_b} audio is {-offset * 1000:+.0f} ms against {label_a}; lined up)" if abs(offset) > 0.0005 else ""
+    note = (f"  ({label_b} hits come {abs(offset) * 1000:.0f} ms {'earlier' if offset < 0 else 'later'} than {label_a}'s:"
+            " the files start at different points, so the runs were lined up first)") if abs(offset) > 0.0005 else ""
     print(f"\n{song}{note}")
     print(f"  {'group':8} {label_a:>10} {label_b:>10}  {label_a}-in-{label_b:<8} {label_b}-in-{label_a:<8} on-16th {label_a}/{label_b}")
     for group in ORDER:
