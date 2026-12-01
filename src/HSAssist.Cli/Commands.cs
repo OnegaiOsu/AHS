@@ -107,6 +107,46 @@ public static class Commands
         }
     }
 
+    /// <summary>The sample fit against noise swept across the spectrum, printed as a table and saved as CSV.</summary>
+    public static void BenchNoise(string? kick, string? snare, string? hat, string? csvPath)
+    {
+        const string osu = @"D:\Games\osu!\Songs\1074482 Paramore - Still Into You";
+        const string hats = @"D:\Users\Mao\Documents\Splice\Samples\packs\Sharks - Color Bass Vol 1\Disciple_Samples_-_Sharks_-_Colour_Bass_Vol_1\one_shots\drums\cymbals\closed_hihats";
+        var samples = new Dictionary<string, string>
+        {
+            ["kick"] = kick ?? Path.Combine(osu, "normal-hitnormal.wav"),
+            ["snare"] = snare ?? Path.Combine(osu, "drum-hitclap.wav"),
+            ["hat"] = hat ?? Path.Combine(hats, "DS_SCB_closed_hihat_one_shot_bag.wav"),
+        };
+        foreach (var (lane, file) in samples)
+        {
+            if (!File.Exists(file)) throw new FileNotFoundException($"Sample for {lane} not found; pass --{lane} <file>.", file);
+            Console.WriteLine($"  {lane,-6} {file}");
+        }
+
+        var timer = Stopwatch.StartNew();
+        var results = NoiseSweep.Run(samples, NoiseSweep.DefaultConditions(),
+            progress: new SyncProgress<double>(p => Console.Write($"\r  {p:P0} of conditions done")));
+        Console.WriteLine($"\r  {results.Count} conditions in {timer.Elapsed.TotalSeconds:F0} s                 ");
+
+        var lanes = samples.Keys.ToList();
+        Console.WriteLine();
+        Console.WriteLine($"  {"noise",-16} {"vs drums",9} " + string.Join(" ", lanes.Select(l => $"{l,7}")));
+        foreach (var r in results)
+        {
+            string level = double.IsNegativeInfinity(r.Condition.NoiseOverDrumsDb) ? "-" : $"{r.Condition.NoiseOverDrumsDb:+0;-0;0} dB";
+            Console.WriteLine($"  {r.Condition.Name,-16} {level,9} " + string.Join(" ", lanes.Select(l => $"{r.FMeasure[l],7:F2}")));
+        }
+
+        csvPath ??= "noise-sweep.csv";
+        File.WriteAllLines(csvPath, results.Select(r =>
+                $"{r.Condition.Name},{r.Condition.LowHz:F0},{r.Condition.HighHz:F0},{r.Condition.NoiseOverDrumsDb}," +
+                string.Join(",", lanes.Select(l => r.FMeasure[l].ToString("F3", System.Globalization.CultureInfo.InvariantCulture))))
+            .Prepend("noise,low_hz,high_hz,noise_over_drums_db," + string.Join(",", lanes)));
+        Console.WriteLine();
+        Console.WriteLine($"  F-measure at 50 ms per lane; saved {Path.GetFullPath(csvPath)}");
+    }
+
     private const string DecodeStage = "Decode audio";
     private const string WriteStage = "Write MIDI and audio";
 

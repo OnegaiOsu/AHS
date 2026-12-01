@@ -6,6 +6,12 @@ using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
 
 var arguments = CommandLine.Parse(args);
+if (arguments.Command == "bench-noise")
+{
+    Commands.BenchNoise(arguments.GetOrNull("kick"), arguments.GetOrNull("snare"), arguments.GetOrNull("hat"), arguments.GetOrNull("out"));
+    return 0;
+}
+
 if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
 {
     Console.WriteLine("""
@@ -16,6 +22,8 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
           hsassist drums <audio>... [options]   Full drum pipeline
           hsassist score <truth.mid> <song output folder>... [--bars 17-32]
                                                 Score runs against a hand-corrected drums.mid
+          hsassist bench-noise [--kick f] [--snare f] [--hat f] [--out results.csv]
+                                                Sample fit against noise swept across the spectrum
 
         Options:
           --out <dir>        Output root (default: out/ in the repository)
