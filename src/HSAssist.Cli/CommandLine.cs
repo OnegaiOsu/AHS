@@ -2,7 +2,7 @@ using HSAssist.Core.Inference;
 
 namespace HSAssist.Cli;
 
-/// <summary>Minimal parser: <c>command positional... --name value</c>.</summary>
+/// <summary>Minimal parser: <c>command positional... --name value --flag</c>.</summary>
 public sealed class CommandLine
 {
     private readonly Dictionary<string, string> _options = new(StringComparer.OrdinalIgnoreCase);
@@ -17,9 +17,9 @@ public sealed class CommandLine
         {
             if (args[i].StartsWith("--", StringComparison.Ordinal))
             {
-                if (i + 1 >= args.Length)
-                    throw new ArgumentException($"Option {args[i]} needs a value.");
-                result._options[args[i][2..]] = args[++i];
+                // A flag without a value (last argument, or followed by another option) means "true".
+                bool hasValue = i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal);
+                result._options[args[i][2..]] = hasValue ? args[++i] : "true";
             }
             else if (result.Command is null)
                 result.Command = args[i];

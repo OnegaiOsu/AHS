@@ -36,6 +36,16 @@ public sealed class LaneRefiner
     /// <summary>Peak height needed for a hit, relative to the lane's loud hits (1.0 = as strong as those).</summary>
     public double Threshold { get; set; }
 
+    /// <summary>
+    /// A hit the earlier transcriber (v1) already found is kept when the fit gives it at least this share
+    /// of <see cref="Threshold"/>: the sample confirms v1's hits easily and must be clearly absent to drop one,
+    /// while hits v1 missed need the full threshold. (Quiet or filtered hits in an intro otherwise fall
+    /// below a threshold set by the section's loudest hits.)
+    /// </summary>
+    public double PriorKeepRatio { get; set; } = 0.33;
+
+    private int[] _priorFrames = [];
+
     /// <summary>The lane's activation (sum over its templates), after <see cref="Fit"/>.</summary>
     public float[]? Activation { get; private set; }
 
@@ -44,17 +54,29 @@ public sealed class LaneRefiner
 
     public NmfdResult? LastFit { get; private set; }
 
-    /// <summary>Fits the templates to the lane's audio, optionally seeded at known hit frames (e.g. v1's hits).</summary>
+    /// <summary>
+    /// Fits the templates to the lane's audio. Known hit frames (e.g. v1's hits) give the fit a head
+    /// start: the activation starts at a small random level everywhere, as in the prototype, plus a
+    /// bump of ±1 frame at each known hit. Starting at zero elsewhere would stop the fit from ever
+    /// finding a hit v1 missed (multiplicative updates cannot grow a zero).
+    /// </summary>
     public void Fit(MelSpectrogram audio, NmfdOptions? options = null, IReadOnlyCollection<int>? seedFrames = null)
     {
         float[]? seed = null;
         if (seedFrames is { Count: > 0 })
         {
+            var random = new Random(options?.Seed ?? 0);
+            double mean = audio.Data.Average(v => (double)v);
             seed = new float[audio.Frames];
-            float level = (float)(audio.Data.Average(v => (double)v) * MelFeatures.Bands);
+            for (int t = 0; t < seed.Length; t++)
+                seed[t] = (float)(mean * MelFeatures.Bands / Templates.Count * 0.02 * (0.5 + random.NextDouble()));
+            float bump = (float)(mean * MelFeatures.Bands);
             foreach (int f in seedFrames)
-                if (f >= 0 && f < seed.Length) seed[f] = level;
+                for (int d = -1; d <= 1; d++)
+                    if (f + d >= 0 && f + d < seed.Length)
+                        seed[f + d] += d == 0 ? bump : 0.5f * bump;
         }
+        _priorFrames = seedFrames?.ToArray() ?? [];
         var initial = Templates.Select(_ => seed).ToList();
         LastFit = Nmfd.Fit(audio, Templates, options, initial);
 
@@ -69,8 +91,18 @@ public sealed class LaneRefiner
     public IReadOnlyList<RefinedHit> Hits()
     {
         var activation = Activation ?? throw new InvalidOperationException("Fit the lane first.");
+        var frames = Peaks(activation, Threshold * Reference, MinGapFrames);
+
+        // v1's hits that the fit still supports, at the fit's own peak frame near them.
+        foreach (int prior in _priorFrames)
+        {
+            int peak = StrongestNear(prior, 2);
+            if (activation[peak] / Reference >= Threshold * PriorKeepRatio && frames.All(f => Math.Abs(f - peak) >= MinGapFrames))
+                frames.Add(peak);
+        }
+
         var hits = new List<RefinedHit>();
-        foreach (int frame in Peaks(activation, Threshold * Reference, MinGapFrames))
+        foreach (int frame in frames)
         {
             if (_rejected.Any(r => Math.Abs(r - frame) <= LockRadius) || _added.Any(a => Math.Abs(a - frame) <= LockRadius))
                 continue;
@@ -78,6 +110,15 @@ public sealed class LaneRefiner
         }
         hits.AddRange(_added.Select(f => new RefinedHit(f, ScoreAt(f), Locked: true)));
         return hits.OrderBy(h => h.Frame).ToList();
+    }
+
+    private int StrongestNear(int frame, int radius)
+    {
+        var a = Activation!;
+        int best = Math.Clamp(frame, 0, a.Length - 1);
+        for (int f = Math.Max(0, frame - radius); f <= Math.Min(a.Length - 1, frame + radius); f++)
+            if (a[f] > a[best]) best = f;
+        return best;
     }
 
     /// <summary>The user says there is no hit here: it never comes back, whatever the threshold.</summary>

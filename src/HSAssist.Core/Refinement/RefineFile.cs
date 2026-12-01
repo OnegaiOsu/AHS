@@ -1,15 +1,30 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using HSAssist.Core.Pipeline;
+using HSAssist.Core.Beats;
 
 namespace HSAssist.Core.Refinement;
 
+/// <summary>One section in refine.json: bars (1-based, inclusive), samples per lane, optional fixed thresholds.</summary>
+public sealed class SectionEntry
+{
+    [JsonPropertyName("name")] public string Name { get; set; } = "Section";
+    [JsonPropertyName("firstBar")] public int FirstBar { get; set; } = 1;
+    [JsonPropertyName("lastBar")] public int LastBar { get; set; } = 1;
+    [JsonPropertyName("samples")] public Dictionary<string, List<string>> Samples { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    [JsonPropertyName("thresholds")] public Dictionary<string, double> Thresholds { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
 /// <summary>
-/// A song's refine.json: which samples each lane uses and the user's fixes. Until the lane editor
-/// exists this is written by hand; the editor will write the same file.
+/// A song's refine.json: its sections, the samples each section's lanes use, and the user's fixes.
+/// Written by hand for now; the editor will write the same file. Without "sections", the top-level
+/// "samples" apply to the whole song.
 /// <code>
 /// {
-///   "samples": { "kick": ["D:\Samples\kick.wav"], "clap": ["D:\Samples\clap.wav"] },
+///   "sections": [
+///     { "name": "Intro", "firstBar": 1, "lastBar": 16, "samples": { "kick": ["D:\...\kick_a.wav"] } },
+///     { "name": "Drop", "firstBar": 17, "lastBar": 48, "samples": { "kick": ["D:\...\kick_b.wav"] },
+///       "thresholds": { "kick": 0.35 } }
+///   ],
 ///   "kickPitchBank": [-4, -2, 2, 4],
 ///   "corrections": { "kick": { "add": [12.34], "reject": [56.78] } }
 /// }
@@ -19,22 +34,26 @@ public sealed class RefineFile
 {
     public const string DefaultName = "refine.json";
 
-    private static readonly JsonSerializerOptions Options = new()
+    private static readonly JsonSerializerOptions ReadOptions = new()
     {
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
     };
 
-    [JsonPropertyName("samples")] public Dictionary<string, List<string>> Samples { get; init; } = new(StringComparer.OrdinalIgnoreCase);
-    [JsonPropertyName("kickPitchBank")] public List<double>? KickPitchBank { get; init; }
-    [JsonPropertyName("corrections")] public SongCorrections Corrections { get; init; } = new();
+    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+
+    [JsonPropertyName("sections")] public List<SectionEntry>? Sections { get; set; }
+    [JsonPropertyName("samples")] public Dictionary<string, List<string>>? Samples { get; set; }
+    [JsonPropertyName("kickPitchBank")] public List<double>? KickPitchBank { get; set; }
+    [JsonPropertyName("corrections")] public SongCorrections Corrections { get; set; } = new();
 
     public static RefineFile Load(string path)
     {
-        var file = JsonSerializer.Deserialize<RefineFile>(File.ReadAllText(path), Options)
+        var file = JsonSerializer.Deserialize<RefineFile>(File.ReadAllText(path), ReadOptions)
                    ?? throw new InvalidDataException($"{path} is empty.");
-        foreach (var (lane, paths) in file.Samples)
+        var allSamples = (file.Sections?.SelectMany(s => s.Samples) ?? []).Concat(file.Samples ?? []);
+        foreach (var (lane, paths) in allSamples)
         {
             if (!SampleRefinement.LaneNames.Contains(lane, StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException($"{path}: unknown lane '{lane}'. Lanes: {string.Join(", ", SampleRefinement.LaneNames)}.");
@@ -42,11 +61,32 @@ public sealed class RefineFile
                 if (!File.Exists(sample))
                     throw new FileNotFoundException($"{path}: sample for '{lane}' not found.", sample);
         }
+        if (file.Sections is { Count: > 0 })
+            _ = new SongSections(file.Sections.Select(s => new Section(s.FirstBar, s.LastBar, s.Name)));   // validates
         return file;
     }
 
-    public SongRefinement ToSongRefinement() => new(
-        Samples.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value, StringComparer.OrdinalIgnoreCase),
-        Corrections,
-        KickPitchBank);
+    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, WriteOptions));
+
+    public bool HasSamples => (Samples?.Values.Any(v => v.Count > 0) ?? false)
+                              || (Sections?.Any(s => s.Samples.Values.Any(v => v.Count > 0)) ?? false);
+
+    /// <summary>The sections as seconds on this song's grid (one whole-song section for the legacy form).</summary>
+    public List<SectionPlan> ToPlan(BeatGrid grid, double durationSeconds)
+    {
+        if (Sections is not { Count: > 0 })
+        {
+            var samples = (Samples ?? []).ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value, StringComparer.OrdinalIgnoreCase);
+            return [new SectionPlan("Song", double.MinValue, double.MaxValue, samples)];
+        }
+        return Sections.Select(s =>
+        {
+            var (start, end) = new Section(s.FirstBar, s.LastBar, s.Name).Span(grid);
+            if (s == Sections[0]) start = double.MinValue;        // the first section also covers any pickup
+            if (s == Sections[^1]) end = Math.Max(end, durationSeconds + 1);
+            return new SectionPlan(s.Name, start, end,
+                s.Samples.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<string>)kv.Value, StringComparer.OrdinalIgnoreCase),
+                s.Thresholds);
+        }).ToList();
+    }
 }

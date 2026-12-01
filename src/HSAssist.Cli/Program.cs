@@ -29,6 +29,7 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
           --quantize <mode>  auto (steady tempo only, default), on, off
           --refine <file>    v2 sample refinement settings for every song (default: each song's
                              refine.json in its output folder, if there is one)
+          --reuse-stems      Reuse drums.wav and kit_*.wav from the last run (skips separation)
         """);
     return arguments.Command is "help" ? 0 : 1;
 }
@@ -81,7 +82,7 @@ foreach (string audioPath in arguments.Positional)
                 Commands.Beats(audioPath, settings);
                 break;
             case "drums":
-                Commands.Drums(audioPath, settings, pipeline!, arguments.GetOrNull("refine"));
+                Commands.Drums(audioPath, settings, pipeline!, arguments.GetOrNull("refine"), arguments.GetOrNull("reuse-stems") == "true");
                 break;
             default:
                 Console.Error.WriteLine($"Unknown command '{arguments.Command}'.");

@@ -9,6 +9,7 @@ using HSAssist.Core.Evaluation;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
 using HSAssist.Core.Refinement;
+using HSAssist.Core.Separation;
 
 namespace HSAssist.Cli;
 
@@ -111,12 +112,13 @@ public static class Commands
 
     /// <param name="refinePath">A refine.json to use for every song; when null, the song's own
     /// <c>refine.json</c> in its output folder is used if present.</param>
-    public static void Drums(string audioPath, RunSettings settings, DrumPipeline pipeline, string? refinePath = null)
+    /// <param name="reuseStems">Load drums.wav and kit_*.wav from the song's output folder instead of separating again.</param>
+    public static void Drums(string audioPath, RunSettings settings, DrumPipeline pipeline, string? refinePath = null, bool reuseStems = false)
     {
         string outDir = Paths.SongOutputFolder(settings.OutputRoot, audioPath);
         Directory.CreateDirectory(outDir);
         refinePath ??= Path.Combine(outDir, RefineFile.DefaultName);
-        var refinement = File.Exists(refinePath) ? RefineFile.Load(refinePath).ToSongRefinement() : null;
+        var refinement = File.Exists(refinePath) ? RefineFile.Load(refinePath) : null;
         string[] stages = [DecodeStage, .. DrumPipeline.Stages, WriteStage];
 
         var (mix, result, decodeSeconds, writeSeconds) = RunView.Track(Path.GetFileName(outDir), stages, report =>
@@ -127,7 +129,8 @@ public static class Commands
             double decodeSeconds = timer.Elapsed.TotalSeconds;
             report(DecodeStage, 1, $"{mix.DurationSeconds:F0} s at {mix.SampleRate} Hz");
 
-            var result = pipeline.Run(mix, new SyncProgress<PipelineProgress>(p => report(p.Stage, p.Fraction, p.Detail)), refinement);
+            var stems = reuseStems ? LoadStems(outDir) : null;
+            var result = pipeline.Run(mix, new SyncProgress<PipelineProgress>(p => report(p.Stage, p.Fraction, p.Detail)), refinement, stems);
 
             timer.Restart();
             var grid = result.Alignment.Grid;
@@ -158,10 +161,13 @@ public static class Commands
         double offset = DrumMidiWriter.AudioOffsetSeconds(grid);
         Console.WriteLine($"  Grid: {Describe(grid)}");
         Console.WriteLine($"  Grid check: {result.Alignment.Note}");
-        Console.WriteLine(refinement is null
-            ? $"  Sample refinement: off (no {RefineFile.DefaultName} for this song)"
-            : $"  Sample refinement ({refinePath}): " + string.Join(", ", result.Refinement.Select(r =>
-                $"{r.Lane} {r.V1Hits} -> {r.RefinedHits} hits ({r.Templates} template(s), {r.Added} added, {r.Rejected} rejected, threshold {r.Threshold})")));
+        Console.WriteLine("  Suggested sections: " + string.Join(", ", result.SuggestedSections.Items.Select(s => $"bars {s.FirstBar}-{s.LastBar}")));
+        if (refinement is not { HasSamples: true })
+            Console.WriteLine($"  Sample refinement: off (no samples in {refinePath})");
+        else
+            foreach (var r in result.Refinement)
+                Console.WriteLine($"  Refined {r.Section} / {r.Lane}: {r.V1Hits} -> {r.RefinedHits} hits ({r.Templates} template(s), " +
+                                  $"{r.Added} added, {r.Rejected} rejected, threshold {r.Threshold})");
 
         var lanes = result.Hits.GroupBy(h => h.Lane).OrderBy(g => g.Key)
             .ToDictionary(g => g.Key.ToString(), g => new
@@ -182,6 +188,7 @@ public static class Commands
             ["realTimeFactor"] = result.Timings.Sum(t => t.Seconds) / mix.DurationSeconds,
             ["grid"] = GridSummary(grid),
             ["refinement"] = result.Refinement,
+            ["suggestedSections"] = result.SuggestedSections.Items,
             ["gridCheck"] = new { result.Alignment.OffsetSeconds, result.Alignment.Evidence, result.Alignment.Note },
             ["midiAudioOffsetSeconds"] = offset,
             ["lanes"] = lanes,
@@ -209,6 +216,16 @@ public static class Commands
             h.Flag,
         }), Json));
         Console.WriteLine($"  Total {result.Timings.Sum(t => t.Seconds) + decodeSeconds + writeSeconds:F1} s for {mix.DurationSeconds:F0} s of audio. Output: {outDir}");
+    }
+
+    private static PrecomputedStems LoadStems(string outDir)
+    {
+        string drums = Path.Combine(outDir, "drums.wav");
+        var kitFiles = Directory.GetFiles(outDir, "kit_*.wav");
+        if (!File.Exists(drums) || kitFiles.Length == 0)
+            throw new FileNotFoundException($"--reuse-stems needs drums.wav and kit_*.wav from an earlier run in {outDir}.");
+        var kit = kitFiles.ToDictionary(f => Path.GetFileNameWithoutExtension(f)["kit_".Length..], AudioFile.Read);
+        return new PrecomputedStems(AudioFile.Read(drums), new StemSet(kit));
     }
 
     private static AudioBuffer PadStart(AudioBuffer audio, double seconds)

@@ -6,13 +6,11 @@ using HSAssist.Core.Separation;
 
 namespace HSAssist.Core.Refinement;
 
-/// <summary>The user's corrections for one lane, in seconds of the original audio.</summary>
+/// <summary>The user's corrections for one lane, in seconds of the original audio (they apply in whichever section holds them).</summary>
 public sealed class LaneCorrections
 {
     [JsonPropertyName("add")] public List<double> Add { get; init; } = [];
     [JsonPropertyName("reject")] public List<double> Reject { get; init; } = [];
-    /// <summary>A threshold the user set by hand (relative to the lane's loud hits); null = calibrated from the fixes.</summary>
-    [JsonPropertyName("threshold")] public double? Threshold { get; init; }
 }
 
 /// <summary>Per-song corrections, keyed by lane name (kick, snare, clap, hat, openhat, crash, ride, tom).</summary>
@@ -25,8 +23,13 @@ public sealed class SongCorrections : Dictionary<string, LaneCorrections>
 }
 
 /// <summary>What the refinement did to one lane, for the run report.</summary>
-public sealed record LaneRefinementReport(string Lane, string Stem, int Templates, int V1Hits, int RefinedHits,
+public sealed record LaneRefinementReport(string Section, string Lane, string Stem, int Templates, int V1Hits, int RefinedHits,
                                           int Added, int Rejected, double Threshold);
+
+/// <summary>One section's span in seconds and the samples (and optional fixed thresholds) its lanes use.</summary>
+public sealed record SectionPlan(string Name, double Start, double End,
+                                 IReadOnlyDictionary<string, IReadOnlyList<string>> Samples,
+                                 IReadOnlyDictionary<string, double>? Thresholds = null);
 
 /// <summary>
 /// v2's sample-guided stage. For each lane the user gave samples for, the samples' templates are
@@ -55,48 +58,67 @@ public static class SampleRefinement
 
     public static IReadOnlyCollection<string> LaneNames => LaneSetup.Keys;
 
-    /// <param name="samples">Lane name to one or more sample files (several = layers, all fitted together).</param>
+    /// <summary>
+    /// Refines every section and lane the plan gives samples for. Each one is fitted on its own:
+    /// the lane's kit stem cut to the section (with a 0.3 s margin so edge hits keep their context),
+    /// seeded with v1's hits in the section, then the user's fixes inside the section are applied.
+    /// v1's hits stay wherever a lane has no sample.
+    /// </summary>
     /// <param name="pitchBankSemitones">For the kick: extra pitch-shifted copies of each sample (e.g. -4, -2, 2, 4 for 808s).</param>
     public static (List<DrumHit> Hits, List<LaneRefinementReport> Report) Refine(
-        DrumTranscriptionInput input, IReadOnlyList<DrumHit> v1Hits,
-        IReadOnlyDictionary<string, IReadOnlyList<string>> samples, SongCorrections? corrections = null,
-        IReadOnlyList<double>? pitchBankSemitones = null, NmfdOptions? options = null, CancellationToken cancellationToken = default)
+        DrumTranscriptionInput input, IReadOnlyList<DrumHit> v1Hits, IReadOnlyList<SectionPlan> plan,
+        SongCorrections? corrections = null, IReadOnlyList<double>? pitchBankSemitones = null,
+        NmfdOptions? options = null, CancellationToken cancellationToken = default)
     {
+        const double margin = 0.3;
         var kit = input.Kit ?? throw new ArgumentException("Refinement needs the kit split.", nameof(input));
-        var kept = v1Hits.ToList();          // v1 hits no sampled lane has taken over
+        var kept = v1Hits.ToList();          // v1 hits that no sampled lane has taken over
         var refinedAll = new List<DrumHit>();
         var report = new List<LaneRefinementReport>();
+        var evidence = new Dictionary<string, StemEvidence>();
 
-        foreach (var (laneName, files) in samples)
+        foreach (var section in plan)
+        foreach (var (laneName, files) in section.Samples)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (files.Count == 0) continue;
             if (!LaneSetup.TryGetValue(laneName, out var setup))
                 throw new ArgumentException($"Unknown lane '{laneName}'. Lanes: {string.Join(", ", LaneSetup.Keys)}.");
             if (!kit.Contains(setup.Stem))
                 throw new ArgumentException($"The kit split has no '{setup.Stem}' stem for lane '{laneName}'.");
 
             var stem = kit[setup.Stem];
+            double cropStart = Math.Max(0, section.Start - margin);
+            double cropEnd = Math.Min(stem.DurationSeconds, section.End + margin);
+            if (cropEnd <= cropStart) continue;
+            var crop = new AudioBuffer(stem.SampleRate,
+                stem.CopyRegion((long)(cropStart * stem.SampleRate), (int)((cropEnd - cropStart) * stem.SampleRate)));
+            bool InSection(double t) => t >= section.Start && t < section.End;
+            int Frame(double t) => MelFeatures.FrameOf(t - cropStart);
+
             var templates = BuildTemplates(laneName, files, laneName.Equals("kick", StringComparison.OrdinalIgnoreCase) ? pitchBankSemitones : null);
             var refiner = new LaneRefiner(laneName, templates, setup.MinGapFrames);
-
-            var laneHits = v1Hits.Where(h => setup.Replaces.Contains(h.Lane)).ToList();
-            refiner.Fit(MelFeatures.Compute(stem), options, laneHits.Select(h => MelFeatures.FrameOf(h.Time)).ToList());
+            var laneHits = v1Hits.Where(h => setup.Replaces.Contains(h.Lane) && h.Time >= cropStart && h.Time < cropEnd).ToList();
+            refiner.Fit(MelFeatures.Compute(crop), options, laneHits.Select(h => Frame(h.Time)).ToList());
 
             var fixes = corrections?.GetValueOrDefault(laneName);
-            if (fixes is not null)
-            {
-                foreach (double t in fixes.Reject) refiner.Reject(MelFeatures.FrameOf(t));
-                foreach (double t in fixes.Add) refiner.Add(MelFeatures.FrameOf(t));
-                if (fixes.Threshold is { } threshold) refiner.Threshold = threshold;
-                else refiner.Calibrate();
-            }
+            var adds = fixes?.Add.Where(InSection).ToList() ?? [];
+            var rejects = fixes?.Reject.Where(InSection).ToList() ?? [];
+            foreach (double t in rejects) refiner.Reject(Frame(t));
+            foreach (double t in adds) refiner.Add(Frame(t));
+            if (section.Thresholds?.GetValueOrDefault(laneName) is { } threshold and > 0) refiner.Threshold = threshold;
+            else if (adds.Count + rejects.Count > 0) refiner.Calibrate();
 
-            var evidence = new StemEvidence(stem);
-            var refined = refiner.Hits().Select(h => ToDrumHit(h, setup, laneHits, evidence)).ToList();
-            kept.RemoveAll(h => setup.Replaces.Contains(h.Lane));
+            if (!evidence.TryGetValue(setup.Stem, out var stemEvidence))
+                evidence[setup.Stem] = stemEvidence = new StemEvidence(stem);
+            var refined = refiner.Hits()
+                .Select(h => ToDrumHit(h, cropStart, setup, laneHits, stemEvidence))
+                .Where(h => InSection(h.Time))
+                .ToList();
+            kept.RemoveAll(h => setup.Replaces.Contains(h.Lane) && InSection(h.Time));
             refinedAll.AddRange(refined);
-            report.Add(new LaneRefinementReport(laneName, setup.Stem, templates.Count, laneHits.Count, refined.Count,
-                fixes?.Add.Count ?? 0, fixes?.Reject.Count ?? 0, Math.Round(refiner.Threshold, 3)));
+            report.Add(new LaneRefinementReport(section.Name, laneName, setup.Stem, templates.Count,
+                laneHits.Count(h => InSection(h.Time)), refined.Count, adds.Count, rejects.Count, Math.Round(refiner.Threshold, 3)));
         }
         return (kept.Concat(refinedAll).OrderBy(h => h.Time).ThenBy(h => h.Lane).ToList(), report);
     }
@@ -120,9 +142,9 @@ public static class SampleRefinement
     /// hit on the same attack when there is one (it knows open/closed and tom pitch); otherwise the
     /// lane's first drum and a loudness from the fit.
     /// </summary>
-    private static DrumHit ToDrumHit(RefinedHit hit, Setup setup, List<DrumHit> v1, StemEvidence evidence)
+    private static DrumHit ToDrumHit(RefinedHit hit, double offset, Setup setup, List<DrumHit> v1, StemEvidence evidence)
     {
-        double time = evidence.AttackStart(hit.Time);
+        double time = evidence.AttackStart(offset + hit.Time);
         var match = v1.Where(h => Math.Abs(h.Time - time) <= 0.030).MinBy(h => Math.Abs(h.Time - time));
         double velocity = Math.Clamp(1 + 20 * Math.Log10(Math.Max(hit.Score, 1e-6)) / 36, 0.05, 1);
         var lane = setup.KeepV1Lane && match is not null ? match.Lane : setup.Replaces[0];

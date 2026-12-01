@@ -16,15 +16,11 @@ public sealed record DrumPipelineOptions(
     int Shifts = 1,
     QuantizeOptions? Quantize = null);
 
-/// <summary>v2 sample-guided refinement for one song: samples per lane and the user's fixes.</summary>
-/// <param name="Samples">Lane name (kick, snare, clap, hat, openhat, crash, ride, tom) to sample files.</param>
-/// <param name="PitchBankSemitones">Extra pitch-shifted kick templates (for 808s), e.g. -4, -2, 2, 4.</param>
-public sealed record SongRefinement(
-    IReadOnlyDictionary<string, IReadOnlyList<string>> Samples,
-    SongCorrections? Corrections = null,
-    IReadOnlyList<double>? PitchBankSemitones = null);
 
 public sealed record StageTiming(string Stage, double Seconds);
+
+/// <summary>Drum and kit stems from an earlier run of the same song, to skip separation.</summary>
+public sealed record PrecomputedStems(AudioBuffer Drums, StemSet Kit);
 
 /// <summary>How far a pipeline stage is, from 0 to 1, with an optional detail line.</summary>
 public sealed record PipelineProgress(string Stage, double Fraction, string? Detail = null);
@@ -40,8 +36,11 @@ public sealed class DrumPipelineResult
     /// <summary>The beat grid after it was cross-checked against the drum attacks; the MIDI uses this one.</summary>
     public required GridAlignment Alignment { get; init; }
 
-    /// <summary>What sample refinement did per lane (empty when no samples were given).</summary>
+    /// <summary>What sample refinement did per section and lane (empty when no samples were given).</summary>
     public required IReadOnlyList<LaneRefinementReport> Refinement { get; init; }
+
+    /// <summary>Where the drum sounds seem to change: a starting point for the user's sections.</summary>
+    public required SongSections SuggestedSections { get; init; }
     public required IReadOnlyList<DrumHit> Hits { get; init; }
     public required IReadOnlyList<StageTiming> Timings { get; init; }
 }
@@ -72,9 +71,11 @@ public sealed class DrumPipeline : IDisposable
 
     /// <param name="progress">Receives each stage's progress from 0 to 1, with a detail line
     /// (such as which ensemble member is running or a finished stage's outcome).</param>
-    /// <param name="refinement">Samples and fixes for this song; null keeps v1's hits.</param>
+    /// <param name="refinement">The song's sections, samples and fixes (refine.json); null keeps v1's hits.</param>
+    /// <param name="stems">Stems saved by an earlier run of this song; when given, both separation stages are skipped.</param>
     public DrumPipelineResult Run(AudioBuffer mix, IProgress<PipelineProgress>? progress = null,
-                                  SongRefinement? refinement = null, CancellationToken cancellationToken = default)
+                                  RefineFile? refinement = null, PrecomputedStems? stems = null,
+                                  CancellationToken cancellationToken = default)
     {
         var timings = new List<StageTiming>();
         T Stage<T>(string name, Func<IProgress<double>, T> work)
@@ -93,6 +94,7 @@ public sealed class DrumPipeline : IDisposable
         var members = new Dictionary<string, AudioBuffer>();
         var drums = Stage(Stages[1], stageProgress =>
         {
+            if (stems is not null) return stems.Drums;
             _drumSeparator ??= CreateDrumEnsemble();
             var names = _drumSeparator.Members.Select(m => m.Separator.Info.Name).ToArray();
             var detailed = new SyncProgress<double>(f =>
@@ -106,19 +108,27 @@ public sealed class DrumPipeline : IDisposable
             finally { _drumSeparator.MemberSeparated -= Keep; }
         });
 
-        var kit = Stage(Stages[2], stageProgress =>
-            (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator, _options.Shifts))
+        var kit = Stage(Stages[2], stageProgress => stems?.Kit
+            ?? (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator, _options.Shifts))
                 .Separate(drums, stageProgress, cancellationToken));
+        if (stems is not null)
+        {
+            progress?.Report(new PipelineProgress(Stages[1], 1, "reused from the last run"));
+            progress?.Report(new PipelineProgress(Stages[2], 1, "reused from the last run"));
+        }
 
         var transcriptionInput = new DrumTranscriptionInput(drums, kit);
         var v1Hits = Stage(Stages[3], _ => _transcriber.Transcribe(transcriptionInput, cancellationToken));
 
         var refinementReport = new List<LaneRefinementReport>();
+        SongSections? suggested = null;
         var hits = Stage(Stages[4], _ =>
         {
-            if (refinement is not { Samples.Count: > 0 }) return v1Hits;
-            var (refined, report) = SampleRefinement.Refine(transcriptionInput, v1Hits, refinement.Samples, refinement.Corrections,
-                refinement.PitchBankSemitones, cancellationToken: cancellationToken);
+            suggested = SectionSuggester.Suggest(beats.Grid, kit, v1Hits, mix.DurationSeconds);
+            if (refinement is not { HasSamples: true }) return v1Hits;
+            var (refined, report) = SampleRefinement.Refine(transcriptionInput, v1Hits,
+                refinement.ToPlan(beats.Grid, mix.DurationSeconds), refinement.Corrections,
+                refinement.KickPitchBank, cancellationToken: cancellationToken);
             refinementReport = report;
             return refined;
         });
@@ -127,7 +137,8 @@ public sealed class DrumPipeline : IDisposable
 
         var (alignment, snapped) = Stage(Stages[5], _ =>
         {
-            var aligned = GridAligner.AlignToHits(beats.Grid, hits);
+            // The grid check uses v1's hits: their attacks were found by the same onset rules on every song.
+            var aligned = GridAligner.AlignToHits(beats.Grid, v1Hits);
             return (aligned, GridQuantizer.Snap(hits, aligned.Grid, _options.Quantize));
         });
         progress?.Report(new PipelineProgress(Stages[5], 1, alignment.Note));
@@ -141,6 +152,7 @@ public sealed class DrumPipeline : IDisposable
             Kit = kit,
             Alignment = alignment,
             Refinement = refinementReport,
+            SuggestedSections = suggested!,
             Hits = snapped,
             Timings = timings,
         };
