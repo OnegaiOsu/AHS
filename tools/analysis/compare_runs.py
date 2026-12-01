@@ -32,6 +32,21 @@ def beat_position(beats, t):
     return i + (t - beats[i]) / (beats[i + 1] - beats[i])
 
 
+def estimate_offset(hits_a, hits_b):
+    """Time shift that best lines up run B's kicks with run A's (different files of one song
+    can start at slightly different points). Returns seconds to add to A's times."""
+    ka = np.array([h["time"] for h in hits_a if h["lane"] == "Kick"])
+    kb = np.array(sorted(h["time"] for h in hits_b if h["lane"] == "Kick"))
+    if len(ka) < 8 or len(kb) < 8:
+        return 0.0
+    candidates = np.arange(-5.0, 5.0, 0.001)
+    sample = ka[:: max(1, len(ka) // 100)]
+    scores = [np.mean(np.abs(kb[np.clip(np.searchsorted(kb, sample + o), 1, len(kb) - 1) - 1] - (sample + o)) < 0.01)
+              + np.mean(np.abs(kb[np.clip(np.searchsorted(kb, sample + o), 0, len(kb) - 1)] - (sample + o)) < 0.01)
+              for o in candidates]
+    return float(candidates[int(np.argmax(scores))])
+
+
 def agreement(a, b):
     if not a:
         return float("nan")
@@ -52,19 +67,25 @@ for folder_a, folder_b in pairs:
     hits_a, beats = load(folder_a)
     hits_b, beats_b = load(folder_b)
     beats = beats if beats is not None else beats_b
-    print(f"\n{song}")
+    beats_b = beats_b if beats_b is not None else beats
+    offset = estimate_offset(hits_a, hits_b)
+    for h in hits_a:
+        h["time"] += offset
+    note = f"  ({label_b} audio is {-offset * 1000:+.0f} ms against {label_a}; lined up)" if abs(offset) > 0.0005 else ""
+    print(f"\n{song}{note}")
     print(f"  {'group':8} {label_a:>10} {label_b:>10}  {label_a}-in-{label_b:<8} {label_b}-in-{label_a:<8} on-16th {label_a}/{label_b}")
     for group in ORDER:
         ta = [h["time"] for h in hits_a if GROUPS[h["lane"]] == group]
         tb = [h["time"] for h in hits_b if GROUPS[h["lane"]] == group]
 
-        def tight(ts):
+        def tight(ts, grid, shift=0.0):
             if not ts:
                 return float("nan")
-            frac = np.array([(beat_position(beats, t) * 4) % 1 for t in ts])
+            frac = np.array([(beat_position(grid, t - shift) * 4) % 1 for t in ts])
             return float(np.mean(np.minimum(frac, 1 - frac) / 4 < 0.06))
 
-        print(f"  {group:8} {len(ta):10d} {len(tb):10d}  {agreement(ta, tb):16.0%} {agreement(tb, ta):16.0%}   {tight(ta):.0%}/{tight(tb):.0%}")
+        print(f"  {group:8} {len(ta):10d} {len(tb):10d}  {agreement(ta, tb):16.0%} {agreement(tb, ta):16.0%}   "
+              f"{tight(ta, beats, offset):.0%}/{tight(tb, beats_b):.0%}")
     flags_b = {}
     for h in hits_b:
         if h.get("Flag"):
