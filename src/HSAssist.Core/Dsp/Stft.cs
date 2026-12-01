@@ -6,6 +6,14 @@ public enum PadMode
     Constant,
 }
 
+public enum WindowShape
+{
+    /// <summary>torch.hann_window default: 0.5 - 0.5 cos(2 pi n / N).</summary>
+    PeriodicHann,
+    /// <summary>numpy.hanning: 0.5 - 0.5 cos(2 pi n / (N - 1)).</summary>
+    SymmetricHann,
+}
+
 /// <summary>Parameters spelled the way <c>torch.stft</c> spells them, so model contracts map one to one.</summary>
 public sealed record StftSettings(
     int NFft,
@@ -13,9 +21,10 @@ public sealed record StftSettings(
     int? WinLength = null,
     bool Center = true,
     PadMode PadMode = PadMode.Reflect,
-    bool Normalized = false)
+    bool Normalized = false,
+    WindowShape Window = WindowShape.PeriodicHann)
 {
-    public int Window => WinLength ?? NFft;
+    public int WindowLength => WinLength ?? NFft;
     public int Bins => NFft / 2 + 1;
 }
 
@@ -51,7 +60,7 @@ public sealed class Spectrogram
 
 /// <summary>
 /// Short-time Fourier transform matching <c>torch.stft</c> / <c>torch.istft</c>
-/// with a periodic Hann window (torch's default <c>hann_window</c>).
+/// (and librosa.stft, given the matching window and padding).
 /// </summary>
 public sealed class Stft
 {
@@ -63,10 +72,11 @@ public sealed class Stft
         Settings = settings;
         _fft = Fft.ForSize(settings.NFft);
         _window = new double[settings.NFft];
-        int win = settings.Window;
+        int win = settings.WindowLength;
         int offset = (settings.NFft - win) / 2;
+        int period = settings.Window == WindowShape.SymmetricHann ? win - 1 : win;
         for (int i = 0; i < win; i++)
-            _window[offset + i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / win);   // periodic Hann
+            _window[offset + i] = 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / period);
     }
 
     public StftSettings Settings { get; }

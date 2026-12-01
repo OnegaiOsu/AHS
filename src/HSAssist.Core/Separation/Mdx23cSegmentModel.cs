@@ -43,7 +43,8 @@ public sealed class Mdx23cSegmentModel : ISegmentModel
 
     public float[][][] Run(float[][] segment)
     {
-        var specs = segment.Select(channel => _stft.Forward(channel)).ToArray();
+        var specs = new Spectrogram[Channels];
+        Parallel.For(0, Channels, c => specs[c] = _stft.Forward(segment[c]));
         int frames = specs[0].Frames, plane = _dimF * frames;
 
         // Bin-major spectrogram planes share the [F, T] layout, so the lowest dim_f bins are a prefix.
@@ -60,19 +61,17 @@ public sealed class Mdx23cSegmentModel : ISegmentModel
         }, "out_spec")["out_spec"].Data;
 
         int bins = _stft.Settings.Bins;
-        var result = new float[Stems.Count][][];
-        for (int s = 0; s < Stems.Count; s++)
+        // The inverse transforms are independent, so they run in parallel (this stage is CPU-bound).
+        var result = Enumerable.Range(0, Stems.Count).Select(_ => new float[Channels][]).ToArray();
+        Parallel.For(0, Stems.Count * Channels, job =>
         {
-            result[s] = new float[Channels][];
-            for (int c = 0; c < Channels; c++)
-            {
-                var spec = new Spectrogram(bins, frames);
-                long at = ((long)s * 2 * Channels + 2 * c) * plane;
-                Array.Copy(output, at, spec.Real, 0, plane);
-                Array.Copy(output, at + plane, spec.Imag, 0, plane);
-                result[s][c] = _stft.Inverse(spec, SegmentLength);
-            }
-        }
+            int s = job / Channels, c = job % Channels;
+            var spec = new Spectrogram(bins, frames);
+            long at = ((long)s * 2 * Channels + 2 * c) * plane;
+            Array.Copy(output, at, spec.Real, 0, plane);
+            Array.Copy(output, at + plane, spec.Imag, 0, plane);
+            result[s][c] = _stft.Inverse(spec, SegmentLength);
+        });
         return result;
     }
 

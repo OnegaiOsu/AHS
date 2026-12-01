@@ -23,6 +23,7 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
           --drum-models <m>  Drum-stem ensemble, id=weight list
                              (default: htdemucs_ft_drums=1,bs_roformer_sw=1)
           --kit <id>         Kit splitter: drumsep6 (default) or drumsep
+          --transcriber <t>  adtof_kit (ADTOF confirmed by kit onsets, default) or kit_onsets
           --quantize <mode>  auto (steady tempo only, default), on, off
         """);
     return arguments.Command is "help" ? 0 : 1;
@@ -50,9 +51,11 @@ if (arguments.Command == "drums")
         .Select(part => part.Split('='))
         .ToDictionary(kv => kv[0].Trim(), kv => kv.Length > 1 ? double.Parse(kv[1], CultureInfo.InvariantCulture) : 1.0);
     var quantize = Enum.Parse<QuantizeMode>(arguments.Get("quantize", "auto"), ignoreCase: true);
+    var catalog = new ModelCatalog(settings.ModelsDirectory, new OnnxSessionFactory(settings.Device));
     pipeline = new DrumPipeline(
-        new ModelCatalog(settings.ModelsDirectory, new OnnxSessionFactory(settings.Device)),
-        new DrumPipelineOptions(ensemble, arguments.Get("kit", ModelCatalog.DrumSep6), settings.Shifts, new QuantizeOptions(quantize)));
+        catalog,
+        new DrumPipelineOptions(ensemble, arguments.Get("kit", ModelCatalog.DrumSep6), settings.Shifts, new QuantizeOptions(quantize)),
+        catalog.CreateTranscriber(arguments.Get("transcriber", ModelCatalog.AdtofKitTranscriber)));
 }
 
 var total = Stopwatch.StartNew();
@@ -79,6 +82,10 @@ foreach (string audioPath in arguments.Positional)
         // In a batch, report and carry on with the next song.
         failures++;
         Console.Error.WriteLine($"FAILED {audioPath}: {ex}");
+        // The live view can scroll the message away, so keep it next to the song's outputs too.
+        string folder = Paths.SongOutputFolder(settings.OutputRoot, audioPath);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "error.txt"), ex.ToString());
     }
 }
 pipeline?.Dispose();

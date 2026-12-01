@@ -3,10 +3,16 @@ using HSAssist.Core.Models;
 
 namespace HSAssist.Core.Drums;
 
+/// <summary>An onset found in one kit stem, already given a lane, velocity and confidence.</summary>
+public sealed record KitOnset(string Stem, Onset Onset, DrumLane Lane, double Velocity, double Confidence)
+{
+    public DrumHit ToHit(string? flag = null) => new(Lane, Onset.Time, Velocity, Confidence) { Flag = flag };
+}
+
 /// <summary>
-/// Rule-based transcriber over a kit split: onsets are found in each kit stem separately, then
-/// sorted into lanes. It has no weights of its own, so it is the baseline that neural
-/// transcribers (ADTOF) are compared against.
+/// Rule-based transcription over a kit split: onsets are found in each kit stem separately, then
+/// sorted into lanes. On its own it is the baseline transcriber; the ADTOF transcriber uses it
+/// for exact timing, loudness and cymbal type.
 /// <para>Rules, all tunable and all guesses until checked by ear on the test songs:</para>
 /// <list type="bullet">
 /// <item>Hits quieter than 30 dB below a stem's loud hits are dropped as noise.</item>
@@ -20,6 +26,16 @@ namespace HSAssist.Core.Drums;
 /// </list>
 /// </summary>
 public sealed class KitOnsetTranscriber : IDrumTranscriber
+{
+    public ModelInfo Info { get; } = new("kit_onsets", "Onsets per kit stem (rules)", "n/a", "HSAssist");
+
+    public IReadOnlyList<DrumHit> Transcribe(DrumTranscriptionInput input, CancellationToken cancellationToken = default) =>
+        KitOnsets.Detect(input, cancellationToken).Select(o => o.ToHit()).ToList();
+
+    public void Dispose() { }
+}
+
+public static class KitOnsets
 {
     private const double NoiseFloorDb = 30;
     private const double MinShareOfDrumsDb = -30;
@@ -39,9 +55,7 @@ public sealed class KitOnsetTranscriber : IDrumTranscriber
         ["cymbals"] = new(MinGapSeconds: 0.030),
     };
 
-    public ModelInfo Info { get; } = new("kit_onsets", "Onsets per kit stem (rules)", "n/a", "HSAssist");
-
-    public IReadOnlyList<DrumHit> Transcribe(DrumTranscriptionInput input, CancellationToken cancellationToken = default)
+    public static List<KitOnset> Detect(DrumTranscriptionInput input, CancellationToken cancellationToken = default)
     {
         var kit = input.Kit ?? throw new ArgumentException("This transcriber needs a kit split of the drum stem.", nameof(input));
 
@@ -66,16 +80,14 @@ public sealed class KitOnsetTranscriber : IDrumTranscriber
         }
 
         // 2. Drop bleed, then 3. assign lanes.
-        var hits = new List<DrumHit>();
+        var result = new List<KitOnset>();
         foreach (var stem in stems)
         {
             var kept = stem.Onsets.Where(o => !IsBleed(o, stem, stems)).ToList();
-            hits.AddRange(AssignLanes(stem.Name, kept, stem.ReferenceDb));
+            result.AddRange(AssignLanes(stem.Name, kept, stem.ReferenceDb));
         }
-        return hits.OrderBy(h => h.Time).ThenBy(h => h.Lane).ToList();
+        return result.OrderBy(o => o.Onset.Time).ThenBy(o => o.Lane).ToList();
     }
-
-    public void Dispose() { }
 
     /// <summary>The onset's peak relative to the drum stem's envelope peak over the same 30 ms.</summary>
     private static double ShareOfDrumsDb(Onset onset, float[] drumEnvelope, int sampleRate)
@@ -103,7 +115,7 @@ public sealed class KitOnsetTranscriber : IDrumTranscriber
         return false;
     }
 
-    private static IEnumerable<DrumHit> AssignLanes(string stem, List<Onset> onsets, double referenceDb)
+    private static IEnumerable<KitOnset> AssignLanes(string stem, List<Onset> onsets, double referenceDb)
     {
         Func<Onset, DrumLane> lane = stem.ToLowerInvariant() switch
         {
@@ -123,7 +135,7 @@ public sealed class KitOnsetTranscriber : IDrumTranscriber
             // Velocity is linear in dB over the 36 dB below the stem's loud hits.
             double velocity = Math.Clamp(1 + (o.PeakDb - referenceDb) / 36, 0.05, 1);
             double confidence = Math.Clamp((o.PeakDb - (referenceDb - NoiseFloorDb)) / NoiseFloorDb, 0, 1);
-            yield return new DrumHit(lane(o), o.Time, velocity, confidence);
+            yield return new KitOnset(stem, o, lane(o), velocity, confidence);
         }
     }
 

@@ -54,7 +54,8 @@ public sealed class SpectrogramSegmentModel : ISegmentModel
 
     public float[][][] Run(float[][] segment)
     {
-        var specs = segment.Select(channel => _stft.Forward(channel)).ToArray();
+        var specs = new Spectrogram[Channels];
+        Parallel.For(0, Channels, c => specs[c] = _stft.Forward(segment[c]));
         int bins = specs[0].Bins, frames = specs[0].Frames, plane = bins * frames;
 
         var real = new float[Channels * plane];
@@ -73,17 +74,15 @@ public sealed class SpectrogramSegmentModel : ISegmentModel
         var outReal = outputs["out_spec_real"].Data;
         var outImag = outputs["out_spec_imag"].Data;
 
-        var result = new float[Stems.Count][][];
-        for (int s = 0; s < _graphStems; s++)
+        // The inverse transforms are independent, so they run in parallel.
+        var result = Enumerable.Range(0, Stems.Count).Select(_ => new float[Channels][]).ToArray();
+        Parallel.For(0, _graphStems * Channels, job =>
         {
-            result[s] = new float[Channels][];
-            for (int c = 0; c < Channels; c++)
-            {
-                long at = ((long)s * Channels + c) * plane;
-                var spec = new Spectrogram(bins, frames, outReal.AsSpan((int)at, plane).ToArray(), outImag.AsSpan((int)at, plane).ToArray());
-                result[s][c] = _stft.Inverse(spec, SegmentLength);
-            }
-        }
+            int s = job / Channels, c = job % Channels;
+            long at = ((long)s * Channels + c) * plane;
+            var spec = new Spectrogram(bins, frames, outReal.AsSpan((int)at, plane).ToArray(), outImag.AsSpan((int)at, plane).ToArray());
+            result[s][c] = _stft.Inverse(spec, SegmentLength);
+        });
         if (_outputComplement)
         {
             result[1] = new float[Channels][];

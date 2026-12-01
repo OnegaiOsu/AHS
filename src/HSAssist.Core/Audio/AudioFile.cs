@@ -39,7 +39,10 @@ public static class AudioFile
             for (int i = 0; i < frames; i++)
                 for (int c = 0; c < audio.ChannelCount; c++)
                     interleaved[i * audio.ChannelCount + c] = audio.Channels[c][start + i];
-            writer.WriteSamples(interleaved, 0, frames * audio.ChannelCount);
+            // Raw bytes: WaveFileWriter.WriteSamples converts one sample at a time and was the
+            // slowest step of a pipeline run.
+            var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(interleaved.AsSpan(0, frames * audio.ChannelCount));
+            writer.Write(bytes);
         }
     }
 

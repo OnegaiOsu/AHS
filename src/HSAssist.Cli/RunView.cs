@@ -84,7 +84,7 @@ public static class RunView
         var gpu = Gpu.Query();
         if (gpu is null) return;
         task.Value = 100.0 * gpu.UsedMiB / gpu.TotalMiB;
-        task.Description = $"GPU {Markup.Escape(gpu.Name),-22}[grey]{gpu.UsedMiB / 1024.0:F1} of {gpu.TotalMiB / 1024.0:F1} GB, {gpu.UtilizationPercent}% busy[/]";
+        task.Description = $"{"GPU",-26}[grey]{Markup.Escape(gpu.Name)}, {gpu.UsedMiB / 1024.0:F1} of {gpu.TotalMiB / 1024.0:F1} GB, {gpu.UtilizationPercent}% busy[/]";
     }
 }
 
