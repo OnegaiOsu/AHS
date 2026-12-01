@@ -148,6 +148,14 @@ public static class Commands
             report["osuReference"] = ScoreAgainst(reference, result.Beats);
 
         File.WriteAllText(Path.Combine(outDir, "report.json"), JsonSerializer.Serialize(report, Json));
+        File.WriteAllText(Path.Combine(outDir, "grid.json"), JsonSerializer.Serialize(new
+        {
+            grid.BeatsPerBar,
+            grid.Origin,
+            beatTimes = grid.BeatTimes,
+            detectedBeats = result.Beats.Detected.Beats,
+            detectedDownbeats = result.Beats.Detected.Downbeats,
+        }, Json));
         File.WriteAllText(Path.Combine(outDir, "hits.json"), JsonSerializer.Serialize(result.Hits.Select(h => new
         {
             lane = h.Lane.ToString(),

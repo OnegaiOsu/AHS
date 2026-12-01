@@ -21,8 +21,9 @@ ORDER = ["kick", "snare", "toms", "hihat", "cymbal"]
 
 def load(folder):
     hits = json.load(open(folder / "hits.json"))
-    grid = json.load(open(folder / "grid.json"))
-    return hits, np.array(grid["beatTimes"])
+    grid_file = folder / "grid.json"
+    beats = np.array(json.load(open(grid_file))["beatTimes"]) if grid_file.exists() else None
+    return hits, beats
 
 
 def beat_position(beats, t):
@@ -42,7 +43,8 @@ label_a = sys.argv[3] if len(sys.argv) > 3 else root_a.name
 label_b = sys.argv[4] if len(sys.argv) > 4 else root_b.name
 for song in sorted(p.name for p in root_a.iterdir() if (p / "hits.json").exists() and (root_b / p.name / "hits.json").exists()):
     hits_a, beats = load(root_a / song)
-    hits_b, _ = load(root_b / song)
+    hits_b, beats_b = load(root_b / song)
+    beats = beats if beats is not None else beats_b
     print(f"\n{song}")
     print(f"  {'group':8} {label_a:>10} {label_b:>10}  {label_a}-in-{label_b:<8} {label_b}-in-{label_a:<8} on-16th {label_a}/{label_b}")
     for group in ORDER:
