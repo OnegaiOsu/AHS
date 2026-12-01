@@ -8,8 +8,8 @@ public static class AudioFile
 {
     /// <summary>
     /// Decodes a whole file at its native sample rate.
-    /// OGG Vorbis goes through NVorbis; WAV is read directly; everything else
-    /// (MP3, FLAC, M4A) goes through Windows Media Foundation.
+    /// MP3 goes through NLayer with gapless trimming, OGG Vorbis through NVorbis, WAV is read
+    /// directly, and anything else (FLAC, M4A) through Windows Media Foundation.
     /// </summary>
     public static AudioBuffer Read(string path)
     {
@@ -18,6 +18,7 @@ public static class AudioFile
 
         return Path.GetExtension(path).ToLowerInvariant() switch
         {
+            ".mp3" => ReadMp3(path),
             ".ogg" => ReadVorbis(path),
             ".wav" => ReadWithNAudio(new WaveFileReader(path)),
             _ => ReadWithNAudio(new MediaFoundationReader(path,
@@ -40,6 +41,49 @@ public static class AudioFile
                     interleaved[i * audio.ChannelCount + c] = audio.Channels[c][start + i];
             writer.WriteSamples(interleaved, 0, frames * audio.ChannelCount);
         }
+    }
+
+    /// <summary>
+    /// Decodes MP3 so that sample 0 is the first sample of the original recording, the way
+    /// gapless decoders (mpg123, and the DAWs built on it) do: the decoder's own 529-sample delay
+    /// and the encoder delay and padding from the LAME/Info header are removed. Windows' own
+    /// decoder keeps them, which shifted every beat about 40 ms late in testing.
+    /// NLayer already applies a LAME header's delay and padding but not other encoders' (FFmpeg),
+    /// so the output length tells us which trims are still due.
+    /// </summary>
+    private static AudioBuffer ReadMp3(string path)
+    {
+        var info = Mp3GaplessInfo.Read(path);
+        float[] interleaved;
+        int channels, sampleRate;
+        using (var reader = new NLayer.MpegFile(path))
+        {
+            channels = reader.Channels;
+            sampleRate = reader.SampleRate;
+            var samples = new List<float>();
+            var block = new float[channels * 8192];
+            int read;
+            while ((read = reader.ReadSamples(block, 0, block.Length)) > 0)
+                samples.AddRange(block.AsSpan(0, read));
+            interleaved = samples.ToArray();
+        }
+
+        int frames = interleaved.Length / channels;
+        int trimStart = Mp3GaplessInfo.DecoderDelay, trimEnd = 0;
+        if (info is { FrameCount: int count } && (info.EncoderDelay > 0 || info.Padding > 0))
+        {
+            long raw = (long)count * 1152;
+            if (frames == raw)
+            {
+                trimStart = info.EncoderDelay + Mp3GaplessInfo.DecoderDelay;
+                trimEnd = Math.Max(0, info.Padding - Mp3GaplessInfo.DecoderDelay);
+            }
+        }
+        trimStart = Math.Min(trimStart, frames);
+        trimEnd = Math.Min(trimEnd, frames - trimStart);
+
+        var span = interleaved.AsSpan(trimStart * channels, (frames - trimStart - trimEnd) * channels);
+        return Deinterleave(span, channels, sampleRate);
     }
 
     private static AudioBuffer ReadVorbis(string path)
@@ -68,9 +112,12 @@ public static class AudioFile
         }
     }
 
-    private static AudioBuffer Deinterleave(List<float> interleaved, int channelCount, int sampleRate)
+    private static AudioBuffer Deinterleave(List<float> interleaved, int channelCount, int sampleRate) =>
+        Deinterleave(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(interleaved), channelCount, sampleRate);
+
+    private static AudioBuffer Deinterleave(ReadOnlySpan<float> interleaved, int channelCount, int sampleRate)
     {
-        int frames = interleaved.Count / channelCount;
+        int frames = interleaved.Length / channelCount;
         var channels = new float[channelCount][];
         for (int c = 0; c < channelCount; c++)
             channels[c] = new float[frames];

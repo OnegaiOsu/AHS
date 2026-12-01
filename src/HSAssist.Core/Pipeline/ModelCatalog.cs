@@ -1,0 +1,65 @@
+using HSAssist.Core.Beats;
+using HSAssist.Core.Inference;
+using HSAssist.Core.Models;
+using HSAssist.Core.Separation;
+
+namespace HSAssist.Core.Pipeline;
+
+/// <summary>
+/// Knows every model HSAssist can use, where its files live and how to build it.
+/// Pipelines ask for models by id, so swapping or ensembling models is a configuration change.
+/// </summary>
+public sealed class ModelCatalog
+{
+    public const string BeatThis = "beat_this";
+    public const string HtDemucsDrums = "htdemucs_ft_drums";
+    public const string BsRoformerSw = "bs_roformer_sw";
+    public const string DrumSep = "drumsep";
+
+    private readonly string _root;
+    private readonly OnnxSessionFactory _sessions;
+
+    public ModelCatalog(string modelsDirectory, OnnxSessionFactory sessions)
+    {
+        _root = modelsDirectory;
+        _sessions = sessions;
+    }
+
+    public IBeatTracker CreateBeatTracker() => new BeatThisTracker(
+        _sessions,
+        File(BeatThis, "beat_this_final0.onnx"),
+        File(BeatThis, "mel-filterbank.bin"));
+
+    /// <param name="shifts">Random-shift passes (Demucs "shifts"); more passes are slower and cleaner.</param>
+    public IStemSeparator CreateSeparator(string id, int shifts = 1, double overlap = 0.25) => id switch
+    {
+        HtDemucsDrums => new ChunkedSeparator(
+            new ModelInfo(id, "HTDemucs FT, drums specialist", "MIT (export); weights from Meta's demucs",
+                "https://huggingface.co/StemSplitio/htdemucs-ft-drums-onnx"),
+            new HtDemucsSegmentModel(_sessions, File(id, "htdemucs_ft_drums.onnx"),
+                allStems: ["drums", "bass", "other", "vocals"], keepStems: ["drums"]),
+            new ChunkingOptions(overlap, shifts, NormalizeTrack: true)),
+
+        BsRoformerSw => new ChunkedSeparator(
+            new ModelInfo(id, "BS-RoFormer SW (6 stems)", "No stated license (personal use)",
+                "https://huggingface.co/Ryan5453/unblend"),
+            new SpectrogramSegmentModel(_sessions, File(id, "bs_roformer_sw_fp32.onnx")),
+            new ChunkingOptions(overlap, shifts)),
+
+        _ => throw new ArgumentException($"Unknown separator '{id}'.", nameof(id)),
+    };
+
+    /// <summary>The drum-stem ensemble: each member's drums, averaged with the given weights.</summary>
+    public EnsembleSeparator CreateDrumEnsemble(IReadOnlyDictionary<string, double> weights, int shifts = 1, double overlap = 0.25) => new(
+        new ModelInfo("drums_ensemble", $"Drum ensemble ({string.Join(" + ", weights.Keys)})", "mixed", "HSAssist"),
+        stems: ["drums"],
+        weights.Select(w => new EnsembleMember(CreateSeparator(w.Key, shifts, overlap), w.Value)));
+
+    private string File(string id, string name)
+    {
+        string path = Path.Combine(_root, id, name);
+        if (!System.IO.File.Exists(path))
+            throw new FileNotFoundException($"Model file for '{id}' is missing: {path}", path);
+        return path;
+    }
+}
