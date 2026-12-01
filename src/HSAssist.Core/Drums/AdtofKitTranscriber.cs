@@ -21,8 +21,15 @@ namespace HSAssist.Core.Drums;
 public sealed class AdtofKitTranscriber : IDrumTranscriber
 {
     private const double MatchWindowSeconds = 0.035;
-    private const double MinCymbalRiseDb = 4;      // attack must stand 4 dB above what was ringing before
-    private const double MinCymbalLevelDb = -30;   // and be within 30 dB of the stem's loud hits
+    // An attack must rise this far above what was ringing just before it, and come within
+    // 30 dB of the stem's loud hits. Hats need the larger rise: weak hat "attacks" were the
+    // over-hitting heard in testing (a 6 dB rise drops about the weakest 10 to 20 % of hats).
+    private const double MinHatRiseDb = 6;
+    // ADTOF's own hi-hat threshold (0.22, on the activation minus its local average) lets through
+    // faint hat-like noise; a hat must also reach this raw activation.
+    private const double MinHatActivation = 0.35;
+    private const double MinCymbalRiseDb = 4;
+    private const double MinCymbalLevelDb = -30;
 
     private static readonly Dictionary<DrumLane, double> MinSpacingSeconds = new()
     {
@@ -75,11 +82,14 @@ public sealed class AdtofKitTranscriber : IDrumTranscriber
     private static DrumHit? CymbalHit(AdtofOnset onset, string adtofClass, List<KitOnset> kit, bool[] used,
                                      IReadOnlyList<(DrumLane Lane, StemEvidence Evidence)> stems)
     {
+        if (adtofClass == "hihat" && onset.Activation < MinHatActivation) return null;
+
         // ADTOF's "hihat" can only be a hat; its "cymbal" can be any of them (open hats included).
         var candidates = stems
             .Where(s => adtofClass == "cymbal" || s.Lane is DrumLane.ClosedHat)
             .Select(s => (s.Lane, Evidence: s.Evidence.At(onset.Time)))
-            .Where(s => s.Evidence.RiseDb >= MinCymbalRiseDb && s.Evidence.LevelDb >= MinCymbalLevelDb)
+            .Where(s => s.Evidence.RiseDb >= (s.Lane == DrumLane.ClosedHat ? MinHatRiseDb : MinCymbalRiseDb)
+                        && s.Evidence.LevelDb >= MinCymbalLevelDb)
             .ToList();
         if (candidates.Count == 0) return null;
 
