@@ -1,22 +1,32 @@
 <#
 .SYNOPSIS
   Builds HSAssist and runs the drum pipeline with the live progress view.
+  Arguments are passed through: audio files, then any options (--out, --shifts, ...).
+  With no audio files, every song in scripts\test-songs.txt is used.
 .EXAMPLE
-  .\scripts\run-drums.ps1                         # every song in scripts\test-songs.txt
+  .\scripts\run-drums.cmd
 .EXAMPLE
-  .\scripts\run-drums.ps1 "D:\Games\osu!\Songs\52335 Avicii - Levels\Levels Original Mix.mp3"
-.EXAMPLE
-  .\scripts\run-drums.ps1 -Extra '--shifts','2'   # pass extra CLI options
+  .\scripts\run-drums.cmd "D:\Music\song.flac" --out out\v2
 #>
-param(
-    [string[]] $Songs,
-    [string[]] $Extra = @()
-)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-if (-not $Songs) {
-    $Songs = Get-Content (Join-Path $PSScriptRoot 'test-songs.txt') | Where-Object { $_ -and -not $_.StartsWith('#') }
+
+# Split the arguments into audio files and options (an option starting with -- takes the next value).
+$songs = @()
+$options = @()
+for ($i = 0; $i -lt $args.Count; $i++) {
+    if ("$($args[$i])".StartsWith('--')) {
+        $options += $args[$i]
+        if ($i + 1 -lt $args.Count) { $options += $args[++$i] }
+    } else {
+        $songs += $args[$i]
+    }
 }
+if ($songs.Count -eq 0) {
+    $songs = Get-Content (Join-Path $PSScriptRoot 'test-songs.txt') | Where-Object { $_ -and -not $_.StartsWith('#') }
+}
+
 dotnet build (Join-Path $repo 'src\HSAssist.Cli') -c Release --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& (Join-Path $repo 'src\HSAssist.Cli\bin\Release\net8.0-windows\win-x64\HSAssist.Cli.exe') drums @Songs @Extra
+& (Join-Path $repo 'src\HSAssist.Cli\bin\Release\net8.0-windows\win-x64\HSAssist.Cli.exe') drums @songs @options
+exit $LASTEXITCODE
