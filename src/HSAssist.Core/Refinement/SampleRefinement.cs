@@ -58,6 +58,43 @@ public static class SampleRefinement
 
     public static IReadOnlyCollection<string> LaneNames => LaneSetup.Keys;
 
+    /// <summary>The drum lanes a sample lane takes over (e.g. "hat" covers closed and open hats).</summary>
+    public static IReadOnlyList<DrumLane> DrumLanesOf(string lane) =>
+        LaneSetup.TryGetValue(lane, out var setup) ? setup.Replaces : throw new ArgumentException($"Unknown lane '{lane}'.");
+
+    /// <summary>The sample lane a drum lane belongs to when nothing more specific is set (Clap and Snare: "snare").</summary>
+    public static string SampleLaneOf(DrumLane lane) => lane switch
+    {
+        DrumLane.Kick => "kick",
+        DrumLane.Snare => "snare",
+        DrumLane.Clap => "clap",
+        DrumLane.ClosedHat => "hat",
+        DrumLane.OpenHat => "openhat",
+        DrumLane.Crash => "crash",
+        DrumLane.Ride => "ride",
+        _ => "tom",
+    };
+
+    /// <summary>
+    /// The user's fixes on lanes that have no sample in a section: a reject removes the hit within
+    /// 35 ms, an add places a hit at that time. (Lanes with samples take their fixes inside the fit.)
+    /// </summary>
+    public static List<DrumHit> ApplyManualCorrections(IReadOnlyList<DrumHit> hits, SongCorrections corrections, IReadOnlyList<SectionPlan> plan)
+    {
+        var result = hits.ToList();
+        foreach (var (lane, fixes) in corrections)
+        {
+            if (!LaneSetup.TryGetValue(lane, out var setup)) continue;
+            bool Sampled(double t) => plan.Any(s => t >= s.Start && t < s.End && s.Samples.TryGetValue(lane, out var files) && files.Count > 0);
+            foreach (double t in fixes.Reject.Where(t => !Sampled(t)))
+                result.RemoveAll(h => setup.Replaces.Contains(h.Lane) && Math.Abs(h.Time - t) <= 0.035);
+            foreach (double t in fixes.Add.Where(t => !Sampled(t)))
+                if (!result.Any(h => setup.Replaces.Contains(h.Lane) && Math.Abs(h.Time - t) <= 0.035))
+                    result.Add(new DrumHit(setup.Replaces[0], t, 0.8, 1) { Flag = "user-added" });
+        }
+        return result.OrderBy(h => h.Time).ThenBy(h => h.Lane).ToList();
+    }
+
     /// <summary>
     /// Refines every section and lane the plan gives samples for. Each one is fitted on its own:
     /// the lane's kit stem cut to the section (with a 0.3 s margin so edge hits keep their context),

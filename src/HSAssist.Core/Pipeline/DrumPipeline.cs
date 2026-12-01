@@ -42,6 +42,9 @@ public sealed class DrumPipelineResult
     /// <summary>Where the drum sounds seem to change: a starting point for the user's sections.</summary>
     public required SongSections SuggestedSections { get; init; }
     public required IReadOnlyList<DrumHit> Hits { get; init; }
+
+    /// <summary>The transcriber's hits before sample refinement and snapping (what refinement starts from).</summary>
+    public required IReadOnlyList<DrumHit> TranscribedHits { get; init; }
     public required IReadOnlyList<StageTiming> Timings { get; init; }
 }
 
@@ -154,6 +157,7 @@ public sealed class DrumPipeline : IDisposable
             Refinement = refinementReport,
             SuggestedSections = suggested!,
             Hits = snapped,
+            TranscribedHits = v1Hits,
             Timings = timings,
         };
     }

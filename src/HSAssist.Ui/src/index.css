@@ -1,0 +1,84 @@
+/* Design tokens. Placeholders until the the design system session's palette lands; every colour used
+   in the app comes from here, so swapping the palette is one file. */
+:root {
+  --bg: #15171a;
+  --panel: #1d2024;
+  --panel-2: #24282d;
+  --line: #31363c;
+  --text: #e6e8eb;
+  --text-dim: #9aa1a9;
+  --accent: #4ea1ff;
+  --warn: #fab048;
+  --error: #f9786a;
+  --positive: #65d3a7;
+  --lane-kick: #f07f77;
+  --lane-snare: #ea86af;
+  --lane-clap: #ce8bd8;
+  --lane-hat: #74c878;
+  --lane-openhat: #bcd060;
+  --lane-tom: #a795ef;
+  --lane-crash: #7ac4f3;
+  --lane-ride: #7fa4ea;
+  --section-a: #2b3e57;
+  --section-b: #4d391e;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body, #root { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 13px/1.4 var(--font); }
+button, input, select { font: inherit; color: inherit; }
+button {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px;
+  padding: 3px 10px; cursor: pointer;
+}
+button:hover:not(:disabled) { border-color: var(--accent); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #0b1220; font-weight: 600; }
+button.on { border-color: var(--accent); color: var(--accent); }
+input[type="text"], input[type="search"], select {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px;
+}
+.mono { font-family: var(--mono); }
+.dim { color: var(--text-dim); }
+.error { color: var(--error); }
+
+.app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+.topbar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.topbar .title { font-weight: 600; margin-right: 8px; }
+.statusbar { display: flex; gap: 16px; padding: 3px 10px; background: var(--panel); border-top: 1px solid var(--line); color: var(--text-dim); font-size: 12px; }
+.main { min-height: 0; display: grid; grid-template-columns: 1fr auto; }
+
+.open { width: min(760px, 100% - 32px); margin: 60px auto; display: grid; gap: 12px; align-content: start; }
+.open .row { display: flex; gap: 8px; }
+.open .row input { flex: 1; }
+
+.stages { display: grid; gap: 10px; width: min(760px, 100% - 32px); margin: 40px auto; align-content: start; }
+.stage { display: grid; grid-template-columns: 200px 1fr 60px; gap: 10px; align-items: center; }
+.stage.waiting { opacity: 0.45; }
+.bar { height: 6px; background: var(--panel-2); border-radius: 3px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); }
+
+.editor { min-width: 0; display: grid; grid-template-rows: auto auto 1fr; min-height: 0; }
+.canvas-wrap { position: relative; overflow: hidden; }
+.lanes { overflow-y: auto; min-height: 0; }
+.lane { display: grid; grid-template-columns: 260px 1fr; border-bottom: 1px solid var(--line); height: 72px; }
+.lane .canvas-wrap { height: 72px; }
+.lane-head { padding: 3px 8px; background: var(--panel); display: grid; gap: 1px; font-size: 12px; overflow: hidden; }
+.lane-head .name { display: flex; gap: 6px; align-items: center; font-weight: 600; }
+.lane-head .swatch { width: 10px; height: 10px; border-radius: 2px; }
+.lane-head .slot { color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lane-head .controls { display: flex; gap: 4px; align-items: center; }
+.lane-head input[type="range"] { width: 90px; }
+.lane.selected .lane-head { outline: 1px solid var(--accent); outline-offset: -1px; }
+
+.picker { width: 360px; border-left: 1px solid var(--line); background: var(--panel); display: grid; grid-template-rows: auto auto 1fr; min-height: 0; }
+.picker header { padding: 8px; display: grid; gap: 6px; }
+.picker ul { list-style: none; margin: 0; padding: 0; overflow-y: auto; overflow-x: hidden; }
+.picker li > div { min-width: 0; }
+.picker li { padding: 4px 8px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; cursor: pointer; }
+.picker li:hover, .picker li.active { background: var(--panel-2); }
+.picker li .path { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tag { font-size: 10px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--text-dim); margin-right: 3px; }

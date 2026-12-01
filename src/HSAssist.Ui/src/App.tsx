@@ -1,0 +1,129 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, fileName, type Job, type Project, type Status } from './api'
+import { AudioEngine } from './audio'
+import { Editor } from './Editor'
+
+const RECENT_KEY = 'hsassist.recent'
+
+function loadRecent(): string[] {
+  try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') } catch { return [] }
+}
+
+export default function App() {
+  const [status, setStatus] = useState<Status | null>(null)
+  const [job, setJob] = useState<Job | null>(null)
+  const [project, setProject] = useState<Project | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [path, setPath] = useState('')
+  const [recent, setRecent] = useState<string[]>(loadRecent)
+  const engine = useRef<AudioEngine | null>(null)
+  engine.current ??= new AudioEngine()
+
+  // GPU and library status, refreshed every 2 s for the status bar.
+  useEffect(() => {
+    const poll = () => api.status().then(setStatus).catch(() => setStatus(null))
+    poll()
+    const id = window.setInterval(poll, 2000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  // Reopen the song that is already loaded on the server (after a page reload).
+  useEffect(() => { api.project().then(setProject).catch(() => { /* nothing open */ }) }, [])
+
+  // While a song is being processed, poll its progress.
+  useEffect(() => {
+    if (!job || job.finished) return
+    const id = window.setInterval(async () => {
+      const next = await api.job()
+      if (!next) return
+      setJob(next)
+      if (next.finished) {
+        window.clearInterval(id)
+        if (next.error) setError(next.error)
+        else {
+          engine.current!.clearSongCache()
+          setProject(await api.project())
+        }
+      }
+    }, 400)
+    return () => window.clearInterval(id)
+  }, [job])
+
+  const open = useCallback(async (songPath: string) => {
+    setError(null)
+    try {
+      const started = await api.open(songPath)
+      setJob(started)
+      setProject(null)
+      const next = [songPath, ...recent.filter(r => r !== songPath)].slice(0, 10)
+      setRecent(next)
+      localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [recent])
+
+  const processing = job && !job.finished
+  return (
+    <div className="app">
+      <div className="topbar">
+        <span className="title">HSAssist</span>
+        {project && <span className="dim">{project.song.folder}</span>}
+        <span style={{ flex: 1 }} />
+        {project && <button onClick={() => { engine.current!.stop(); setProject(null); setJob(null) }}>Open another song</button>}
+      </div>
+
+      <div style={{ minHeight: 0, display: 'grid' }}>
+        {project && !processing ? (
+          <Editor project={project} setProject={setProject} engine={engine.current} onError={setError} />
+        ) : processing ? (
+          <Processing job={job} />
+        ) : (
+          <div className="open">
+            <h2>Open a song</h2>
+            <p className="dim">Paste the full path of a FLAC, WAV, MP3 or OGG file. Lossless files give cleaner results.
+              The first run separates the drums (about 1.5 minutes); reopening a song reuses that work.</p>
+            <div className="row">
+              <input type="text" value={path} placeholder="D:\Music\song.flac" onChange={e => setPath(e.target.value)}
+                     onKeyDown={e => e.key === 'Enter' && path && open(path.replace(/^"|"$/g, ''))} />
+              <button className="primary" disabled={!path} onClick={() => open(path.replace(/^"|"$/g, ''))}>Open</button>
+            </div>
+            {recent.length > 0 && <>
+              <h3>Recent</h3>
+              {recent.map(r => <button key={r} style={{ textAlign: 'left' }} onClick={() => open(r)}>{r}</button>)}
+            </>}
+          </div>
+        )}
+      </div>
+
+      <div className="statusbar">
+        {status?.gpu
+          ? <span>{status.gpu.name}, {(status.gpu.usedMiB / 1024).toFixed(1)} / {(status.gpu.totalMiB / 1024).toFixed(1)} GB, {status.gpu.utilizationPercent}% busy</span>
+          : <span>GPU not detected</span>}
+        {status && <span>Samples: {status.library.samples.toLocaleString()} in {status.library.roots.join(', ') || 'no library folder'}</span>}
+        {error && <span className="error">{error}</span>}
+      </div>
+    </div>
+  )
+}
+
+const STAGES = ['Decode audio', 'Beat grid', 'Drum stem', 'Kit split', 'Transcription', 'Sample refinement', 'Grid check and snapping']
+
+function Processing({ job }: { job: Job }) {
+  return (
+    <div className="stages">
+      <h2>Processing {fileName(job.audioPath)}</h2>
+      <div className="dim">{job.seconds.toFixed(0)} s elapsed</div>
+      {STAGES.filter(name => name !== 'Decode audio').map(name => {
+        const stage = job.stages.find(s => s.name === name)
+        return (
+          <div key={name} className={`stage ${stage ? '' : 'waiting'}`}>
+            <span>{name}{stage?.detail && <span className="dim"> · {stage.detail}</span>}</span>
+            <div className="bar"><div style={{ width: `${Math.round((stage?.fraction ?? 0) * 100)}%` }} /></div>
+            <span className="mono dim">{stage ? `${stage.seconds.toFixed(1)} s` : 'waiting'}</span>
+          </div>
+        )
+      })}
+    </div>
+  )
+}

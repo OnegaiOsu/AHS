@@ -30,8 +30,15 @@ public static class AudioFile
     public static void WriteWav(string path, AudioBuffer audio)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        using var file = File.Create(path);
+        WriteWav(file, audio);
+    }
+
+    /// <summary>Writes 32-bit float WAV to a stream (left open).</summary>
+    public static void WriteWav(Stream stream, AudioBuffer audio)
+    {
         var format = WaveFormat.CreateIeeeFloatWaveFormat(audio.SampleRate, audio.ChannelCount);
-        using var writer = new WaveFileWriter(path, format);
+        using var writer = new WaveFileWriter(new NAudio.Utils.IgnoreDisposeStream(stream), format);
         var interleaved = new float[audio.ChannelCount * 8192];
         for (int start = 0; start < audio.Length; start += 8192)
         {

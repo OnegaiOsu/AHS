@@ -1,0 +1,446 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api, barAt, barStart, beatAtTime, fileName, timeAtBeat, type Hit, type Project, type SectionEntry } from './api'
+import type { AudioEngine, SourceMode } from './audio'
+import { SamplePicker } from './SamplePicker'
+
+/** Lanes in rack order, with the server's sample-lane names. */
+export const LANES: { id: string; label: string; colour: string; note: number }[] = [
+  { id: 'kick', label: 'Kick', colour: 'var(--lane-kick)', note: 36 },
+  { id: 'snare', label: 'Snare', colour: 'var(--lane-snare)', note: 38 },
+  { id: 'clap', label: 'Clap', colour: 'var(--lane-clap)', note: 39 },
+  { id: 'hat', label: 'Closed hat', colour: 'var(--lane-hat)', note: 42 },
+  { id: 'openhat', label: 'Open hat', colour: 'var(--lane-openhat)', note: 46 },
+  { id: 'tom', label: 'Toms', colour: 'var(--lane-tom)', note: 47 },
+  { id: 'crash', label: 'Crash', colour: 'var(--lane-crash)', note: 49 },
+  { id: 'ride', label: 'Ride', colour: 'var(--lane-ride)', note: 51 },
+]
+
+type View = { start: number; pxPerSec: number }
+
+type Props = {
+  project: Project
+  setProject: (p: Project) => void
+  engine: AudioEngine
+  onError: (message: string | null) => void
+}
+
+export function Editor({ project, setProject, engine, onError }: Props) {
+  const [view, setView] = useState<View>({ start: 0, pxPerSec: 40 })
+  const [position, setPosition] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [mode, setMode] = useState<SourceMode>('layered')
+  const [loop, setLoop] = useState(false)
+  const [snap, setSnap] = useState(true)
+  const [selectedSection, setSelectedSection] = useState(0)
+  const [pickerLane, setPickerLane] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [muted, setMuted] = useState<Set<string>>(new Set())
+
+  useEffect(() => { engine.setProject(project) }, [engine, project])
+
+  // Playhead: follows the engine while playing.
+  useEffect(() => {
+    let frame = 0
+    const tick = () => {
+      setPosition(engine.position)
+      setPlaying(engine.playing)
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [engine])
+
+  const section = project.sections[Math.min(selectedSection, project.sections.length - 1)]
+  const span = project.plan[Math.min(selectedSection, project.plan.length - 1)]
+
+  const run = useCallback(async (label: string, action: () => Promise<Project>) => {
+    setBusy(label)
+    onError(null)
+    try {
+      const next = await action()
+      setProject(next)
+      engine.setProject(next)
+      await engine.refresh()
+    } catch (e) {
+      onError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }, [engine, onError, setProject])
+
+  const togglePlay = useCallback(async () => {
+    if (engine.playing) { engine.stop(); return }
+    engine.mode = mode
+    engine.muted = muted
+    engine.loop = loop ? { start: span.start, end: span.end } : null
+    const from = engine.loop && (position < span.start || position >= span.end) ? span.start : position
+    await engine.play(from)
+  }, [engine, loop, mode, muted, position, span])
+
+  // Changes of mode, loop or mutes apply at once while playing.
+  useEffect(() => {
+    engine.mode = mode
+    engine.muted = muted
+    engine.loop = loop ? { start: span.start, end: span.end } : null
+    void engine.refresh()
+  }, [engine, mode, loop, muted, span])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return
+      if (e.code === 'Space') { e.preventDefault(); void togglePlay() }
+      if (e.key === 'l') setLoop(l => !l)
+      if (e.key >= '1' && e.key <= '4') setMode((['original', 'pattern', 'layered', 'replaced'] as SourceMode[])[Number(e.key) - 1])
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [togglePlay])
+
+  const seek = useCallback((time: number) => {
+    const clamped = Math.max(0, Math.min(project.song.duration, time))
+    void engine.seek(clamped)
+    setPosition(clamped)
+    const index = project.plan.findIndex(s => clamped >= s.start && clamped < s.end)
+    if (index >= 0) setSelectedSection(index)
+  }, [engine, project])
+
+  const snapTime = useCallback((time: number) => {
+    if (!snap) return time
+    const beats = project.grid.beatTimes
+    return timeAtBeat(beats, Math.round(beatAtTime(beats, time) * 4) / 4)
+  }, [project, snap])
+
+  // ---- Section edits ----------------------------------------------------------------------
+  const saveSections = (sections: SectionEntry[]) => run('Refitting all sections', () => api.setSections(sections))
+  const splitAtPlayhead = () => {
+    const bar = barAt(project, position)
+    const index = project.sections.findIndex(s => bar >= s.firstBar && bar <= s.lastBar)
+    const s = project.sections[index]
+    if (!s || bar === s.firstBar) return
+    const next = [...project.sections]
+    next.splice(index, 1, { ...s, lastBar: bar - 1 },
+      { ...s, name: `${s.name} b`, firstBar: bar, samples: { ...s.samples }, thresholds: { ...s.thresholds } })
+    void saveSections(next)
+  }
+  const mergeWithNext = () => {
+    const i = selectedSection
+    if (i + 1 >= project.sections.length) return
+    const next = [...project.sections]
+    next.splice(i, 2, { ...next[i], lastBar: next[i + 1].lastBar })
+    void saveSections(next)
+  }
+  const rename = () => {
+    const name = window.prompt('Section name', section.name)
+    if (!name) return
+    void saveSections(project.sections.map((s, i) => i === selectedSection ? { ...s, name } : s))
+  }
+
+  return (
+    <div className="main">
+      <div className="editor">
+        <div className="topbar">
+          <button className="primary" onClick={() => void togglePlay()}>{playing ? 'Pause' : 'Play'}</button>
+          <button onClick={() => seek(0)}>To start</button>
+          <button className={loop ? 'on' : ''} onClick={() => setLoop(!loop)} title="L">Loop section</button>
+          <span className="mono">{formatTime(position)} · bar {barAt(project, position)}</span>
+          <select value={mode} onChange={e => setMode(e.target.value as SourceMode)} title="1 to 4">
+            <option value="original">Original</option>
+            <option value="pattern">Pattern only</option>
+            <option value="layered">Layered</option>
+            <option value="replaced">Drums replaced</option>
+          </select>
+          <button className={snap ? 'on' : ''} onClick={() => setSnap(!snap)}>Snap 1/16</button>
+          <span style={{ flex: 1 }} />
+          <span className="dim">Section: <b>{section.name}</b> (bars {section.firstBar}–{section.lastBar})</span>
+          <button onClick={splitAtPlayhead}>Split at playhead</button>
+          <button onClick={mergeWithNext} disabled={selectedSection + 1 >= project.sections.length}>Merge with next</button>
+          <button onClick={rename}>Rename</button>
+          <button onClick={() => api.exportMidi().then(r => onError(`MIDI written: ${r.path}`)).catch(e => onError(e.message))}>Export MIDI</button>
+          {busy && <span className="dim">{busy}…</span>}
+        </div>
+
+        <Timeline project={project} view={view} setView={setView} position={position}
+                  selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
+                  onMoveCut={(index, bar) => {
+                    const next = project.sections.map(s => ({ ...s }))
+                    next[index - 1].lastBar = bar - 1
+                    next[index].firstBar = bar
+                    void saveSections(next)
+                  }} />
+
+        <div className="lanes">
+          {LANES.map(lane => (
+            <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position}
+                     section={section} sectionIndex={selectedSection}
+                     muted={muted.has(lane.id)}
+                     onMute={() => setMuted(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
+                     onPick={() => setPickerLane(lane.id)}
+                     onClearSamples={() => run(`Refitting ${lane.label}`, () => api.setSamples(selectedSection, lane.id, []))}
+                     onThreshold={t => run(`Refitting ${lane.label}`, () => api.setThreshold(selectedSection, lane.id, t))}
+                     onAdd={t => run(`Adding a ${lane.label} hit`, () => api.addHit(lane.id, snapTime(t)))}
+                     onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))} />
+          ))}
+        </div>
+      </div>
+
+      {pickerLane && (
+        <SamplePicker lane={pickerLane} section={section} engine={engine}
+                      onAssign={(files) => run(`Fitting ${pickerLane}`, () => api.setSamples(selectedSection, pickerLane, files))}
+                      onClose={() => setPickerLane(null)} />
+      )}
+    </div>
+  )
+}
+
+function formatTime(t: number) {
+  const m = Math.floor(t / 60)
+  return `${m}:${(t - m * 60).toFixed(2).padStart(5, '0')}`
+}
+
+// ---- Shared canvas helpers ---------------------------------------------------------------
+
+function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, height: number) {
+  const ref = useRef<HTMLCanvasElement>(null)
+  const [width, setWidth] = useState(800)
+  useEffect(() => {
+    const element = ref.current!.parentElement!
+    const observer = new ResizeObserver(() => setWidth(element.clientWidth))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    const canvas = ref.current!
+    const dpr = window.devicePixelRatio || 1
+    canvas.width = width * dpr
+    canvas.height = height * dpr
+    canvas.style.width = `${width}px`
+    canvas.style.height = `${height}px`
+    const ctx = canvas.getContext('2d')!
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    draw(ctx, width, height)
+  })
+  return { ref, width }
+}
+
+function cssVar(name: string) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+}
+
+function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: View, width: number, height: number) {
+  const beats = project.grid.beatTimes
+  const perBar = project.grid.beatsPerBar
+  const first = Math.max(0, Math.floor(beatAtTime(beats, view.start)))
+  const last = Math.ceil(beatAtTime(beats, view.start + width / view.pxPerSec))
+  const barWide = (beats[Math.min(beats.length - 1, perBar)] - beats[0]) * view.pxPerSec
+  for (let b = first; b <= last; b++) {
+    const x = (timeAtBeat(beats, b) - view.start) * view.pxPerSec
+    const isBar = b % perBar === 0
+    if (!isBar && barWide < 60) continue
+    ctx.fillStyle = isBar ? cssVar('--line') : 'rgba(255,255,255,0.04)'
+    ctx.fillRect(Math.round(x), 0, 1, height)
+  }
+}
+
+// ---- Timeline: waveform, bar ruler, sections ----------------------------------------------
+
+function Timeline({ project, view, setView, position, selectedSection, onSeek, onSelectSection, onMoveCut }: {
+  project: Project; view: View; setView: (v: View) => void; position: number; selectedSection: number
+  onSeek: (t: number) => void; onSelectSection: (i: number) => void; onMoveCut: (index: number, bar: number) => void
+}) {
+  const [peaks, setPeaks] = useState<{ min: number[]; max: number[]; duration: number } | null>(null)
+  const drag = useRef<{ index: number; bar: number } | null>(null)
+  const [dragBar, setDragBar] = useState<{ index: number; bar: number } | null>(null)
+  useEffect(() => { api.waveform(8000).then(setPeaks).catch(() => setPeaks(null)) }, [project.song.path])
+
+  const height = 120
+  const { ref, width } = useCanvas((ctx, w, h) => {
+    ctx.fillStyle = cssVar('--panel')
+    ctx.fillRect(0, 0, w, h)
+    const toX = (t: number) => (t - view.start) * view.pxPerSec
+
+    // Sections strip (top 22 px).
+    project.plan.forEach((s, i) => {
+      const x0 = toX(Math.max(0, s.start)), x1 = toX(Math.min(project.song.duration, s.end))
+      ctx.fillStyle = cssVar(i % 2 === 0 ? '--section-a' : '--section-b')
+      ctx.globalAlpha = i === selectedSection ? 1 : 0.55
+      ctx.fillRect(x0, 0, x1 - x0, 22)
+      ctx.globalAlpha = 1
+      ctx.fillStyle = cssVar('--text')
+      ctx.font = '12px Segoe UI'
+      const sec = project.sections[i]
+      ctx.fillText(`${sec?.name ?? s.name}  ${sec ? `${sec.firstBar}–${sec.lastBar}` : ''}`, Math.max(4, x0 + 4), 15)
+      ctx.fillStyle = cssVar('--text')
+      ctx.fillRect(Math.round(x0), 0, 2, 22)
+    })
+    if (dragBar) {
+      ctx.fillStyle = cssVar('--accent')
+      ctx.fillRect(toX(barStart(project, dragBar.bar)) - 1, 0, 3, h)
+    }
+
+    // Bar ruler (22..40).
+    drawGrid(ctx, project, view, w, h)
+    const beats = project.grid.beatTimes
+    ctx.fillStyle = cssVar('--text-dim')
+    ctx.font = '11px Segoe UI'
+    const firstBar = Math.max(1, barAt(project, view.start))
+    const lastBar = barAt(project, view.start + w / view.pxPerSec) + 1
+    const barWide = (beats[Math.min(beats.length - 1, project.grid.beatsPerBar)] - beats[0]) * view.pxPerSec
+    const every = barWide > 40 ? 1 : barWide > 12 ? 4 : 16
+    for (let bar = firstBar; bar <= lastBar; bar++)
+      if ((bar - 1) % every === 0) ctx.fillText(String(bar), toX(barStart(project, bar)) + 3, 36)
+
+    // Waveform (40..h).
+    if (peaks) {
+      const mid = (40 + h) / 2, amp = (h - 44) / 2
+      ctx.fillStyle = cssVar('--text-dim')
+      for (let x = 0; x < w; x++) {
+        const t = view.start + x / view.pxPerSec
+        const i = Math.floor((t / peaks.duration) * peaks.min.length)
+        if (i < 0 || i >= peaks.min.length) continue
+        const top = mid - peaks.max[i] * amp, bottom = mid - peaks.min[i] * amp
+        ctx.fillRect(x, top, 1, Math.max(1, bottom - top))
+      }
+    }
+
+    // Playhead.
+    ctx.fillStyle = cssVar('--accent')
+    ctx.fillRect(Math.round(toX(position)), 0, 2, h)
+  }, height)
+
+  const timeAt = (clientX: number) => {
+    const rect = ref.current!.getBoundingClientRect()
+    return view.start + (clientX - rect.left) / view.pxPerSec
+  }
+  const cutNear = (clientX: number) => {
+    const rect = ref.current!.getBoundingClientRect()
+    return project.plan.findIndex((s, i) => i > 0 && Math.abs((s.start - view.start) * view.pxPerSec - (clientX - rect.left)) < 6)
+  }
+
+  return (
+    <div className="canvas-wrap" style={{ height }}>
+      <canvas ref={ref}
+        onMouseDown={e => {
+          const index = e.nativeEvent.offsetY < 22 ? cutNear(e.clientX) : -1
+          if (index > 0) { drag.current = { index, bar: project.sections[index].firstBar }; setDragBar(drag.current); return }
+          const t = timeAt(e.clientX)
+          if (e.nativeEvent.offsetY < 22) {
+            const i = project.plan.findIndex(s => t >= s.start && t < s.end)
+            if (i >= 0) onSelectSection(i)
+          } else onSeek(t)
+        }}
+        onMouseMove={e => {
+          if (!drag.current) return
+          const { index } = drag.current
+          const bar = Math.max(project.sections[index - 1].firstBar + 1, Math.min(project.sections[index].lastBar, barAt(project, timeAt(e.clientX) + 0.05)))
+          drag.current = { index, bar }
+          setDragBar(drag.current)
+        }}
+        onMouseUp={() => {
+          const d = drag.current
+          drag.current = null
+          setDragBar(null)
+          if (d && d.bar !== project.sections[d.index].firstBar) onMoveCut(d.index, d.bar)
+        }}
+        onWheel={e => {
+          if (e.ctrlKey || e.altKey) {
+            const t = timeAt(e.clientX)
+            const pxPerSec = Math.max(2, Math.min(800, view.pxPerSec * (e.deltaY < 0 ? 1.25 : 0.8)))
+            const rect = ref.current!.getBoundingClientRect()
+            setView({ pxPerSec, start: Math.max(0, t - (e.clientX - rect.left) / pxPerSec) })
+          } else {
+            const shift = (e.deltaY + e.deltaX) / view.pxPerSec
+            setView({ ...view, start: Math.max(0, Math.min(project.song.duration - width / view.pxPerSec / 2, view.start + shift)) })
+          }
+        }} />
+    </div>
+  )
+}
+
+// ---- One lane: header and hits ------------------------------------------------------------
+
+function LaneRow({ lane, project, view, position, section, sectionIndex, muted, onMute, onPick, onClearSamples, onThreshold, onAdd, onReject }: {
+  lane: typeof LANES[number]; project: Project; view: View; position: number
+  section: SectionEntry; sectionIndex: number; muted: boolean
+  onMute: () => void; onPick: () => void; onClearSamples: () => void
+  onThreshold: (t: number | null) => void; onAdd: (t: number) => void; onReject: (t: number) => void
+}) {
+  const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
+  const span = project.plan[sectionIndex]
+  const inSection = hits.filter(h => h.time >= span.start && h.time < span.end).length
+  const samples = section.samples[lane.id] ?? []
+  const threshold = section.thresholds[lane.id]
+  const [pending, setPending] = useState<number | null>(null)
+
+  const height = 72
+  const { ref } = useCanvas((ctx, w, h) => {
+    ctx.fillStyle = cssVar('--bg')
+    ctx.fillRect(0, 0, w, h)
+    const x0 = (span.start - view.start) * view.pxPerSec, x1 = (span.end - view.start) * view.pxPerSec
+    ctx.fillStyle = 'rgba(255,255,255,0.03)'
+    ctx.fillRect(x0, 0, x1 - x0, h)
+    drawGrid(ctx, project, view, w, h)
+    const colour = cssVar(lane.colour.slice(4, -1))
+    for (const hit of hits) {
+      const x = (hit.output - view.start) * view.pxPerSec
+      if (x < -6 || x > w + 6) continue
+      drawHit(ctx, hit, x, h, colour)
+    }
+    ctx.fillStyle = cssVar('--accent')
+    ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
+  }, height)
+
+  return (
+    <div className="lane">
+      <div className="lane-head">
+        <div className="name">
+          <span className="swatch" style={{ background: lane.colour }} />
+          {lane.label} <span className="dim mono">{lane.note}</span>
+          <span style={{ flex: 1 }} />
+          <span className="dim">{inSection} hits here</span>
+          <button className={muted ? 'on' : ''} onClick={onMute} title="Mute this lane's samples">M</button>
+        </div>
+        <div className="slot" title={samples.join('\n')}>
+          {samples.length > 0 ? samples.map(fileName).join(' + ') : 'No sample in this section (v1 hits)'}
+        </div>
+        <div className="controls">
+          <button onClick={onPick}>{samples.length ? 'Change' : 'Pick sample'}</button>
+          {samples.length > 0 && <button onClick={onClearSamples}>Clear</button>}
+          {samples.length > 0 && <>
+            <input type="range" min={0.05} max={1} step={0.05} value={pending ?? threshold ?? 0.3}
+                   onChange={e => setPending(Number(e.target.value))}
+                   onMouseUp={() => { if (pending !== null) { onThreshold(pending); setPending(null) } }}
+                   title="Threshold: how strong a hit must be, relative to the section's loud hits" />
+            <span className="mono dim">{(pending ?? threshold ?? 0.3).toFixed(2)}</span>
+          </>}
+        </div>
+      </div>
+      <div className="canvas-wrap" style={{ height: 'auto' }}>
+        <canvas ref={ref} style={{ cursor: 'pointer', display: 'block' }} onMouseDown={e => {
+          const rect = ref.current!.getBoundingClientRect()
+          const t = view.start + (e.clientX - rect.left) / view.pxPerSec
+          const near = hits.find(h => Math.abs((h.output - t) * view.pxPerSec) <= 5)
+          if (near) onReject(near.time)
+          else onAdd(t)
+        }} />
+      </div>
+    </div>
+  )
+}
+
+/** A hit: lane colour, brightness from velocity; outline marks hits a person or one model alone added. */
+function drawHit(ctx: CanvasRenderingContext2D, hit: Hit, x: number, h: number, colour: string) {
+  const top = 4, height = h - 8
+  ctx.globalAlpha = 0.35 + 0.65 * hit.velocity
+  ctx.fillStyle = colour
+  ctx.fillRect(x - 2, top, 5, height)
+  ctx.globalAlpha = 1
+  if (hit.flag === 'user-added') {
+    ctx.fillStyle = cssVar('--text')
+    ctx.fillRect(x - 1, top - 3, 3, 3)
+  } else if (hit.flag) {
+    ctx.strokeStyle = cssVar('--warn')
+    ctx.setLineDash([2, 2])
+    ctx.strokeRect(x - 3.5, top - 1.5, 8, height + 3)
+    ctx.setLineDash([])
+  }
+}
