@@ -59,6 +59,7 @@ public sealed class ProjectSession
         var stems = LoadStems(outDir);
         var result = pipeline.Run(mix, progress, refine, stems, ct);
         if (stems is null) SaveStems(outDir, result);
+        if (stems?.TranscribedHits is null) TranscribedHitsFile.Write(Path.Combine(outDir, TranscribedHitsFile.Name), result.TranscribedHits);
         var session = new ProjectSession(audioPath, outDir, result, refine);
         session.Save();
         return session;
@@ -191,7 +192,9 @@ public sealed class ProjectSession
         var kitFiles = Directory.GetFiles(outDir, "kit_*.wav");
         if (!File.Exists(drums) || kitFiles.Length < 4) return null;
         var kit = kitFiles.ToDictionary(f => Path.GetFileNameWithoutExtension(f)["kit_".Length..], AudioFile.Read);
-        return new PrecomputedStems(AudioFile.Read(drums), new StemSet(kit));
+        string transcribed = Path.Combine(outDir, TranscribedHitsFile.Name);
+        return new PrecomputedStems(AudioFile.Read(drums), new StemSet(kit),
+            File.Exists(transcribed) ? TranscribedHitsFile.Read(transcribed) : null);
     }
 
     private static void SaveStems(string outDir, DrumPipelineResult result)
@@ -211,6 +214,24 @@ public sealed class ProjectSession
             return padded;
         }).ToArray());
     }
+}
+
+/// <summary>
+/// The transcriber's hits (before refinement) saved with the stems, so reopening a song skips
+/// ADTOF too. Deleted with the stems to force a fresh run.
+/// </summary>
+public static class TranscribedHitsFile
+{
+    public const string Name = "v1_hits.json";
+
+    private sealed record Entry(DrumLane Lane, double Time, double Velocity, double Confidence, string? Flag);
+
+    public static void Write(string path, IEnumerable<DrumHit> hits) =>
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new Entry(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag))));
+
+    public static List<DrumHit> Read(string path) =>
+        (System.Text.Json.JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? [])
+            .Select(e => new DrumHit(e.Lane, e.Time, e.Velocity, e.Confidence) { Flag = e.Flag }).ToList();
 }
 
 /// <summary>hits.json, as the CLI writes it.</summary>

@@ -20,7 +20,8 @@ public sealed record DrumPipelineOptions(
 public sealed record StageTiming(string Stage, double Seconds);
 
 /// <summary>Drum and kit stems from an earlier run of the same song, to skip separation.</summary>
-public sealed record PrecomputedStems(AudioBuffer Drums, StemSet Kit);
+/// <param name="TranscribedHits">The transcriber's hits from that run too, if saved; then transcription is skipped as well.</param>
+public sealed record PrecomputedStems(AudioBuffer Drums, StemSet Kit, IReadOnlyList<DrumHit>? TranscribedHits = null);
 
 /// <summary>How far a pipeline stage is, from 0 to 1, with an optional detail line.</summary>
 public sealed record PipelineProgress(string Stage, double Fraction, string? Detail = null);
@@ -121,7 +122,9 @@ public sealed class DrumPipeline : IDisposable
         }
 
         var transcriptionInput = new DrumTranscriptionInput(drums, kit);
-        var v1Hits = Stage(Stages[3], _ => _transcriber.Transcribe(transcriptionInput, cancellationToken));
+        var v1Hits = Stage(Stages[3], _ => stems?.TranscribedHits ?? _transcriber.Transcribe(transcriptionInput, cancellationToken));
+        if (stems?.TranscribedHits is not null)
+            progress?.Report(new PipelineProgress(Stages[3], 1, "reused from the last run"));
 
         var refinementReport = new List<LaneRefinementReport>();
         SongSections? suggested = null;
