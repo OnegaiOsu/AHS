@@ -30,7 +30,7 @@ public sealed class OnnxModel : IDisposable
         // Give the GPU memory a run used back after the run. Several large models stay loaded
         // (one per pipeline stage); without this each keeps its peak working memory reserved,
         // and together they overflowed the 16 GB card into much slower shared system memory.
-        if (factory.Device == InferenceDevice.Cuda)
+        if (factory.Device == InferenceDevice.Cuda && factory.ReleaseMemoryAfterRun)
             _shrinkArenaAfterRun = $"gpu:{factory.GpuId}";
     }
 

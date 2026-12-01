@@ -23,15 +23,22 @@ public sealed class OnnxSessionFactory
         return OrtEnv.CreateInstanceWithOptions(ref options);
     });
 
-    public OnnxSessionFactory(InferenceDevice device, int gpuId = 0)
+    /// <param name="exhaustiveConvSearch">Benchmark every cuDNN convolution kernel per input shape
+    /// instead of picking by heuristic. Same maths; kept only for A/B checks.</param>
+    /// <param name="releaseMemoryAfterRun">Return a run's GPU working memory after the run.</param>
+    public OnnxSessionFactory(InferenceDevice device, int gpuId = 0, bool exhaustiveConvSearch = false, bool releaseMemoryAfterRun = true)
     {
         _ = Environment.Value;
+        ExhaustiveConvSearch = exhaustiveConvSearch;
+        ReleaseMemoryAfterRun = releaseMemoryAfterRun;
         Device = device;
         GpuId = gpuId;
     }
 
     public InferenceDevice Device { get; }
     public int GpuId { get; }
+    public bool ExhaustiveConvSearch { get; }
+    public bool ReleaseMemoryAfterRun { get; }
 
     public InferenceSession Create(string modelPath)
     {
@@ -53,7 +60,7 @@ public sealed class OnnxSessionFactory
                 ["device_id"] = GpuId.ToString(),
                 // Heuristic kernel choice: exhaustive search re-benchmarks every new input shape, which
                 // made the variable-length beat tracker 5x slower in testing.
-                ["cudnn_conv_algo_search"] = "HEURISTIC",
+                ["cudnn_conv_algo_search"] = ExhaustiveConvSearch ? "EXHAUSTIVE" : "HEURISTIC",
                 ["arena_extend_strategy"] = "kSameAsRequested",
             });
             options.AppendExecutionProvider_CUDA(cuda);
