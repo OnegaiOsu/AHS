@@ -48,7 +48,7 @@ public static class Paths
     /// <summary>Output folder per song, named after the song's folder (osu! folders name the song).</summary>
     public static string SongOutputFolder(string outputRoot, string audioPath)
     {
-        string folder = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(audioPath)));
+        string? folder = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(audioPath)));
         if (string.IsNullOrEmpty(folder))
             folder = Path.GetFileNameWithoutExtension(audioPath);   // a file at a drive root
         string name = string.Concat(folder.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
