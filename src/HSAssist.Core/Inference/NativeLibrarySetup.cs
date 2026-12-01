@@ -1,0 +1,59 @@
+namespace HSAssist.Core.Inference;
+
+/// <summary>
+/// Makes the CUDA and cuDNN DLLs findable by ONNX Runtime's CUDA provider.
+/// The provider loads them with the normal Windows DLL search, which includes PATH,
+/// so the folders are prepended to this process's PATH (nothing system-wide changes).
+/// </summary>
+public static class NativeLibrarySetup
+{
+    /// <param name="cudnnBinDirectory">Folder holding <c>cudnn64_9.dll</c>; when null, the
+    /// <c>CUDNN_PATH</c> environment variable and a <c>.deps/cudnn</c> folder above the app are tried.</param>
+    /// <returns>The folders that were added, for logging.</returns>
+    public static IReadOnlyList<string> AddGpuLibraryFolders(string? cudnnBinDirectory = null)
+    {
+        var folders = new List<string>();
+
+        string? cudaPath = Environment.GetEnvironmentVariable("CUDA_PATH");
+        if (cudaPath is not null)
+        {
+            // CUDA 13 keeps its runtime DLLs in bin\x64; older toolkits use bin.
+            folders.AddRange(new[] { Path.Combine(cudaPath, "bin", "x64"), Path.Combine(cudaPath, "bin") }
+                .Where(Directory.Exists));
+        }
+
+        string? cudnn = cudnnBinDirectory ?? FindCudnn();
+        if (cudnn is not null)
+            folders.Add(cudnn);
+
+        if (folders.Count > 0)
+        {
+            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+            Environment.SetEnvironmentVariable("PATH", string.Join(';', folders) + ";" + path);
+        }
+        return folders;
+    }
+
+    private static string? FindCudnn()
+    {
+        string? fromEnv = Environment.GetEnvironmentVariable("CUDNN_PATH");
+        if (fromEnv is not null)
+            return FolderContaining(fromEnv, "cudnn64_9.dll");
+
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            string candidate = Path.Combine(dir.FullName, ".deps", "cudnn");
+            if (Directory.Exists(candidate))
+                return FolderContaining(candidate, "cudnn64_9.dll");
+        }
+        return null;
+    }
+
+    private static string? FolderContaining(string root, string fileName)
+    {
+        if (!Directory.Exists(root))
+            return null;
+        string? file = Directory.EnumerateFiles(root, fileName, SearchOption.AllDirectories).FirstOrDefault();
+        return file is null ? null : Path.GetDirectoryName(file);
+    }
+}

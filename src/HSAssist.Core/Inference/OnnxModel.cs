@@ -1,0 +1,63 @@
+using Microsoft.ML.OnnxRuntime;
+
+namespace HSAssist.Core.Inference;
+
+/// <summary>A float32 tensor in row-major order.</summary>
+public sealed record Tensor(float[] Data, long[] Shape)
+{
+    public static Tensor Of(float[] data, params long[] shape)
+    {
+        long count = shape.Aggregate(1L, (a, b) => a * b);
+        if (count != data.Length)
+            throw new ArgumentException($"Shape [{string.Join(", ", shape)}] needs {count} values, got {data.Length}.");
+        return new Tensor(data, shape);
+    }
+}
+
+/// <summary>
+/// Thin wrapper over an ONNX Runtime session that takes and returns plain float arrays,
+/// so model classes deal with shapes and meaning rather than runtime plumbing.
+/// </summary>
+public sealed class OnnxModel : IDisposable
+{
+    private readonly InferenceSession _session;
+
+    public OnnxModel(OnnxSessionFactory factory, string path)
+    {
+        Path = path;
+        _session = factory.Create(path);
+    }
+
+    public string Path { get; }
+    public IReadOnlyDictionary<string, string> Metadata => _session.ModelMetadata.CustomMetadataMap;
+    public IReadOnlyDictionary<string, NodeMetadata> Inputs => _session.InputMetadata;
+    public IReadOnlyDictionary<string, NodeMetadata> Outputs => _session.OutputMetadata;
+
+    public IReadOnlyDictionary<string, Tensor> Run(IReadOnlyDictionary<string, Tensor> inputs, params string[] outputNames)
+    {
+        var inputValues = new List<OrtValue>(inputs.Count);
+        try
+        {
+            foreach (var tensor in inputs.Values)
+                inputValues.Add(OrtValue.CreateTensorValueFromMemory(tensor.Data, tensor.Shape));
+
+            using var runOptions = new RunOptions();
+            using var results = _session.Run(runOptions, inputs.Keys.ToArray(), inputValues, outputNames);
+
+            var outputs = new Dictionary<string, Tensor>(outputNames.Length);
+            for (int i = 0; i < outputNames.Length; i++)
+            {
+                var info = results[i].GetTensorTypeAndShape();
+                outputs[outputNames[i]] = new Tensor(results[i].GetTensorDataAsSpan<float>().ToArray(), info.Shape);
+            }
+            return outputs;
+        }
+        finally
+        {
+            foreach (var value in inputValues)
+                value.Dispose();
+        }
+    }
+
+    public void Dispose() => _session.Dispose();
+}
