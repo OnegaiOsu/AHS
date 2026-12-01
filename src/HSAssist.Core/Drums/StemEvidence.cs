@@ -45,5 +45,21 @@ public sealed class StemEvidence
         return (peakDb - ToDb(before), peakDb - _referenceDb);
     }
 
+    /// <summary>
+    /// The start of the attack nearest <paramref name="time"/>: the envelope peak within
+    /// -12..+30 ms, walked back to where it was a quarter of that peak (as v1's onset detector).
+    /// </summary>
+    public double AttackStart(double time)
+    {
+        int from = Math.Clamp((int)Math.Round((time - 0.012) * _sampleRate), 0, _envelope.Length - 1);
+        int to = Math.Clamp((int)Math.Round((time + 0.030) * _sampleRate), 0, _envelope.Length - 1);
+        int peakAt = from;
+        for (int s = from; s <= to; s++)
+            if (_envelope[s] > _envelope[peakAt]) peakAt = s;
+        int start = peakAt, limit = Math.Max(1, peakAt - _sampleRate * 30 / 1000);
+        while (start > limit && _envelope[start] > 0.25f * _envelope[peakAt] && _envelope[start - 1] <= _envelope[start]) start--;
+        return (double)start / _sampleRate;
+    }
+
     private static double ToDb(double amplitude) => 20 * Math.Log10(Math.Max(amplitude, 1e-9));
 }

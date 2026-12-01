@@ -30,6 +30,7 @@ public sealed class CommandLine
     }
 
     public string Get(string name, string fallback) => _options.TryGetValue(name, out var value) ? value : fallback;
+    public string? GetOrNull(string name) => _options.TryGetValue(name, out var value) ? value : null;
 }
 
 public sealed record RunSettings(string ModelsDirectory, string OutputRoot, InferenceDevice Device, int Shifts);

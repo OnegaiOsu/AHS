@@ -14,6 +14,8 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
         Usage:
           hsassist beats <audio>... [options]   Beat grid only (plus a click-track WAV to check by ear)
           hsassist drums <audio>... [options]   Full drum pipeline
+          hsassist score <truth.mid> <song output folder>... [--bars 17-32]
+                                                Score runs against a hand-corrected drums.mid
 
         Options:
           --out <dir>        Output root (default: out/ in the repository)
@@ -25,8 +27,17 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
           --kit <id>         Kit splitter: drumsep6 (default) or drumsep
           --transcriber <t>  adtof_kit (ADTOF confirmed by kit onsets, default) or kit_onsets
           --quantize <mode>  auto (steady tempo only, default), on, off
+          --refine <file>    v2 sample refinement settings for every song (default: each song's
+                             refine.json in its output folder, if there is one)
         """);
     return arguments.Command is "help" ? 0 : 1;
+}
+
+if (arguments.Command == "score")
+{
+    // score <truth.mid> <song output folder>... [--bars 17-32]
+    Commands.Score(arguments.Positional[0], arguments.Positional.Skip(1).ToList(), arguments.GetOrNull("bars"));
+    return 0;
 }
 
 string repo = Paths.FindRepositoryRoot();
@@ -70,7 +81,7 @@ foreach (string audioPath in arguments.Positional)
                 Commands.Beats(audioPath, settings);
                 break;
             case "drums":
-                Commands.Drums(audioPath, settings, pipeline!);
+                Commands.Drums(audioPath, settings, pipeline!, arguments.GetOrNull("refine"));
                 break;
             default:
                 Console.Error.WriteLine($"Unknown command '{arguments.Command}'.");

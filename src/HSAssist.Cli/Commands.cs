@@ -3,10 +3,12 @@ using System.Text.Json;
 using HSAssist.Core;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Beats;
+using HSAssist.Core.Drums;
 using HSAssist.Core.Midi;
 using HSAssist.Core.Evaluation;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
+using HSAssist.Core.Refinement;
 
 namespace HSAssist.Cli;
 
@@ -72,13 +74,49 @@ public static class Commands
         Console.WriteLine($"  wrote {outDir}");
     }
 
+    /// <summary>
+    /// Scores a run's hits against a hand-corrected MIDI file (drums.mid fixed in a DAW, tick 0 at bar 1),
+    /// optionally only within a bar range, for one or more output folders of the same song.
+    /// </summary>
+    public static void Score(string truthMidi, IReadOnlyList<string> songFolders, string? bars)
+    {
+        foreach (string folder in songFolders)
+        {
+            var gridJson = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "grid.json"))).RootElement;
+            var grid = new BeatGrid(gridJson.GetProperty("beatTimes").EnumerateArray().Select(e => e.GetDouble()).ToList(),
+                gridJson.GetProperty("BeatsPerBar").GetInt32(), [], double.MaxValue);
+            var truth = DrumScore.ReadTruth(truthMidi, grid);
+            var estimate = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "hits.json"))).RootElement.EnumerateArray()
+                .Select(h => (DrumScore.GroupOf(Enum.Parse<DrumLane>(h.GetProperty("lane").GetString()!)),
+                              h.TryGetProperty("snapped", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetDouble() : h.GetProperty("time").GetDouble()))
+                .ToList();
+
+            double from = double.MinValue, to = double.MaxValue;
+            if (bars is not null)
+            {
+                var parts = bars.Split('-');
+                from = grid.TimeAt((int.Parse(parts[0]) - 1) * grid.BeatsPerBar);
+                to = grid.TimeAt(int.Parse(parts[1]) * grid.BeatsPerBar);
+            }
+            Console.WriteLine();
+            Console.WriteLine($"{folder}{(bars is null ? "" : $"  (bars {bars})")}");
+            Console.WriteLine($"  {"group",-10} {"truth",6} {"found",6} {"match",6}   P      R      F");
+            foreach (var score in DrumScore.Compare(truth, estimate, from, to))
+                Console.WriteLine($"  {score.Group,-10} {score.Truth,6} {score.Estimated,6} {score.Matched,6}   {score.Precision:F2}   {score.Recall:F2}   {score.FMeasure:F2}");
+        }
+    }
+
     private const string DecodeStage = "Decode audio";
     private const string WriteStage = "Write MIDI and audio";
 
-    public static void Drums(string audioPath, RunSettings settings, DrumPipeline pipeline)
+    /// <param name="refinePath">A refine.json to use for every song; when null, the song's own
+    /// <c>refine.json</c> in its output folder is used if present.</param>
+    public static void Drums(string audioPath, RunSettings settings, DrumPipeline pipeline, string? refinePath = null)
     {
         string outDir = Paths.SongOutputFolder(settings.OutputRoot, audioPath);
         Directory.CreateDirectory(outDir);
+        refinePath ??= Path.Combine(outDir, RefineFile.DefaultName);
+        var refinement = File.Exists(refinePath) ? RefineFile.Load(refinePath).ToSongRefinement() : null;
         string[] stages = [DecodeStage, .. DrumPipeline.Stages, WriteStage];
 
         var (mix, result, decodeSeconds, writeSeconds) = RunView.Track(Path.GetFileName(outDir), stages, report =>
@@ -89,7 +127,7 @@ public static class Commands
             double decodeSeconds = timer.Elapsed.TotalSeconds;
             report(DecodeStage, 1, $"{mix.DurationSeconds:F0} s at {mix.SampleRate} Hz");
 
-            var result = pipeline.Run(mix, new SyncProgress<PipelineProgress>(p => report(p.Stage, p.Fraction, p.Detail)));
+            var result = pipeline.Run(mix, new SyncProgress<PipelineProgress>(p => report(p.Stage, p.Fraction, p.Detail)), refinement);
 
             timer.Restart();
             var grid = result.Alignment.Grid;
@@ -120,6 +158,10 @@ public static class Commands
         double offset = DrumMidiWriter.AudioOffsetSeconds(grid);
         Console.WriteLine($"  Grid: {Describe(grid)}");
         Console.WriteLine($"  Grid check: {result.Alignment.Note}");
+        Console.WriteLine(refinement is null
+            ? $"  Sample refinement: off (no {RefineFile.DefaultName} for this song)"
+            : $"  Sample refinement ({refinePath}): " + string.Join(", ", result.Refinement.Select(r =>
+                $"{r.Lane} {r.V1Hits} -> {r.RefinedHits} hits ({r.Templates} template(s), {r.Added} added, {r.Rejected} rejected, threshold {r.Threshold})")));
 
         var lanes = result.Hits.GroupBy(h => h.Lane).OrderBy(g => g.Key)
             .ToDictionary(g => g.Key.ToString(), g => new
@@ -139,6 +181,7 @@ public static class Commands
             ["timings"] = result.Timings.Append(new StageTiming("decode", decodeSeconds)).Append(new StageTiming("write files", writeSeconds)),
             ["realTimeFactor"] = result.Timings.Sum(t => t.Seconds) / mix.DurationSeconds,
             ["grid"] = GridSummary(grid),
+            ["refinement"] = result.Refinement,
             ["gridCheck"] = new { result.Alignment.OffsetSeconds, result.Alignment.Evidence, result.Alignment.Note },
             ["midiAudioOffsetSeconds"] = offset,
             ["lanes"] = lanes,

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Beats;
 using HSAssist.Core.Drums;
+using HSAssist.Core.Refinement;
 using HSAssist.Core.Separation;
 
 namespace HSAssist.Core.Pipeline;
@@ -14,6 +15,14 @@ public sealed record DrumPipelineOptions(
     string KitSeparator = ModelCatalog.DrumSep6,
     int Shifts = 1,
     QuantizeOptions? Quantize = null);
+
+/// <summary>v2 sample-guided refinement for one song: samples per lane and the user's fixes.</summary>
+/// <param name="Samples">Lane name (kick, snare, clap, hat, openhat, crash, ride, tom) to sample files.</param>
+/// <param name="PitchBankSemitones">Extra pitch-shifted kick templates (for 808s), e.g. -4, -2, 2, 4.</param>
+public sealed record SongRefinement(
+    IReadOnlyDictionary<string, IReadOnlyList<string>> Samples,
+    SongCorrections? Corrections = null,
+    IReadOnlyList<double>? PitchBankSemitones = null);
 
 public sealed record StageTiming(string Stage, double Seconds);
 
@@ -30,6 +39,9 @@ public sealed class DrumPipelineResult
 
     /// <summary>The beat grid after it was cross-checked against the drum attacks; the MIDI uses this one.</summary>
     public required GridAlignment Alignment { get; init; }
+
+    /// <summary>What sample refinement did per lane (empty when no samples were given).</summary>
+    public required IReadOnlyList<LaneRefinementReport> Refinement { get; init; }
     public required IReadOnlyList<DrumHit> Hits { get; init; }
     public required IReadOnlyList<StageTiming> Timings { get; init; }
 }
@@ -56,11 +68,13 @@ public sealed class DrumPipeline : IDisposable
 
     /// <summary>The stages <see cref="Run"/> reports, in order.</summary>
     public static readonly IReadOnlyList<string> Stages =
-        ["Beat grid", "Drum stem", "Kit split", "Transcription", "Grid check and snapping"];
+        ["Beat grid", "Drum stem", "Kit split", "Transcription", "Sample refinement", "Grid check and snapping"];
 
     /// <param name="progress">Receives each stage's progress from 0 to 1, with a detail line
     /// (such as which ensemble member is running or a finished stage's outcome).</param>
-    public DrumPipelineResult Run(AudioBuffer mix, IProgress<PipelineProgress>? progress = null, CancellationToken cancellationToken = default)
+    /// <param name="refinement">Samples and fixes for this song; null keeps v1's hits.</param>
+    public DrumPipelineResult Run(AudioBuffer mix, IProgress<PipelineProgress>? progress = null,
+                                  SongRefinement? refinement = null, CancellationToken cancellationToken = default)
     {
         var timings = new List<StageTiming>();
         T Stage<T>(string name, Func<IProgress<double>, T> work)
@@ -96,15 +110,27 @@ public sealed class DrumPipeline : IDisposable
             (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator, _options.Shifts))
                 .Separate(drums, stageProgress, cancellationToken));
 
-        var hits = Stage(Stages[3], _ =>
-            _transcriber.Transcribe(new DrumTranscriptionInput(drums, kit), cancellationToken));
+        var transcriptionInput = new DrumTranscriptionInput(drums, kit);
+        var v1Hits = Stage(Stages[3], _ => _transcriber.Transcribe(transcriptionInput, cancellationToken));
 
-        var (alignment, snapped) = Stage(Stages[4], _ =>
+        var refinementReport = new List<LaneRefinementReport>();
+        var hits = Stage(Stages[4], _ =>
+        {
+            if (refinement is not { Samples.Count: > 0 }) return v1Hits;
+            var (refined, report) = SampleRefinement.Refine(transcriptionInput, v1Hits, refinement.Samples, refinement.Corrections,
+                refinement.PitchBankSemitones, cancellationToken: cancellationToken);
+            refinementReport = report;
+            return refined;
+        });
+        progress?.Report(new PipelineProgress(Stages[4], 1, refinementReport.Count == 0 ? "no samples given: v1 hits kept"
+            : string.Join(", ", refinementReport.Select(r => $"{r.Lane} {r.V1Hits}->{r.RefinedHits}"))));
+
+        var (alignment, snapped) = Stage(Stages[5], _ =>
         {
             var aligned = GridAligner.AlignToHits(beats.Grid, hits);
             return (aligned, GridQuantizer.Snap(hits, aligned.Grid, _options.Quantize));
         });
-        progress?.Report(new PipelineProgress(Stages[4], 1, alignment.Note));
+        progress?.Report(new PipelineProgress(Stages[5], 1, alignment.Note));
 
         return new DrumPipelineResult
         {
@@ -114,6 +140,7 @@ public sealed class DrumPipeline : IDisposable
             DrumStem = drums,
             Kit = kit,
             Alignment = alignment,
+            Refinement = refinementReport,
             Hits = snapped,
             Timings = timings,
         };
