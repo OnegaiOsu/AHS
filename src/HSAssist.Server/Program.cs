@@ -52,6 +52,20 @@ api.MapGet("/lanes/{lane}/rank", (AppState s, string lane) => s.Session is null 
         path = r.Sample.Path, name = Path.GetFileNameWithoutExtension(r.Sample.Path), seconds = Math.Round(r.Sample.Seconds, 3),
         distance = Math.Round(r.Distance, 3),
     })));
+api.MapPost("/autofill", (AppState s, AutofillRequest request) =>
+{
+    if (s.Session is null) return Results.NotFound();
+    try
+    {
+        var result = s.Session.AutofillFrom(request.Start, request.End);
+        return Results.Json(new
+        {
+            project = ProjectView(s.Session),
+            report = new { result.Lanes, result.Examples, result.Attacks, result.Unknown, perLane = result.PerLane },
+        });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+});
 api.MapPost("/undo", (AppState s) => Mutate(s, p => p.Undo()));
 api.MapPost("/redo", (AppState s) => Mutate(s, p => p.Redo()));
 api.MapPut("/levels", (AppState s, Dictionary<string, double> levels) =>
@@ -74,6 +88,7 @@ api.MapGet("/projects", (AppState s) => Results.Json(
         .Select(x => new { song = x.Song, name = Path.GetFileNameWithoutExtension(x.Song), saved = File.GetLastWriteTimeUtc(x.File) })));
 api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.AddHit(request.Lane, request.Time)));
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
+api.MapPost("/hits/move", (AppState s, MoveRequest request) => Mutate(s, p => p.MoveHit(request.Lane, request.From, request.To)));
 api.MapPost("/export", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(new { path = s.Session.ExportMidi() }));
 api.MapPost("/export/mp3", (AppState s, Mp3Request request) =>
 {
@@ -211,6 +226,7 @@ static object ProjectView(ProjectSession p) => new
         p.Sounds?.File.Groups.Where(g => g.Lanes.Contains(lane)).Select(g => new { g.Id, g.Sample, g.SampleAuto }).ToList()
         ?? []),
     history = new { undo = p.UndoLabel, redo = p.RedoLabel },
+    autofills = p.Refine.Autofills.Select(a => new { a.Start, a.End, a.Lanes, hits = a.Hits.Count }),
     levels = p.Refine.Levels,
     hits = p.Hits.Select(h => new
     {
@@ -258,4 +274,6 @@ record HitRequest(string Lane, double Time);
 record MergeRequest(int Other);
 record LanesRequest(List<string> Lanes);
 record SampleRequest(string? Path);
+record AutofillRequest(double Start, double End);
+record MoveRequest(string Lane, double From, double To);
 record Mp3Request(string Mode, double Song = 1, double Drums = 1, Dictionary<string, double>? Lanes = null, List<string>? Muted = null);

@@ -24,7 +24,7 @@ if (arguments.Command == "sounds")
     return 0;
 }
 
-if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
+if (arguments.Command is null or "help" || (arguments.Positional.Count == 0 && arguments.Command != "bench-autofill"))
 {
     Console.WriteLine("""
         HSAssist M0: song in, beat grid, drum stems and drum MIDI out.
@@ -40,6 +40,9 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
                                                 Clip grouping against volume automation and noise
           hsassist sounds <song output folder>... [--cut h] [--library dir]
                                                 Group the drum stem's hits by sound (writes sounds/)
+          hsassist bench-autofill [--kick f] [--clap f] [--hat f] [--windows 31:51,31:61] [--reuse-stems]
+                                                Placement + autofill on a song with known hits:
+                                                kick/clap/hat F before and after
 
         Options:
           --out <dir>        Output root (default: out/ in the repository)
@@ -80,7 +83,7 @@ var settings = new RunSettings(
     Shifts: int.Parse(arguments.Get("shifts", "1")));
 
 DrumPipeline? pipeline = null;
-if (arguments.Command == "drums")
+if (arguments.Command is "drums" or "bench-autofill")
 {
     var ensemble = arguments.Get("drum-models", $"{ModelCatalog.HtDemucsDrums}=1,{ModelCatalog.BsRoformerSw}=1")
         .Split(',', StringSplitOptions.RemoveEmptyEntries)
@@ -92,6 +95,14 @@ if (arguments.Command == "drums")
         catalog,
         new DrumPipelineOptions(ensemble, arguments.Get("kit", ModelCatalog.DrumSep6), settings.Shifts, new QuantizeOptions(quantize)),
         catalog.CreateTranscriber(arguments.Get("transcriber", ModelCatalog.AdtofKitTranscriber)));
+}
+
+if (arguments.Command == "bench-autofill")
+{
+    Commands.BenchAutofill(settings, pipeline!, arguments.GetOrNull("kick"), arguments.GetOrNull("clap"), arguments.GetOrNull("hat"),
+                           arguments.GetOrNull("windows"), arguments.GetOrNull("reuse-stems") == "true");
+    pipeline!.Dispose();
+    return 0;
 }
 
 var total = Stopwatch.StartNew();

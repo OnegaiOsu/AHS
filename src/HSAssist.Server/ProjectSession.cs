@@ -26,6 +26,7 @@ public sealed class ProjectSession
     private List<HistoryEntry> _undo = [];
     private List<HistoryEntry> _redo = [];
     private MelSpectrogram? _drumMel;
+    private List<SoundClip>? _clips;
     private List<DrumHit> _baseHits = [];
 
     /// <summary>One undo step: what it did, and the saved state from before it.</summary>
@@ -150,6 +151,13 @@ public sealed class ProjectSession
     /// <summary>Removes the hit nearest <paramref name="time"/> on a sample lane.</summary>
     public void RejectHit(string lane, double time) => Edit($"Remove {lane} hit", () => Correct(lane, time, add: false));
 
+    /// <summary>Moves a hit: the old place is removed and the new one added, as one undo step.</summary>
+    public void MoveHit(string lane, double from, double to) => Edit($"Move {lane} hit", () =>
+    {
+        Correct(lane, from, add: false);
+        Correct(lane, to, add: true);
+    });
+
     private void Correct(string lane, double time, bool add)
     {
         _ = SampleRefinement.DrumLanesOf(lane);
@@ -159,6 +167,40 @@ public sealed class ProjectSession
         drop.RemoveAll(t => Math.Abs(t - time) <= 0.035);
         if (!keep.Any(t => Math.Abs(t - time) <= 0.035)) keep.Add(time);
     }
+
+    public const double MinWindowSeconds = 20, MaxWindowSeconds = 60;
+
+    /// <summary>
+    /// Placement, then autofill: the hits now in [start, end] (the user's placements there, and the
+    /// transcription's hits they kept) are the examples; every lane with examples is filled in for the
+    /// rest of the song, except inside earlier autofill windows. An undo step; the user's own added and
+    /// removed hits always win over what it fills in.
+    /// </summary>
+    public AutofillResult AutofillFrom(double start, double end)
+    {
+        if (end - start < MinWindowSeconds - 0.01 || end - start > MaxWindowSeconds + 0.01)
+            throw new ArgumentException($"Pick a window of {MinWindowSeconds:0} to {MaxWindowSeconds:0} seconds (this one is {end - start:0.#} s).");
+        lock (_gate)
+        {
+            var groupLanes = Sounds?.NamedLanes() ?? [];
+            var placements = Hits.Where(h => h.Time >= start && h.Time <= end && !h.Silent)
+                .Select(h => new Placement(SampleRefinement.SampleLaneOf(h.Lane), h.Time))
+                .Where(p => !groupLanes.Contains(p.Lane)).ToList();
+            if (placements.Count == 0) throw new ArgumentException("Place some hits in the window first: they are the examples.");
+            _drumMel ??= MelFeatures.Compute(Drums);
+            _clips ??= ClipExtractor.Extract(Drums);
+            var result = Autofill.Run(_clips, _drumMel, placements, start, end, Hits);
+            if (result.Lanes.Count == 0) throw new ArgumentException("Each lane needs at least two placed hits in the window to fill from.");
+            Edit($"Autofill from {Clock(start)}-{Clock(end)}", () => Refine.Autofills.Add(new AutofillRun
+            {
+                Start = start, End = end, Lanes = result.Lanes.ToList(), Replaces = result.Replaces.ToList(),
+                Hits = result.Hits.Select(h => new AutofillHit(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag)).ToList(),
+            }));
+            return result;
+        }
+    }
+
+    private static string Clock(double seconds) => $"{(int)seconds / 60}:{seconds % 60:00}";
 
     /// <summary>Song, drum and lane levels: saved with the project, but not undo steps.</summary>
     public void SetLevels(Dictionary<string, double> levels)
@@ -256,7 +298,7 @@ public sealed class ProjectSession
     private void Recompute()
     {
         var plain = Plan().Select(p => p with { Samples = new Dictionary<string, IReadOnlyList<string>>() }).ToList();
-        _baseHits = GridQuantizer.Snap(SampleRefinement.ApplyManualCorrections(V1Hits, Refine.Corrections, plain), Grid);
+        _baseHits = GridQuantizer.Snap(SampleRefinement.ApplyManualCorrections(WithAutofills(), Refine.Corrections, plain), Grid);
         if (Sounds is null || Sounds.NamedLanes().Count == 0)
         {
             Hits = _baseHits.ToList();
@@ -266,6 +308,22 @@ public sealed class ProjectSession
         Hits = _baseHits.Where(h => !replaced.Contains(h.Lane))
             .Concat(GridQuantizer.Snap(Sounds.ToHits(), Grid))
             .OrderBy(h => h.OutputTime).ThenBy(h => h.Lane).ToList();
+    }
+
+    /// <summary>The transcription with each autofill applied in turn; earlier windows are never filled over.</summary>
+    private List<DrumHit> WithAutofills()
+    {
+        var hits = V1Hits.ToList();
+        var kept = new List<(double Start, double End)>();
+        foreach (var run in Refine.Autofills)
+        {
+            kept.Add((run.Start, run.End));
+            bool Fillable(double t) => !kept.Any(w => t >= w.Start - 0.035 && t <= w.End + 0.035);
+            hits = hits.Where(h => !(run.Replaces.Contains(h.Lane) && Fillable(h.Time)))
+                .Concat(run.Hits.Where(h => Fillable(h.Time)).Select(h => new DrumHit(h.Lane, h.Time, h.Velocity, h.Confidence) { Flag = h.Flag }))
+                .ToList();
+        }
+        return hits;
     }
 
     public List<SectionPlan> Plan() => Refine.ToPlan(Grid, Mix.DurationSeconds);

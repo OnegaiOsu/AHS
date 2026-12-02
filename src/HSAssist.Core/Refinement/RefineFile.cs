@@ -1,10 +1,28 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using HSAssist.Core.Beats;
+using HSAssist.Core.Drums;
 
 namespace HSAssist.Core.Refinement;
 
 /// <summary>One section in refine.json: bars (1-based, inclusive), samples per lane, optional fixed thresholds.</summary>
+/// <summary>One autofill: the example window, which drum lanes it replaced outside it, and the hits it put there.</summary>
+public sealed class AutofillRun
+{
+    [JsonPropertyName("start")] public double Start { get; set; }
+    [JsonPropertyName("end")] public double End { get; set; }
+    [JsonPropertyName("lanes")] public List<string> Lanes { get; set; } = [];
+    [JsonPropertyName("replaces")] public List<DrumLane> Replaces { get; set; } = [];
+    [JsonPropertyName("hits")] public List<AutofillHit> Hits { get; set; } = [];
+}
+
+public sealed record AutofillHit(
+    [property: JsonPropertyName("lane")] DrumLane Lane,
+    [property: JsonPropertyName("time")] double Time,
+    [property: JsonPropertyName("velocity")] double Velocity,
+    [property: JsonPropertyName("confidence")] double Confidence,
+    [property: JsonPropertyName("flag")] string? Flag);
+
 public sealed class SectionEntry
 {
     [JsonPropertyName("name")] public string Name { get; set; } = "Section";
@@ -53,6 +71,8 @@ public sealed class RefineFile
     [JsonPropertyName("laneSamples")] public Dictionary<string, List<string>> LaneSamples { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Song and drum levels and each lane's, as slider positions (not part of the undo history).</summary>
     [JsonPropertyName("levels")] public Dictionary<string, double>? Levels { get; set; }
+    /// <summary>Autofills in the order they were run; each one's window and the earlier ones' windows stay as they were.</summary>
+    [JsonPropertyName("autofills")] public List<AutofillRun> Autofills { get; set; } = [];
 
     public static RefineFile Load(string path)
     {

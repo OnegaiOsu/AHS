@@ -17,6 +17,19 @@ export const LANES: { id: string; label: string; colour: string; note: number }[
 ]
 
 type View = { start: number; pxPerSec: number }
+type Span = { start: number; end: number }
+
+/** Snap settings: grid cells per beat (0 = off). Triplets divide the beat in 3 (1/8T) or 6 (1/16T). */
+const SNAPS = [
+  { label: 'Off', div: 0 }, { label: '1/4', div: 1 }, { label: '1/8', div: 2 }, { label: '1/16', div: 4 },
+  { label: '1/32', div: 8 }, { label: '1/8T', div: 3 }, { label: '1/16T', div: 6 },
+]
+const SNAP_KEY = 'hsassist.snap'
+const MIN_WINDOW = 20, MAX_WINDOW = 60
+
+function loadSnap() {
+  try { const v = Number(localStorage.getItem(SNAP_KEY)); return SNAPS.some(s => s.div === v) && localStorage.getItem(SNAP_KEY) !== null ? v : 4 } catch { return 4 }
+}
 
 const MIN_PX_PER_SEC = 2, MAX_PX_PER_SEC = 800
 /** A wheel handler for a canvas: `horizontal` means a plain wheel scrolls the song (the timeline). */
@@ -37,7 +50,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const [playing, setPlaying] = useState(false)
   const [mode, setMode] = useState<SourceMode>('layered')
   const [loop, setLoop] = useState(false)
-  const [snap, setSnap] = useState(true)
+  const [snapDiv, setSnapDiv] = useState(loadSnap)
+  const [window_, setWindow] = useState<Span | null>(null)     // the autofill example window
   const [selectedSection, setSelectedSection] = useState(0)
   const [pickerLane, setPickerLane] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -172,10 +186,49 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   }, [engine, project, setView, trackWidth])
 
   const snapTime = useCallback((time: number) => {
-    if (!snap) return time
+    if (snapDiv === 0) return time
     const beats = project.grid.beatTimes
-    return timeAtBeat(beats, Math.round(beatAtTime(beats, time) * 4) / 4)
-  }, [project, snap])
+    return timeAtBeat(beats, Math.round(beatAtTime(beats, time) * snapDiv) / snapDiv)
+  }, [project, snapDiv])
+  const changeSnap = (div: number) => {
+    setSnapDiv(div)
+    try { localStorage.setItem(SNAP_KEY, String(div)) } catch { /* not remembered */ }
+  }
+
+  // ---- Autofill window: Shift+drag on the timeline or a lane, or 30 s from the playhead ----------
+  const beginWindow = useCallback((e: React.MouseEvent, canvas: HTMLCanvasElement) => {
+    const rect = canvas.getBoundingClientRect()
+    const timeAt = (x: number) => Math.max(0, Math.min(duration, view.start + (x - rect.left) / view.pxPerSec))
+    const anchor = snapTime(timeAt(e.clientX))
+    setWindow({ start: anchor, end: anchor })
+    const move = (m: MouseEvent) => {
+      const t = snapTime(timeAt(m.clientX))
+      setWindow({ start: Math.min(anchor, t), end: Math.max(anchor, t) })
+    }
+    const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+    window.addEventListener('mousemove', move)
+    window.addEventListener('mouseup', up)
+  }, [duration, snapTime, view])
+  const windowLength = window_ ? window_.end - window_.start : 0
+  const windowOk = windowLength >= MIN_WINDOW - 0.01 && windowLength <= MAX_WINDOW + 0.01
+  const autofill = async () => {
+    if (!window_ || !windowOk) return
+    setBusy('Autofilling')
+    onError(null)
+    try {
+      const { project: next, report } = await api.autofill(window_.start, window_.end)
+      setProject(next)
+      engine.setProject(next)
+      await engine.refresh()
+      onError(`Autofilled ${report.lanes.join(', ')} from ${report.examples} examples: ` +
+        Object.entries(report.perLane).map(([l, n]) => `${n} ${l}`).join(', ') +
+        `; ${report.unknown} attacks unlike the window kept their old hits. Undo with Ctrl+Z.`)
+    } catch (e) {
+      onError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
 
   // ---- Section edits ----------------------------------------------------------------------
   const saveSections = (sections: SectionEntry[]) => run('Refitting all sections', () => api.setSections(sections))
@@ -229,13 +282,26 @@ export function Editor({ project, setProject, engine, onError }: Props) {
             <option value="layered">Layered</option>
             <option value="replaced">Drums replaced</option>
           </select>
-          <button className={snap ? 'on' : ''} onClick={() => setSnap(!snap)}>Snap 1/16</button>
+          <label title="Grid: where added and moved hits land, and the grid lines">
+            Grid <select value={snapDiv} onChange={e => changeSnap(Number(e.target.value))}>
+              {SNAPS.map(s => <option key={s.div} value={s.div}>{s.label}</option>)}
+            </select>
+          </label>
           <button className={follow ? 'on' : ''} onClick={() => setFollow(!follow)} title="Scroll with the playhead while playing (F)">Follow</button>
           <span style={{ flex: 1 }} />
           <span className="dim">Section: <b>{section.name}</b> (bars {section.firstBar}–{section.lastBar})</span>
           <button onClick={splitAtPlayhead}>Split at playhead</button>
           <button onClick={mergeWithNext} disabled={selectedSection + 1 >= project.sections.length}>Merge with next</button>
           <button onClick={rename}>Rename</button>
+          <span className={`autofill-bar ${window_ && !windowOk ? 'bad' : ''}`}
+                title="Place every hit in a 20-60 s window (Shift+drag on the timeline or a lane to choose it), then Autofill labels the rest of the song from those examples. Undo with Ctrl+Z.">
+            {window_
+              ? <>Window {clock(window_.start)}–{clock(window_.end)} · {windowLength.toFixed(0)} s</>
+              : <span className="dim">Shift+drag a 20–60 s window</span>}
+            <button onClick={() => setWindow({ start: snapTime(position), end: Math.min(duration, snapTime(position + 30)) })}>30 s here</button>
+            <button className="primary" disabled={!windowOk || busy !== null} onClick={() => void autofill()}>Autofill</button>
+            {window_ && <button onClick={() => setWindow(null)} title="Clear the window">×</button>}
+          </span>
           <button onClick={() => api.exportMidi().then(r => onError(`MIDI written: ${r.path}`)).catch(e => onError(e.message))}>Export MIDI</button>
           <button onClick={() => void exportMp3()} disabled={busy !== null}
                   title="Renders what you hear in the current mode (Original, Pattern only, Layered or Drums replaced) with the song, drums and lane volumes and mutes, as a 320 kbps MP3">
@@ -252,6 +318,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                    title="Volume of the sample pattern" />
           </div>
           <Timeline project={project} view={view} position={position} onWheel={onWheel} onWidth={setTrackWidth}
+                    snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow}
                     selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
                     onMoveCut={(index, bar) => {
                       const next = project.sections.map(s => ({ ...s }))
@@ -264,6 +331,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         <div className="lanes">
           {LANES.map(lane => (
             <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position} onWheel={onWheel}
+                     snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow} snapTime={snapTime}
+                     onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
                      sectionIndex={selectedSection}
                      muted={muted.has(lane.id)}
                      level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
@@ -393,25 +462,58 @@ function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 }
 
-function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: View, width: number, height: number) {
+/** Pixels per grid cell around the view (beats differ slightly in length; the first visible one is used). */
+function cellPx(project: Project, view: View, div: number) {
+  const beats = project.grid.beatTimes
+  const b = Math.max(0, Math.min(beats.length - 2, Math.floor(beatAtTime(beats, view.start))))
+  return (beats[b + 1] - beats[b]) * view.pxPerSec / Math.max(1, div)
+}
+
+/** Bar lines, beat lines, and the snap grid's cell lines (each only when far enough apart to read). */
+function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: View, width: number, height: number, div = 4) {
   const beats = project.grid.beatTimes
   const perBar = project.grid.beatsPerBar
+  const cells = Math.max(1, div)
   const first = Math.max(0, Math.floor(beatAtTime(beats, view.start)))
   const last = Math.ceil(beatAtTime(beats, view.start + width / view.pxPerSec))
-  const barWide = (beats[Math.min(beats.length - 1, perBar)] - beats[0]) * view.pxPerSec
+  const beatPx = cellPx(project, view, 1)
+  const showBeats = beatPx * perBar >= 60, showCells = div > 1 && beatPx / cells >= 8
   for (let b = first; b <= last; b++) {
-    const x = (timeAtBeat(beats, b) - view.start) * view.pxPerSec
     const isBar = b % perBar === 0
-    if (!isBar && barWide < 60) continue
-    ctx.fillStyle = isBar ? cssVar('--line') : 'rgba(255,255,255,0.04)'
-    ctx.fillRect(Math.round(x), 0, 1, height)
+    if (isBar || showBeats) {
+      ctx.fillStyle = isBar ? cssVar('--line') : 'rgba(255,255,255,0.07)'
+      ctx.fillRect(Math.round((timeAtBeat(beats, b) - view.start) * view.pxPerSec), 0, 1, height)
+    }
+    if (showCells) {
+      ctx.fillStyle = 'rgba(255,255,255,0.03)'
+      for (let c = 1; c < cells; c++)
+        ctx.fillRect(Math.round((timeAtBeat(beats, b + c / cells) - view.start) * view.pxPerSec), 0, 1, height)
+    }
   }
+}
+
+/** The autofill window (shaded) and earlier autofill windows (outlined). */
+function drawWindows(ctx: CanvasRenderingContext2D, project: Project, view: View, height: number, current: Span | null) {
+  const x = (t: number) => (t - view.start) * view.pxPerSec
+  ctx.strokeStyle = 'rgba(101,211,167,0.35)'
+  for (const run of project.autofills ?? []) ctx.strokeRect(x(run.start) + 0.5, 0.5, x(run.end) - x(run.start), height - 1)
+  if (current) {
+    const ok = current.end - current.start >= MIN_WINDOW - 0.01 && current.end - current.start <= MAX_WINDOW + 0.01
+    ctx.fillStyle = ok ? 'rgba(78,161,255,0.10)' : 'rgba(250,176,72,0.10)'
+    ctx.fillRect(x(current.start), 0, x(current.end) - x(current.start), height)
+  }
+}
+
+/** Hit boxes fill most of a grid cell (at least 5 px, at most 28 px), so they are easy to see and grab. */
+function hitWidth(project: Project, view: View, div: number) {
+  return Math.max(5, Math.min(28, cellPx(project, view, div || 4) * 0.85))
 }
 
 // ---- Timeline: waveform, bar ruler, sections ----------------------------------------------
 
-function Timeline({ project, view, position, onWheel, onWidth, selectedSection, onSeek, onSelectSection, onMoveCut }: {
+function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_, onBeginWindow, selectedSection, onSeek, onSelectSection, onMoveCut }: {
   project: Project; view: View; position: number; onWheel: WheelHandler; onWidth: (width: number) => void; selectedSection: number
+  snapDiv: number; window_: Span | null; onBeginWindow: (e: React.MouseEvent, canvas: HTMLCanvasElement) => void
   onSeek: (t: number) => void; onSelectSection: (i: number) => void; onMoveCut: (index: number, bar: number) => void
 }) {
   const [peaks, setPeaks] = useState<{ min: number[]; max: number[]; duration: number } | null>(null)
@@ -444,7 +546,8 @@ function Timeline({ project, view, position, onWheel, onWidth, selectedSection, 
     }
 
     // Bar ruler (22..40).
-    drawGrid(ctx, project, view, w, h)
+    drawGrid(ctx, project, view, w, h, snapDiv)
+    drawWindows(ctx, project, view, h, window_)
     const beats = project.grid.beatTimes
     ctx.fillStyle = cssVar('--text-dim')
     ctx.font = '11px Segoe UI'
@@ -489,6 +592,7 @@ function Timeline({ project, view, position, onWheel, onWidth, selectedSection, 
     <div className="canvas-wrap timeline">
       <canvas ref={ref}
         onMouseDown={e => {
+          if (e.shiftKey) { onBeginWindow(e, ref.current!); return }
           const index = e.nativeEvent.offsetY < 22 ? cutNear(e.clientX) : -1
           if (index > 0) { drag.current = { index, bar: project.sections[index].firstBar }; setDragBar(drag.current); return }
           const t = timeAt(e.clientX)
@@ -516,8 +620,10 @@ function Timeline({ project, view, position, onWheel, onWidth, selectedSection, 
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject }: {
   lane: typeof LANES[number]; project: Project; view: View; position: number; onWheel: WheelHandler
+  snapDiv: number; window_: Span | null; onBeginWindow: (e: React.MouseEvent, canvas: HTMLCanvasElement) => void
+  snapTime: (t: number) => number; onMove: (from: number, to: number) => void
   sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
   onMute: () => void; onPick: () => void; onPreview: (path: string) => void; onUseClosest: () => void
   onAdd: (t: number) => void; onReject: (t: number) => void
@@ -525,6 +631,8 @@ function LaneRow({ lane, project, view, position, onWheel, sectionIndex, muted, 
   const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
   const span = project.plan[sectionIndex]
   const inSection = hits.filter(h => h.time >= span.start && h.time < span.end).length
+  // Dragging a hit moves it (snapped to the grid); a click without moving removes it.
+  const [dragging, setDragging] = useState<{ hit: Hit; to: number } | null>(null)
   const groups = project.soundLanes[lane.id] ?? []
   const own = project.laneSamples[lane.id] ?? { files: [], auto: true }
   // A lane named by sound groups plays the groups' samples; otherwise its own pick or the closest one-shot.
@@ -539,12 +647,21 @@ function LaneRow({ lane, project, view, position, onWheel, sectionIndex, muted, 
     const x0 = (span.start - view.start) * view.pxPerSec, x1 = (span.end - view.start) * view.pxPerSec
     ctx.fillStyle = 'rgba(255,255,255,0.03)'
     ctx.fillRect(x0, 0, x1 - x0, h)
-    drawGrid(ctx, project, view, w, h)
+    drawGrid(ctx, project, view, w, h, snapDiv)
+    drawWindows(ctx, project, view, h, window_)
     const colour = cssVar(lane.colour.slice(4, -1))
+    const width = hitWidth(project, view, snapDiv)
     for (const hit of hits) {
+      if (dragging && hit === dragging.hit) continue
       const x = (hit.output - view.start) * view.pxPerSec
-      if (x < -6 || x > w + 6) continue
-      drawHit(ctx, hit, x, h, colour)
+      if (x < -width || x > w + 2) continue
+      drawHit(ctx, hit, x, h, colour, width)
+    }
+    if (dragging) {
+      const x = (dragging.to - view.start) * view.pxPerSec
+      ctx.globalAlpha = 0.6
+      drawHit(ctx, dragging.hit, x, h, colour, width)
+      ctx.globalAlpha = 1
     }
     ctx.fillStyle = cssVar('--accent')
     ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
@@ -574,12 +691,35 @@ function LaneRow({ lane, project, view, position, onWheel, sectionIndex, muted, 
         </div>
       </div>
       <div className="canvas-wrap">
-        <canvas ref={ref} style={{ cursor: 'pointer' }} onMouseDown={e => {
+        <canvas ref={ref} style={{ cursor: dragging ? 'grabbing' : 'pointer' }} onMouseDown={e => {
+          if (e.button !== 0) return
+          if (e.shiftKey) { onBeginWindow(e, ref.current!); return }
           const rect = ref.current!.getBoundingClientRect()
-          const t = view.start + (e.clientX - rect.left) / view.pxPerSec
-          const near = hits.find(h => Math.abs((h.output - t) * view.pxPerSec) <= 5)
-          if (near) onReject(near.time)
-          else onAdd(t)
+          const timeAt = (x: number) => view.start + (x - rect.left) / view.pxPerSec
+          const t = timeAt(e.clientX)
+          const width = hitWidth(project, view, snapDiv)
+          // The box spans [x, x + width]; a few pixels of slack either side make small boxes easy to hit.
+          const near = hits.filter(h => {
+            const dx = (t - h.output) * view.pxPerSec
+            return dx >= -3 && dx <= width + 3
+          }).sort((a, b) => Math.abs(a.output - t) - Math.abs(b.output - t))[0]
+          if (!near) { onAdd(t); return }
+          const startX = e.clientX
+          let moved = false
+          const move = (m: MouseEvent) => {
+            if (Math.abs(m.clientX - startX) > 3) moved = true
+            if (moved) setDragging({ hit: near, to: snapTime(near.output + (m.clientX - startX) / view.pxPerSec) })
+          }
+          const up = (m: MouseEvent) => {
+            window.removeEventListener('mousemove', move)
+            window.removeEventListener('mouseup', up)
+            setDragging(null)
+            if (!moved) { onReject(near.time); return }
+            const to = snapTime(near.output + (m.clientX - startX) / view.pxPerSec)
+            if (Math.abs(to - near.output) > 0.002) onMove(near.time, to)
+          }
+          window.addEventListener('mousemove', move)
+          window.addEventListener('mouseup', up)
         }} />
       </div>
     </div>
@@ -587,19 +727,34 @@ function LaneRow({ lane, project, view, position, onWheel, sectionIndex, muted, 
 }
 
 /** A hit: lane colour, brightness from velocity; outline marks hits a person or one model alone added. */
-function drawHit(ctx: CanvasRenderingContext2D, hit: Hit, x: number, h: number, colour: string) {
+function drawHit(ctx: CanvasRenderingContext2D, hit: Hit, x: number, h: number, colour: string, width = 5) {
   const top = 4, height = h - 8
-  ctx.globalAlpha = 0.35 + 0.65 * hit.velocity
+  const alpha = ctx.globalAlpha
+  // The box starts at the hit's time and fills its grid cell; a brighter bar marks the attack.
+  ctx.globalAlpha = alpha * (0.25 + 0.55 * hit.velocity)
   ctx.fillStyle = colour
-  ctx.fillRect(x - 2, top, 5, height)
-  ctx.globalAlpha = 1
+  ctx.fillRect(x, top, width, height)
+  ctx.globalAlpha = alpha
+  ctx.fillRect(x, top, Math.min(3, width), height)
   if (hit.flag === 'user-added') {
     ctx.fillStyle = cssVar('--text')
-    ctx.fillRect(x - 1, top - 3, 3, 3)
-  } else if (hit.flag) {
+    ctx.fillRect(x, top - 3, Math.min(width, 6), 3)
+  } else if (hit.flag === 'autofill') {
+    ctx.fillStyle = cssVar('--positive')
+    ctx.fillRect(x, top + height, Math.min(width, 6), 3)
+  } else if (hit.flag && hit.flag !== 'sound-group') {
     ctx.strokeStyle = cssVar('--warn')
     ctx.setLineDash([2, 2])
-    ctx.strokeRect(x - 3.5, top - 1.5, 8, height + 3)
+    ctx.strokeRect(x - 0.5, top - 1.5, width + 1, height + 3)
     ctx.setLineDash([])
   }
+  if (hit.silent) {
+    ctx.strokeStyle = cssVar('--text-dim')
+    ctx.strokeRect(x + 0.5, top + 0.5, width - 1, height - 1)
+  }
+}
+
+function clock(seconds: number) {
+  const m = Math.floor(seconds / 60)
+  return `${m}:${String(Math.floor(seconds - m * 60)).padStart(2, '0')}`
 }

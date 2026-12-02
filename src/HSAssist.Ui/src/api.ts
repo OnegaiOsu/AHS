@@ -43,6 +43,7 @@ export type Project = {
   /** Sound groups named for each lane: those lanes' hits and samples come from the groups. */
   soundLanes: Record<string, { id: number; sample: string | null; sampleAuto: boolean }[]>
   history: { undo: string | null; redo: string | null }
+  autofills: { start: number; end: number; lanes: string[]; hits: number }[]
   levels: Record<string, number> | null
   hits: Hit[]
 }
@@ -85,6 +86,10 @@ export const api = {
   projects: () => call<SavedProject[]>('GET', '/api/projects'),
   addHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/add', { lane, time }),
   rejectHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/reject', { lane, time }),
+  moveHit: (lane: string, from: number, to: number) => call<Project>('POST', '/api/hits/move', { lane, from, to }),
+  autofill: (start: number, end: number) =>
+    call<{ project: Project; report: { lanes: string[]; examples: number; attacks: number; unknown: number; perLane: Record<string, number> } }>(
+      'POST', '/api/autofill', { start, end }),
   exportMidi: () => call<{ path: string }>('POST', '/api/export'),
   exportMp3: (mix: { mode: string; song: number; drums: number; lanes: Record<string, number>; muted: string[] }) =>
     call<{ path: string; limitedDb: number }>('POST', '/api/export/mp3', mix),
