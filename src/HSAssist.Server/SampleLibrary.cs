@@ -55,8 +55,38 @@ public sealed class SampleLibrary
                && _roots.Concat(extraFolders).Any(root => full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
     }
 
-    private List<SampleEntry> Index() =>
-        _roots.SelectMany(root => Directory.EnumerateFiles(root, "*.wav", SearchOption.AllDirectories)).Select(ToEntry).ToList();
+    private List<SampleEntry> Index() => _roots.SelectMany(InExplorerOrder).Select(ToEntry).ToList();
+
+    /// <summary>
+    /// WAVs under a folder in the order File Explorer shows them: each folder's subfolders first, then
+    /// its files, both by Explorer's own name order ("kick 2" before "kick 10").
+    /// </summary>
+    private static IEnumerable<string> InExplorerOrder(string folder)
+    {
+        string[] subfolders, files;
+        try
+        {
+            subfolders = Directory.GetDirectories(folder);
+            files = Directory.GetFiles(folder, "*.wav");
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException) { yield break; }
+        Array.Sort(subfolders, ExplorerNameOrder.Instance);
+        Array.Sort(files, ExplorerNameOrder.Instance);
+        foreach (string sub in subfolders)
+            foreach (string file in InExplorerOrder(sub))
+                yield return file;
+        foreach (string file in files) yield return file;
+    }
+
+    private sealed class ExplorerNameOrder : IComparer<string>
+    {
+        public static readonly ExplorerNameOrder Instance = new();
+
+        [System.Runtime.InteropServices.DllImport("shlwapi.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern int StrCmpLogicalW(string a, string b);
+
+        public int Compare(string? a, string? b) => StrCmpLogicalW(Path.GetFileName(a ?? ""), Path.GetFileName(b ?? ""));
+    }
 
     private static SampleEntry ToEntry(string path)
     {
