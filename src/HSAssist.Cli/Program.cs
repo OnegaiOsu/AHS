@@ -19,7 +19,8 @@ if (arguments.Command == "bench-sounds")
 if (arguments.Command == "sounds")
 {
     foreach (string folder in arguments.Positional)
-        Commands.Sounds(folder, arguments.GetOrNull("cut") is { } cut ? double.Parse(cut, CultureInfo.InvariantCulture) : null);
+        Commands.Sounds(folder, arguments.GetOrNull("cut") is { } cut ? double.Parse(cut, CultureInfo.InvariantCulture) : null,
+                        arguments.GetOrNull("library"));
     return 0;
 }
 
@@ -37,7 +38,7 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
                                                 Sample fit against noise swept across the spectrum
           hsassist bench-sounds [--kick f] [--snare f] [--hat f]
                                                 Clip grouping against volume automation and noise
-          hsassist sounds <song output folder>... [--cut h]  
+          hsassist sounds <song output folder>... [--cut h] [--library dir]
                                                 Group the drum stem's hits by sound (writes sounds/)
 
         Options:

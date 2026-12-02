@@ -35,7 +35,7 @@ public static partial class Commands
     /// typical clip, then up to 15 others spread across the song) and a summary in sounds/groups.json.
     /// v1's hits, when present, say which lanes each group overlaps.
     /// </summary>
-    public static void Sounds(string folder, double? cut)
+    public static void Sounds(string folder, double? cut, string? library = null)
     {
         string stemPath = Path.Combine(folder, "drums.wav");
         if (!File.Exists(stemPath)) throw new FileNotFoundException("Run the drums command on the song first.", stemPath);
@@ -73,6 +73,14 @@ public static partial class Commands
         Directory.CreateDirectory(outDir);
         Console.WriteLine($"  {clips.Count} clips in {stem.DurationSeconds:F0} s of drums; cut {extractSeconds:F1} s, grouped {treeSeconds:F1} s; " +
                           $"{groups.Count} groups at cut {cut} ({groups.Count(g => g.Clips.Count >= 3)} with 3+ clips), {unsorted} clips unsorted");
+        List<SampleShape>? samples = null;
+        if (library is not null)
+        {
+            var indexTimer = Stopwatch.StartNew();
+            var files = Directory.EnumerateFiles(library, "*.wav", SearchOption.AllDirectories).ToList();
+            samples = SampleShapes.Index(files, cachePath: Path.Combine(Paths.FindRepositoryRoot(), "out", "sample_shapes.json"));
+            Console.WriteLine($"  Library: {files.Count} WAVs, {samples.Count} one-shots up to 1 s, described in {indexTimer.Elapsed.TotalSeconds:F1} s");
+        }
         var summary = new List<object>();
         int index = 0;
         foreach (var g in groups)
@@ -91,6 +99,13 @@ public static partial class Commands
             if (index <= 30)
                 Console.WriteLine($"  {index,3}: {g.Clips.Count,5} clips  spread {g.Spread:0.000}  level {level,6:F1} dB  " +
                                   $"{times[0],6:F1}-{times[^1],6:F1} s  v1: {string.Join(", ", v1Lanes)}");
+            if (samples is not null && index <= 10)
+            {
+                var rankTimer = Stopwatch.StartNew();
+                var ranked = SampleShapes.Rank(clips[g.Medoid].Shape, samples, 3);
+                Console.WriteLine($"       closest samples ({rankTimer.Elapsed.TotalMilliseconds:F0} ms): " +
+                                  string.Join(" | ", ranked.Select(r => $"{Path.GetFileNameWithoutExtension(r.Sample.Path)} {r.Distance:0.000}")));
+            }
         }
         File.WriteAllText(Path.Combine(outDir, "groups.json"), JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"  Auditions and groups.json in {outDir}");
