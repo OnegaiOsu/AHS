@@ -1,6 +1,7 @@
 using HSAssist.Core.Audio;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Refinement;
+using HSAssist.Core.Sounds;
 using HSAssist.Server;
 
 // HSAssist's local API and UI host. Listens on localhost only; the desktop shell (or a browser
@@ -45,6 +46,22 @@ api.MapPut("/sections/{index:int}/thresholds/{lane}", (AppState s, int index, st
 api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.AddHit(request.Lane, request.Time)));
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
 api.MapPost("/export", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(new { path = s.Session.ExportMidi() }));
+
+// ---- Sound groups ------------------------------------------------------------------------
+
+api.MapGet("/sounds", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(SoundsView(s.Session, s.Session.EnsureSounds())));
+api.MapPost("/sounds/{id:int}/split", (AppState s, int id) => ChangeSounds(s, b => b.Split(id)));
+api.MapPost("/sounds/{id:int}/merge", (AppState s, int id, MergeRequest request) => ChangeSounds(s, b => b.Merge(id, request.Other)));
+api.MapPut("/sounds/{id:int}/lanes", (AppState s, int id, LanesRequest request) => ChangeSounds(s, b => b.SetLanes(id, request.Lanes)));
+api.MapPut("/sounds/{id:int}/sample", (AppState s, int id, SampleRequest request) => ChangeSounds(s, b => b.SetSample(id, request.Path)));
+api.MapGet("/sounds/{id:int}/rank", (AppState s, int id) =>
+{
+    if (s.Session?.Sounds is not { } board) return Results.NotFound();
+    var group = board.Group(id);
+    var target = board.Shapes[board.Medoid(group)];
+    return Results.Json(SampleShapes.Rank(target, s.SampleShapes(), 12)
+        .Select(r => new { path = r.Sample.Path, name = Path.GetFileNameWithoutExtension(r.Sample.Path), seconds = Math.Round(r.Sample.Seconds, 3), distance = Math.Round(r.Distance, 3) }));
+});
 
 api.MapGet("/audio/{name}", (AppState s, string name) =>
 {
@@ -100,6 +117,34 @@ static IResult Mutate(AppState state, Action<ProjectSession> change)
     }
 }
 
+static IResult ChangeSounds(AppState state, Action<SoundBoard> change)
+{
+    if (state.Session is null) return Results.NotFound();
+    try
+    {
+        state.Session.ChangeSounds(change);
+        return Results.Json(new { sounds = SoundsView(state.Session, state.Session.Sounds!), project = ProjectView(state.Session) });
+    }
+    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
+}
+
+static object SoundsView(ProjectSession p, SoundBoard board) => new
+{
+    clipTimes = board.File.ClipTimes,
+    clipLevels = board.File.ClipLevels,
+    lanes = SampleRefinement.LaneNames.Append(SoundBoard.Ignore),
+    groups = board.File.Groups.Select(g => new
+    {
+        g.Id, clips = g.Clips, g.Lanes, g.Sample, g.Unsorted,
+        medoid = g.Clips.Count > 0 ? board.Medoid(g) : -1,
+        // Which of v1's lanes sit on this group's clips, as a hint for naming it.
+        hint = g.Clips.SelectMany(c => p.V1Hits.Where(h => Math.Abs(h.Time - board.File.ClipTimes[c]) <= 0.03)
+                                               .Select(h => SampleRefinement.SampleLaneOf(h.Lane)).Distinct())
+            .GroupBy(l => l).OrderByDescending(x => x.Count())
+            .Select(x => new { lane = x.Key, share = Math.Round((double)x.Count() / g.Clips.Count, 2) }).Take(3),
+    }),
+};
+
 static object JobView(OpenJob job) => new { job.AudioPath, stages = job.Stages, job.Finished, job.Error, job.Seconds };
 
 static object ProjectView(ProjectSession p) => new
@@ -119,6 +164,7 @@ static object ProjectView(ProjectSession p) => new
         velocity = h.Velocity,
         confidence = h.Confidence,
         flag = h.Flag,
+        sample = h.Sample,
     }),
 };
 
@@ -152,3 +198,6 @@ record OpenRequest(string Path);
 record SamplesRequest(List<string> Files);
 record ThresholdRequest(double? Threshold);
 record HitRequest(string Lane, double Time);
+record MergeRequest(int Other);
+record LanesRequest(List<string> Lanes);
+record SampleRequest(string? Path);

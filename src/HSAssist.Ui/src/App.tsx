@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, fileName, type Job, type Project, type Status } from './api'
 import { AudioEngine } from './audio'
 import { Editor } from './Editor'
+import { Sounds } from './Sounds'
 
 const RECENT_KEY = 'hsassist.recent'
 
@@ -16,6 +17,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [path, setPath] = useState('')
   const [recent, setRecent] = useState<string[]>(loadRecent)
+  const [tab, setTab] = useState<'editor' | 'sounds'>('editor')
   const engine = useRef<AudioEngine | null>(null)
   engine.current ??= new AudioEngine()
 
@@ -69,13 +71,19 @@ export default function App() {
       <div className="topbar">
         <span className="title">HSAssist</span>
         {project && <span className="dim">{project.song.folder}</span>}
+        {project && !processing && <>
+          <button className={tab === 'editor' ? 'on' : ''} onClick={() => setTab('editor')}>Editor</button>
+          <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.current!.stop(); setTab('sounds') }}>Sounds</button>
+        </>}
         <span style={{ flex: 1 }} />
         {project && <button onClick={() => { engine.current!.stop(); setProject(null); setJob(null) }}>Open another song</button>}
       </div>
 
       <div style={{ minHeight: 0, display: 'grid' }}>
         {project && !processing ? (
-          <Editor project={project} setProject={setProject} engine={engine.current} onError={setError} />
+          tab === 'sounds'
+            ? <Sounds project={project} setProject={setProject} engine={engine.current} onError={setError} />
+            : <Editor project={project} setProject={setProject} engine={engine.current} onError={setError} />
         ) : processing ? (
           <Processing job={job} />
         ) : (

@@ -5,6 +5,7 @@ using HSAssist.Core.Midi;
 using HSAssist.Core.Pipeline;
 using HSAssist.Core.Refinement;
 using HSAssist.Core.Separation;
+using HSAssist.Core.Sounds;
 
 namespace HSAssist.Server;
 
@@ -27,7 +28,9 @@ public sealed class ProjectSession
         Kit = result.Kit;
         V1Hits = result.TranscribedHits;
         Refine = refine;
-        Hits = result.Hits.ToList();
+        _baseHits = result.Hits.ToList();
+        string soundsPath = Path.Combine(outDir, SoundBoardFile.DefaultName);
+        if (File.Exists(soundsPath)) Sounds = SoundBoard.Load(soundsPath, Drums);
         if (Refine.Sections is not { Count: > 0 })
             Refine.Sections = result.SuggestedSections.Items.Select(s => new SectionEntry
             {
@@ -35,8 +38,11 @@ public sealed class ProjectSession
                 Samples = new(Refine.Samples ?? [], StringComparer.OrdinalIgnoreCase),
             }).ToList();
         Refine.Samples = null;     // per-section from here on
-        Hits = SampleRefinement.ApplyManualCorrections(Hits, Refine.Corrections, Plan());
+        _baseHits = SampleRefinement.ApplyManualCorrections(_baseHits, Refine.Corrections, Plan());
+        Compose();
     }
+
+    private List<DrumHit> _baseHits;
 
     public string AudioPath { get; }
     public string OutDir { get; }
@@ -46,7 +52,12 @@ public sealed class ProjectSession
     public StemSet Kit { get; }
     public IReadOnlyList<DrumHit> V1Hits { get; }
     public RefineFile Refine { get; }
-    public List<DrumHit> Hits { get; private set; }
+    /// <summary>The song's hits: v1/v2's, with every lane a sound group is named for taken from the groups.</summary>
+    public List<DrumHit> Hits { get; private set; } = [];
+
+    /// <summary>The drum hits grouped by sound, once the user has opened the Sounds view.</summary>
+    public SoundBoard? Sounds { get; private set; }
+    public string SoundsPath => Path.Combine(OutDir, SoundBoardFile.DefaultName);
     public string RefinePath => Path.Combine(OutDir, RefineFile.DefaultName);
 
     /// <summary>Runs the pipeline (reusing saved stems when they exist) and opens the result.</summary>
@@ -128,7 +139,8 @@ public sealed class ProjectSession
         var plan = Plan();
         var (hits, _) = SampleRefinement.Refine(input, V1Hits, plan, Refine.Corrections, Refine.KickPitchBank);
         hits = SampleRefinement.ApplyManualCorrections(hits, Refine.Corrections, plan);
-        Hits = GridQuantizer.Snap(hits, Grid);
+        _baseHits = GridQuantizer.Snap(hits, Grid);
+        Compose();
         Save();
     }
 
@@ -153,8 +165,51 @@ public sealed class ProjectSession
             // No sample here: v1's hits with the user's fixes.
             fresh = SampleRefinement.ApplyManualCorrections(V1Hits, Refine.Corrections, plan).Where(InTarget).ToList();
         }
-        Hits = Hits.Where(h => !InTarget(h)).Concat(GridQuantizer.Snap(fresh, Grid)).OrderBy(h => h.OutputTime).ToList();
+        _baseHits = _baseHits.Where(h => !InTarget(h)).Concat(GridQuantizer.Snap(fresh, Grid)).OrderBy(h => h.OutputTime).ToList();
+        Compose();
         Save();
+    }
+
+    // ---- Sound groups ----------------------------------------------------------------------
+
+    /// <summary>Groups the drum stem's hits by sound (first time only; later the saved groups are used).</summary>
+    public SoundBoard EnsureSounds()
+    {
+        lock (_gate)
+        {
+            if (Sounds is null)
+            {
+                Sounds = SoundBoard.Build(Drums);
+                Sounds.Save(SoundsPath);
+            }
+            return Sounds;
+        }
+    }
+
+    /// <summary>Applies one change to the sound groups, then rebuilds the hits and saves.</summary>
+    public void ChangeSounds(Action<SoundBoard> change)
+    {
+        lock (_gate)
+        {
+            change(EnsureSounds());
+            Sounds!.Save(SoundsPath);
+            Compose();
+            Save();
+        }
+    }
+
+    /// <summary>Hits = the base hits, except lanes named by a sound group, which come from the groups (snapped to the grid).</summary>
+    private void Compose()
+    {
+        if (Sounds is null || Sounds.NamedLanes().Count == 0)
+        {
+            Hits = _baseHits.ToList();
+            return;
+        }
+        var replaced = Sounds.NamedLanes().SelectMany(SampleRefinement.DrumLanesOf).ToHashSet();
+        Hits = _baseHits.Where(h => !replaced.Contains(h.Lane))
+            .Concat(GridQuantizer.Snap(Sounds.ToHits(), Grid))
+            .OrderBy(h => h.OutputTime).ThenBy(h => h.Lane).ToList();
     }
 
     public List<SectionPlan> Plan() => Refine.ToPlan(Grid, Mix.DurationSeconds);

@@ -82,3 +82,17 @@ input[type="text"], input[type="search"], select {
 .picker li:hover, .picker li.active { background: var(--panel-2); }
 .picker li .path { color: var(--text-dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tag { font-size: 10px; padding: 0 4px; border: 1px solid var(--line); border-radius: 3px; color: var(--text-dim); margin-right: 3px; }
+
+.sounds { min-height: 0; display: grid; grid-template-rows: auto 1fr; }
+.sound-list { overflow-y: auto; min-height: 0; }
+.sound { display: grid; grid-template-columns: auto auto minmax(240px, 1fr) auto auto; gap: 8px; align-items: center; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+.sound.unsorted { opacity: 0.75; }
+.sound-info { display: grid; gap: 3px; min-width: 0; }
+.sound-info > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.strip { width: 100%; height: 14px; display: block; border-radius: 2px; }
+.sound-lanes, .sound-sample { display: flex; gap: 4px; flex-wrap: wrap; }
+.sound-lanes button { padding: 1px 6px; font-size: 12px; }
+.ranking { grid-column: 3 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ranking li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.ranking li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sound-sample > button:first-child { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -56,6 +56,32 @@ export class AudioEngine {
     source.start()
   }
 
+  /** Plays short cuts of the drum stem one after another (a sound group's audition); returns when queued. */
+  async playClips(times: number[], length = 0.3, gap = 0.15) {
+    this.stop()
+    const drums = await this.load('/api/audio/drums')
+    await this.context.resume()
+    let when = this.context.currentTime + 0.05
+    for (const t of times) {
+      const source = this.context.createBufferSource()
+      source.buffer = drums
+      const gain = this.context.createGain()
+      gain.gain.setValueAtTime(1, when + length - 0.01)
+      gain.gain.linearRampToValueAtTime(0, when + length)
+      source.connect(gain).connect(this.context.destination)
+      source.start(when, Math.max(0, t - 0.005), length)
+      this.patternSources.push(source)
+      source.onended = () => { this.patternSources = this.patternSources.filter(s => s !== source) }
+      when += length + gap
+    }
+  }
+
+  /** Stops an audition started with playClips. */
+  stopClips() {
+    for (const s of this.patternSources) { try { s.stop() } catch { /* already ended */ } }
+    this.patternSources = []
+  }
+
   async play(from: number) {
     await this.context.resume()
     this.stopSources()
@@ -160,6 +186,7 @@ export class AudioEngine {
 
   /** The samples of the hit's lane in the section that holds it (all layers play). */
   private samplesFor(hit: Hit): string[] {
+    if (hit.sample) return [hit.sample]
     const project = this.project!
     const index = project.plan.findIndex(s => hit.time >= s.start && hit.time < s.end)
     const section = project.sections[index >= 0 ? index : project.sections.length - 1]

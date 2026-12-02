@@ -93,10 +93,21 @@ public sealed class AppState
     /// Folders samples may also be read from besides the library: the open song's own folder (osu!
     /// hitsounds live there) and the folder of every sample the user has assigned in this song.
     /// </summary>
+    private List<HSAssist.Core.Sounds.SampleShape>? _sampleShapes;
+
+    /// <summary>The library's one-shots (up to 1 s) described for ranking; built once (cached on disk).</summary>
+    public IReadOnlyList<HSAssist.Core.Sounds.SampleShape> SampleShapes()
+    {
+        lock (this)
+            return _sampleShapes ??= HSAssist.Core.Sounds.SampleShapes.Index(Library.Entries.Select(e => e.Path),
+                cachePath: Path.Combine(OutputRoot, "sample_shapes.json"));
+    }
+
     public IEnumerable<string> ExtraSampleFolders()
     {
         if (Session is null) return [];
         var assigned = (Session.Refine.Sections ?? []).SelectMany(s => s.Samples.Values).SelectMany(files => files)
+            .Concat(Session.Sounds?.File.Groups.Select(g => g.Sample).OfType<string>() ?? [])
             .Select(f => Path.GetDirectoryName(Path.GetFullPath(f))!);
         return assigned.Prepend(Path.GetDirectoryName(Path.GetFullPath(Session.AudioPath))!).Distinct(StringComparer.OrdinalIgnoreCase);
     }

@@ -19,7 +19,21 @@ export type Hit = {
   velocity: number
   confidence: number
   flag: string | null
+  sample: string | null
 }
+
+export type SoundGroup = {
+  id: number
+  clips: number[]
+  lanes: string[]
+  sample: string | null
+  unsorted: boolean
+  medoid: number
+  hint: { lane: string; share: number }[]
+}
+export type Sounds = { clipTimes: number[]; clipLevels: number[]; lanes: string[]; groups: SoundGroup[] }
+export type RankedSample = { path: string; name: string; seconds: number; distance: number }
+type SoundsChange = { sounds: Sounds; project: Project }
 
 export type Project = {
   song: { path: string; name: string; folder: string; duration: number; outDir: string }
@@ -64,6 +78,12 @@ export const api = {
   exportMidi: () => call<{ path: string }>('POST', '/api/export'),
   waveform: (bins: number) => call<{ min: number[]; max: number[]; duration: number }>('GET', `/api/waveform?bins=${bins}`),
   library: (query: string) => call<Sample[]>('GET', `/api/library?q=${encodeURIComponent(query)}`),
+  sounds: () => call<Sounds>('GET', '/api/sounds'),
+  splitSound: (id: number) => call<SoundsChange>('POST', `/api/sounds/${id}/split`),
+  mergeSounds: (id: number, other: number) => call<SoundsChange>('POST', `/api/sounds/${id}/merge`, { other }),
+  setSoundLanes: (id: number, lanes: string[]) => call<SoundsChange>('PUT', `/api/sounds/${id}/lanes`, { lanes }),
+  setSoundSample: (id: number, path: string | null) => call<SoundsChange>('PUT', `/api/sounds/${id}/sample`, { path }),
+  rankSamples: (id: number) => call<RankedSample[]>('GET', `/api/sounds/${id}/rank`),
   sampleUrl: (path: string) => `/api/sample?path=${encodeURIComponent(path)}`,
 }
 

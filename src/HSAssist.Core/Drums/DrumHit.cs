@@ -48,5 +48,8 @@ public sealed record DrumHit(DrumLane Lane, double Time, double Velocity, double
     /// <summary>Set when a later check thinks the hit may be wrong (shown first for review).</summary>
     public string? Flag { get; init; }
 
+    /// <summary>The sample that plays this hit, when one was chosen for it alone (a sound group's sample).</summary>
+    public string? Sample { get; init; }
+
     public double OutputTime => SnappedTime ?? Time;
 }
