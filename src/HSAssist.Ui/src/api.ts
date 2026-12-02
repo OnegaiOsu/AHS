@@ -3,13 +3,8 @@
 export type Stage = { name: string; fraction: number; detail: string | null; seconds: number; done: boolean }
 export type Job = { audioPath: string; stages: Stage[]; finished: boolean; error: string | null; seconds: number }
 
-export type SectionEntry = {
-  name: string
-  firstBar: number
-  lastBar: number
-  samples: Record<string, string[]>
-  thresholds: Record<string, number>
-}
+/** A named part of the song, shown on the timeline (sections no longer hold samples). */
+export type SectionEntry = { name: string; firstBar: number; lastBar: number }
 
 export type Hit = {
   lane: string
@@ -20,6 +15,7 @@ export type Hit = {
   confidence: number
   flag: string | null
   sample: string | null
+  silent: boolean
 }
 
 export type SoundGroup = {
@@ -42,8 +38,16 @@ export type Project = {
   sections: SectionEntry[]
   plan: { name: string; start: number; end: number }[]
   lanes: string[]
+  /** What each lane plays for the whole song: the user's pick, or the closest drum one-shot (auto). */
+  laneSamples: Record<string, { files: string[]; auto: boolean }>
+  /** Sound groups named for each lane: those lanes' hits and samples come from the groups. */
+  soundLanes: Record<string, { id: number; sample: string | null; sampleAuto: boolean }[]>
+  history: { undo: string | null; redo: string | null }
+  levels: Record<string, number> | null
   hits: Hit[]
 }
+
+export type SavedProject = { song: string; name: string; saved: string }
 
 export type Gpu = { name: string; usedMiB: number; totalMiB: number; utilizationPercent: number }
 export type Status = { gpu: Gpu | null; library: { roots: string[]; samples: number }; open: boolean }
@@ -70,10 +74,15 @@ export const api = {
   job: () => call<Job | undefined>('GET', '/api/job'),
   project: () => call<Project>('GET', '/api/project'),
   setSections: (sections: SectionEntry[]) => call<Project>('PUT', '/api/sections', sections),
-  setSamples: (section: number, lane: string, files: string[]) =>
-    call<Project>('PUT', `/api/sections/${section}/samples/${lane}`, { files }),
-  setThreshold: (section: number, lane: string, threshold: number | null) =>
-    call<Project>('PUT', `/api/sections/${section}/thresholds/${lane}`, { threshold }),
+  /** The lane's samples for the whole song; [] goes back to the closest one-shot. */
+  setLaneSamples: (lane: string, files: string[]) => call<Project>('PUT', `/api/lanes/${lane}/samples`, { files }),
+  /** For a lane named by sound groups: every such group plays this sample (null: back to each group's closest). */
+  setLaneGroupSample: (lane: string, path: string | null) => call<SoundsChange>('PUT', `/api/lanes/${lane}/group-samples`, { path }),
+  rankLane: (lane: string) => call<RankedSample[]>('GET', `/api/lanes/${lane}/rank`),
+  undo: () => call<Project>('POST', '/api/undo'),
+  redo: () => call<Project>('POST', '/api/redo'),
+  setLevels: (levels: Record<string, number>) => call<void>('PUT', '/api/levels', levels),
+  projects: () => call<SavedProject[]>('GET', '/api/projects'),
   addHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/add', { lane, time }),
   rejectHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/reject', { lane, time }),
   exportMidi: () => call<{ path: string }>('POST', '/api/export'),

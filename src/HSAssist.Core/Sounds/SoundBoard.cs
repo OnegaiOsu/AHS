@@ -81,8 +81,22 @@ public sealed class SoundBoard
         return new SoundBoard(file, shapes);
     }
 
-    public void Save(string path) =>
-        System.IO.File.WriteAllText(path, JsonSerializer.Serialize(File, new JsonSerializerOptions { WriteIndented = true }));
+    public void Save(string path) => System.IO.File.WriteAllText(path, ToJson());
+
+    public string ToJson() => JsonSerializer.Serialize(File, new JsonSerializerOptions { WriteIndented = true });
+
+    /// <summary>
+    /// The board with another saved state (an undo step). The clip descriptions are reused when the
+    /// clips are the same ones, so this takes no time; otherwise they are recomputed from the stem.
+    /// </summary>
+    public static SoundBoard FromJson(string json, AudioBuffer drumStem, SoundBoard? current)
+    {
+        var file = JsonSerializer.Deserialize<SoundBoardFile>(json) ?? new SoundBoardFile();
+        if (current is not null && current.File.ClipTimes.SequenceEqual(file.ClipTimes))
+            return new SoundBoard(file, current._shapes);
+        var mel = MelFeatures.Compute(drumStem);
+        return new SoundBoard(file, file.ClipTimes.Select(t => ClipExtractor.Shape(mel, t)).ToList());
+    }
 
     public SoundGroupEntry Group(int id) =>
         File.Groups.FirstOrDefault(g => g.Id == id) ?? throw new ArgumentException($"No sound group {id}.");
@@ -158,15 +172,17 @@ public sealed class SoundBoard
     }
 
     /// <summary>
-    /// Gives every group without a sample of the user's own the library one-shot closest to its sound
-    /// (re-picked after a split, since each half sounds different). Only reads the library.
+    /// Gives every group without a sample of the user's own the one-shot closest to its sound, among
+    /// the candidates for its lanes (drum one-shots for the lanes it is named for; any drum one-shot
+    /// while it has no name). Re-picked after a split or a rename; a user's pick is never replaced.
+    /// Only reads the library.
     /// </summary>
-    public void AutoPickSamples(IReadOnlyList<SampleShape> library)
+    public void AutoPickSamples(Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> candidates)
     {
-        if (library.Count == 0) return;
         foreach (var group in File.Groups.Where(g => g.Clips.Count > 0 && (g.Sample is null || g.SampleAuto)))
         {
-            var best = SampleShapes.Rank(_shapes[Medoid(group)], library, 1);
+            if (group.Lanes.Contains(Ignore)) continue;
+            var best = SampleShapes.Rank(_shapes[Medoid(group)], candidates(group.Lanes), 1);
             if (best.Count == 0) continue;
             group.Sample = best[0].Sample.Path;
             group.SampleAuto = true;
@@ -179,7 +195,9 @@ public sealed class SoundBoard
 
     /// <summary>
     /// The hits of the named groups: one per clip and lane. Loudness is the clip's level against the
-    /// group's loud clips, so automation shows in the velocities. The group's sample rides along.
+    /// group's loud clips, so automation shows in the velocities. The group's sample rides along on
+    /// its first lane; a group named for two drums at once plays its one sample once, so its other
+    /// lanes' hits are silent (they still go to MIDI).
     /// </summary>
     public List<DrumHit> ToHits()
     {
@@ -193,8 +211,13 @@ public sealed class SoundBoard
             foreach (int clip in group.Clips)
             {
                 double velocity = Math.Clamp(1 + (File.ClipLevels[clip] - loud) / 36, 0.05, 1);
-                foreach (string lane in lanes)
-                    hits.Add(new DrumHit(LaneOf(lane), File.ClipTimes[clip], velocity, 1) { Flag = "sound-group", Sample = group.Sample });
+                for (int l = 0; l < lanes.Count; l++)
+                    hits.Add(new DrumHit(LaneOf(lanes[l]), File.ClipTimes[clip], velocity, 1)
+                    {
+                        Flag = "sound-group",
+                        Sample = l == 0 ? group.Sample : null,
+                        Silent = l > 0 && group.Sample is not null,
+                    });
             }
         }
         return hits.OrderBy(h => h.Time).ThenBy(h => h.Lane).ToList();

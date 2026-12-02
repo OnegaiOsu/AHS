@@ -63,7 +63,8 @@ public static class SampleShapes
         {
             var info = new FileInfo(file);
             string key = $"{file}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{new ShapeSettings()}";
-            if (!cache.TryGetValue(key, out var entry))
+            // Described again when a longer limit now includes a sample the cache skipped.
+            if (!cache.TryGetValue(key, out var entry) || (entry.Shape is null && entry.Seconds > 0 && entry.Seconds <= maxSeconds))
             {
                 double? seconds = WavSeconds(file);
                 float[]? shape = null;

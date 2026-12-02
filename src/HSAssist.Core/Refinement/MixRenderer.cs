@@ -22,8 +22,9 @@ public static class MixRenderer
 {
     public sealed record Result(AudioBuffer Audio, double LimitedDb);
 
+    /// <param name="laneSamples">The samples each sample lane plays (the user's pick, else the closest one-shot).</param>
     public static Result Render(MixMode mode, AudioBuffer mix, AudioBuffer drums, IReadOnlyList<DrumHit> hits,
-                                IReadOnlyList<SectionPlan> plan, MixLevels levels)
+                                Func<string, IReadOnlyList<string>> laneSamples, MixLevels levels)
     {
         var song = mix.ToStereo();
         int rate = song.SampleRate;
@@ -50,7 +51,7 @@ public static class MixRenderer
                 if (gain <= 0) continue;
                 long start = (long)Math.Round(hit.OutputTime * rate);
                 if (start < 0 || start >= output[0].Length) continue;
-                foreach (string file in SamplesFor(hit, lane, plan))
+                foreach (string file in SamplesFor(hit, lane, laneSamples))
                 {
                     if (!samples.TryGetValue(file, out var sample))
                         samples[file] = sample = Load(file, rate);
@@ -117,17 +118,9 @@ public static class MixRenderer
         return -20 * Math.Log10(lowest);
     }
 
-    /// <summary>The hit's own sample, else the samples of its lane in its section (open hats fall back to hats, snares to claps).</summary>
-    public static IReadOnlyList<string> SamplesFor(DrumHit hit, string lane, IReadOnlyList<SectionPlan> plan)
-    {
-        if (hit.Sample is { } own) return [own];
-        if (plan.Count == 0) return [];
-        var section = plan.FirstOrDefault(s => hit.Time >= s.Start && hit.Time < s.End) ?? plan[^1];
-        string[] lanes = lane switch { "openhat" => ["openhat", "hat"], "snare" => ["snare", "clap"], _ => [lane] };
-        foreach (string l in lanes)
-            if (section.Samples.TryGetValue(l, out var files) && files.Count > 0) return files;
-        return [];
-    }
+    /// <summary>What a hit plays: nothing when silent, its own sample (a sound group's), else its lane's samples.</summary>
+    public static IReadOnlyList<string> SamplesFor(DrumHit hit, string lane, Func<string, IReadOnlyList<string>> laneSamples) =>
+        hit.Silent ? [] : hit.Sample is { } own ? [own] : laneSamples(lane);
 
     private static AudioBuffer? Load(string path, int rate)
     {

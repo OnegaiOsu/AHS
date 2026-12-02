@@ -51,5 +51,11 @@ public sealed record DrumHit(DrumLane Lane, double Time, double Velocity, double
     /// <summary>The sample that plays this hit, when one was chosen for it alone (a sound group's sample).</summary>
     public string? Sample { get; init; }
 
+    /// <summary>
+    /// The hit is written to MIDI but plays no sample: the second lane of a sound group named for two
+    /// drums at once, whose one sample already sounds both.
+    /// </summary>
+    public bool Silent { get; init; }
+
     public double OutputTime => SnappedTime ?? Time;
 }

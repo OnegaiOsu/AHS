@@ -110,6 +110,18 @@ export class AudioEngine {
 
   laneLevel(lane: string) { return this.levels.lanes[lane] ?? 1 }
 
+  /** The levels saved with a project: song, drums and each lane (the master stays the listening level). */
+  projectLevels(): Record<string, number> {
+    const { song, drums, lanes } = this.levels
+    return { song, drums, ...Object.fromEntries(Object.entries(lanes).map(([lane, v]) => [`lane.${lane}`, v])) }
+  }
+
+  applyProjectLevels(saved: Record<string, number>) {
+    const lanes: Record<string, number> = {}
+    for (const [key, v] of Object.entries(saved)) if (key.startsWith('lane.')) lanes[key.slice(5)] = v
+    this.saveLevels({ ...this.levels, song: saved.song ?? this.levels.song, drums: saved.drums ?? this.levels.drums, lanes })
+  }
+
   private saveLevels(levels: Levels) {
     this.update({ levels })
     this.applyLevels()
@@ -289,18 +301,11 @@ export class AudioEngine {
     }
   }
 
-  /** The samples of the hit's lane in the section that holds it (all layers play). */
+  /** What a hit plays (as the MP3 export does): nothing when silent, its sound group's sample, else its lane's samples. */
   private samplesFor(hit: Hit): string[] {
+    if (hit.silent) return []
     if (hit.sample) return [hit.sample]
-    const project = this.project!
-    const index = project.plan.findIndex(s => hit.time >= s.start && hit.time < s.end)
-    const section = project.sections[index >= 0 ? index : project.sections.length - 1]
-    const lanes = hit.sampleLane === 'openhat' ? ['openhat', 'hat'] : hit.sampleLane === 'snare' ? ['snare', 'clap'] : [hit.sampleLane]
-    for (const lane of lanes) {
-      const files = section?.samples[lane]
-      if (files && files.length > 0) return files
-    }
-    return []
+    return this.project?.laneSamples[hit.sampleLane]?.files ?? []
   }
 
   private load(url: string): Promise<AudioBuffer> {

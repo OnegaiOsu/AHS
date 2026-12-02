@@ -1,3 +1,4 @@
+using System.Text.Json;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Beats;
 using HSAssist.Core.Drums;
@@ -10,15 +11,30 @@ using HSAssist.Core.Sounds;
 namespace HSAssist.Server;
 
 /// <summary>
-/// One open song: its audio, stems, beat grid, v1 hits, and the user's sections, samples and fixes
-/// (saved as refine.json in the song's output folder). Every edit refits only what it touches and
-/// saves at once, so the project survives closing the app.
+/// One open song and its project: the audio, stems, beat grid and transcribed hits, plus everything
+/// the user decides (saved in the song's output folder as refine.json and sounds.json, with the undo
+/// history in history.json). The hits are worked out from those decisions every time, so undoing a
+/// step is restoring the saved state before it.
 /// </summary>
 public sealed class ProjectSession
 {
-    private readonly object _gate = new();
+    private const int MaxHistory = 100;
 
-    private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine)
+    private readonly object _gate = new();
+    private readonly Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> _candidates;
+    private readonly Dictionary<string, (string Key, SampleShape? Sample)> _closest = new(StringComparer.OrdinalIgnoreCase);
+    private List<HistoryEntry> _undo = [];
+    private List<HistoryEntry> _redo = [];
+    private MelSpectrogram? _drumMel;
+    private List<DrumHit> _baseHits = [];
+
+    /// <summary>One undo step: what it did, and the saved state from before it.</summary>
+    public sealed record HistoryEntry(string Label, string Refine, string? Sounds);
+
+    private sealed record HistoryFile(List<HistoryEntry> Undo, List<HistoryEntry> Redo);
+
+    private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine,
+                           Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> candidates)
     {
         AudioPath = audioPath;
         OutDir = outDir;
@@ -28,21 +44,15 @@ public sealed class ProjectSession
         Kit = result.Kit;
         V1Hits = result.TranscribedHits;
         Refine = refine;
-        _baseHits = result.Hits.ToList();
-        string soundsPath = Path.Combine(outDir, SoundBoardFile.DefaultName);
-        if (File.Exists(soundsPath)) Sounds = SoundBoard.Load(soundsPath, Drums);
+        _candidates = candidates;
+        Refine.SongPath = audioPath;
+        if (File.Exists(SoundsPath)) Sounds = SoundBoard.Load(SoundsPath, Drums);
         if (Refine.Sections is not { Count: > 0 })
-            Refine.Sections = result.SuggestedSections.Items.Select(s => new SectionEntry
-            {
-                Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar,
-                Samples = new(Refine.Samples ?? [], StringComparer.OrdinalIgnoreCase),
-            }).ToList();
-        Refine.Samples = null;     // per-section from here on
-        _baseHits = SampleRefinement.ApplyManualCorrections(_baseHits, Refine.Corrections, Plan());
-        Compose();
+            Refine.Sections = result.SuggestedSections.Items
+                .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
+        LoadHistory();
+        Recompute();
     }
-
-    private List<DrumHit> _baseHits;
 
     public string AudioPath { get; }
     public string OutDir { get; }
@@ -51,163 +61,202 @@ public sealed class ProjectSession
     public AudioBuffer Drums { get; }
     public StemSet Kit { get; }
     public IReadOnlyList<DrumHit> V1Hits { get; }
-    public RefineFile Refine { get; }
-    /// <summary>The song's hits: v1/v2's, with every lane a sound group is named for taken from the groups.</summary>
+    public RefineFile Refine { get; private set; }
+    /// <summary>The song's hits: the transcription with the user's fixes, with every lane a sound group is named for taken from the groups.</summary>
     public List<DrumHit> Hits { get; private set; } = [];
 
     /// <summary>The drum hits grouped by sound, once the user has opened the Sounds view.</summary>
     public SoundBoard? Sounds { get; private set; }
     public string SoundsPath => Path.Combine(OutDir, SoundBoardFile.DefaultName);
     public string RefinePath => Path.Combine(OutDir, RefineFile.DefaultName);
+    public string HistoryPath => Path.Combine(OutDir, "history.json");
+
+    public string? UndoLabel { get { lock (_gate) return _undo.Count > 0 ? _undo[^1].Label : null; } }
+    public string? RedoLabel { get { lock (_gate) return _redo.Count > 0 ? _redo[^1].Label : null; } }
 
     /// <summary>Runs the pipeline (reusing saved stems when they exist) and opens the result.</summary>
-    public static ProjectSession Open(string audioPath, string outDir, DrumPipeline pipeline, IProgress<PipelineProgress> progress, CancellationToken ct)
+    public static ProjectSession Open(string audioPath, string outDir, DrumPipeline pipeline, IProgress<PipelineProgress> progress,
+                                      Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> candidates, CancellationToken ct)
     {
         Directory.CreateDirectory(outDir);
         var mix = AudioFile.Read(audioPath);
         string refinePath = Path.Combine(outDir, RefineFile.DefaultName);
         var refine = File.Exists(refinePath) ? RefineFile.Load(refinePath) : new RefineFile();
+        MoveSectionSamplesToLanes(refine);
         var stems = LoadStems(outDir);
         var result = pipeline.Run(mix, progress, refine, stems, ct);
         if (stems is null) SaveStems(outDir, result);
         if (stems?.TranscribedHits is null) TranscribedHitsFile.Write(Path.Combine(outDir, TranscribedHitsFile.Name), result.TranscribedHits);
-        var session = new ProjectSession(audioPath, outDir, result, refine);
-        session.Save();
+        var session = new ProjectSession(audioPath, outDir, result, refine, candidates);
+        session.SaveFiles();
         return session;
     }
 
-    // ---- Sections ------------------------------------------------------------------------
+    /// <summary>
+    /// Projects from before samples were chosen per lane kept them per section: the first section's
+    /// pick for a lane becomes the lane's pick for the whole song, and sections keep only their names.
+    /// </summary>
+    private static void MoveSectionSamplesToLanes(RefineFile refine)
+    {
+        var old = (refine.Sections ?? []).SelectMany(s => s.Samples).Concat(refine.Samples ?? []);
+        foreach (var (lane, files) in old)
+            if (files.Count > 0 && !refine.LaneSamples.ContainsKey(lane)) refine.LaneSamples[lane] = files.ToList();
+        foreach (var section in refine.Sections ?? [])
+        {
+            section.Samples.Clear();
+            section.Thresholds.Clear();
+        }
+        refine.Samples = null;
+    }
 
-    public void SetSections(IReadOnlyList<SectionEntry> sections)
+    // ---- Edits (each one is an undo step) ----------------------------------------------------
+
+    /// <summary>Applies one edit as an undo step: the state before it is kept, the hits are worked out again and everything is saved.</summary>
+    private void Edit(string label, Action change)
     {
         lock (_gate)
         {
-            _ = new SongSections(sections.Select(s => new Section(s.FirstBar, s.LastBar, s.Name)));   // validates
-            Refine.Sections = sections.ToList();
-            RefitAll();
+            var before = Capture(label);
+            change();
+            _undo.Add(before);
+            if (_undo.Count > MaxHistory) _undo.RemoveRange(0, _undo.Count - MaxHistory);
+            _redo.Clear();
+            Recompute();
+            SaveFiles();
         }
     }
 
-    public void SetSamples(int section, string lane, IReadOnlyList<string> files)
+    /// <summary>Sections only name parts of the song now (and mark them on the timeline).</summary>
+    public void SetSections(IReadOnlyList<SectionEntry> sections) => Edit("Change sections", () =>
     {
-        lock (_gate)
-        {
-            var entry = Refine.Sections![section];
-            if (files.Count == 0) entry.Samples.Remove(lane);
-            else entry.Samples[lane] = files.ToList();
-            RefitOne(section, lane);
-        }
-    }
+        _ = new SongSections(sections.Select(s => new Section(s.FirstBar, s.LastBar, s.Name)));   // validates
+        Refine.Sections = sections.Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
+    });
 
-    public void SetThreshold(int section, string lane, double? threshold)
+    /// <summary>The samples a lane plays for the whole song; none goes back to the closest one-shot.</summary>
+    public void SetLaneSamples(string lane, IReadOnlyList<string> files)
     {
-        lock (_gate)
+        _ = SampleRefinement.DrumLanesOf(lane);     // validates the lane
+        Edit(files.Count == 0 ? $"Use the closest {lane} sample" : $"Pick {lane} sample", () =>
         {
-            var entry = Refine.Sections![section];
-            if (threshold is null) entry.Thresholds.Remove(lane);
-            else entry.Thresholds[lane] = threshold.Value;
-            RefitOne(section, lane);
-        }
+            if (files.Count == 0) Refine.LaneSamples.Remove(lane);
+            else Refine.LaneSamples[lane] = files.ToList();
+        });
     }
-
-    // ---- Fixes ---------------------------------------------------------------------------
 
     /// <summary>Adds a hit at <paramref name="time"/> on a sample lane (kick, snare, clap, hat, ...).</summary>
-    public void AddHit(string lane, double time) => Correct(lane, time, add: true);
+    public void AddHit(string lane, double time) => Edit($"Add {lane} hit", () => Correct(lane, time, add: true));
 
-    /// <summary>Rejects the hit nearest <paramref name="time"/> on a sample lane.</summary>
-    public void RejectHit(string lane, double time) => Correct(lane, time, add: false);
+    /// <summary>Removes the hit nearest <paramref name="time"/> on a sample lane.</summary>
+    public void RejectHit(string lane, double time) => Edit($"Remove {lane} hit", () => Correct(lane, time, add: false));
 
     private void Correct(string lane, double time, bool add)
     {
+        _ = SampleRefinement.DrumLanesOf(lane);
+        if (!Refine.Corrections.TryGetValue(lane, out var fixes))
+            Refine.Corrections[lane] = fixes = new LaneCorrections();
+        var (keep, drop) = add ? (fixes.Add, fixes.Reject) : (fixes.Reject, fixes.Add);
+        drop.RemoveAll(t => Math.Abs(t - time) <= 0.035);
+        if (!keep.Any(t => Math.Abs(t - time) <= 0.035)) keep.Add(time);
+    }
+
+    /// <summary>Song, drum and lane levels: saved with the project, but not undo steps.</summary>
+    public void SetLevels(Dictionary<string, double> levels)
+    {
         lock (_gate)
         {
-            if (!Refine.Corrections.TryGetValue(lane, out var fixes))
-                Refine.Corrections[lane] = fixes = new LaneCorrections();
-            var (keep, drop) = add ? (fixes.Add, fixes.Reject) : (fixes.Reject, fixes.Add);
-            drop.RemoveAll(t => Math.Abs(t - time) <= 0.035);
-            if (!keep.Any(t => Math.Abs(t - time) <= 0.035)) keep.Add(time);
-            RefitOne(SectionIndexAt(time), lane);
+            Refine.Levels = levels.Where(kv => double.IsFinite(kv.Value))
+                .ToDictionary(kv => kv.Key, kv => Math.Clamp(kv.Value, 0, 1));
+            Refine.Save(RefinePath);
         }
     }
 
-    // ---- Refitting -----------------------------------------------------------------------
-
-    private void RefitAll()
-    {
-        var input = new DrumTranscriptionInput(Drums, Kit);
-        var plan = Plan();
-        var (hits, _) = SampleRefinement.Refine(input, V1Hits, plan, Refine.Corrections, Refine.KickPitchBank);
-        hits = SampleRefinement.ApplyManualCorrections(hits, Refine.Corrections, plan);
-        _baseHits = GridQuantizer.Snap(hits, Grid);
-        Compose();
-        Save();
-    }
-
-    /// <summary>Refits one lane in one section and swaps its hits in; everything else stays as it is.</summary>
-    private void RefitOne(int section, string lane)
-    {
-        var plan = Plan();
-        var target = plan[section];
-        var lanes = SampleRefinement.DrumLanesOf(lane);
-        bool InTarget(DrumHit h) => lanes.Contains(h.Lane) && h.Time >= target.Start && h.Time < target.End;
-
-        List<DrumHit> fresh;
-        if (target.Samples.TryGetValue(lane, out var files) && files.Count > 0)
-        {
-            var onlyThis = target with { Samples = new Dictionary<string, IReadOnlyList<string>> { [lane] = files } };
-            var (refined, _) = SampleRefinement.Refine(new DrumTranscriptionInput(Drums, Kit), V1Hits, [onlyThis],
-                Refine.Corrections, Refine.KickPitchBank);
-            fresh = refined.Where(InTarget).ToList();
-        }
-        else
-        {
-            // No sample here: v1's hits with the user's fixes.
-            fresh = SampleRefinement.ApplyManualCorrections(V1Hits, Refine.Corrections, plan).Where(InTarget).ToList();
-        }
-        _baseHits = _baseHits.Where(h => !InTarget(h)).Concat(GridQuantizer.Snap(fresh, Grid)).OrderBy(h => h.OutputTime).ToList();
-        Compose();
-        Save();
-    }
-
-    // ---- Sound groups ----------------------------------------------------------------------
+    // ---- Sound groups ------------------------------------------------------------------------
 
     /// <summary>
     /// Groups the drum stem's hits by sound (first time only; later the saved groups are used) and
-    /// gives each group the closest library one-shot unless the user picked one.
+    /// gives each group the closest drum one-shot unless the user picked one.
     /// </summary>
-    public SoundBoard EnsureSounds(IReadOnlyList<SampleShape> library)
+    public SoundBoard EnsureSounds()
     {
         lock (_gate)
         {
             if (Sounds is null)
             {
                 Sounds = SoundBoard.Build(Drums);
-                Sounds.AutoPickSamples(library);
-                Sounds.Save(SoundsPath);
-                Compose();
-                Save();
+                Sounds.AutoPickSamples(_candidates);
+                Recompute();
+                SaveFiles();
             }
             return Sounds;
         }
     }
 
-    /// <summary>Applies one change to the sound groups, then rebuilds the hits and saves.</summary>
-    public void ChangeSounds(Action<SoundBoard> change, IReadOnlyList<SampleShape> library)
+    /// <summary>Applies one change to the sound groups as an undo step.</summary>
+    public void ChangeSounds(string label, Action<SoundBoard> change)
+    {
+        var board = EnsureSounds();
+        Edit(label, () =>
+        {
+            change(board);
+            board.AutoPickSamples(_candidates);
+        });
+    }
+
+    // ---- Undo ----------------------------------------------------------------------------
+
+    public bool Undo() => Step(_undo, _redo);
+
+    public bool Redo() => Step(_redo, _undo);
+
+    private bool Step(List<HistoryEntry> from, List<HistoryEntry> to)
     {
         lock (_gate)
         {
-            change(EnsureSounds(library));
-            Sounds!.AutoPickSamples(library);
-            Sounds.Save(SoundsPath);
-            Compose();
-            Save();
+            if (from.Count == 0) return false;
+            var entry = from[^1];
+            from.RemoveAt(from.Count - 1);
+            to.Add(Capture(entry.Label));
+            Restore(entry);
+            Recompute();
+            SaveFiles();
+            return true;
         }
     }
 
-    /// <summary>Hits = the base hits, except lanes named by a sound group, which come from the groups (snapped to the grid).</summary>
-    private void Compose()
+    private HistoryEntry Capture(string label) => new(label, Refine.ToJson(), Sounds?.ToJson());
+
+    private void Restore(HistoryEntry entry)
     {
+        var levels = Refine.Levels;           // levels are not part of the history
+        Refine = RefineFile.Parse(entry.Refine);
+        Refine.Levels = levels;
+        Refine.SongPath = AudioPath;
+        Sounds = entry.Sounds is null ? null : SoundBoard.FromJson(entry.Sounds, Drums, Sounds);
+    }
+
+    private void LoadHistory()
+    {
+        try
+        {
+            if (!File.Exists(HistoryPath)) return;
+            var file = JsonSerializer.Deserialize<HistoryFile>(File.ReadAllText(HistoryPath));
+            _undo = file?.Undo ?? [];
+            _redo = file?.Redo ?? [];
+        }
+        catch (JsonException) { _undo = []; _redo = []; }     // a damaged history only loses the undo steps
+    }
+
+    // ---- Hits ----------------------------------------------------------------------------
+
+    /// <summary>
+    /// The hits from the user's decisions: the transcription with their added and removed hits,
+    /// snapped to the grid, then the lanes named by sound groups taken from the groups.
+    /// </summary>
+    private void Recompute()
+    {
+        var plain = Plan().Select(p => p with { Samples = new Dictionary<string, IReadOnlyList<string>>() }).ToList();
+        _baseHits = GridQuantizer.Snap(SampleRefinement.ApplyManualCorrections(V1Hits, Refine.Corrections, plain), Grid);
         if (Sounds is null || Sounds.NamedLanes().Count == 0)
         {
             Hits = _baseHits.ToList();
@@ -221,20 +270,59 @@ public sealed class ProjectSession
 
     public List<SectionPlan> Plan() => Refine.ToPlan(Grid, Mix.DurationSeconds);
 
-    public int SectionIndexAt(double time)
+    // ---- Samples -------------------------------------------------------------------------
+
+    /// <summary>What a lane plays: the user's pick for the whole song, else the closest drum one-shot to the lane's hits.</summary>
+    public (IReadOnlyList<string> Files, bool Auto) LaneSamples(string lane)
     {
-        var plan = Plan();
-        for (int i = 0; i < plan.Count; i++)
-            if (time >= plan[i].Start && time < plan[i].End) return i;
-        return plan.Count - 1;
+        lock (_gate)
+        {
+            if (Refine.LaneSamples.TryGetValue(lane, out var files) && files.Count > 0) return (files, false);
+            return Closest(lane) is { } sample ? ([sample.Path], true) : ([], true);
+        }
+    }
+
+    /// <summary>Library one-shots for a lane, closest to the lane's typical hit first (none when it has no hits).</summary>
+    public List<(SampleShape Sample, float Distance)> RankForLane(string lane, int count)
+    {
+        lock (_gate)
+            return LaneShape(lane) is { } shape ? SampleShapes.Rank(shape, _candidates([lane]), count) : [];
+    }
+
+    private SampleShape? Closest(string lane)
+    {
+        var hits = Hits.Where(h => SampleRefinement.SampleLaneOf(h.Lane) == lane).ToList();
+        string key = $"{hits.Count}:{hits.Sum(h => h.Time):F3}";
+        if (_closest.TryGetValue(lane, out var cached) && cached.Key == key) return cached.Sample;
+        var shape = LaneShape(lane);
+        var sample = shape is null ? null : SampleShapes.Rank(shape, _candidates([lane]), 1).Select(r => r.Sample).FirstOrDefault();
+        _closest[lane] = (key, sample);
+        return sample;
+    }
+
+    /// <summary>
+    /// The lane's typical hit as a sound description: the medoid of up to 150 of its hits, spread
+    /// over the song, each described from the drum stem the same way sound groups are.
+    /// </summary>
+    private float[]? LaneShape(string lane)
+    {
+        var times = Hits.Where(h => SampleRefinement.SampleLaneOf(h.Lane) == lane && !h.Silent).Select(h => h.Time).ToList();
+        if (times.Count == 0) return null;
+        if (times.Count > 150) times = Enumerable.Range(0, 150).Select(i => times[(int)((long)i * times.Count / 150)]).ToList();
+        _drumMel ??= MelFeatures.Compute(Drums);
+        var shapes = times.Select(t => ClipExtractor.Shape(_drumMel, t)).ToList();
+        return shapes[SoundGroups.Describe(-1, Enumerable.Range(0, shapes.Count).ToList(), shapes).Medoid];
     }
 
     // ---- Files ---------------------------------------------------------------------------
 
-    public void Save()
+    private void SaveFiles()
     {
         Refine.Save(RefinePath);
+        if (Sounds is not null) Sounds.Save(SoundsPath);
+        else if (File.Exists(SoundsPath)) File.Delete(SoundsPath);
         HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);
+        File.WriteAllText(HistoryPath, JsonSerializer.Serialize(new HistoryFile(_undo, _redo)));
     }
 
     public string ExportMidi()
@@ -256,7 +344,7 @@ public sealed class ProjectSession
     {
         lock (_gate)
         {
-            var render = MixRenderer.Render(mode, Mix, Drums, Hits, Plan(), levels);
+            var render = MixRenderer.Render(mode, Mix, Drums, Hits, lane => LaneSamples(lane).Files, levels);
             string name = string.Concat(Path.GetFileNameWithoutExtension(AudioPath).Split(Path.GetInvalidFileNameChars()));
             string path = Path.Combine(OutDir, $"{name} - {mode.ToString().ToLowerInvariant()}.mp3");
             Mp3Writer.Write(path, render.Audio);
@@ -293,6 +381,7 @@ public sealed class ProjectSession
         }).ToArray());
     }
 }
+
 
 /// <summary>
 /// The transcriber's hits (before refinement) saved with the stems, so reopening a song skips

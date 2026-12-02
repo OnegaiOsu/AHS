@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, fileName, type Job, type Project, type Status } from './api'
+import { api, fileName, type Job, type Project, type SavedProject, type Status } from './api'
 import { AudioEngine, DEFAULT_LEVELS, useEngine } from './audio'
 import { Editor } from './Editor'
 import { Fader } from './Fader'
@@ -23,8 +23,54 @@ export default function App() {
   const [engine] = useState(() => new AudioEngine())
   const { levels } = useEngine(engine)
   const [zoom, setZoom] = useState(1)
+  const [projects, setProjects] = useState<SavedProject[]>([])
+  const [historyVersion, setHistoryVersion] = useState(0)     // remounts the Sounds view after an undo
 
   useEffect(() => onUiZoom(setZoom), [])
+
+  // Saved projects for the open screen.
+  useEffect(() => {
+    if (project) return
+    api.projects().then(setProjects).catch(() => setProjects([]))
+  }, [project])
+
+  // A project's song, drum and lane levels come with it, and are saved with it as they change.
+  const projectSong = project?.song.path
+  useEffect(() => {
+    if (!projectSong) return
+    api.project().then(p => { if (p.levels) engine.applyProjectLevels(p.levels) }).catch(() => { /* keep current levels */ })
+  }, [engine, projectSong])
+  useEffect(() => {
+    if (!projectSong) return
+    const id = window.setTimeout(() => void api.setLevels(engine.projectLevels()).catch(() => { /* saved next time */ }), 600)
+    return () => window.clearTimeout(id)
+  }, [engine, levels, projectSong])
+
+  const step = useCallback(async (direction: 'undo' | 'redo') => {
+    if (!project || (direction === 'undo' ? !project.history.undo : !project.history.redo)) return
+    setError(null)
+    try {
+      const next = await (direction === 'undo' ? api.undo() : api.redo())
+      setProject(next)
+      engine.setProject(next)
+      await engine.refresh()
+      setHistoryVersion(v => v + 1)
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }, [engine, project])
+
+  // Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes, except while typing in a field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.ctrlKey || (e.target as HTMLElement).tagName === 'INPUT') return
+      const key = e.key.toLowerCase()
+      if (key === 'z' && !e.shiftKey) { e.preventDefault(); void step('undo') }
+      if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); void step('redo') }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [step])
 
   // Escape stops every sound; Ctrl+= / Ctrl+- / Ctrl+0 change the UI size in the desktop app.
   useEffect(() => {
@@ -93,6 +139,13 @@ export default function App() {
           <button className={tab === 'editor' ? 'on' : ''} onClick={() => setTab('editor')}>Editor</button>
           <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.stop(); setTab('sounds') }}>Sounds</button>
         </>}
+        {project && !processing && <>
+          <button disabled={!project.history.undo} onClick={() => void step('undo')}
+                  title={project.history.undo ? `Undo: ${project.history.undo} (Ctrl+Z)` : 'Nothing to undo'}>Undo</button>
+          <button disabled={!project.history.redo} onClick={() => void step('redo')}
+                  title={project.history.redo ? `Redo: ${project.history.redo} (Ctrl+Y)` : 'Nothing to redo'}>Redo</button>
+          <span className="dim" title="Every change is saved with the song's project as you make it">Saved</span>
+        </>}
         <span style={{ flex: 1 }} />
         <Fader label="Volume" value={levels.master} reset={DEFAULT_LEVELS.master}
                onChange={v => engine.setLevel('master', v)} title="Master volume for everything you hear" />
@@ -102,7 +155,7 @@ export default function App() {
       <div style={{ minHeight: 0, display: 'grid' }}>
         {project && !processing ? (
           tab === 'sounds'
-            ? <Sounds project={project} setProject={setProject} engine={engine} onError={setError} />
+            ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={setError} />
             : <Editor project={project} setProject={setProject} engine={engine} onError={setError} />
         ) : processing ? (
           <Processing job={job} />
@@ -116,9 +169,17 @@ export default function App() {
                      onKeyDown={e => e.key === 'Enter' && path && open(path.replace(/^"|"$/g, ''))} />
               <button className="primary" disabled={!path} onClick={() => open(path.replace(/^"|"$/g, ''))}>Open</button>
             </div>
-            {recent.length > 0 && <>
+            {projects.length > 0 && <>
+              <h3>Saved projects</h3>
+              {projects.map(p => (
+                <button key={p.song} style={{ textAlign: 'left' }} onClick={() => open(p.song)} title={p.song}>
+                  <b>{p.name}</b> <span className="dim">· saved {new Date(p.saved).toLocaleString()}</span>
+                </button>
+              ))}
+            </>}
+            {recent.filter(r => !projects.some(p => p.song === r)).length > 0 && <>
               <h3>Recent</h3>
-              {recent.map(r => <button key={r} style={{ textAlign: 'left' }} onClick={() => open(r)}>{r}</button>)}
+              {recent.filter(r => !projects.some(p => p.song === r)).map(r => <button key={r} style={{ textAlign: 'left' }} onClick={() => open(r)}>{r}</button>)}
             </>}
           </div>
         )}

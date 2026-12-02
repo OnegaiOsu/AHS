@@ -45,10 +45,33 @@ api.MapGet("/job", (AppState s) => s.Job is null ? Results.NoContent() : Results
 api.MapGet("/project", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(ProjectView(s.Session)));
 
 api.MapPut("/sections", (AppState s, List<SectionEntry> sections) => Mutate(s, p => p.SetSections(sections)));
-api.MapPut("/sections/{index:int}/samples/{lane}", (AppState s, int index, string lane, SamplesRequest request) =>
-    Mutate(s, p => p.SetSamples(index, lane, request.Files)));
-api.MapPut("/sections/{index:int}/thresholds/{lane}", (AppState s, int index, string lane, ThresholdRequest request) =>
-    Mutate(s, p => p.SetThreshold(index, lane, request.Threshold)));
+api.MapPut("/lanes/{lane}/samples", (AppState s, string lane, SamplesRequest request) => Mutate(s, p => p.SetLaneSamples(lane, request.Files)));
+api.MapGet("/lanes/{lane}/rank", (AppState s, string lane) => s.Session is null ? Results.NotFound() :
+    Results.Json(s.Session.RankForLane(lane, 40).Select(r => new
+    {
+        path = r.Sample.Path, name = Path.GetFileNameWithoutExtension(r.Sample.Path), seconds = Math.Round(r.Sample.Seconds, 3),
+        distance = Math.Round(r.Distance, 3),
+    })));
+api.MapPost("/undo", (AppState s) => Mutate(s, p => p.Undo()));
+api.MapPost("/redo", (AppState s) => Mutate(s, p => p.Redo()));
+api.MapPut("/levels", (AppState s, Dictionary<string, double> levels) =>
+{
+    if (s.Session is null) return Results.NotFound();
+    s.Session.SetLevels(levels);
+    return Results.NoContent();
+});
+// Saved projects: every song folder under out/app with a project file, most recently changed first.
+api.MapGet("/projects", (AppState s) => Results.Json(
+    (Directory.Exists(s.OutputRoot) ? Directory.GetDirectories(s.OutputRoot) : [])
+        .Select(dir => Path.Combine(dir, RefineFile.DefaultName)).Where(File.Exists)
+        .Select(file =>
+        {
+            try { return (File: file, Song: RefineFile.Parse(File.ReadAllText(file)).SongPath); }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException) { return (File: file, Song: null); }
+        })
+        .Where(x => x.Song is not null && File.Exists(x.Song))
+        .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
+        .Select(x => new { song = x.Song, name = Path.GetFileNameWithoutExtension(x.Song), saved = File.GetLastWriteTimeUtc(x.File) })));
 api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.AddHit(request.Lane, request.Time)));
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
 api.MapPost("/export", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(new { path = s.Session.ExportMidi() }));
@@ -66,17 +89,23 @@ api.MapPost("/export/mp3", (AppState s, Mp3Request request) =>
 
 // ---- Sound groups ------------------------------------------------------------------------
 
-api.MapGet("/sounds", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(SoundsView(s.Session, s.Session.EnsureSounds(s.SampleShapes()))));
-api.MapPost("/sounds/{id:int}/split", (AppState s, int id) => ChangeSounds(s, b => b.Split(id)));
-api.MapPost("/sounds/{id:int}/merge", (AppState s, int id, MergeRequest request) => ChangeSounds(s, b => b.Merge(id, request.Other)));
-api.MapPut("/sounds/{id:int}/lanes", (AppState s, int id, LanesRequest request) => ChangeSounds(s, b => b.SetLanes(id, request.Lanes)));
-api.MapPut("/sounds/{id:int}/sample", (AppState s, int id, SampleRequest request) => ChangeSounds(s, b => b.SetSample(id, request.Path)));
+api.MapGet("/sounds", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(SoundsView(s.Session, s.Session.EnsureSounds())));
+api.MapPost("/sounds/{id:int}/split", (AppState s, int id) => ChangeSounds(s, "Split a sound group", b => b.Split(id)));
+api.MapPost("/sounds/{id:int}/merge", (AppState s, int id, MergeRequest request) => ChangeSounds(s, "Merge sound groups", b => b.Merge(id, request.Other)));
+api.MapPut("/sounds/{id:int}/lanes", (AppState s, int id, LanesRequest request) => ChangeSounds(s, "Name a sound group", b => b.SetLanes(id, request.Lanes)));
+api.MapPut("/sounds/{id:int}/sample", (AppState s, int id, SampleRequest request) => ChangeSounds(s, "Pick a sound group's sample", b => b.SetSample(id, request.Path)));
+// The editor's pick for a lane whose hits come from sound groups: every group named for it plays it.
+api.MapPut("/lanes/{lane}/group-samples", (AppState s, string lane, SampleRequest request) =>
+    ChangeSounds(s, $"Pick {lane} sample", b =>
+    {
+        foreach (var group in b.File.Groups.Where(g => g.Lanes.Contains(lane)).ToList()) b.SetSample(group.Id, request.Path);
+    }));
 api.MapGet("/sounds/{id:int}/rank", (AppState s, int id) =>
 {
     if (s.Session?.Sounds is not { } board) return Results.NotFound();
     var group = board.Group(id);
     var target = board.Shapes[board.Medoid(group)];
-    return Results.Json(SampleShapes.Rank(target, s.SampleShapes(), 12)
+    return Results.Json(SampleShapes.Rank(target, s.Candidates(group.Lanes), 40)
         .Select(r => new { path = r.Sample.Path, name = Path.GetFileNameWithoutExtension(r.Sample.Path), seconds = Math.Round(r.Sample.Seconds, 3), distance = Math.Round(r.Distance, 3) }));
 });
 
@@ -134,12 +163,12 @@ static IResult Mutate(AppState state, Action<ProjectSession> change)
     }
 }
 
-static IResult ChangeSounds(AppState state, Action<SoundBoard> change)
+static IResult ChangeSounds(AppState state, string label, Action<SoundBoard> change)
 {
     if (state.Session is null) return Results.NotFound();
     try
     {
-        state.Session.ChangeSounds(change, state.SampleShapes());
+        state.Session.ChangeSounds(label, change);
         return Results.Json(new { sounds = SoundsView(state.Session, state.Session.Sounds!), project = ProjectView(state.Session) });
     }
     catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -172,6 +201,17 @@ static object ProjectView(ProjectSession p) => new
     plan = p.Plan().Select(x => new { x.Name, start = Math.Max(0, x.Start), end = Math.Min(p.Mix.DurationSeconds, x.End) }),
     corrections = p.Refine.Corrections,
     lanes = SampleRefinement.LaneNames,
+    laneSamples = SampleRefinement.LaneNames.ToDictionary(lane => lane, lane =>
+    {
+        var (files, auto) = p.LaneSamples(lane);
+        return new { files, auto };
+    }),
+    // Lanes whose hits come from sound groups, and those groups: their samples are picked per group.
+    soundLanes = SampleRefinement.LaneNames.ToDictionary(lane => lane, lane =>
+        p.Sounds?.File.Groups.Where(g => g.Lanes.Contains(lane)).Select(g => new { g.Id, g.Sample, g.SampleAuto }).ToList()
+        ?? []),
+    history = new { undo = p.UndoLabel, redo = p.RedoLabel },
+    levels = p.Refine.Levels,
     hits = p.Hits.Select(h => new
     {
         lane = h.Lane.ToString(),
@@ -182,6 +222,7 @@ static object ProjectView(ProjectSession p) => new
         confidence = h.Confidence,
         flag = h.Flag,
         sample = h.Sample,
+        silent = h.Silent,
     }),
 };
 
@@ -213,7 +254,6 @@ static string FindRepositoryRoot()
 
 record OpenRequest(string Path);
 record SamplesRequest(List<string> Files);
-record ThresholdRequest(double? Threshold);
 record HitRequest(string Lane, double Time);
 record MergeRequest(int Other);
 record LanesRequest(List<string> Lanes);

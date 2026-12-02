@@ -47,6 +47,12 @@ public sealed class RefineFile
     [JsonPropertyName("samples")] public Dictionary<string, List<string>>? Samples { get; set; }
     [JsonPropertyName("kickPitchBank")] public List<double>? KickPitchBank { get; set; }
     [JsonPropertyName("corrections")] public SongCorrections Corrections { get; set; } = new();
+    /// <summary>The song this project belongs to (listed on the open screen).</summary>
+    [JsonPropertyName("songPath")] public string? SongPath { get; set; }
+    /// <summary>The samples the user picked for each lane, for the whole song. Lanes not listed play the closest one-shot.</summary>
+    [JsonPropertyName("laneSamples")] public Dictionary<string, List<string>> LaneSamples { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Song and drum levels and each lane's, as slider positions (not part of the undo history).</summary>
+    [JsonPropertyName("levels")] public Dictionary<string, double>? Levels { get; set; }
 
     public static RefineFile Load(string path)
     {
@@ -66,8 +72,15 @@ public sealed class RefineFile
         return file;
     }
 
-    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, WriteOptions));
+    public void Save(string path) => File.WriteAllText(path, ToJson());
 
+    public string ToJson() => JsonSerializer.Serialize(this, WriteOptions);
+
+    /// <summary>Reads a saved state back (an undo step); files are not checked, they were when it was saved.</summary>
+    public static RefineFile Parse(string json) =>
+        JsonSerializer.Deserialize<RefineFile>(json, ReadOptions) ?? throw new InvalidDataException("Empty project state.");
+
+    [JsonIgnore]
     public bool HasSamples => (Samples?.Values.Any(v => v.Count > 0) ?? false)
                               || (Sections?.Any(s => s.Samples.Values.Any(v => v.Count > 0)) ?? false);
 

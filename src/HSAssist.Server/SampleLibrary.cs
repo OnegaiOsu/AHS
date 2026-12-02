@@ -41,10 +41,18 @@ public sealed class SampleLibrary
         var extra = (extraFolders ?? []).Where(Directory.Exists)
             .SelectMany(f => Directory.EnumerateFiles(f, "*.wav")).Select(ToEntry);
         return extra.Concat(Entries)
+            .DistinctBy(e => e.Path, StringComparer.OrdinalIgnoreCase)       // a sample is listed once
             .Where(e => words.All(w => e.Name.Contains(w, StringComparison.OrdinalIgnoreCase)
                                     || e.Folder.Contains(w, StringComparison.OrdinalIgnoreCase)
                                     || e.Tags.Contains(w)))
             .Take(limit);     // in the library's own pack and folder order, never re-sorted
+    }
+
+    /// <summary>True when the folder is one of the library's roots or inside one.</summary>
+    public bool Contains(string folder)
+    {
+        string full = Path.GetFullPath(folder).TrimEnd('\\') + "\\";
+        return _roots.Any(root => full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>True when the path is a WAV inside the library or one of the allowed extra folders.</summary>

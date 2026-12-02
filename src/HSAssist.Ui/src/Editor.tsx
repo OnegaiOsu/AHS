@@ -186,7 +186,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     if (!s || bar === s.firstBar) return
     const next = [...project.sections]
     next.splice(index, 1, { ...s, lastBar: bar - 1 },
-      { ...s, name: `${s.name} b`, firstBar: bar, samples: { ...s.samples }, thresholds: { ...s.thresholds } })
+      { ...s, name: `${s.name} b`, firstBar: bar })
     void saveSections(next)
   }
   const mergeWithNext = () => {
@@ -264,13 +264,13 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         <div className="lanes">
           {LANES.map(lane => (
             <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position} onWheel={onWheel}
-                     section={section} sectionIndex={selectedSection}
+                     sectionIndex={selectedSection}
                      muted={muted.has(lane.id)}
                      level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
                      onMute={() => setMuted(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      onPick={() => setPickerLane(lane.id)}
-                     onClearSamples={() => run(`Refitting ${lane.label}`, () => api.setSamples(selectedSection, lane.id, []))}
-                     onThreshold={t => run(`Refitting ${lane.label}`, () => api.setThreshold(selectedSection, lane.id, t))}
+                     onPreview={path => void engine.preview(path)}
+                     onUseClosest={() => run(`Using the closest ${lane.label}`, () => api.setLaneSamples(lane.id, []))}
                      onAdd={t => run(`Adding a ${lane.label} hit`, () => api.addHit(lane.id, snapTime(t)))}
                      onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))} />
           ))}
@@ -289,8 +289,10 @@ export function Editor({ project, setProject, engine, onError }: Props) {
       </div>
 
       {pickerLane && (
-        <SamplePicker lane={pickerLane} section={section} engine={engine}
-                      onAssign={(files) => run(`Fitting ${pickerLane}`, () => api.setSamples(selectedSection, pickerLane, files))}
+        <SamplePicker lane={pickerLane} project={project} engine={engine}
+                      onAssign={files => (project.soundLanes[pickerLane]?.length ?? 0) > 0
+                        ? run(`Setting ${pickerLane}`, async () => (await api.setLaneGroupSample(pickerLane, files[0])).project)
+                        : run(`Setting ${pickerLane}`, () => api.setLaneSamples(pickerLane, files))}
                       onClose={() => setPickerLane(null)} />
       )}
     </div>
@@ -514,18 +516,22 @@ function Timeline({ project, view, position, onWheel, onWidth, selectedSection, 
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, section, sectionIndex, muted, level, onLevel, onMute, onPick, onClearSamples, onThreshold, onAdd, onReject }: {
+function LaneRow({ lane, project, view, position, onWheel, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject }: {
   lane: typeof LANES[number]; project: Project; view: View; position: number; onWheel: WheelHandler
-  section: SectionEntry; sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
-  onMute: () => void; onPick: () => void; onClearSamples: () => void
-  onThreshold: (t: number | null) => void; onAdd: (t: number) => void; onReject: (t: number) => void
+  sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
+  onMute: () => void; onPick: () => void; onPreview: (path: string) => void; onUseClosest: () => void
+  onAdd: (t: number) => void; onReject: (t: number) => void
 }) {
   const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
   const span = project.plan[sectionIndex]
   const inSection = hits.filter(h => h.time >= span.start && h.time < span.end).length
-  const samples = section.samples[lane.id] ?? []
-  const threshold = section.thresholds[lane.id]
-  const [pending, setPending] = useState<number | null>(null)
+  const groups = project.soundLanes[lane.id] ?? []
+  const own = project.laneSamples[lane.id] ?? { files: [], auto: true }
+  // A lane named by sound groups plays the groups' samples; otherwise its own pick or the closest one-shot.
+  const shown = groups.length > 0
+    ? [...new Set(groups.map(g => g.sample).filter((x): x is string => !!x))]
+    : own.files
+  const auto = groups.length > 0 ? groups.every(g => g.sampleAuto) : own.auto
 
   const { ref } = useCanvas((ctx, w, h) => {
     ctx.fillStyle = cssVar('--bg')
@@ -556,19 +562,15 @@ function LaneRow({ lane, project, view, position, onWheel, section, sectionIndex
           <Fader compact value={level} onChange={onLevel} title={`${lane.label} volume`} />
           <button className={muted ? 'on' : ''} onClick={onMute} title="Mute this lane's samples">M</button>
         </div>
-        <div className="slot" title={samples.join('\n')}>
-          {samples.length > 0 ? samples.map(fileName).join(' + ') : 'No sample in this section (v1 hits)'}
+        <div className="slot" title={shown.join('\n')}>
+          {groups.length > 0 && <span className="dim">Sound groups: </span>}
+          {shown.length > 0 ? shown.map(fileName).join(' + ') : 'No drum one-shot found'}
+          {shown.length > 0 && auto && <span className="dim"> (closest)</span>}
         </div>
         <div className="controls">
-          <button onClick={onPick}>{samples.length ? 'Change' : 'Pick sample'}</button>
-          {samples.length > 0 && <button onClick={onClearSamples}>Clear</button>}
-          {samples.length > 0 && <>
-            <input type="range" min={0.1} max={3} step={0.05} value={pending ?? threshold ?? 1}
-                   onChange={e => setPending(Number(e.target.value))}
-                   onMouseUp={() => { if (pending !== null) { onThreshold(pending); setPending(null) } }}
-                   title="Threshold for hits the transcription missed, relative to its typical hit on this lane (1 = as strong). Its own hits stay down to a tenth of this." />
-            <span className="mono dim">{(pending ?? threshold ?? 1).toFixed(2)}</span>
-          </>}
+          <button onClick={onPick} title="Choose this lane's sample for the whole song">Change</button>
+          {shown.length > 0 && <button onClick={() => onPreview(shown[0])} title="Play the sample">▶</button>}
+          {!auto && groups.length === 0 && <button onClick={onUseClosest} title="Go back to the closest one-shot">Closest</button>}
         </div>
       </div>
       <div className="canvas-wrap">
