@@ -1,0 +1,56 @@
+using NAudio.MediaFoundation;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
+
+namespace HSAssist.Core.Audio;
+
+/// <summary>
+/// Writes MP3 with Windows' own encoder (Media Foundation, built into Windows 8 and later), so no
+/// extra encoder has to be installed. The encoder takes 16-bit stereo or mono at 44.1 or 48 kHz;
+/// other rates are resampled first.
+/// </summary>
+public static class Mp3Writer
+{
+    public const int DefaultBitRate = 320_000;
+
+    public static void Write(string path, AudioBuffer audio, int bitRate = DefaultBitRate)
+    {
+        if (audio.SampleRate is not (44100 or 48000))
+            audio = Resampler.Resample(audio, audio.SampleRate > 44100 ? 48000 : 44100);
+        if (audio.ChannelCount > 2) audio = audio.ToStereo();
+
+        MediaFoundationApi.Startup();
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var provider = new SampleToWaveProvider16(new BufferProvider(audio));
+        // Write to a temporary name first so a failed encode never leaves half a file behind.
+        string temporary = path + ".part.mp3";
+        try
+        {
+            MediaFoundationEncoder.EncodeToMp3(provider, temporary, bitRate);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    /// <summary>Reads an <see cref="AudioBuffer"/> as interleaved float samples.</summary>
+    private sealed class BufferProvider(AudioBuffer audio) : ISampleProvider
+    {
+        private long _position;
+
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(audio.SampleRate, audio.ChannelCount);
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            int channels = audio.ChannelCount;
+            int frames = (int)Math.Min(count / channels, audio.Length - _position);
+            for (int i = 0; i < frames; i++)
+                for (int c = 0; c < channels; c++)
+                    buffer[offset + i * channels + c] = audio.Channels[c][_position + i];
+            _position += frames;
+            return frames * channels;
+        }
+    }
+}

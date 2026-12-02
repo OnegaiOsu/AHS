@@ -1,36 +1,93 @@
 // Playback on one Web Audio clock: the song (or the song without drums) and the sample pattern are
 // scheduled against the same AudioContext time, so they stay sample-accurate to each other.
+//
+// The engine is the only owner of sound: starting anything (the song, a sample preview, a sound
+// group's audition) first stops everything else. Every start belongs to a "generation"; work that
+// was still loading when something newer started (a sample buffer, the song file) finds its
+// generation stale and never plays, so nothing can leak in after a stop.
+import { useSyncExternalStore } from 'react'
 import { api, type Hit, type Project } from './api'
 
 export type SourceMode = 'original' | 'pattern' | 'layered' | 'replaced'
 
+/** Slider positions 0..1 (gain is the square, so the middle of a slider sounds like half as loud). */
+export type Levels = { master: number; song: number; drums: number; lanes: Record<string, number> }
+
+/** What is sounding now: the song, one sample (tag = its path), or a group's audition (tag = group id). */
+export type Playback = { kind: 'song' | 'sample' | 'clips'; tag?: string } | null
+
+export const DEFAULT_LEVELS: Levels = { master: 0.85, song: 1, drums: 0.95, lanes: {} }
+const LEVELS_KEY = 'hsassist.levels'
+
 const LOOKAHEAD = 0.25     // seconds of pattern scheduled ahead of the playhead
 const TICK_MS = 40
 
+/** Slider position to linear gain. */
+export const gainOf = (level: number) => level * level
+
+function loadLevels(): Levels {
+  try {
+    const saved = JSON.parse(localStorage.getItem(LEVELS_KEY) ?? 'null')
+    if (saved && typeof saved === 'object') return { ...DEFAULT_LEVELS, ...saved, lanes: { ...(saved.lanes ?? {}) } }
+  } catch { /* storage unavailable: defaults */ }
+  return { ...DEFAULT_LEVELS, lanes: {} }
+}
+
 export class AudioEngine {
   private readonly context = new AudioContext({ latencyHint: 'interactive' })
+  private readonly masterGain = this.context.createGain()
+  private readonly limiter = this.context.createDynamicsCompressor()
   private readonly songGain = this.context.createGain()
   private readonly patternGain = this.context.createGain()
+  private readonly laneGains = new Map<string, GainNode>()
   private readonly buffers = new Map<string, Promise<AudioBuffer>>()
-  private songSource: AudioBufferSourceNode | null = null
-  private patternSources: AudioBufferSourceNode[] = []
+  private readonly listeners = new Set<() => void>()
+  private sources: AudioScheduledSourceNode[] = []
   private timer: number | null = null
+  private generation = 0
   private startedAt = 0          // context time when song position `offset` was playing
   private offset = 0
   private scheduledUntil = 0      // song time up to which pattern hits are scheduled
   private project: Project | null = null
+  private snapshot: { now: Playback; levels: Levels }
 
   mode: SourceMode = 'layered'
   loop: { start: number; end: number } | null = null
   muted = new Set<string>()
 
   constructor() {
-    this.songGain.connect(this.context.destination)
-    this.patternGain.connect(this.context.destination)
-    this.patternGain.gain.value = 0.9
+    // Song and pattern meet in a peak limiter (like the MP3 export's), so stacked samples never
+    // clip; the master volume after it is only the listening level.
+    this.limiter.threshold.value = -1
+    this.limiter.knee.value = 0
+    this.limiter.ratio.value = 20
+    this.limiter.attack.value = 0.003
+    this.limiter.release.value = 0.08
+    this.limiter.connect(this.masterGain)
+    this.masterGain.connect(this.context.destination)
+    this.songGain.connect(this.limiter)
+    this.patternGain.connect(this.limiter)
+    this.snapshot = { now: null, levels: loadLevels() }
+    this.applyLevels()
   }
 
-  get playing() { return this.songSource !== null || this.timer !== null }
+  // ---- State for React -------------------------------------------------------------------
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  getSnapshot = () => this.snapshot
+
+  private update(change: Partial<{ now: Playback; levels: Levels }>) {
+    this.snapshot = { ...this.snapshot, ...change }
+    for (const listener of this.listeners) listener()
+  }
+
+  get now(): Playback { return this.snapshot.now }
+  get levels(): Levels { return this.snapshot.levels }
+  get playing() { return this.snapshot.now?.kind === 'song' }
 
   /** Current song position in seconds. */
   get position(): number {
@@ -41,63 +98,111 @@ export class AudioEngine {
 
   setProject(project: Project) { this.project = project }
 
-  setLevels(song: number, pattern: number) {
-    this.songGain.gain.value = song
-    this.patternGain.gain.value = pattern
+  // ---- Levels ----------------------------------------------------------------------------
+
+  setLevel(key: 'master' | 'song' | 'drums', value: number) {
+    this.saveLevels({ ...this.levels, [key]: value })
   }
 
-  /** Plays a sample once (auditioning in the picker). */
-  async preview(path: string) {
+  setLaneLevel(lane: string, value: number) {
+    this.saveLevels({ ...this.levels, lanes: { ...this.levels.lanes, [lane]: value } })
+  }
+
+  laneLevel(lane: string) { return this.levels.lanes[lane] ?? 1 }
+
+  private saveLevels(levels: Levels) {
+    this.update({ levels })
+    this.applyLevels()
+    try { localStorage.setItem(LEVELS_KEY, JSON.stringify(levels)) } catch { /* not remembered */ }
+  }
+
+  private applyLevels() {
+    const { master, song, drums } = this.levels
+    const now = this.context.currentTime
+    // Short ramps, so dragging a slider never clicks.
+    this.masterGain.gain.setTargetAtTime(gainOf(master), now, 0.015)
+    this.songGain.gain.setTargetAtTime(gainOf(song), now, 0.015)
+    this.patternGain.gain.setTargetAtTime(gainOf(drums), now, 0.015)
+    for (const [lane, node] of this.laneGains) node.gain.setTargetAtTime(gainOf(this.laneLevel(lane)), now, 0.015)
+  }
+
+  private laneGain(lane: string): GainNode {
+    let node = this.laneGains.get(lane)
+    if (!node) {
+      node = this.context.createGain()
+      node.gain.value = gainOf(this.laneLevel(lane))
+      node.connect(this.patternGain)
+      this.laneGains.set(lane, node)
+    }
+    return node
+  }
+
+  // ---- Starting and stopping ---------------------------------------------------------------
+
+  /** Stops every sound the engine has started or is about to start. */
+  stopAll() {
+    if (this.playing) this.offset = this.position
+    this.generation++
+    if (this.timer !== null) window.clearInterval(this.timer)
+    this.timer = null
+    for (const s of this.sources) { try { s.stop() } catch { /* never started or already ended */ } }
+    this.sources = []
+    if (this.now) this.update({ now: null })
+  }
+
+  /** Stops playback (the playhead stays where it is). */
+  stop() { this.stopAll() }
+
+  /** Plays one sample (auditioning a library sample); with `toggle`, playing the same one again stops it. */
+  async preview(path: string, toggle = true) {
+    if (toggle && this.now?.kind === 'sample' && this.now.tag === path) { this.stopAll(); return }
+    this.stopAll()
+    const generation = this.generation
     const buffer = await this.load(api.sampleUrl(path))
     await this.context.resume()
-    const source = this.context.createBufferSource()
-    source.buffer = buffer
-    source.connect(this.context.destination)
-    source.start()
+    if (generation !== this.generation) return
+    const source = this.start(buffer, this.masterGain, this.context.currentTime)
+    this.update({ now: { kind: 'sample', tag: path } })
+    source.onended = () => { if (generation === this.generation) this.stopAll() }
   }
 
-  /** Plays short cuts of the drum stem one after another (a sound group's audition); returns when queued. */
-  async playClips(times: number[], length = 0.3, gap = 0.15) {
-    this.stop()
+  /** Plays short cuts of the drum stem one after another (a sound group's audition). */
+  async playClips(tag: string, times: number[], length = 0.3, gap = 0.15) {
+    this.stopAll()
+    const generation = this.generation
+    this.update({ now: { kind: 'clips', tag } })
     const drums = await this.load('/api/audio/drums')
     await this.context.resume()
+    if (generation !== this.generation) return
     let when = this.context.currentTime + 0.05
+    let last: AudioBufferSourceNode | null = null
     for (const t of times) {
-      const source = this.context.createBufferSource()
-      source.buffer = drums
       const gain = this.context.createGain()
       gain.gain.setValueAtTime(1, when + length - 0.01)
       gain.gain.linearRampToValueAtTime(0, when + length)
-      source.connect(gain).connect(this.context.destination)
-      source.start(when, Math.max(0, t - 0.005), length)
-      this.patternSources.push(source)
-      source.onended = () => { this.patternSources = this.patternSources.filter(s => s !== source) }
+      gain.connect(this.masterGain)
+      last = this.start(drums, gain, when, Math.max(0, t - 0.005), length)
       when += length + gap
     }
-  }
-
-  /** Stops an audition started with playClips. */
-  stopClips() {
-    for (const s of this.patternSources) { try { s.stop() } catch { /* already ended */ } }
-    this.patternSources = []
+    if (last) last.onended = () => { if (generation === this.generation) this.stopAll() }
+    else this.stopAll()
   }
 
   async play(from: number) {
+    this.stopAll()
+    const generation = this.generation
+    this.offset = from
+    this.startedAt = this.context.currentTime
+    this.update({ now: { kind: 'song' } })
     await this.context.resume()
-    this.stopSources()
     const songUrl = this.mode === 'replaced' ? '/api/audio/nodrums' : '/api/audio/song'
     const song = this.mode === 'pattern' ? null : await this.load(songUrl)
-    this.offset = from
+    if (generation !== this.generation) return
     this.startedAt = this.context.currentTime + 0.05
     this.scheduledUntil = from
     if (song) this.startSong(song, from, this.startedAt)
-    this.timer = window.setInterval(() => this.schedule(), TICK_MS)
-    this.schedule()
-  }
-
-  stop() {
-    this.offset = this.position
-    this.stopSources()
+    this.timer = window.setInterval(() => this.schedule(generation), TICK_MS)
+    this.schedule(generation)
   }
 
   /** Moves the playhead; keeps playing if it was playing. */
@@ -111,6 +216,16 @@ export class AudioEngine {
     if (this.playing) await this.play(this.position)
   }
 
+  private start(buffer: AudioBuffer, destination: AudioNode, when: number, offset = 0, duration?: number) {
+    const source = this.context.createBufferSource()
+    source.buffer = buffer
+    source.connect(destination)
+    source.start(Math.max(when, this.context.currentTime), offset, duration)
+    this.sources.push(source)
+    source.addEventListener('ended', () => { this.sources = this.sources.filter(s => s !== source) })
+    return source
+  }
+
   private startSong(buffer: AudioBuffer, from: number, when: number) {
     const source = this.context.createBufferSource()
     source.buffer = buffer
@@ -121,23 +236,16 @@ export class AudioEngine {
       source.loopEnd = this.loop.end
     }
     source.start(when, Math.max(0, from))
-    this.songSource = source
-  }
-
-  private stopSources() {
-    if (this.timer !== null) window.clearInterval(this.timer)
-    this.timer = null
-    this.songSource?.stop()
-    this.songSource = null
-    for (const s of this.patternSources) { try { s.stop() } catch { /* already ended */ } }
-    this.patternSources = []
+    this.sources.push(source)
   }
 
   /** Schedules the pattern hits that fall in the next LOOKAHEAD seconds (wrapping around the loop). */
-  private schedule() {
+  private schedule(generation: number) {
     const project = this.project
-    if (!project || this.mode === 'original') return
+    if (!project || generation !== this.generation) return
     const now = this.offset + (this.context.currentTime - this.startedAt)
+    if (!this.loop && now > project.song.duration + 2) { this.stopAll(); this.offset = project.song.duration; return }
+    if (this.mode === 'original') return
     const horizon = now + LOOKAHEAD
     while (this.scheduledUntil < horizon) {
       const from = this.scheduledUntil
@@ -145,7 +253,7 @@ export class AudioEngine {
       for (const hit of project.hits) {
         const songTime = this.loopTime(hit.output, from)
         if (songTime === null || songTime < from || songTime >= to) continue
-        void this.trigger(hit, this.startedAt + (songTime - this.offset))
+        void this.trigger(hit, this.startedAt + (songTime - this.offset), generation)
       }
       this.scheduledUntil = to
     }
@@ -168,19 +276,16 @@ export class AudioEngine {
     return start + (Math.max(0, pass) + 1) * length
   }
 
-  private async trigger(hit: Hit, when: number) {
-    if (this.muted.has(hit.sampleLane) || when < this.context.currentTime - 0.01) return
-    const files = this.samplesFor(hit)
-    for (const file of files) {
+  private async trigger(hit: Hit, when: number, generation: number) {
+    if (this.muted.has(hit.sampleLane)) return
+    for (const file of this.samplesFor(hit)) {
       const buffer = await this.load(api.sampleUrl(file))
-      const source = this.context.createBufferSource()
-      source.buffer = buffer
+      // A stop (or a restart) while the sample was loading: it must not sound.
+      if (generation !== this.generation || when < this.context.currentTime - 0.01) return
       const gain = this.context.createGain()
       gain.gain.value = 0.25 + 0.75 * hit.velocity
-      source.connect(gain).connect(this.patternGain)
-      source.start(Math.max(when, this.context.currentTime))
-      this.patternSources.push(source)
-      source.onended = () => { this.patternSources = this.patternSources.filter(s => s !== source) }
+      gain.connect(this.laneGain(hit.sampleLane))
+      this.start(buffer, gain, when)
     }
   }
 
@@ -202,6 +307,7 @@ export class AudioEngine {
     let buffer = this.buffers.get(url)
     if (!buffer) {
       buffer = fetch(url).then(r => r.arrayBuffer()).then(data => this.context.decodeAudioData(data))
+      buffer.catch(() => this.buffers.delete(url))     // a failed load is retried next time
       this.buffers.set(url, buffer)
     }
     return buffer
@@ -211,4 +317,9 @@ export class AudioEngine {
   clearSongCache() {
     for (const key of [...this.buffers.keys()]) if (key.startsWith('/api/audio/')) this.buffers.delete(key)
   }
+}
+
+/** What the engine is playing and its levels, kept current in a React component. */
+export function useEngine(engine: AudioEngine) {
+  return useSyncExternalStore(engine.subscribe, engine.getSnapshot)
 }

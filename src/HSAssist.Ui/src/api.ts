@@ -77,6 +77,8 @@ export const api = {
   addHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/add', { lane, time }),
   rejectHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/reject', { lane, time }),
   exportMidi: () => call<{ path: string }>('POST', '/api/export'),
+  exportMp3: (mix: { mode: string; song: number; drums: number; lanes: Record<string, number>; muted: string[] }) =>
+    call<{ path: string; limitedDb: number }>('POST', '/api/export/mp3', mix),
   waveform: (bins: number) => call<{ min: number[]; max: number[]; duration: number }>('GET', `/api/waveform?bins=${bins}`),
   library: (query: string) => call<Sample[]>('GET', `/api/library?q=${encodeURIComponent(query)}`),
   sounds: () => call<Sounds>('GET', '/api/sounds'),

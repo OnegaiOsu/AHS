@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, fileName, type Project, type SoundGroup, type Sounds as SoundsData } from './api'
-import type { AudioEngine } from './audio'
+import { useEngine, type AudioEngine } from './audio'
 import { LANES } from './Editor'
 
 type Props = {
@@ -21,7 +21,9 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
   const [data, setData] = useState<SoundsData | null>(null)
   const [busy, setBusy] = useState<string | null>('Grouping the drum hits by sound')
   const [selected, setSelected] = useState<number[]>([])
-  const [playing, setPlaying] = useState<number | null>(null)
+  const { now } = useEngine(engine)
+  const playing = now?.kind === 'clips' ? Number(now.tag) : null
+  const sampleIcon = (path: string) => (now?.kind === 'sample' && now.tag === path ? '■' : '▶')
   // Sample list for one group: the library in its own pack/folder order, unless "closest sound first" is on.
   const [picker, setPicker] = useState<{ id: number; query: string; byShape: boolean } | null>(null)
   const [items, setItems] = useState<{ path: string; name: string; detail: string }[]>([])
@@ -57,13 +59,11 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
 
   const audition = (group: SoundGroup) => {
     if (!data) return
-    if (playing === group.id) { engine.stopClips(); setPlaying(null); return }
+    if (playing === group.id) { engine.stopAll(); return }
     const others = group.clips.filter(c => c !== group.medoid)
     const take = Math.min(AUDITION - 1, others.length)
     const picks = [group.medoid, ...Array.from({ length: take }, (_, k) => others[Math.floor(k * others.length / take)])]
-    setPlaying(group.id)
-    void engine.playClips(picks.map(c => data.clipTimes[c]))
-    window.setTimeout(() => setPlaying(p => (p === group.id ? null : p)), picks.length * 450 + 200)
+    void engine.playClips(String(group.id), picks.map(c => data.clipTimes[c]))
   }
 
   const toggleLane = (group: SoundGroup, lane: string) => {
@@ -98,7 +98,7 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
                    onChange={() => setSelected(s => s.includes(g.id) ? s.filter(x => x !== g.id) : [...s.slice(-1), g.id])} />
             <button className={playing === g.id ? 'on' : ''} onClick={() => audition(g)}>{playing === g.id ? 'Stop' : 'Play'}</button>
             <div className="sound-info">
-              <div>
+              <div title={g.hint.length > 0 ? `v1 heard ${g.hint.map(h => `${h.lane} ${Math.round(h.share * 100)}%`).join(', ')}` : undefined}>
                 <b>{g.unsorted ? 'Unsorted' : `Group ${index + 1}`}</b> <span className="dim">· {g.clips.length} hits</span>
                 {g.hint.length > 0 && <span className="dim"> · v1 heard {g.hint.map(h => `${h.lane} ${Math.round(h.share * 100)}%`).join(', ')}</span>}
               </div>
@@ -115,7 +115,7 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
               <button onClick={() => togglePicker(g)} title="Choose a sample from the library">
                 {g.sample ? `${fileName(g.sample)}${g.sampleAuto ? ' (closest)' : ''}` : 'Pick sample'}
               </button>
-              {g.sample && <button onClick={() => void engine.preview(g.sample!)}>▶</button>}
+              {g.sample && <button onClick={() => void engine.preview(g.sample!)} title="Play the sample">{sampleIcon(g.sample)}</button>}
               <button disabled={g.clips.length < 2} onClick={() => void change('Splitting', () => api.splitSound(g.id))}>Split</button>
             </div>
             {picker?.id === g.id && (
@@ -131,7 +131,7 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
                 <ul>
                   {items.map(r => (
                     <li key={r.path}>
-                      <button onClick={() => void engine.preview(r.path)}>▶</button>
+                      <button onClick={() => void engine.preview(r.path)}>{sampleIcon(r.path)}</button>
                       <span title={r.path}>{r.name}</span>
                       <span className="dim">{r.detail}</span>
                       <button onClick={() => { setPicker(null); void change('Setting sample', () => api.setSoundSample(g.id, r.path)) }}>Use</button>
@@ -150,10 +150,17 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
 /** Where in the song a group's hits are: one tick per hit across the song's length. */
 function Strip({ times, duration }: { times: number[]; duration: number }) {
   const ref = useRef<HTMLCanvasElement>(null)
+  const [width, setWidth] = useState(0)
+  useEffect(() => {
+    const canvas = ref.current!
+    const observer = new ResizeObserver(() => setWidth(canvas.clientWidth))
+    observer.observe(canvas)
+    return () => observer.disconnect()
+  }, [])
   useEffect(() => {
     const canvas = ref.current
-    if (!canvas) return
-    const width = canvas.clientWidth, height = canvas.clientHeight
+    if (!canvas || width === 0) return
+    const height = canvas.clientHeight
     canvas.width = width * devicePixelRatio
     canvas.height = height * devicePixelRatio
     const g = canvas.getContext('2d')!
@@ -163,6 +170,6 @@ function Strip({ times, duration }: { times: number[]; duration: number }) {
     g.fillRect(0, 0, width, height)
     g.fillStyle = getComputedStyle(canvas).getPropertyValue('--accent')
     for (const t of times) g.fillRect(Math.floor((t / duration) * width), 2, 1, height - 4)
-  }, [times, duration])
+  }, [times, duration, width])
   return <canvas ref={ref} className="strip" />
 }

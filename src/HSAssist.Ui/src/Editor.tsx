@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, barAt, barStart, beatAtTime, fileName, timeAtBeat, type Hit, type Project, type SectionEntry } from './api'
-import type { AudioEngine, SourceMode } from './audio'
+import { gainOf, useEngine, type AudioEngine, type SourceMode } from './audio'
+import { Fader } from './Fader'
 import { SamplePicker } from './SamplePicker'
 
 /** Lanes in rack order, with the server's sample-lane names. */
@@ -35,6 +36,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const [pickerLane, setPickerLane] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [muted, setMuted] = useState<Set<string>>(new Set())
+  const { levels } = useEngine(engine)
 
   useEffect(() => { engine.setProject(project) }, [engine, project])
 
@@ -129,6 +131,19 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     next.splice(i, 2, { ...next[i], lastBar: next[i + 1].lastBar })
     void saveSections(next)
   }
+  const exportMp3 = async () => {
+    setBusy('Rendering MP3')
+    onError(null)
+    try {
+      const lanes = Object.fromEntries(LANES.map(l => [l.id, gainOf(engine.laneLevel(l.id))]))
+      const r = await api.exportMp3({ mode, song: gainOf(levels.song), drums: gainOf(levels.drums), lanes, muted: [...muted] })
+      onError(`MP3 written: ${r.path}${r.limitedDb > 0 ? ` (loudest peaks limited by up to ${r.limitedDb} dB so it does not clip)` : ''}`)
+    } catch (e) {
+      onError((e as Error).message)
+    } finally {
+      setBusy(null)
+    }
+  }
   const rename = () => {
     const name = window.prompt('Section name', section.name)
     if (!name) return
@@ -156,23 +171,36 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           <button onClick={mergeWithNext} disabled={selectedSection + 1 >= project.sections.length}>Merge with next</button>
           <button onClick={rename}>Rename</button>
           <button onClick={() => api.exportMidi().then(r => onError(`MIDI written: ${r.path}`)).catch(e => onError(e.message))}>Export MIDI</button>
+          <button onClick={() => void exportMp3()} disabled={busy !== null}
+                  title="Renders what you hear in the current mode (Original, Pattern only, Layered or Drums replaced) with the song, drums and lane volumes and mutes, as a 320 kbps MP3">
+            Export MP3
+          </button>
           {busy && <span className="dim">{busy}…</span>}
         </div>
 
-        <Timeline project={project} view={view} setView={setView} position={position}
-                  selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
-                  onMoveCut={(index, bar) => {
-                    const next = project.sections.map(s => ({ ...s }))
-                    next[index - 1].lastBar = bar - 1
-                    next[index].firstBar = bar
-                    void saveSections(next)
-                  }} />
+        <div className="timeline-row">
+          <div className="lane-head mix-head">
+            <Fader label="Song" value={levels.song} onChange={v => engine.setLevel('song', v)}
+                   title="Song volume (the original, or the song without drums)" />
+            <Fader label="Drums" value={levels.drums} reset={0.95} onChange={v => engine.setLevel('drums', v)}
+                   title="Volume of the sample pattern" />
+          </div>
+          <Timeline project={project} view={view} setView={setView} position={position}
+                    selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
+                    onMoveCut={(index, bar) => {
+                      const next = project.sections.map(s => ({ ...s }))
+                      next[index - 1].lastBar = bar - 1
+                      next[index].firstBar = bar
+                      void saveSections(next)
+                    }} />
+        </div>
 
         <div className="lanes">
           {LANES.map(lane => (
             <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position}
                      section={section} sectionIndex={selectedSection}
                      muted={muted.has(lane.id)}
+                     level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
                      onMute={() => setMuted(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      onPick={() => setPickerLane(lane.id)}
                      onClearSamples={() => run(`Refitting ${lane.label}`, () => api.setSamples(selectedSection, lane.id, []))}
@@ -199,27 +227,44 @@ function formatTime(t: number) {
 
 // ---- Shared canvas helpers ---------------------------------------------------------------
 
-function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, height: number) {
+/**
+ * A canvas that fills its parent (which layout sizes) at the screen's pixel density. It redraws when
+ * the parent resizes or the density changes (UI zoom, Windows display scaling, or moving the window
+ * to a monitor with other scaling).
+ */
+function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void) {
   const ref = useRef<HTMLCanvasElement>(null)
-  const [width, setWidth] = useState(800)
+  const [size, setSize] = useState({ width: 800, height: 72 })
+  const dpr = useDevicePixelRatio()
   useEffect(() => {
     const element = ref.current!.parentElement!
-    const observer = new ResizeObserver(() => setWidth(element.clientWidth))
+    const observer = new ResizeObserver(() => setSize({ width: element.clientWidth, height: element.clientHeight }))
     observer.observe(element)
     return () => observer.disconnect()
   }, [])
+  const { width, height } = size
   useEffect(() => {
     const canvas = ref.current!
-    const dpr = window.devicePixelRatio || 1
-    canvas.width = width * dpr
-    canvas.height = height * dpr
+    canvas.width = Math.round(width * dpr)
+    canvas.height = Math.round(height * dpr)
     canvas.style.width = `${width}px`
     canvas.style.height = `${height}px`
     const ctx = canvas.getContext('2d')!
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     draw(ctx, width, height)
   })
-  return { ref, width }
+  return { ref, width, height }
+}
+
+function useDevicePixelRatio() {
+  const [dpr, setDpr] = useState(window.devicePixelRatio || 1)
+  useEffect(() => {
+    const query = window.matchMedia(`(resolution: ${dpr}dppx)`)
+    const changed = () => setDpr(window.devicePixelRatio || 1)
+    query.addEventListener('change', changed)
+    return () => query.removeEventListener('change', changed)
+  }, [dpr])
+  return dpr
 }
 
 function cssVar(name: string) {
@@ -252,7 +297,6 @@ function Timeline({ project, view, setView, position, selectedSection, onSeek, o
   const [dragBar, setDragBar] = useState<{ index: number; bar: number } | null>(null)
   useEffect(() => { api.waveform(8000).then(setPeaks).catch(() => setPeaks(null)) }, [project.song.path])
 
-  const height = 120
   const { ref, width } = useCanvas((ctx, w, h) => {
     ctx.fillStyle = cssVar('--panel')
     ctx.fillRect(0, 0, w, h)
@@ -305,7 +349,7 @@ function Timeline({ project, view, setView, position, selectedSection, onSeek, o
     // Playhead.
     ctx.fillStyle = cssVar('--accent')
     ctx.fillRect(Math.round(toX(position)), 0, 2, h)
-  }, height)
+  })
 
   const timeAt = (clientX: number) => {
     const rect = ref.current!.getBoundingClientRect()
@@ -316,8 +360,32 @@ function Timeline({ project, view, setView, position, selectedSection, onSeek, o
     return project.plan.findIndex((s, i) => i > 0 && Math.abs((s.start - view.start) * view.pxPerSec - (clientX - rect.left)) < 6)
   }
 
+  // Wheel: scroll, or zoom with Ctrl/Alt. A native listener, because React's is passive and cannot
+  // stop the browser from also scrolling or zooming the whole page.
+  const wheel = useRef<(e: WheelEvent) => void>(() => {})
+  useEffect(() => {
+    wheel.current = (e: WheelEvent) => {
+      e.preventDefault()
+      if (e.ctrlKey || e.altKey) {
+        const t = timeAt(e.clientX)
+        const pxPerSec = Math.max(2, Math.min(800, view.pxPerSec * (e.deltaY < 0 ? 1.25 : 0.8)))
+        const rect = ref.current!.getBoundingClientRect()
+        setView({ pxPerSec, start: Math.max(0, t - (e.clientX - rect.left) / pxPerSec) })
+      } else {
+        const shift = (e.deltaY + e.deltaX) / view.pxPerSec
+        setView({ ...view, start: Math.max(0, Math.min(project.song.duration - width / view.pxPerSec / 2, view.start + shift)) })
+      }
+    }
+  })
+  useEffect(() => {
+    const canvas = ref.current!
+    const listener = (e: WheelEvent) => wheel.current(e)
+    canvas.addEventListener('wheel', listener, { passive: false })
+    return () => canvas.removeEventListener('wheel', listener)
+  }, [ref])
+
   return (
-    <div className="canvas-wrap" style={{ height }}>
+    <div className="canvas-wrap timeline">
       <canvas ref={ref}
         onMouseDown={e => {
           const index = e.nativeEvent.offsetY < 22 ? cutNear(e.clientX) : -1
@@ -340,17 +408,6 @@ function Timeline({ project, view, setView, position, selectedSection, onSeek, o
           drag.current = null
           setDragBar(null)
           if (d && d.bar !== project.sections[d.index].firstBar) onMoveCut(d.index, d.bar)
-        }}
-        onWheel={e => {
-          if (e.ctrlKey || e.altKey) {
-            const t = timeAt(e.clientX)
-            const pxPerSec = Math.max(2, Math.min(800, view.pxPerSec * (e.deltaY < 0 ? 1.25 : 0.8)))
-            const rect = ref.current!.getBoundingClientRect()
-            setView({ pxPerSec, start: Math.max(0, t - (e.clientX - rect.left) / pxPerSec) })
-          } else {
-            const shift = (e.deltaY + e.deltaX) / view.pxPerSec
-            setView({ ...view, start: Math.max(0, Math.min(project.song.duration - width / view.pxPerSec / 2, view.start + shift)) })
-          }
         }} />
     </div>
   )
@@ -358,9 +415,9 @@ function Timeline({ project, view, setView, position, selectedSection, onSeek, o
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, section, sectionIndex, muted, onMute, onPick, onClearSamples, onThreshold, onAdd, onReject }: {
+function LaneRow({ lane, project, view, position, section, sectionIndex, muted, level, onLevel, onMute, onPick, onClearSamples, onThreshold, onAdd, onReject }: {
   lane: typeof LANES[number]; project: Project; view: View; position: number
-  section: SectionEntry; sectionIndex: number; muted: boolean
+  section: SectionEntry; sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
   onMute: () => void; onPick: () => void; onClearSamples: () => void
   onThreshold: (t: number | null) => void; onAdd: (t: number) => void; onReject: (t: number) => void
 }) {
@@ -371,7 +428,6 @@ function LaneRow({ lane, project, view, position, section, sectionIndex, muted, 
   const threshold = section.thresholds[lane.id]
   const [pending, setPending] = useState<number | null>(null)
 
-  const height = 72
   const { ref } = useCanvas((ctx, w, h) => {
     ctx.fillStyle = cssVar('--bg')
     ctx.fillRect(0, 0, w, h)
@@ -387,7 +443,7 @@ function LaneRow({ lane, project, view, position, section, sectionIndex, muted, 
     }
     ctx.fillStyle = cssVar('--accent')
     ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
-  }, height)
+  })
 
   return (
     <div className="lane">
@@ -396,7 +452,8 @@ function LaneRow({ lane, project, view, position, section, sectionIndex, muted, 
           <span className="swatch" style={{ background: lane.colour }} />
           {lane.label} <span className="dim mono">{lane.note}</span>
           <span style={{ flex: 1 }} />
-          <span className="dim">{inSection} hits here</span>
+          <span className="dim" title="Hits in the selected section">{inSection} hits</span>
+          <Fader compact value={level} onChange={onLevel} title={`${lane.label} volume`} />
           <button className={muted ? 'on' : ''} onClick={onMute} title="Mute this lane's samples">M</button>
         </div>
         <div className="slot" title={samples.join('\n')}>
@@ -414,8 +471,8 @@ function LaneRow({ lane, project, view, position, section, sectionIndex, muted, 
           </>}
         </div>
       </div>
-      <div className="canvas-wrap" style={{ height: 'auto' }}>
-        <canvas ref={ref} style={{ cursor: 'pointer', display: 'block' }} onMouseDown={e => {
+      <div className="canvas-wrap">
+        <canvas ref={ref} style={{ cursor: 'pointer' }} onMouseDown={e => {
           const rect = ref.current!.getBoundingClientRect()
           const t = view.start + (e.clientX - rect.left) / view.pxPerSec
           const near = hits.find(h => Math.abs((h.output - t) * view.pxPerSec) <= 5)

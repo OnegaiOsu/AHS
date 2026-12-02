@@ -248,6 +248,22 @@ public sealed class ProjectSession
         }
     }
 
+    /// <summary>
+    /// Renders what the editor plays in <paramref name="mode"/> at the given levels and writes it as
+    /// MP3 in the song's output folder. Returns the file and the most its peaks were limited.
+    /// </summary>
+    public (string Path, double LimitedDb) ExportMp3(MixMode mode, MixLevels levels)
+    {
+        lock (_gate)
+        {
+            var render = MixRenderer.Render(mode, Mix, Drums, Hits, Plan(), levels);
+            string name = string.Concat(Path.GetFileNameWithoutExtension(AudioPath).Split(Path.GetInvalidFileNameChars()));
+            string path = Path.Combine(OutDir, $"{name} - {mode.ToString().ToLowerInvariant()}.mp3");
+            Mp3Writer.Write(path, render.Audio);
+            return (path, render.LimitedDb);
+        }
+    }
+
     private static PrecomputedStems? LoadStems(string outDir)
     {
         string drums = Path.Combine(outDir, "drums.wav");

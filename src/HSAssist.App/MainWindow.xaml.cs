@@ -3,22 +3,32 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Text.Json;
 using System.Windows;
 
 namespace HSAssist.App;
 
 /// <summary>
 /// The desktop window: starts HSAssist.Server on a free local port, shows its UI in WebView2
-/// (Windows' built-in browser control) and stops the server when the window closes.
+/// (Windows' built-in browser control) and stops the server when the window closes. It remembers
+/// its size, place and the UI size between runs.
 /// </summary>
 public partial class MainWindow : Window
 {
+    private const double MinZoom = 0.5, MaxZoom = 2.5;
+
+    private static readonly string SettingsPath =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist", "window.json");
+
     private Process? _server;
+    private WindowSettings _settings = WindowSettings.Load(SettingsPath);
 
     public MainWindow()
     {
         InitializeComponent();
+        RestorePlacement();
         Loaded += async (_, _) => await StartAsync();
+        Closing += (_, _) => SaveSettings();
         Closed += (_, _) => StopServer();
     }
 
@@ -45,6 +55,17 @@ public partial class MainWindow : Window
             Status.Text = "Starting the engine…";
             await WaitUntilReady(url);
             await Browser.EnsureCoreWebView2Async();
+            // The page sets the UI size through messages (its own buttons and Ctrl +/-), so the
+            // built-in zoom is off: Ctrl+wheel belongs to the timeline, and the size is remembered.
+            Browser.CoreWebView2.Settings.IsZoomControlEnabled = false;
+            Browser.ZoomFactor = Math.Clamp(_settings.Zoom, MinZoom, MaxZoom);
+            Browser.CoreWebView2.WebMessageReceived += (_, e) => OnPageMessage(e.WebMessageAsJson);
+            Browser.CoreWebView2.NavigationCompleted += (_, _) =>
+            {
+                Browser.ZoomFactor = Math.Clamp(_settings.Zoom, MinZoom, MaxZoom);
+                PostZoom();
+            };
+            Browser.ZoomFactorChanged += (_, _) => PostZoom();
             Browser.CoreWebView2.Navigate(url);
             Browser.Visibility = Visibility.Visible;
             Status.Visibility = Visibility.Collapsed;
@@ -55,6 +76,52 @@ public partial class MainWindow : Window
             Status.Text = $"HSAssist could not start.\n\n{ex.Message}";
             StopServer();
         }
+    }
+
+    private void OnPageMessage(string json)
+    {
+        try
+        {
+            using var message = JsonDocument.Parse(json);
+            if (message.RootElement.TryGetProperty("zoom", out var zoom) && zoom.TryGetDouble(out double factor))
+            {
+                _settings = _settings with { Zoom = Math.Clamp(factor, MinZoom, MaxZoom) };
+                Browser.ZoomFactor = _settings.Zoom;
+                SaveSettings();
+            }
+            else if (message.RootElement.TryGetProperty("getZoom", out _)) PostZoom();
+        }
+        catch (JsonException) { }
+    }
+
+    private void PostZoom() =>
+        Browser.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { zoom = Math.Round(Browser.ZoomFactor, 3) }));
+
+    /// <summary>Puts the window where it was, if that place is still on a screen.</summary>
+    private void RestorePlacement()
+    {
+        if (_settings.Width is not { } width || _settings.Height is not { } height) return;
+        double left = _settings.Left ?? 0, top = _settings.Top ?? 0;
+        bool visible = left + 100 < SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth
+                       && left + width - 100 > SystemParameters.VirtualScreenLeft
+                       && top >= SystemParameters.VirtualScreenTop - 10
+                       && top + 50 < SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight;
+        if (!visible) return;
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Left = left;
+        Top = top;
+        Width = Math.Max(MinWidth, width);
+        Height = Math.Max(MinHeight, height);
+        if (_settings.Maximized) WindowState = WindowState.Maximized;
+    }
+
+    private void SaveSettings()
+    {
+        var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, Width, Height) : RestoreBounds;
+        if (!bounds.IsEmpty)
+            _settings = _settings with { Left = bounds.Left, Top = bounds.Top, Width = bounds.Width, Height = bounds.Height,
+                                         Maximized = WindowState == WindowState.Maximized };
+        _settings.Save(SettingsPath);
     }
 
     private async Task WaitUntilReady(string url)
@@ -90,6 +157,26 @@ public partial class MainWindow : Window
         int port = ((IPEndPoint)listener.LocalEndpoint).Port;
         listener.Stop();
         return port;
+    }
+
+    private sealed record WindowSettings(double? Left = null, double? Top = null, double? Width = null, double? Height = null,
+                                         bool Maximized = false, double Zoom = 1)
+    {
+        public static WindowSettings Load(string path)
+        {
+            try { return File.Exists(path) ? JsonSerializer.Deserialize<WindowSettings>(File.ReadAllText(path)) ?? new() : new(); }
+            catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { return new(); }
+        }
+
+        public void Save(string path)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, JsonSerializer.Serialize(this));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     private static string? FindRepositoryRoot()

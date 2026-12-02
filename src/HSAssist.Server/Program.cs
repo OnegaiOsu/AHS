@@ -46,6 +46,17 @@ api.MapPut("/sections/{index:int}/thresholds/{lane}", (AppState s, int index, st
 api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.AddHit(request.Lane, request.Time)));
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
 api.MapPost("/export", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(new { path = s.Session.ExportMidi() }));
+api.MapPost("/export/mp3", (AppState s, Mp3Request request) =>
+{
+    if (s.Session is null) return Results.NotFound();
+    if (!Enum.TryParse<MixMode>(request.Mode, ignoreCase: true, out var mode))
+        return Results.BadRequest(new { error = $"Unknown mode '{request.Mode}'." });
+    var levels = new MixLevels(Math.Clamp(request.Song, 0, 4), Math.Clamp(request.Drums, 0, 4),
+                               request.Lanes?.ToDictionary(x => x.Key, x => Math.Clamp(x.Value, 0, 4), StringComparer.OrdinalIgnoreCase),
+                               (request.Muted ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase));
+    var (path, limited) = s.Session.ExportMp3(mode, levels);
+    return Results.Json(new { path, limitedDb = Math.Round(limited, 1) });
+});
 
 // ---- Sound groups ------------------------------------------------------------------------
 
@@ -201,3 +212,4 @@ record HitRequest(string Lane, double Time);
 record MergeRequest(int Other);
 record LanesRequest(List<string> Lanes);
 record SampleRequest(string? Path);
+record Mp3Request(string Mode, double Song = 1, double Drums = 1, Dictionary<string, double>? Lanes = null, List<string>? Muted = null);

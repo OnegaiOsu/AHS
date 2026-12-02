@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, fileName, type Sample, type SectionEntry } from './api'
-import type { AudioEngine } from './audio'
+import { useEngine, type AudioEngine } from './audio'
 
 const DEFAULT_QUERY: Record<string, string> = {
   kick: 'kick', snare: 'snare', clap: 'clap', hat: 'hat', openhat: 'open hat', tom: 'tom', crash: 'crash', ride: 'ride',
@@ -19,6 +19,7 @@ export function SamplePicker({ lane, section, engine, onAssign, onClose }: {
   const [results, setResults] = useState<Sample[]>([])
   const [active, setActive] = useState(0)
   const current = section.samples[lane] ?? []
+  const { now } = useEngine(engine)
 
   useEffect(() => { setQuery(DEFAULT_QUERY[lane] ?? lane) }, [lane])
   useEffect(() => {
@@ -26,15 +27,15 @@ export function SamplePicker({ lane, section, engine, onAssign, onClose }: {
     return () => window.clearTimeout(id)
   }, [query])
 
-  const choose = (index: number) => {
+  const choose = (index: number, toggle = true) => {
     setActive(index)
-    if (results[index]) void engine.preview(results[index].path)
+    if (results[index]) void engine.preview(results[index].path, toggle)
   }
 
   return (
     <div className="picker" onKeyDown={e => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); choose(Math.min(results.length - 1, active + 1)) }
-      if (e.key === 'ArrowUp') { e.preventDefault(); choose(Math.max(0, active - 1)) }
+      if (e.key === 'ArrowDown') { e.preventDefault(); choose(Math.min(results.length - 1, active + 1), false) }
+      if (e.key === 'ArrowUp') { e.preventDefault(); choose(Math.max(0, active - 1), false) }
       if (e.key === 'Enter' && results[active]) onAssign([results[active].path])
       if (e.key === 'Escape') onClose()
     }}>
@@ -52,7 +53,7 @@ export function SamplePicker({ lane, section, engine, onAssign, onClose }: {
         {results.map((s, i) => (
           <li key={s.path} className={i === active ? 'active' : ''} onClick={() => choose(i)} title={s.path}>
             <div>
-              <div>{s.name}</div>
+              <div>{now?.kind === 'sample' && now.tag === s.path ? '■ ' : ''}{s.name}</div>
               <div className="path">{s.folder}</div>
               <div>{s.tags.map(t => <span key={t} className="tag">{t}</span>)}</div>
             </div>

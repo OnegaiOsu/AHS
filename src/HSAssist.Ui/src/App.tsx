@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { api, fileName, type Job, type Project, type Status } from './api'
-import { AudioEngine } from './audio'
+import { AudioEngine, DEFAULT_LEVELS, useEngine } from './audio'
 import { Editor } from './Editor'
+import { Fader } from './Fader'
+import { inDesktopApp, onUiZoom, setUiZoom, stepZoom } from './host'
 import { Sounds } from './Sounds'
 
 const RECENT_KEY = 'hsassist.recent'
@@ -18,8 +20,24 @@ export default function App() {
   const [path, setPath] = useState('')
   const [recent, setRecent] = useState<string[]>(loadRecent)
   const [tab, setTab] = useState<'editor' | 'sounds'>('editor')
-  const engine = useRef<AudioEngine | null>(null)
-  engine.current ??= new AudioEngine()
+  const [engine] = useState(() => new AudioEngine())
+  const { levels } = useEngine(engine)
+  const [zoom, setZoom] = useState(1)
+
+  useEffect(() => onUiZoom(setZoom), [])
+
+  // Escape stops every sound; Ctrl+= / Ctrl+- / Ctrl+0 change the UI size in the desktop app.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') engine.stopAll()
+      if (!inDesktopApp || !e.ctrlKey) return
+      if (e.key === '=' || e.key === '+') { e.preventDefault(); setUiZoom(stepZoom(zoom, 1)) }
+      if (e.key === '-') { e.preventDefault(); setUiZoom(stepZoom(zoom, -1)) }
+      if (e.key === '0') { e.preventDefault(); setUiZoom(1) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [engine, zoom])
 
   // GPU and library status, refreshed every 2 s for the status bar.
   useEffect(() => {
@@ -43,7 +61,7 @@ export default function App() {
         window.clearInterval(id)
         if (next.error) setError(next.error)
         else {
-          engine.current!.clearSongCache()
+          engine.clearSongCache()
           setProject(await api.project())
         }
       }
@@ -73,17 +91,19 @@ export default function App() {
         {project && <span className="dim">{project.song.folder}</span>}
         {project && !processing && <>
           <button className={tab === 'editor' ? 'on' : ''} onClick={() => setTab('editor')}>Editor</button>
-          <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.current!.stop(); setTab('sounds') }}>Sounds</button>
+          <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.stop(); setTab('sounds') }}>Sounds</button>
         </>}
         <span style={{ flex: 1 }} />
-        {project && <button onClick={() => { engine.current!.stop(); setProject(null); setJob(null) }}>Open another song</button>}
+        <Fader label="Volume" value={levels.master} reset={DEFAULT_LEVELS.master}
+               onChange={v => engine.setLevel('master', v)} title="Master volume for everything you hear" />
+        {project && <button onClick={() => { engine.stop(); setProject(null); setJob(null) }}>Open another song</button>}
       </div>
 
       <div style={{ minHeight: 0, display: 'grid' }}>
         {project && !processing ? (
           tab === 'sounds'
-            ? <Sounds project={project} setProject={setProject} engine={engine.current} onError={setError} />
-            : <Editor project={project} setProject={setProject} engine={engine.current} onError={setError} />
+            ? <Sounds project={project} setProject={setProject} engine={engine} onError={setError} />
+            : <Editor project={project} setProject={setProject} engine={engine} onError={setError} />
         ) : processing ? (
           <Processing job={job} />
         ) : (
@@ -110,6 +130,12 @@ export default function App() {
           : <span>GPU not detected</span>}
         {status && <span>Samples: {status.library.samples.toLocaleString()} in {status.library.roots.join(', ') || 'no library folder'}</span>}
         {error && <span className="error">{error}</span>}
+        {inDesktopApp && <span className="ui-size" title="UI size (Ctrl + and Ctrl −, Ctrl 0 resets)">
+          UI size
+          <button onClick={() => setUiZoom(stepZoom(zoom, -1))}>−</button>
+          <button onClick={() => setUiZoom(1)} className="mono">{Math.round(zoom * 100)}%</button>
+          <button onClick={() => setUiZoom(stepZoom(zoom, 1))}>+</button>
+        </span>}
       </div>
     </div>
   )
