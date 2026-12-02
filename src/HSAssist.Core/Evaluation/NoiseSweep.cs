@@ -18,9 +18,9 @@ public sealed record SweepResult(NoiseCondition Condition, IReadOnlyDictionary<s
 /// </summary>
 public static class NoiseSweep
 {
-    private const int SampleRate = 44100;
-    private const double Bpm = 128;
-    private const int Bars = 16;
+    internal const int SampleRate = 44100;
+    internal const double Bpm = 128;
+    internal const int Bars = 16;
 
     /// <summary>Octave bands from 63 Hz to 16 kHz, then full-band white, pink and brown noise, each at three levels.</summary>
     public static IReadOnlyList<NoiseCondition> DefaultConditions()
@@ -87,7 +87,9 @@ public static class NoiseSweep
     /// 16 bars at 128 BPM: kick on every beat plus some off-beat sixteenths, snare on 2 and 4 with
     /// quiet ghost notes, hats on eighths with random sixteenths. Velocities vary per hit.
     /// </summary>
-    private static (float[] Audio, Dictionary<string, List<double>> Truth) RenderPattern(Dictionary<string, float[]> oneShots, Random random)
+    /// <param name="gainAt">Optional volume automation: linear gain at a time in the pattern.</param>
+    internal static (float[] Audio, Dictionary<string, List<double>> Truth) RenderPattern(Dictionary<string, float[]> oneShots, Random random,
+                                                                                         Func<double, double>? gainAt = null)
     {
         double step = 60.0 / Bpm / 4;
         var audio = new float[(int)((Bars * 16 * step + 1.5) * SampleRate)];
@@ -96,7 +98,8 @@ public static class NoiseSweep
         {
             if (!oneShots.TryGetValue(lane, out var shot)) return;
             int start = (int)Math.Round((0.5 + time) * SampleRate);
-            for (int i = 0; i < shot.Length && start + i < audio.Length; i++) audio[start + i] += (float)(velocity * shot[i]);
+            double gain = velocity * (gainAt?.Invoke(time) ?? 1);
+            for (int i = 0; i < shot.Length && start + i < audio.Length; i++) audio[start + i] += (float)(gain * shot[i]);
             truth[lane].Add(0.5 + time);
         }
         for (int bar = 0; bar < Bars; bar++)
@@ -116,7 +119,7 @@ public static class NoiseSweep
     }
 
     /// <summary>Noise with a flat or sloped spectrum between two frequencies, made in the frequency domain.</summary>
-    private static float[] ShapedNoise(int length, NoiseCondition condition, Random random)
+    internal static float[] ShapedNoise(int length, NoiseCondition condition, Random random)
     {
         int n = 1;
         while (n < length) n <<= 1;
@@ -140,9 +143,9 @@ public static class NoiseSweep
         return noise;
     }
 
-    private static double Rms(float[] x) => Math.Sqrt(x.Average(v => (double)v * v));
+    internal static double Rms(float[] x) => Math.Sqrt(x.Average(v => (double)v * v));
 
-    private static double FMeasure(List<double> truth, List<double> estimate)
+    internal static double FMeasure(List<double> truth, List<double> estimate)
     {
         var used = new bool[truth.Count];
         int matched = 0;

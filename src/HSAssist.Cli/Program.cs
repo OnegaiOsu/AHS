@@ -11,6 +11,17 @@ if (arguments.Command == "bench-noise")
     Commands.BenchNoise(arguments.GetOrNull("kick"), arguments.GetOrNull("snare"), arguments.GetOrNull("hat"), arguments.GetOrNull("out"));
     return 0;
 }
+if (arguments.Command == "bench-sounds")
+{
+    Commands.BenchSounds(arguments.GetOrNull("kick"), arguments.GetOrNull("snare"), arguments.GetOrNull("hat"));
+    return 0;
+}
+if (arguments.Command == "sounds")
+{
+    foreach (string folder in arguments.Positional)
+        Commands.Sounds(folder, arguments.GetOrNull("cut") is { } cut ? double.Parse(cut, CultureInfo.InvariantCulture) : null);
+    return 0;
+}
 
 if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
 {
@@ -24,6 +35,10 @@ if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
                                                 Score runs against a hand-corrected drums.mid
           hsassist bench-noise [--kick f] [--snare f] [--hat f] [--out results.csv]
                                                 Sample fit against noise swept across the spectrum
+          hsassist bench-sounds [--kick f] [--snare f] [--hat f]
+                                                Clip grouping against volume automation and noise
+          hsassist sounds <song output folder>... [--cut h]  
+                                                Group the drum stem's hits by sound (writes sounds/)
 
         Options:
           --out <dir>        Output root (default: out/ in the repository)

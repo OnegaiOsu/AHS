@@ -13,7 +13,7 @@ using HSAssist.Core.Separation;
 
 namespace HSAssist.Cli;
 
-public static class Commands
+public static partial class Commands
 {
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -108,7 +108,8 @@ public static class Commands
     }
 
     /// <summary>The sample fit against noise swept across the spectrum, printed as a table and saved as CSV.</summary>
-    public static void BenchNoise(string? kick, string? snare, string? hat, string? csvPath)
+    /// <summary>The synthetic benches' drum samples: the given files, or defaults on this machine.</summary>
+    private static Dictionary<string, string> BenchSamples(string? kick, string? snare, string? hat)
     {
         const string osu = @"D:\Games\osu!\Songs\1074482 Paramore - Still Into You";
         const string hats = @"D:\Users\Mao\Documents\Splice\Samples\packs\Sharks - Color Bass Vol 1\Disciple_Samples_-_Sharks_-_Colour_Bass_Vol_1\one_shots\drums\cymbals\closed_hihats";
@@ -123,6 +124,12 @@ public static class Commands
             if (!File.Exists(file)) throw new FileNotFoundException($"Sample for {lane} not found; pass --{lane} <file>.", file);
             Console.WriteLine($"  {lane,-6} {file}");
         }
+        return samples;
+    }
+
+    public static void BenchNoise(string? kick, string? snare, string? hat, string? csvPath)
+    {
+        var samples = BenchSamples(kick, snare, hat);
 
         var timer = Stopwatch.StartNew();
         var results = NoiseSweep.Run(samples, NoiseSweep.DefaultConditions(),
