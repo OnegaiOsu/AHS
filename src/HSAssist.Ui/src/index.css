@@ -92,7 +92,9 @@ input[type="text"], input[type="search"], select {
 .strip { width: 100%; height: 14px; display: block; border-radius: 2px; }
 .sound-lanes, .sound-sample { display: flex; gap: 4px; flex-wrap: wrap; }
 .sound-lanes button { padding: 1px 6px; font-size: 12px; }
-.ranking { grid-column: 3 / -1; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ranking { grid-column: 3 / -1; display: grid; gap: 4px; }
+.ranking-bar { display: flex; gap: 8px; align-items: center; }
+.ranking ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 260px; overflow-y: auto; }
 .ranking li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
 .ranking li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sound-sample > button:first-child { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

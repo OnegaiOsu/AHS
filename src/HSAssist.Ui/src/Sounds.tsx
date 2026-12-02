@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, fileName, type Project, type RankedSample, type SoundGroup, type Sounds as SoundsData } from './api'
+import { api, fileName, type Project, type SoundGroup, type Sounds as SoundsData } from './api'
 import type { AudioEngine } from './audio'
 import { LANES } from './Editor'
 
@@ -22,7 +22,19 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
   const [busy, setBusy] = useState<string | null>('Grouping the drum hits by sound')
   const [selected, setSelected] = useState<number[]>([])
   const [playing, setPlaying] = useState<number | null>(null)
-  const [ranking, setRanking] = useState<{ id: number; samples: RankedSample[] } | null>(null)
+  // Sample list for one group: the library in its own pack/folder order, unless "closest sound first" is on.
+  const [picker, setPicker] = useState<{ id: number; query: string; byShape: boolean } | null>(null)
+  const [items, setItems] = useState<{ path: string; name: string; detail: string }[]>([])
+
+  useEffect(() => {
+    if (!picker) return
+    let live = true
+    const load = picker.byShape
+      ? api.rankSamples(picker.id).then(r => r.map(x => ({ path: x.path, name: x.name, detail: `distance ${x.distance.toFixed(3)}` })))
+      : api.library(picker.query).then(r => r.map(x => ({ path: x.path, name: x.name, detail: fileName(x.folder) })))
+    load.then(list => { if (live) setItems(list) }).catch(e => onError((e as Error).message))
+    return () => { live = false }
+  }, [picker, onError])
 
   useEffect(() => {
     api.sounds().then(setData).catch(e => onError((e as Error).message)).finally(() => setBusy(null))
@@ -61,11 +73,8 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
     void change('Updating hits', () => api.setSoundLanes(group.id, lanes))
   }
 
-  const showRanking = async (group: SoundGroup) => {
-    if (ranking?.id === group.id) { setRanking(null); return }
-    try { setRanking({ id: group.id, samples: await api.rankSamples(group.id) }) }
-    catch (e) { onError((e as Error).message) }
-  }
+  const togglePicker = (group: SoundGroup) =>
+    setPicker(p => (p?.id === group.id ? null : { id: group.id, query: '', byShape: false }))
 
   if (!data) return <div className="sounds"><p className="dim">{busy ?? 'No sound groups.'}…</p></div>
 
@@ -103,23 +112,33 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
               <button className={g.lanes.includes('ignore') ? 'on' : ''} onClick={() => toggleLane(g, 'ignore')}>Not a drum</button>
             </div>
             <div className="sound-sample">
-              <button onClick={() => void showRanking(g)} title="Library one-shots (up to 1 s) closest to this group's sound">
+              <button onClick={() => togglePicker(g)} title="Choose a sample from the library">
                 {g.sample ? fileName(g.sample) : 'Pick sample'}
               </button>
               {g.sample && <button onClick={() => void engine.preview(g.sample!)}>▶</button>}
               <button disabled={g.clips.length < 2} onClick={() => void change('Splitting', () => api.splitSound(g.id))}>Split</button>
             </div>
-            {ranking?.id === g.id && (
-              <ul className="ranking">
-                {ranking.samples.map(r => (
-                  <li key={r.path}>
-                    <button onClick={() => void engine.preview(r.path)}>▶</button>
-                    <span title={r.path}>{r.name}</span>
-                    <span className="dim mono">{r.distance.toFixed(3)}</span>
-                    <button onClick={() => { setRanking(null); void change('Setting sample', () => api.setSoundSample(g.id, r.path)) }}>Use</button>
-                  </li>
-                ))}
-              </ul>
+            {picker?.id === g.id && (
+              <div className="ranking">
+                <div className="ranking-bar">
+                  <input type="search" placeholder="Search the library" value={picker.query} disabled={picker.byShape}
+                         onChange={e => setPicker({ ...picker, query: e.target.value })} />
+                  <label title="Off: the library's own order. On: one-shots up to 1 s, closest to this group's sound first.">
+                    <input type="checkbox" checked={picker.byShape} onChange={e => setPicker({ ...picker, byShape: e.target.checked })} />
+                    {' '}Closest sound first
+                  </label>
+                </div>
+                <ul>
+                  {items.map(r => (
+                    <li key={r.path}>
+                      <button onClick={() => void engine.preview(r.path)}>▶</button>
+                      <span title={r.path}>{r.name}</span>
+                      <span className="dim">{r.detail}</span>
+                      <button onClick={() => { setPicker(null); void change('Setting sample', () => api.setSoundSample(g.id, r.path)) }}>Use</button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
           </div>
         ))}

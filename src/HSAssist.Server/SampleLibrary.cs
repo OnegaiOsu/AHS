@@ -34,7 +34,7 @@ public sealed class SampleLibrary
 
     public IReadOnlyList<SampleEntry> Entries => _entries ??= Index();
 
-    /// <summary>Samples whose name, folder or tags contain every word of the query; one-shots before loops.</summary>
+    /// <summary>Samples whose name, folder or tags contain every word of the query, in the library's own order.</summary>
     public IEnumerable<SampleEntry> Search(string? query, IEnumerable<string>? extraFolders = null, int limit = 300)
     {
         var words = (query ?? "").ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -44,8 +44,7 @@ public sealed class SampleLibrary
             .Where(e => words.All(w => e.Name.Contains(w, StringComparison.OrdinalIgnoreCase)
                                     || e.Folder.Contains(w, StringComparison.OrdinalIgnoreCase)
                                     || e.Tags.Contains(w)))
-            .OrderBy(e => e.Tags.Contains("loop"))
-            .Take(limit);
+            .Take(limit);     // in the library's own pack and folder order, never re-sorted
     }
 
     /// <summary>True when the path is a WAV inside the library or one of the allowed extra folders.</summary>
