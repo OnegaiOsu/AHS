@@ -49,7 +49,7 @@ api.MapPost("/export", (AppState s) => s.Session is null ? Results.NotFound() : 
 
 // ---- Sound groups ------------------------------------------------------------------------
 
-api.MapGet("/sounds", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(SoundsView(s.Session, s.Session.EnsureSounds())));
+api.MapGet("/sounds", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(SoundsView(s.Session, s.Session.EnsureSounds(s.SampleShapes()))));
 api.MapPost("/sounds/{id:int}/split", (AppState s, int id) => ChangeSounds(s, b => b.Split(id)));
 api.MapPost("/sounds/{id:int}/merge", (AppState s, int id, MergeRequest request) => ChangeSounds(s, b => b.Merge(id, request.Other)));
 api.MapPut("/sounds/{id:int}/lanes", (AppState s, int id, LanesRequest request) => ChangeSounds(s, b => b.SetLanes(id, request.Lanes)));
@@ -122,7 +122,7 @@ static IResult ChangeSounds(AppState state, Action<SoundBoard> change)
     if (state.Session is null) return Results.NotFound();
     try
     {
-        state.Session.ChangeSounds(change);
+        state.Session.ChangeSounds(change, state.SampleShapes());
         return Results.Json(new { sounds = SoundsView(state.Session, state.Session.Sounds!), project = ProjectView(state.Session) });
     }
     catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
@@ -135,7 +135,7 @@ static object SoundsView(ProjectSession p, SoundBoard board) => new
     lanes = SampleRefinement.LaneNames.Append(SoundBoard.Ignore),
     groups = board.File.Groups.Select(g => new
     {
-        g.Id, clips = g.Clips, g.Lanes, g.Sample, g.Unsorted,
+        g.Id, clips = g.Clips, g.Lanes, g.Sample, g.SampleAuto, g.Unsorted,
         medoid = g.Clips.Count > 0 ? board.Medoid(g) : -1,
         // Which of v1's lanes sit on this group's clips, as a hint for naming it.
         hint = g.Clips.SelectMany(c => p.V1Hits.Where(h => Math.Abs(h.Time - board.File.ClipTimes[c]) <= 0.03)

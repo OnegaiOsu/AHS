@@ -172,27 +172,34 @@ public sealed class ProjectSession
 
     // ---- Sound groups ----------------------------------------------------------------------
 
-    /// <summary>Groups the drum stem's hits by sound (first time only; later the saved groups are used).</summary>
-    public SoundBoard EnsureSounds()
+    /// <summary>
+    /// Groups the drum stem's hits by sound (first time only; later the saved groups are used) and
+    /// gives each group the closest library one-shot unless the user picked one.
+    /// </summary>
+    public SoundBoard EnsureSounds(IReadOnlyList<SampleShape> library)
     {
         lock (_gate)
         {
             if (Sounds is null)
             {
                 Sounds = SoundBoard.Build(Drums);
+                Sounds.AutoPickSamples(library);
                 Sounds.Save(SoundsPath);
+                Compose();
+                Save();
             }
             return Sounds;
         }
     }
 
     /// <summary>Applies one change to the sound groups, then rebuilds the hits and saves.</summary>
-    public void ChangeSounds(Action<SoundBoard> change)
+    public void ChangeSounds(Action<SoundBoard> change, IReadOnlyList<SampleShape> library)
     {
         lock (_gate)
         {
-            change(EnsureSounds());
-            Sounds!.Save(SoundsPath);
+            change(EnsureSounds(library));
+            Sounds!.AutoPickSamples(library);
+            Sounds.Save(SoundsPath);
             Compose();
             Save();
         }

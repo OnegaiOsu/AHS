@@ -27,6 +27,7 @@ export type SoundGroup = {
   clips: number[]
   lanes: string[]
   sample: string | null
+  sampleAuto: boolean
   unsorted: boolean
   medoid: number
   hint: { lane: string; share: number }[]

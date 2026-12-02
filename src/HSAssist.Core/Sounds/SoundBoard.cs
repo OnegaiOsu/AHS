@@ -14,6 +14,8 @@ public sealed class SoundGroupEntry
     /// <summary>Sample lanes it plays (e.g. ["kick"], ["kick", "hat"] for both at once), ["ignore"] for not a drum, empty when not decided.</summary>
     [JsonPropertyName("lanes")] public List<string> Lanes { get; set; } = [];
     [JsonPropertyName("sample")] public string? Sample { get; set; }
+    /// <summary>The sample was picked automatically (closest library one-shot); a user's pick clears this.</summary>
+    [JsonPropertyName("sampleAuto")] public bool SampleAuto { get; set; }
     /// <summary>Clips that sounded like no group (kept together so the user can sort or ignore them).</summary>
     [JsonPropertyName("unsorted")] public bool Unsorted { get; set; }
 }
@@ -117,9 +119,9 @@ public sealed class SoundBoard
         foreach (int clip in peeled)
             (ClipExtractor.Distance(shapes[clip], shapes[medoidA]) <= ClipExtractor.Distance(shapes[clip], shapes[medoidB]) ? clipsA : clipsB).Add(clip);
 
-        var a = new SoundGroupEntry { Id = File.NextId++, Lanes = [.. group.Lanes], Sample = group.Sample, Unsorted = group.Unsorted,
+        var a = new SoundGroupEntry { Id = File.NextId++, Lanes = [.. group.Lanes], Sample = group.Sample, SampleAuto = group.SampleAuto, Unsorted = group.Unsorted,
                                       Clips = clipsA.Select(i => group.Clips[i]).Order().ToList() };
-        var b = new SoundGroupEntry { Id = File.NextId++, Lanes = [.. group.Lanes], Sample = group.Sample, Unsorted = group.Unsorted,
+        var b = new SoundGroupEntry { Id = File.NextId++, Lanes = [.. group.Lanes], Sample = group.Sample, SampleAuto = group.SampleAuto, Unsorted = group.Unsorted,
                                       Clips = clipsB.Select(i => group.Clips[i]).Order().ToList() };
         if (a.Clips.Count < b.Clips.Count) (a, b) = (b, a);
         int at = File.Groups.IndexOf(group);
@@ -148,7 +150,28 @@ public sealed class SoundBoard
         Group(id).Lanes = lanes.Select(l => l.ToLowerInvariant()).Distinct().ToList();
     }
 
-    public void SetSample(int id, string? sample) => Group(id).Sample = sample;
+    public void SetSample(int id, string? sample)
+    {
+        var group = Group(id);
+        group.Sample = sample;
+        group.SampleAuto = false;
+    }
+
+    /// <summary>
+    /// Gives every group without a sample of the user's own the library one-shot closest to its sound
+    /// (re-picked after a split, since each half sounds different). Only reads the library.
+    /// </summary>
+    public void AutoPickSamples(IReadOnlyList<SampleShape> library)
+    {
+        if (library.Count == 0) return;
+        foreach (var group in File.Groups.Where(g => g.Clips.Count > 0 && (g.Sample is null || g.SampleAuto)))
+        {
+            var best = SampleShapes.Rank(_shapes[Medoid(group)], library, 1);
+            if (best.Count == 0) continue;
+            group.Sample = best[0].Sample.Path;
+            group.SampleAuto = true;
+        }
+    }
 
     /// <summary>Lanes that at least one group is named for: their hits come from the groups.</summary>
     public HashSet<string> NamedLanes() =>

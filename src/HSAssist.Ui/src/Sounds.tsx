@@ -74,7 +74,7 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
   }
 
   const togglePicker = (group: SoundGroup) =>
-    setPicker(p => (p?.id === group.id ? null : { id: group.id, query: '', byShape: false }))
+    setPicker(p => (p?.id === group.id ? null : { id: group.id, query: '', byShape: true }))
 
   if (!data) return <div className="sounds"><p className="dim">{busy ?? 'No sound groups.'}…</p></div>
 
@@ -113,7 +113,7 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
             </div>
             <div className="sound-sample">
               <button onClick={() => togglePicker(g)} title="Choose a sample from the library">
-                {g.sample ? fileName(g.sample) : 'Pick sample'}
+                {g.sample ? `${fileName(g.sample)}${g.sampleAuto ? ' (closest)' : ''}` : 'Pick sample'}
               </button>
               {g.sample && <button onClick={() => void engine.preview(g.sample!)}>▶</button>}
               <button disabled={g.clips.length < 2} onClick={() => void change('Splitting', () => api.splitSound(g.id))}>Split</button>
@@ -123,7 +123,7 @@ export function Sounds({ project, setProject, engine, onError }: Props) {
                 <div className="ranking-bar">
                   <input type="search" placeholder="Search the library" value={picker.query} disabled={picker.byShape}
                          onChange={e => setPicker({ ...picker, query: e.target.value })} />
-                  <label title="Off: the library's own order. On: one-shots up to 1 s, closest to this group's sound first.">
+                  <label title="On: one-shots up to 1 s, closest to this group's sound first. Off: the library in its own folder order, with search.">
                     <input type="checkbox" checked={picker.byShape} onChange={e => setPicker({ ...picker, byShape: e.target.checked })} />
                     {' '}Closest sound first
                   </label>
