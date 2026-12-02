@@ -17,7 +17,13 @@ builder.Services.AddSingleton(new AppState(repo, library));
 
 var app = builder.Build();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// index.html must be checked on every load, or the app keeps showing the previous build's UI after
+// a rebuild; the build's scripts and styles have content hashes in their names, so they can be cached.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl =
+        context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ? "no-cache" : "public, max-age=31536000, immutable",
+});
 
 var api = app.MapGroup("/api");
 

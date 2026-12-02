@@ -18,6 +18,10 @@ export const LANES: { id: string; label: string; colour: string; note: number }[
 
 type View = { start: number; pxPerSec: number }
 
+const MIN_PX_PER_SEC = 2, MAX_PX_PER_SEC = 800
+/** A wheel handler for a canvas: `horizontal` means a plain wheel scrolls the song (the timeline). */
+type WheelHandler = (e: WheelEvent, canvas: HTMLCanvasElement, horizontal: boolean) => void
+
 type Props = {
   project: Project
   setProject: (p: Project) => void
@@ -26,7 +30,9 @@ type Props = {
 }
 
 export function Editor({ project, setProject, engine, onError }: Props) {
-  const [view, setView] = useState<View>({ start: 0, pxPerSec: 40 })
+  const [rawView, setViewRaw] = useState<View>({ start: 0, pxPerSec: 40 })
+  const [trackWidth, setTrackWidth] = useState(800)     // px of song visible right of the lane heads
+  const [follow, setFollow] = useState(true)
   const [position, setPosition] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [mode, setMode] = useState<SourceMode>('layered')
@@ -51,6 +57,56 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
   }, [engine])
+
+  // ---- Scrolling and zoom ----------------------------------------------------------------
+  // Every change of view goes through here: zoom stays in range, and the view never scrolls past
+  // the song (its end can come up to the right edge; a song shorter than the view starts at 0).
+  const duration = project.song.duration
+  const clampView = useCallback((v: View): View => {
+    // Zooming out stops where the whole song fits.
+    const fit = Math.max(MIN_PX_PER_SEC, Math.min(MAX_PX_PER_SEC, trackWidth / Math.max(1, duration)))
+    const pxPerSec = Math.max(fit, Math.min(MAX_PX_PER_SEC, v.pxPerSec))
+    const visible = trackWidth / pxPerSec
+    return { pxPerSec, start: Math.max(0, Math.min(Math.max(0, duration - visible * 0.9), v.start)) }
+  }, [duration, trackWidth])
+  const view = useMemo(() => clampView(rawView), [clampView, rawView])     // also follows window resizes
+  const setView = useCallback((change: View | ((v: View) => View)) =>
+    setViewRaw(v => clampView(typeof change === 'function' ? change(clampView(v)) : change)), [clampView])
+
+  /** Zooms keeping the song time under `anchorX` (px from the left of the lanes) in place. */
+  const zoomBy = useCallback((factor: number, anchorX?: number) => setView(v => {
+    const x = anchorX ?? Math.min(trackWidth, Math.max(0, (engine.position - v.start) * v.pxPerSec))
+    const t = v.start + x / v.pxPerSec
+    const pxPerSec = clampView({ start: 0, pxPerSec: v.pxPerSec * factor }).pxPerSec
+    return { pxPerSec, start: t - x / pxPerSec }
+  }), [clampView, engine, setView, trackWidth])
+  const zoomToFit = useCallback(() => setView({ start: 0, pxPerSec: trackWidth / Math.max(1, duration) }), [duration, setView, trackWidth])
+
+  // Wheel, the same on the timeline and the lanes: Ctrl (or Alt) zooms around the pointer; Shift or
+  // a sideways trackpad swipe scrolls the song; a plain wheel scrolls the song on the timeline and
+  // the lane list up and down on the lanes.
+  const onWheel = useCallback<WheelHandler>((e, canvas, horizontal) => {
+    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? trackWidth : 1
+    const x = e.clientX - canvas.getBoundingClientRect().left
+    if (e.ctrlKey || e.altKey) {
+      e.preventDefault()
+      zoomBy(Math.pow(1.0015, -e.deltaY * scale), x)
+      return
+    }
+    const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY)
+    if (!horizontal && !e.shiftKey && !sideways) return       // native vertical scroll of the lanes
+    e.preventDefault()
+    const delta = (sideways ? e.deltaX : e.deltaY) * scale
+    setView(v => ({ ...v, start: v.start + delta / v.pxPerSec }))
+  }, [setView, trackWidth, zoomBy])
+
+  // While playing, the view turns the page when the playhead reaches its right edge (or is out of view).
+  useEffect(() => {
+    if (!playing || !follow) return
+    const visible = trackWidth / view.pxPerSec
+    if (position < view.start || position > view.start + visible * 0.97)
+      setView(v => ({ ...v, start: position - visible * 0.03 }))
+  }, [follow, playing, position, setView, trackWidth, view])
 
   const section = project.sections[Math.min(selectedSection, project.sections.length - 1)]
   const span = project.plan[Math.min(selectedSection, project.plan.length - 1)]
@@ -92,19 +148,28 @@ export function Editor({ project, setProject, engine, onError }: Props) {
       if ((e.target as HTMLElement).tagName === 'INPUT') return
       if (e.code === 'Space') { e.preventDefault(); void togglePlay() }
       if (e.key === 'l') setLoop(l => !l)
+      if (e.key === 'f') setFollow(f => !f)
+      if (e.key === '=' && !e.ctrlKey) zoomBy(1.5)
+      if (e.key === '-' && !e.ctrlKey) zoomBy(1 / 1.5)
+      if (e.key === '0' && !e.ctrlKey) zoomToFit()
       if (e.key >= '1' && e.key <= '4') setMode((['original', 'pattern', 'layered', 'replaced'] as SourceMode[])[Number(e.key) - 1])
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay])
+  }, [togglePlay, zoomBy, zoomToFit])
 
   const seek = useCallback((time: number) => {
     const clamped = Math.max(0, Math.min(project.song.duration, time))
     void engine.seek(clamped)
     setPosition(clamped)
+    // "To start" (or any seek off screen) brings the playhead into view.
+    setView(v => {
+      const visible = trackWidth / v.pxPerSec
+      return clamped < v.start || clamped > v.start + visible ? { ...v, start: clamped - visible * 0.1 } : v
+    })
     const index = project.plan.findIndex(s => clamped >= s.start && clamped < s.end)
     if (index >= 0) setSelectedSection(index)
-  }, [engine, project])
+  }, [engine, project, setView, trackWidth])
 
   const snapTime = useCallback((time: number) => {
     if (!snap) return time
@@ -165,6 +230,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
             <option value="replaced">Drums replaced</option>
           </select>
           <button className={snap ? 'on' : ''} onClick={() => setSnap(!snap)}>Snap 1/16</button>
+          <button className={follow ? 'on' : ''} onClick={() => setFollow(!follow)} title="Scroll with the playhead while playing (F)">Follow</button>
           <span style={{ flex: 1 }} />
           <span className="dim">Section: <b>{section.name}</b> (bars {section.firstBar}–{section.lastBar})</span>
           <button onClick={splitAtPlayhead}>Split at playhead</button>
@@ -185,7 +251,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
             <Fader label="Drums" value={levels.drums} reset={0.95} onChange={v => engine.setLevel('drums', v)}
                    title="Volume of the sample pattern" />
           </div>
-          <Timeline project={project} view={view} setView={setView} position={position}
+          <Timeline project={project} view={view} position={position} onWheel={onWheel} onWidth={setTrackWidth}
                     selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
                     onMoveCut={(index, bar) => {
                       const next = project.sections.map(s => ({ ...s }))
@@ -197,7 +263,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
 
         <div className="lanes">
           {LANES.map(lane => (
-            <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position}
+            <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position} onWheel={onWheel}
                      section={section} sectionIndex={selectedSection}
                      muted={muted.has(lane.id)}
                      level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
@@ -208,6 +274,17 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      onAdd={t => run(`Adding a ${lane.label} hit`, () => api.addHit(lane.id, snapTime(t)))}
                      onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))} />
           ))}
+        </div>
+
+        <div className="hscroll-row">
+          <div className="zoom-head">
+            <button onClick={() => zoomBy(1 / 1.5)} title="Zoom out (-)">−</button>
+            <button onClick={zoomToFit} title="Whole song (0)">Fit</button>
+            <button onClick={() => zoomBy(1.5)} title="Zoom in (=)">+</button>
+            <span className="dim mono">{trackWidth / view.pxPerSec >= 60 ? `${(trackWidth / view.pxPerSec / 60).toFixed(1)} min` : `${(trackWidth / view.pxPerSec).toFixed(1)} s`} shown</span>
+          </div>
+          <ScrollBar duration={duration} start={view.start} visible={trackWidth / view.pxPerSec} position={position}
+                     onScroll={start => setView(v => ({ ...v, start }))} />
         </div>
       </div>
 
@@ -256,6 +333,49 @@ function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: 
   return { ref, width, height }
 }
 
+/**
+ * Wheel events as a native listener: React's are passive, so they cannot stop the page from also
+ * scrolling (or, with Ctrl, zooming the whole UI).
+ */
+function useNativeWheel(ref: React.RefObject<HTMLCanvasElement | null>, horizontal: boolean, handler: WheelHandler) {
+  const latest = useRef(handler)
+  useEffect(() => { latest.current = handler })
+  useEffect(() => {
+    const canvas = ref.current!
+    const listener = (e: WheelEvent) => latest.current(e, canvas, horizontal)
+    canvas.addEventListener('wheel', listener, { passive: false })
+    return () => canvas.removeEventListener('wheel', listener)
+  }, [ref, horizontal])
+}
+
+/** The song as a scroll bar: the thumb is the part in view; drag it, or click to jump there. */
+function ScrollBar({ duration, start, visible, position, onScroll }: {
+  duration: number; start: number; visible: number; position: number; onScroll: (start: number) => void
+}) {
+  const track = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ x: number; start: number } | null>(null)
+  const shown = Math.min(1, visible / Math.max(duration, 0.001))
+  const left = Math.min(1 - shown, start / Math.max(duration, 0.001))
+  const secondsPerPx = () => duration / Math.max(1, track.current!.clientWidth)
+  return (
+    <div className="hscroll" ref={track}
+         onPointerDown={e => {
+           const rect = track.current!.getBoundingClientRect()
+           const thumbLeft = rect.left + left * rect.width, thumbRight = thumbLeft + Math.max(16, shown * rect.width)
+           if (e.clientX < thumbLeft || e.clientX > thumbRight)
+             onScroll((e.clientX - rect.left) * secondsPerPx() - visible / 2)   // jump: centre the view there
+           drag.current = { x: e.clientX, start: e.clientX < thumbLeft || e.clientX > thumbRight ? (e.clientX - rect.left) * secondsPerPx() - visible / 2 : start }
+           track.current!.setPointerCapture(e.pointerId)
+         }}
+         onPointerMove={e => { if (drag.current) onScroll(drag.current.start + (e.clientX - drag.current.x) * secondsPerPx()) }}
+         onPointerUp={() => { drag.current = null }}
+         onPointerCancel={() => { drag.current = null }}>
+      <div className="hscroll-thumb" style={{ left: `${left * 100}%`, width: `max(16px, ${shown * 100}%)` }} />
+      <div className="hscroll-playhead" style={{ left: `${Math.min(1, position / Math.max(duration, 0.001)) * 100}%` }} />
+    </div>
+  )
+}
+
 function useDevicePixelRatio() {
   const [dpr, setDpr] = useState(window.devicePixelRatio || 1)
   useEffect(() => {
@@ -288,8 +408,8 @@ function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: View, w
 
 // ---- Timeline: waveform, bar ruler, sections ----------------------------------------------
 
-function Timeline({ project, view, setView, position, selectedSection, onSeek, onSelectSection, onMoveCut }: {
-  project: Project; view: View; setView: (v: View) => void; position: number; selectedSection: number
+function Timeline({ project, view, position, onWheel, onWidth, selectedSection, onSeek, onSelectSection, onMoveCut }: {
+  project: Project; view: View; position: number; onWheel: WheelHandler; onWidth: (width: number) => void; selectedSection: number
   onSeek: (t: number) => void; onSelectSection: (i: number) => void; onMoveCut: (index: number, bar: number) => void
 }) {
   const [peaks, setPeaks] = useState<{ min: number[]; max: number[]; duration: number } | null>(null)
@@ -360,29 +480,8 @@ function Timeline({ project, view, setView, position, selectedSection, onSeek, o
     return project.plan.findIndex((s, i) => i > 0 && Math.abs((s.start - view.start) * view.pxPerSec - (clientX - rect.left)) < 6)
   }
 
-  // Wheel: scroll, or zoom with Ctrl/Alt. A native listener, because React's is passive and cannot
-  // stop the browser from also scrolling or zooming the whole page.
-  const wheel = useRef<(e: WheelEvent) => void>(() => {})
-  useEffect(() => {
-    wheel.current = (e: WheelEvent) => {
-      e.preventDefault()
-      if (e.ctrlKey || e.altKey) {
-        const t = timeAt(e.clientX)
-        const pxPerSec = Math.max(2, Math.min(800, view.pxPerSec * (e.deltaY < 0 ? 1.25 : 0.8)))
-        const rect = ref.current!.getBoundingClientRect()
-        setView({ pxPerSec, start: Math.max(0, t - (e.clientX - rect.left) / pxPerSec) })
-      } else {
-        const shift = (e.deltaY + e.deltaX) / view.pxPerSec
-        setView({ ...view, start: Math.max(0, Math.min(project.song.duration - width / view.pxPerSec / 2, view.start + shift)) })
-      }
-    }
-  })
-  useEffect(() => {
-    const canvas = ref.current!
-    const listener = (e: WheelEvent) => wheel.current(e)
-    canvas.addEventListener('wheel', listener, { passive: false })
-    return () => canvas.removeEventListener('wheel', listener)
-  }, [ref])
+  useNativeWheel(ref, true, onWheel)
+  useEffect(() => { onWidth(width) }, [onWidth, width])
 
   return (
     <div className="canvas-wrap timeline">
@@ -415,8 +514,8 @@ function Timeline({ project, view, setView, position, selectedSection, onSeek, o
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, section, sectionIndex, muted, level, onLevel, onMute, onPick, onClearSamples, onThreshold, onAdd, onReject }: {
-  lane: typeof LANES[number]; project: Project; view: View; position: number
+function LaneRow({ lane, project, view, position, onWheel, section, sectionIndex, muted, level, onLevel, onMute, onPick, onClearSamples, onThreshold, onAdd, onReject }: {
+  lane: typeof LANES[number]; project: Project; view: View; position: number; onWheel: WheelHandler
   section: SectionEntry; sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
   onMute: () => void; onPick: () => void; onClearSamples: () => void
   onThreshold: (t: number | null) => void; onAdd: (t: number) => void; onReject: (t: number) => void
@@ -444,6 +543,7 @@ function LaneRow({ lane, project, view, position, section, sectionIndex, muted, 
     ctx.fillStyle = cssVar('--accent')
     ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
   })
+  useNativeWheel(ref, false, onWheel)
 
   return (
     <div className="lane">

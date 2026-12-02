@@ -67,7 +67,7 @@ export default function App() {
       }
     }, 400)
     return () => window.clearInterval(id)
-  }, [job])
+  }, [engine, job])
 
   const open = useCallback(async (songPath: string) => {
     setError(null)
