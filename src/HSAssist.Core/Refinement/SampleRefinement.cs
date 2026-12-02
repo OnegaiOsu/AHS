@@ -24,7 +24,7 @@ public sealed class SongCorrections : Dictionary<string, LaneCorrections>
 
 /// <summary>What the refinement did to one lane, for the run report.</summary>
 public sealed record LaneRefinementReport(string Section, string Lane, string Stem, int Templates, int V1Hits, int RefinedHits,
-                                          int Added, int Rejected, double Threshold);
+                                          int Added, int Rejected, double Threshold, double? SampleMatch, int SampleOnly);
 
 /// <summary>One section's span in seconds and the samples (and optional fixed thresholds) its lanes use.</summary>
 public sealed record SectionPlan(string Name, double Start, double End,
@@ -34,8 +34,10 @@ public sealed record SectionPlan(string Name, double Start, double End,
 /// <summary>
 /// v2's sample-guided stage. For each lane the user gave samples for, the samples' templates are
 /// fitted (semi-adaptive NMFD) to that lane's own kit stem, starting from v1's hits on the lane; the
-/// lane's hits are then the fit's peaks plus the user's locks. Hit times are refined to the attack
-/// in the kit stem, and loudness comes from the fit. Lanes without samples keep v1's hits untouched.
+/// lane's hits are then v1's hits (dropped only where neither the fit nor the stem shows a hit),
+/// strong new peaks with a clear attack in the
+/// stem (only when the sample sounds like the lane's hits), and the user's locks. Lanes without
+/// samples keep v1's hits untouched.
 /// </summary>
 public static class SampleRefinement
 {
@@ -55,6 +57,14 @@ public static class SampleRefinement
         ["ride"] = new([DrumLane.Ride], "ride", 3, false),
         ["tom"] = new([DrumLane.MidTom, DrumLane.LowTom, DrumLane.HighTom], "toms", 4, true),
     };
+
+    // A v1 hit with a clear attack (within 12 dB of the stem's loud hits) helps set what a typical hit
+    // is; a hit v1 did not find must be that loud and rise 6 dB over what rang before (v1's hat rule).
+    private const double ClearLevelDb = -12;
+    private const double NewHitRiseDb = 6;
+    // A v1 hit stays while its stem shows any real attack there (3 dB rise, within 45 dB of the loud hits).
+    private const double KeepRiseDb = 3;
+    private const double KeepLevelDb = -45;
 
     public static IReadOnlyCollection<string> LaneNames => LaneSetup.Keys;
 
@@ -134,9 +144,12 @@ public static class SampleRefinement
             int Frame(double t) => MelFeatures.FrameOf(t - cropStart);
 
             var templates = BuildTemplates(laneName, files, laneName.Equals("kick", StringComparison.OrdinalIgnoreCase) ? pitchBankSemitones : null);
+            if (!evidence.TryGetValue(setup.Stem, out var stemEvidence))
+                evidence[setup.Stem] = stemEvidence = new StemEvidence(stem);
             var refiner = new LaneRefiner(laneName, templates, setup.MinGapFrames);
             var laneHits = v1Hits.Where(h => setup.Replaces.Contains(h.Lane) && h.Time >= cropStart && h.Time < cropEnd).ToList();
-            refiner.Fit(MelFeatures.Compute(crop), options, laneHits.Select(h => Frame(h.Time)).ToList());
+            var clearHits = laneHits.Where(h => stemEvidence.At(h.Time).LevelDb >= ClearLevelDb).Select(h => Frame(h.Time)).ToList();
+            refiner.Fit(MelFeatures.Compute(crop), options, laneHits.Select(h => Frame(h.Time)).ToList(), clearHits);
 
             var fixes = corrections?.GetValueOrDefault(laneName);
             var adds = fixes?.Add.Where(InSection).ToList() ?? [];
@@ -146,16 +159,26 @@ public static class SampleRefinement
             if (section.Thresholds?.GetValueOrDefault(laneName) is { } threshold and > 0) refiner.Threshold = threshold;
             else if (adds.Count + rejects.Count > 0) refiner.Calibrate();
 
-            if (!evidence.TryGetValue(setup.Stem, out var stemEvidence))
-                evidence[setup.Stem] = stemEvidence = new StemEvidence(stem);
-            var refined = refiner.Hits()
-                .Select(h => ToDrumHit(h, cropStart, setup, laneHits, stemEvidence))
+            bool ClearAttack(int frame)
+            {
+                var (rise, level) = stemEvidence.At(cropStart + MelFeatures.TimeOf(frame));
+                return rise >= NewHitRiseDb && level >= ClearLevelDb;
+            }
+            bool AnyAttack(int frame)
+            {
+                var (rise, level) = stemEvidence.At(cropStart + MelFeatures.TimeOf(frame));
+                return rise >= KeepRiseDb && level >= KeepLevelDb;
+            }
+            var matched = new HashSet<DrumHit>(ReferenceEqualityComparer.Instance);
+            var refined = refiner.Hits(ClearAttack, AnyAttack)
+                .Select(h => ToDrumHit(h, cropStart, setup, laneHits, matched, stemEvidence))
                 .Where(h => InSection(h.Time))
                 .ToList();
             kept.RemoveAll(h => setup.Replaces.Contains(h.Lane) && InSection(h.Time));
             refinedAll.AddRange(refined);
             report.Add(new LaneRefinementReport(section.Name, laneName, setup.Stem, templates.Count,
-                laneHits.Count(h => InSection(h.Time)), refined.Count, adds.Count, rejects.Count, Math.Round(refiner.Threshold, 3)));
+                laneHits.Count(h => InSection(h.Time)), refined.Count, adds.Count, rejects.Count, Math.Round(refiner.Threshold, 3),
+                refiner.SampleMatch is { } match ? Math.Round(match, 3) : null, refined.Count(h => h.Flag == "sample-only")));
         }
         return (kept.Concat(refinedAll).OrderBy(h => h.Time).ThenBy(h => h.Lane).ToList(), report);
     }
@@ -175,19 +198,25 @@ public static class SampleRefinement
     }
 
     /// <summary>
-    /// A refined hit as a drum hit: the attack start in the kit stem, and the lane and loudness of a v1
-    /// hit on the same attack when there is one (it knows open/closed and tom pitch); otherwise the
-    /// lane's first drum and a loudness from the fit.
+    /// A refined hit as a drum hit. One that v1 also found keeps v1's time, lane and loudness (v1 timed
+    /// it from the kit stem's attack, and knows open/closed and tom pitch). One that v1 did not find
+    /// gets the attack start in the kit stem, the lane's first drum, a loudness from the fit, and the
+    /// "sample-only" flag for review.
     /// </summary>
-    private static DrumHit ToDrumHit(RefinedHit hit, double offset, Setup setup, List<DrumHit> v1, StemEvidence evidence)
+    private static DrumHit ToDrumHit(RefinedHit hit, double offset, Setup setup, List<DrumHit> v1, HashSet<DrumHit> matched, StemEvidence evidence)
     {
-        double time = evidence.AttackStart(offset + hit.Time);
-        var match = v1.Where(h => Math.Abs(h.Time - time) <= 0.030).MinBy(h => Math.Abs(h.Time - time));
-        double velocity = Math.Clamp(1 + 20 * Math.Log10(Math.Max(hit.Score, 1e-6)) / 36, 0.05, 1);
+        double fitTime = offset + hit.Time;
+        var match = v1.Where(h => !matched.Contains(h) && Math.Abs(h.Time - fitTime) <= 0.035).MinBy(h => Math.Abs(h.Time - fitTime));
+        if (match is not null) matched.Add(match);
+        if (match is not null && !hit.Locked)
+            return match with { Lane = setup.KeepV1Lane ? match.Lane : setup.Replaces[0], SnappedTime = null };
+
+        double time = evidence.AttackStart(fitTime);
+        double velocity = Math.Clamp(1 + 20 * Math.Log10(Math.Max(Math.Min(hit.Score, 1), 1e-6)) / 36, 0.05, 1);
         var lane = setup.KeepV1Lane && match is not null ? match.Lane : setup.Replaces[0];
         return new DrumHit(lane, time, match?.Velocity ?? velocity, Math.Clamp(hit.Score, 0, 1))
         {
-            Flag = hit.Locked ? "user-added" : match is null ? "sample-only" : null,
+            Flag = hit.Locked ? "user-added" : "sample-only",
         };
     }
 }

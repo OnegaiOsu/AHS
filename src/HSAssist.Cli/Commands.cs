@@ -207,7 +207,9 @@ public static class Commands
         else
             foreach (var r in result.Refinement)
                 Console.WriteLine($"  Refined {r.Section} / {r.Lane}: {r.V1Hits} -> {r.RefinedHits} hits ({r.Templates} template(s), " +
-                                  $"{r.Added} added, {r.Rejected} rejected, threshold {r.Threshold})");
+                                  $"{r.SampleOnly} new from the sample, {r.Added} added, {r.Rejected} rejected, threshold {r.Threshold}, " +
+                                  $"sample match {(r.SampleMatch is { } m ? m.ToString("0.000") : "n/a")}" +
+                                  (r.SampleMatch < LaneRefiner.DefaultMinSampleMatch ? ": the sample does not sound like this lane's hits, so nothing new was added)" : ")"));
 
         var lanes = result.Hits.GroupBy(h => h.Lane).OrderBy(g => g.Key)
             .ToDictionary(g => g.Key.ToString(), g => new

@@ -406,11 +406,11 @@ function LaneRow({ lane, project, view, position, section, sectionIndex, muted, 
           <button onClick={onPick}>{samples.length ? 'Change' : 'Pick sample'}</button>
           {samples.length > 0 && <button onClick={onClearSamples}>Clear</button>}
           {samples.length > 0 && <>
-            <input type="range" min={0.05} max={1} step={0.05} value={pending ?? threshold ?? 0.3}
+            <input type="range" min={0.1} max={3} step={0.05} value={pending ?? threshold ?? 1}
                    onChange={e => setPending(Number(e.target.value))}
                    onMouseUp={() => { if (pending !== null) { onThreshold(pending); setPending(null) } }}
-                   title="Threshold: how strong a hit must be, relative to the section's loud hits" />
-            <span className="mono dim">{(pending ?? threshold ?? 0.3).toFixed(2)}</span>
+                   title="Threshold for hits the transcription missed, relative to its typical hit on this lane (1 = as strong). Its own hits stay down to a tenth of this." />
+            <span className="mono dim">{(pending ?? threshold ?? 1).toFixed(2)}</span>
           </>}
         </div>
       </div>
