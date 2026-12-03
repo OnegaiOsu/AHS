@@ -1,0 +1,97 @@
+using System.Text.Json;
+using HSAssist.Core.Audio;
+using HSAssist.Core.Pipeline;
+using HSAssist.Core.Separation;
+
+namespace HSAssist.Server;
+
+/// <summary>
+/// Separated stems shared by every project of the same song: one folder per song, named by the
+/// SHA-256 of its file, under out/app/stems. Stems are 24-bit FLAC (see <see cref="FlacWriter"/>),
+/// with the transcription and the level factors in stems.json, so a second project of a song skips
+/// separation and costs no extra disk. The decoded song and the song without drums that playback
+/// streams are kept there the same way.
+/// </summary>
+public sealed class StemCache(string root)
+{
+    private sealed record Manifest(Dictionary<string, double> Gains);
+
+    private readonly object _gate = new();
+
+    public string Root { get; } = root;
+
+    public string Folder(string hash) => Path.Combine(Root, hash);
+
+    private string ManifestPath(string hash) => Path.Combine(Folder(hash), "stems.json");
+
+    public bool Has(string hash) => File.Exists(ManifestPath(hash)) && File.Exists(Path.Combine(Folder(hash), "drums.flac"));
+
+    private Manifest Load(string hash)
+    {
+        try
+        {
+            return File.Exists(ManifestPath(hash))
+                ? JsonSerializer.Deserialize<Manifest>(File.ReadAllText(ManifestPath(hash))) ?? new Manifest([])
+                : new Manifest([]);
+        }
+        catch (JsonException) { return new Manifest([]); }
+    }
+
+    private void SaveGain(string hash, string name, double gain)
+    {
+        var manifest = Load(hash);
+        manifest.Gains[name] = gain;
+        File.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(manifest));
+    }
+
+    /// <summary>The song's stems and transcription, or null when this song was never separated.</summary>
+    public PrecomputedStems? TryLoad(string hash)
+    {
+        lock (_gate)
+        {
+            if (!Has(hash)) return null;
+            var gains = Load(hash).Gains;
+            string dir = Folder(hash);
+            AudioBuffer Read(string name) => FlacWriter.Read(Path.Combine(dir, name + ".flac"), gains.GetValueOrDefault(name, 1));
+            var kit = Directory.GetFiles(dir, "kit_*.flac").Select(Path.GetFileNameWithoutExtension).OfType<string>()
+                .ToDictionary(name => name["kit_".Length..], Read);
+            if (kit.Count < 4) return null;
+            string transcribed = Path.Combine(dir, TranscribedHitsFile.Name);
+            return new PrecomputedStems(Read("drums"), new StemSet(kit), File.Exists(transcribed) ? TranscribedHitsFile.Read(transcribed) : null);
+        }
+    }
+
+    /// <summary>Stores a song's stems and transcription.</summary>
+    public void Save(string hash, AudioBuffer drums, StemSet kit, IEnumerable<HSAssist.Core.Drums.DrumHit> transcribed)
+    {
+        lock (_gate)
+        {
+            string dir = Folder(hash);
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest([])));
+            var gains = new Dictionary<string, double> { ["drums"] = FlacWriter.Write(Path.Combine(dir, "drums.flac"), drums) };
+            foreach (string stem in kit.Names)
+                gains[$"kit_{stem}"] = FlacWriter.Write(Path.Combine(dir, $"kit_{stem}.flac"), kit[stem]);
+            TranscribedHitsFile.Write(Path.Combine(dir, TranscribedHitsFile.Name), transcribed);
+            File.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest(gains)));
+        }
+    }
+
+    /// <summary>
+    /// A file playback streams (song, nodrums, drums, kit_*), made once, and the factor the player
+    /// multiplies it by to get the true level.
+    /// </summary>
+    public (string Path, double Gain) Playback(string hash, string name, Func<AudioBuffer> make)
+    {
+        lock (_gate)
+        {
+            string path = Path.Combine(Folder(hash), name + ".flac");
+            var gains = Load(hash).Gains;
+            if (File.Exists(path) && gains.TryGetValue(name, out double gain)) return (path, gain);
+            Directory.CreateDirectory(Folder(hash));
+            gain = FlacWriter.Write(path, make());
+            SaveGain(hash, name, gain);
+            return (path, gain);
+        }
+    }
+}

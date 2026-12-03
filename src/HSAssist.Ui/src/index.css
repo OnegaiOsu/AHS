@@ -1,28 +1,65 @@
-/* Design tokens. Placeholders until the the design system session's palette lands; every colour used
-   in the app comes from here, so swapping the palette is one file. */
+/* Design tokens from the HSAssist design system (Dark theme), used as published and
+   not changed here. The app's older names map onto them, so every colour still comes from this block. */
 :root {
-  --bg: #15171a;
-  --panel: #1d2024;
-  --panel-2: #24282d;
-  --line: #31363c;
-  --text: #e6e8eb;
-  --text-dim: #9aa1a9;
-  --accent: #4ea1ff;
-  --warn: #fab048;
-  --error: #f9786a;
-  --positive: #65d3a7;
-  --lane-kick: #f07f77;
-  --lane-snare: #ea86af;
-  --lane-clap: #ce8bd8;
-  --lane-hat: #74c878;
-  --lane-openhat: #bcd060;
-  --lane-tom: #a795ef;
-  --lane-crash: #7ac4f3;
-  --lane-ride: #7fa4ea;
-  --section-a: #2b3e57;
-  --section-b: #4d391e;
-  --font: "Segoe UI", system-ui, sans-serif;
-  --mono: "Cascadia Mono", Consolas, monospace;
+  /* The design system's own names */
+  --ds-bg: #060606;
+  --ds-surface: #121416;
+  --ds-surface-raised: #1d1f23;
+  --ds-surface-hover: #272a2e;
+  --ds-surface-sunken: #090a0c;
+  --ds-line: #24272a;
+  --ds-line-strong: #6b7177;
+  --ds-ink: #f3f6ef;
+  --ds-ink-muted: #b3b8be;
+  --ds-ink-faint: #93979d;
+  --ds-accent: #82adfd;
+  --ds-accent-hover: #a1c5ff;
+  --ds-accent-soft: #1d2d4c;
+  --ds-on-accent: #0a111f;
+  --ds-flag: #ffb245;
+  --ds-flag-soft: #442e0f;
+  --ds-error: #f9786a;
+  --ds-error-soft: #47211e;
+  --ds-positive: #65d3a7;
+  --ds-positive-soft: #18382b;
+  --ds-original: #97a7b7;
+  --ds-on-lane: #0f1216;
+  --ds-group-a: #164547;
+  --ds-group-b: #4d391e;
+
+  /* The app's names */
+  --bg: var(--ds-bg);
+  --panel: var(--ds-surface);
+  --panel-2: var(--ds-surface-raised);
+  --hover: var(--ds-surface-hover);
+  --sunken: var(--ds-surface-sunken);
+  --line: var(--ds-line);
+  --line-strong: var(--ds-line-strong);
+  --text: var(--ds-ink);
+  --text-dim: var(--ds-ink-muted);
+  --text-faint: var(--ds-ink-faint);
+  --accent: var(--ds-accent);
+  --accent-soft: var(--ds-accent-soft);
+  --on-accent: var(--ds-on-accent);
+  --warn: var(--ds-flag);
+  --warn-soft: var(--ds-flag-soft);
+  --error: var(--ds-error);
+  --error-soft: var(--ds-error-soft);
+  --positive: var(--ds-positive);
+  --positive-soft: var(--ds-positive-soft);
+  --on-lane: var(--ds-on-lane);
+  --lane-kick: #e1897e;
+  --lane-snare: #dd90ae;
+  --lane-clap: #c892ca;
+  --lane-hat: #84c485;
+  --lane-openhat: #bbcf7c;
+  --lane-tom: #b096d9;
+  --lane-crash: #7eccdc;
+  --lane-ride: #60bdb5;
+  --section-a: var(--ds-group-a);
+  --section-b: var(--ds-group-b);
+  --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
   --lane-head: 280px;
   color-scheme: dark;
 }
@@ -37,8 +74,10 @@ button {
 }
 button:hover:not(:disabled) { border-color: var(--accent); }
 button:disabled { opacity: 0.45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #0b1220; font-weight: 600; }
-button.on { border-color: var(--accent); color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: none; box-shadow: 0 0 0 1px #0f1113, 0 0 0 3px var(--accent); }
+button:hover:not(:disabled):not(.primary) { background: var(--hover); }
+button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 input[type="text"], input[type="search"], select {
   background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px;
 }
@@ -132,3 +171,28 @@ input[type="text"], input[type="search"], select {
 .ranking li span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sound-sample { flex-wrap: nowrap; min-width: 0; }
 .sound-sample > button:first-child { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Toasts: what happened, in the corner, instead of a status line. */
+.toasts { position: fixed; right: 12px; bottom: 32px; display: grid; gap: 6px; width: min(460px, 100vw - 24px); z-index: 10; }
+.toast { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 4px; background: var(--panel-2);
+  border: 1px solid var(--line-strong); box-shadow: 0 12px 32px #000000b3, 0 0 0 1px #ffffff14; }
+.toast-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.toast-mark { width: 18px; height: 18px; border-radius: 9999px; display: grid; place-items: center; font-weight: 700; font-size: 12px; color: var(--on-lane); background: var(--text-dim); flex: none; }
+.toast.error { background: var(--error-soft); border-color: var(--error); }
+.toast.error .toast-mark { background: var(--error); }
+.toast.done { background: var(--positive-soft); border-color: var(--positive); }
+.toast.done .toast-mark { background: var(--positive); }
+.toast-close { padding: 0 6px; }
+
+/* Per-lane detected hits, the empty grid, the import screen. */
+.chip { display: inline-flex; gap: 6px; align-items: center; font-size: 11px; color: var(--text-dim);
+  border: 1px solid var(--line-strong); border-radius: 9999px; padding: 1px 2px 1px 8px; justify-self: start; }
+.chip button { padding: 0 8px; border-radius: 9999px; font-size: 11px; }
+.chip.ask-chip { color: var(--text); border-color: var(--accent); background: var(--accent-soft); }
+.big-adds { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 12px; }
+.big-add { display: grid; gap: 4px; justify-items: start; min-width: 160px; padding: 14px 16px; border-radius: 8px; font-size: 15px; }
+.big-add .swatch { width: 14px; height: 14px; border-radius: 2px; }
+.open.drag { outline: 2px dashed var(--accent); outline-offset: 8px; border-radius: 8px; }
+.drop-zone { border: 1px dashed var(--line-strong); border-radius: 8px; padding: 18px; text-align: center; color: var(--text-dim); background: var(--sunken); }
+.open.drag .drop-zone { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.picker .trial { color: var(--accent); }

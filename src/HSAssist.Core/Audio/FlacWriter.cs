@@ -1,0 +1,71 @@
+using NAudio.MediaFoundation;
+using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
+
+namespace HSAssist.Core.Audio;
+
+/// <summary>
+/// Writes 24-bit FLAC with Windows' own encoder (Media Foundation). Separated stems often peak a little
+/// over full scale (drum stems up to +2 dB in testing), which FLAC cannot hold, so audio that peaks
+/// over is turned down first and the factor that restores it is returned: multiply what is read back
+/// by it. 24-bit keeps the error under 2e-7 (about -134 dB); a 216 s stereo stem is a third of its
+/// 32-bit float WAV.
+/// </summary>
+public static class FlacWriter
+{
+    /// <returns>The gain to apply when reading the file back (1 when nothing was turned down).</returns>
+    public static double Write(string path, AudioBuffer audio)
+    {
+        if (audio.ChannelCount > 2) audio = audio.ToStereo();
+        float peak = 0;
+        foreach (var channel in audio.Channels)
+            foreach (float v in channel) peak = Math.Max(peak, Math.Abs(v));
+        double restore = peak > 0.999f ? peak / 0.999 : 1;
+
+        MediaFoundationApi.Startup();
+        var source = new SampleToWaveProvider24(new Scaled(audio, (float)(1 / restore)));
+        var type = MediaFoundationEncoder.GetOutputMediaTypes(AudioSubtypes.MFAudioFormat_FLAC)
+            .FirstOrDefault(m => m.SampleRate == audio.SampleRate && m.ChannelCount == audio.ChannelCount && m.BitsPerSample == 24)
+            ?? throw new NotSupportedException($"Windows' FLAC encoder has no 24-bit {audio.ChannelCount}-channel {audio.SampleRate} Hz format.");
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string temporary = path + ".part.flac";
+        try
+        {
+            using (var encoder = new MediaFoundationEncoder(type)) encoder.Encode(temporary, source);
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+        return restore;
+    }
+
+    /// <summary>Reads a FLAC written here and restores its level.</summary>
+    public static AudioBuffer Read(string path, double gain)
+    {
+        var audio = AudioFile.Read(path);
+        if (Math.Abs(gain - 1) > 1e-9)
+            foreach (var channel in audio.Channels)
+                for (int i = 0; i < channel.Length; i++) channel[i] = (float)(channel[i] * gain);
+        return audio;
+    }
+
+    private sealed class Scaled(AudioBuffer audio, float gain) : ISampleProvider
+    {
+        private long _position;
+
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(audio.SampleRate, audio.ChannelCount);
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            int channels = audio.ChannelCount;
+            int frames = (int)Math.Min(count / channels, audio.Length - _position);
+            for (int i = 0; i < frames; i++)
+                for (int c = 0; c < channels; c++)
+                    buffer[offset + i * channels + c] = audio.Channels[c][_position + i] * gain;
+            _position += frames;
+            return frames * channels;
+        }
+    }
+}

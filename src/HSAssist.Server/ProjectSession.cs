@@ -23,6 +23,7 @@ public sealed class ProjectSession
 
     private readonly object _gate = new();
     private readonly Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> _candidates;
+    private readonly StemCache _cache;
     private readonly Dictionary<string, (string Key, SampleShape? Sample)> _closest = new(StringComparer.OrdinalIgnoreCase);
     private List<HistoryEntry> _undo = [];
     private List<HistoryEntry> _redo = [];
@@ -36,8 +37,10 @@ public sealed class ProjectSession
     private sealed record HistoryFile(List<HistoryEntry> Undo, List<HistoryEntry> Redo);
 
     private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine,
-                           Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> candidates)
+                           Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> candidates, StemCache cache, string hash)
     {
+        _cache = cache;
+        Hash = hash;
         AudioPath = audioPath;
         OutDir = outDir;
         Mix = result.Mix;
@@ -54,7 +57,17 @@ public sealed class ProjectSession
                 .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
         LoadHistory();
         Recompute();
+        // Lanes without a fixed pick yet (projects from before picks were fixed) get one now.
+        foreach (string lane in Instruments)
+            if (!Refine.LaneSamples.ContainsKey(lane) && !Refine.AutoSamples.ContainsKey(lane) && Closest(lane) is { } pick)
+                Refine.AutoSamples[lane] = pick.Path;
     }
+
+    /// <summary>SHA-256 of the song's file: the key of its stems in the shared cache.</summary>
+    public string Hash { get; }
+
+    /// <summary>Projects from before the shared cache keep their stems as WAV in their own folder.</summary>
+    private bool LegacyStems => File.Exists(Path.Combine(OutDir, "drums.wav"));
 
     public string AudioPath { get; }
     public string OutDir { get; }
@@ -78,20 +91,61 @@ public sealed class ProjectSession
 
     /// <summary>Runs the pipeline (reusing saved stems when they exist) and opens the result.</summary>
     public static ProjectSession Open(string audioPath, string outDir, DrumPipeline pipeline, IProgress<PipelineProgress> progress,
-                                      Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> candidates, CancellationToken ct)
+                                      Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> candidates, StemCache cache, CancellationToken ct)
     {
         Directory.CreateDirectory(outDir);
         var mix = AudioFile.Read(audioPath);
         string refinePath = Path.Combine(outDir, RefineFile.DefaultName);
         var refine = File.Exists(refinePath) ? RefineFile.Load(refinePath) : new RefineFile();
         MoveSectionSamplesToLanes(refine);
-        var stems = LoadStems(outDir);
+        refine.AudioHash ??= HashOf(audioPath);
+        string hash = refine.AudioHash;
+        bool legacy = File.Exists(Path.Combine(outDir, "drums.wav"));
+        var stems = legacy ? LoadStems(outDir) : cache.TryLoad(hash);
         var result = pipeline.Run(mix, progress, refine, stems, ct);
-        if (stems is null) SaveStems(outDir, result);
-        if (stems?.TranscribedHits is null) TranscribedHitsFile.Write(Path.Combine(outDir, TranscribedHitsFile.Name), result.TranscribedHits);
-        var session = new ProjectSession(audioPath, outDir, result, refine, candidates);
+        if (stems is null) cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits);
+        else if (stems.TranscribedHits is null)
+            TranscribedHitsFile.Write(Path.Combine(legacy ? outDir : cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
+        var session = new ProjectSession(audioPath, outDir, result, refine, candidates, cache, hash);
         session.SaveFiles();
         return session;
+    }
+
+    public static string HashOf(string file)
+    {
+        using var stream = File.OpenRead(file);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+    }
+
+    /// <summary>
+    /// A file the player streams (song, nodrums, drums, kit_*) and the factor that restores its level:
+    /// FLAC in the shared cache, or WAV in the project folder for projects from before it.
+    /// </summary>
+    public (string Path, double Gain)? PlaybackAudio(string name)
+    {
+        Func<AudioBuffer>? make = name switch
+        {
+            "song" => () => Mix,
+            "nodrums" => () => Subtract(Mix, Drums),
+            "drums" => () => Drums,
+            _ when name.StartsWith("kit_") && Kit.Names.Contains(name[4..], StringComparer.OrdinalIgnoreCase) => () => Kit[name[4..]],
+            _ => null,
+        };
+        if (make is null) return null;
+        if (!LegacyStems) return _cache.Playback(Hash, name, make);
+        string file = Path.Combine(OutDir, name switch { "song" => "song_decoded.wav", "nodrums" => "song_without_drums.wav", _ => name + ".wav" });
+        lock (_gate)
+            if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) < File.GetLastWriteTimeUtc(AudioPath))
+                AudioFile.WriteWav(file, make());
+        return (file, 1.0);
+    }
+
+    private static AudioBuffer Subtract(AudioBuffer mix, AudioBuffer drums)
+    {
+        var stereo = mix.ToStereo();
+        var d = drums.ToStereo();
+        return new AudioBuffer(stereo.SampleRate, stereo.Channels.Select((ch, c) =>
+            ch.Select((v, i) => i < d.Length ? v - d.Channels[c][i] : v).ToArray()).ToArray());
     }
 
     /// <summary>
@@ -135,15 +189,24 @@ public sealed class ProjectSession
         Refine.Sections = sections.Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
     });
 
-    /// <summary>The samples a lane plays for the whole song; none goes back to the closest one-shot.</summary>
+    /// <summary>
+    /// The samples a lane plays for the whole song. None means Closest: the one-shot closest to the
+    /// lane's hits now is picked again and fixed (it does not change as hits change).
+    /// </summary>
     public void SetLaneSamples(string lane, IReadOnlyList<string> files)
     {
         _ = SampleRefinement.DrumLanesOf(lane);     // validates the lane
-        Edit(files.Count == 0 ? $"Use the closest {lane} sample" : $"Pick {lane} sample", () =>
+        lock (_gate)
         {
-            if (files.Count == 0) Refine.LaneSamples.Remove(lane);
-            else Refine.LaneSamples[lane] = files.ToList();
-        });
+            string? closest = files.Count == 0 ? Closest(lane)?.Path : null;
+            Edit(files.Count == 0 ? $"Use the closest {lane} sample" : $"Pick {lane} sample", () =>
+            {
+                if (files.Count > 0) { Refine.LaneSamples[lane] = files.ToList(); return; }
+                Refine.LaneSamples.Remove(lane);
+                if (closest is not null) Refine.AutoSamples[lane] = closest;
+                else Refine.AutoSamples.Remove(lane);
+            });
+        }
     }
 
     /// <summary>Adds a hit at <paramref name="time"/> on a sample lane (kick, snare, clap, hat, ...).</summary>
@@ -161,12 +224,41 @@ public sealed class ProjectSession
 
     private void Correct(string lane, double time, bool add)
     {
+        var fixes = Fixes(lane);
+        var (keep, drop) = add ? (fixes.Add, fixes.Reject) : (fixes.Reject, fixes.Add);
+        drop.RemoveAll(t => Math.Abs(t - time) <= 0.035);
+        if (!add) fixes.Confirm.RemoveAll(t => Math.Abs(t - time) <= 0.035);
+        if (!keep.Any(t => Math.Abs(t - time) <= 0.035)) keep.Add(time);
+    }
+
+    private LaneCorrections Fixes(string lane)
+    {
         _ = SampleRefinement.DrumLanesOf(lane);
         if (!Refine.Corrections.TryGetValue(lane, out var fixes))
             Refine.Corrections[lane] = fixes = new LaneCorrections();
-        var (keep, drop) = add ? (fixes.Add, fixes.Reject) : (fixes.Reject, fixes.Add);
-        drop.RemoveAll(t => Math.Abs(t - time) <= 0.035);
-        if (!keep.Any(t => Math.Abs(t - time) <= 0.035)) keep.Add(time);
+        return fixes;
+    }
+
+    /// <summary>Confirms a detected hit: it stays as it is and Autofill may learn from it.</summary>
+    public void ConfirmHit(string lane, double time) => Edit($"Confirm {lane} hit", () =>
+    {
+        var fixes = Fixes(lane);
+        if (!fixes.Confirm.Any(t => Math.Abs(t - time) <= 0.002)) fixes.Confirm.Add(time);
+    });
+
+    /// <summary>Confirms every hit now in [start, end] (the user has checked the window by ear).</summary>
+    public int ConfirmWindow(double start, double end)
+    {
+        lock (_gate)
+        {
+            var open = Hits.Where(h => !h.Confirmed && !h.Silent && h.Time >= start && h.Time <= end).ToList();
+            if (open.Count == 0) return 0;
+            Edit($"Confirm {open.Count} hits in {Clock(start)}-{Clock(end)}", () =>
+            {
+                foreach (var hit in open) Fixes(SampleRefinement.SampleLaneOf(hit.Lane)).Confirm.Add(hit.Time);
+            });
+            return open.Count;
+        }
     }
 
     public const double MinWindowSeconds = 20, MaxWindowSeconds = 60;
@@ -184,10 +276,11 @@ public sealed class ProjectSession
         lock (_gate)
         {
             var groupLanes = Sounds?.NamedLanes() ?? [];
-            var placements = Hits.Where(h => h.Time >= start && h.Time <= end && !h.Silent)
+            var placements = Hits.Where(h => h.Time >= start && h.Time <= end && !h.Silent && h.Confirmed)
                 .Select(h => new Placement(SampleRefinement.SampleLaneOf(h.Lane), h.Time))
                 .Where(p => !groupLanes.Contains(p.Lane)).ToList();
-            if (placements.Count == 0) throw new ArgumentException("Place some hits in the window first: they are the examples.");
+            if (placements.Count == 0)
+                throw new ArgumentException("Autofill learns only from confirmed hits: place hits in the window, or check the detected ones and press Confirm all in window.");
             _drumMel ??= MelFeatures.Compute(Drums);
             _clips ??= ClipExtractor.Extract(Drums);
             var result = Autofill.Run(_clips, _drumMel, placements, start, end, Hits);
@@ -214,7 +307,27 @@ public sealed class ProjectSession
         _ = SampleRefinement.DrumLanesOf(lane);
         lane = lane.ToLowerInvariant();
         if (Instruments.Contains(lane)) return;
-        Edit($"Add {lane}", () => Refine.Instruments = [.. Instruments, lane]);
+        lock (_gate)
+        {
+            string? pick = Refine.LaneSamples.ContainsKey(lane) ? null : Closest(lane)?.Path;
+            Edit($"Add {lane}", () =>
+            {
+                Refine.Instruments = [.. Instruments, lane];
+                if (pick is not null) Refine.AutoSamples[lane] = pick;
+            });
+        }
+    }
+
+    /// <summary>Per lane: whether its hits for the whole song start from the transcription (null: not asked yet).</summary>
+    public bool? LaneDetect(string lane) =>
+        Refine.Instruments is null ? true
+        : Refine.Detect.TryGetValue(lane, out bool on) ? on
+        : Refine.AutoDetect;
+
+    public void SetLaneDetect(string lane, bool on)
+    {
+        _ = SampleRefinement.DrumLanesOf(lane);
+        Edit(on ? $"Use detected {lane} hits" : $"Clear detected {lane} hits", () => Refine.Detect[lane.ToLowerInvariant()] = on);
     }
 
     /// <summary>Hides a lane; its hits, fixes and sample choice stay saved for when it is added back.</summary>
@@ -226,7 +339,10 @@ public sealed class ProjectSession
 
     /// <summary>The answer to "auto-detect the whole song?": the transcription's hits for the instruments, or an empty grid.</summary>
     public void SetAutoDetect(bool on) =>
-        Edit(on ? "Auto-detect the whole song" : "Start with an empty grid", () => Refine.AutoDetect = on);
+        Edit(on ? "Auto-detect the whole song" : "Start with an empty grid", () =>
+        {
+            foreach (string lane in Instruments) Refine.Detect[lane] = on;
+        });
 
     /// <summary>Song, drum and lane levels: saved with the project, but not undo steps.</summary>
     public void SetLevels(Dictionary<string, double> levels)
@@ -339,11 +455,15 @@ public sealed class ProjectSession
                 .OrderBy(h => h.OutputTime).ThenBy(h => h.Lane).ToList();
         }
         var shown = Instruments.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        Hits = hits.Where(h => shown.Contains(SampleRefinement.SampleLaneOf(h.Lane))).ToList();
+        bool Confirmed(DrumHit h) =>
+            h.Flag is "user-added" or "sound-group"
+            || (Refine.Corrections.TryGetValue(SampleRefinement.SampleLaneOf(h.Lane), out var fixes) && fixes.Confirm.Any(t => Math.Abs(t - h.Time) <= 0.035));
+        Hits = hits.Where(h => shown.Contains(SampleRefinement.SampleLaneOf(h.Lane)))
+            .Select(h => Confirmed(h) ? h with { Confirmed = true } : h).ToList();
     }
 
     /// <summary>The transcription's hits, unless the user chose to start with an empty grid (or has not chosen yet).</summary>
-    private IReadOnlyList<DrumHit> Detected => Refine.Instruments is null || Refine.AutoDetect == true ? V1Hits : [];
+    private IReadOnlyList<DrumHit> Detected => V1Hits.Where(h => LaneDetect(SampleRefinement.SampleLaneOf(h.Lane)) == true).ToList();
 
     /// <summary>The transcription with each autofill applied in turn; earlier windows are never filled over.</summary>
     private List<DrumHit> WithAutofills()
@@ -371,6 +491,7 @@ public sealed class ProjectSession
         lock (_gate)
         {
             if (Refine.LaneSamples.TryGetValue(lane, out var files) && files.Count > 0) return (files, false);
+            if (Refine.AutoSamples.TryGetValue(lane, out string? fixedPick) && File.Exists(fixedPick)) return ([fixedPick], true);
             return Closest(lane) is { } sample ? ([sample.Path], true) : ([], true);
         }
     }
@@ -466,13 +587,6 @@ public sealed class ProjectSession
         string transcribed = Path.Combine(outDir, TranscribedHitsFile.Name);
         return new PrecomputedStems(AudioFile.Read(drums), new StemSet(kit),
             File.Exists(transcribed) ? TranscribedHitsFile.Read(transcribed) : null);
-    }
-
-    private static void SaveStems(string outDir, DrumPipelineResult result)
-    {
-        AudioFile.WriteWav(Path.Combine(outDir, "drums.wav"), result.DrumStem);
-        foreach (string stem in result.Kit.Names)
-            AudioFile.WriteWav(Path.Combine(outDir, $"kit_{stem}.wav"), result.Kit[stem]);
     }
 
     private static AudioBuffer PadStart(AudioBuffer audio, double seconds)

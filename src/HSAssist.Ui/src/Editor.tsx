@@ -3,6 +3,7 @@ import { api, barAt, barStart, beatAtTime, fileName, timeAtBeat, type Hit, type 
 import { gainOf, useEngine, type AudioEngine, type SourceMode } from './audio'
 import { Fader } from './Fader'
 import { SamplePicker } from './SamplePicker'
+import type { Notify } from './toast'
 
 /** Lanes in rack order, with the server's sample-lane names. */
 export const LANES: { id: string; label: string; colour: string; note: number }[] = [
@@ -39,7 +40,7 @@ type Props = {
   project: Project
   setProject: (p: Project) => void
   engine: AudioEngine
-  onError: (message: string | null) => void
+  onError: Notify
 }
 
 export function Editor({ project, setProject, engine, onError }: Props) {
@@ -222,7 +223,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
       await engine.refresh()
       onError(`Autofilled ${report.lanes.join(', ')} from ${report.examples} examples: ` +
         Object.entries(report.perLane).map(([l, n]) => `${n} ${l}`).join(', ') +
-        `; ${report.unknown} attacks unlike the window kept their old hits. Undo with Ctrl+Z.`)
+        `; ${report.unknown} attacks unlike the window kept their old hits. Undo with Ctrl+Z.`, { kind: 'done' })
     } catch (e) {
       onError((e as Error).message)
     } finally {
@@ -255,7 +256,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     try {
       const lanes = Object.fromEntries(LANES.map(l => [l.id, gainOf(engine.laneLevel(l.id))]))
       const r = await api.exportMp3({ mode, song: gainOf(levels.song), drums: gainOf(levels.drums), lanes, muted: [...muted] })
-      onError(`MP3 written: ${r.path}${r.limitedDb > 0 ? ` (loudest peaks limited by up to ${r.limitedDb} dB so it does not clip)` : ''}`)
+      onError(`MP3 written: ${fileName(r.path)}${r.limitedDb > 0 ? ` (loudest peaks limited by up to ${r.limitedDb} dB so it does not clip)` : ''}`,
+              { kind: 'done', reveal: r.path })
     } catch (e) {
       onError((e as Error).message)
     } finally {
@@ -299,10 +301,14 @@ export function Editor({ project, setProject, engine, onError }: Props) {
               ? <>Window {clock(window_.start)}–{clock(window_.end)} · {windowLength.toFixed(0)} s</>
               : <span className="dim">Shift+drag a 20–60 s window</span>}
             <button onClick={() => setWindow({ start: snapTime(position), end: Math.min(duration, snapTime(position + 30)) })}>30 s here</button>
-            <button className="primary" disabled={!windowOk || busy !== null} onClick={() => void autofill()}>Autofill</button>
+            <button disabled={!windowOk || busy !== null}
+                    title="Mark every hit in the window as checked, so Autofill learns from all of them"
+                    onClick={() => void run('Confirming the window', () => api.confirmWindow(window_!.start, window_!.end))}>Confirm all in window</button>
+            <button className="primary" disabled={!windowOk || busy !== null} onClick={() => void autofill()}
+                    title="Learns from the confirmed hits in the window (placed, confirmed or from named sound groups) and fills the rest of the song">Autofill</button>
             {window_ && <button onClick={() => setWindow(null)} title="Clear the window">×</button>}
           </span>
-          <button onClick={() => api.exportMidi().then(r => onError(`MIDI written: ${r.path}`)).catch(e => onError(e.message))}>Export MIDI</button>
+          <button onClick={() => api.exportMidi().then(r => onError(`MIDI written: ${fileName(r.path)}`, { kind: 'done', reveal: r.path })).catch(e => onError(e.message))}>Export MIDI</button>
           <button onClick={() => void exportMp3()} disabled={busy !== null}
                   title="Renders what you hear in the current mode (Original, Pattern only, Layered or Drums replaced) with the song, drums and lane volumes and mutes, as a 320 kbps MP3">
             Export MP3
@@ -328,21 +334,20 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                     }} />
         </div>
 
-        {project.instruments.length > 0 && project.autoDetect === null && (
-          <div className="ask">
-            <span>
-              Auto-detect the whole song for {project.instruments.map(l => LANES.find(x => x.id === l)?.label ?? l).join(', ')}?
-              <span className="dim"> The transcription found {project.instruments.map(l => `${project.detectedCounts[l] ?? 0} ${l}`).join(', ')}.
-                Or start empty: place hits in a 20–60 s window and Autofill the rest.</span>
-            </span>
-            <button className="primary" onClick={() => void run('Detecting the whole song', () => api.setAutoDetect(true))}>Detect the whole song</button>
-            <button onClick={() => void run('Starting empty', () => api.setAutoDetect(false))}>Start empty</button>
-          </div>
-        )}
         <div className="lanes">
           {project.instruments.length === 0 && (
             <div className="empty-lanes">
-              <p>An empty grid. Add the instruments you want, one by one; each gets the closest sample from your library.</p>
+              <p>An empty grid. Add instruments one by one: each gets the closest drum one-shot from your library, and
+                you choose per lane whether to use the hits detected in the song.</p>
+              <div className="big-adds">
+                {LANES.filter(l => ['kick', 'snare', 'hat'].includes(l.id)).map(l => (
+                  <button key={l.id} className="big-add" onClick={() => void run(`Adding ${l.label}`, () => api.addInstrument(l.id))}>
+                    <span className="swatch" style={{ background: l.colour }} />
+                    <b>{l.label}</b>
+                    <span className="dim">{project.detectedCounts[l.id] ?? 0} detected</span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
           {LANES.filter(l => project.instruments.includes(l.id)).map(lane => (
@@ -358,7 +363,9 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      onUseClosest={() => run(`Using the closest ${lane.label}`, () => api.setLaneSamples(lane.id, []))}
                      onAdd={t => run(`Adding a ${lane.label} hit`, () => api.addHit(lane.id, snapTime(t)))}
                      onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))}
-                     onRemoveLane={() => run(`Removing ${lane.label}`, () => api.removeInstrument(lane.id))} />
+                     onRemoveLane={() => run(`Removing ${lane.label}`, () => api.removeInstrument(lane.id))}
+                     onConfirm={t => run(`Confirming a ${lane.label} hit`, () => api.confirmHit(lane.id, t))}
+                     onDetect={on => run(on ? `Using detected ${lane.label} hits` : `Clearing detected ${lane.label} hits`, () => api.setLaneDetect(lane.id, on))} />
           ))}
           {LANES.some(l => !project.instruments.includes(l.id)) && (
             <div className="add-lanes">
@@ -368,13 +375,6 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                   <span className="swatch" style={{ background: l.colour }} /> {l.label}
                 </button>
               ))}
-              {project.autoDetect !== null && project.instruments.length > 0 && (
-                <label title="Whether the instruments start from the transcription of the whole song (an undo step)">
-                  <input type="checkbox" checked={project.autoDetect}
-                         onChange={e => void run(e.target.checked ? 'Detecting the whole song' : 'Hiding detected hits', () => api.setAutoDetect(e.target.checked))} />
-                  {' '}Auto-detected hits
-                </label>
-              )}
             </div>
           )}
         </div>
@@ -654,14 +654,17 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect }: {
   lane: typeof LANES[number]; project: Project; view: View; position: number; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: (e: React.MouseEvent, canvas: HTMLCanvasElement) => void
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
   sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
   onMute: () => void; onPick: () => void; onPreview: (path: string) => void; onUseClosest: () => void
   onAdd: (t: number) => void; onReject: (t: number) => void; onRemoveLane: () => void
+  onConfirm: (t: number) => void; onDetect: (on: boolean) => void
 }) {
+  const detect = project.detect[lane.id] ?? null
+  const detected = project.detectedCounts[lane.id] ?? 0
   const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
   const span = project.plan[sectionIndex]
   const inSection = hits.filter(h => h.time >= span.start && h.time < span.end).length
@@ -723,7 +726,17 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
           <button onClick={onPick} title="Choose this lane's sample for the whole song">Change</button>
           {shown.length > 0 && <button onClick={() => onPreview(shown[0])} title="Play the sample">▶</button>}
           {!auto && groups.length === 0 && <button onClick={onUseClosest} title="Go back to the closest one-shot">Closest</button>}
+          {auto && groups.length === 0 && shown.length > 0 &&
+            <button onClick={onUseClosest} title="The pick stays fixed; this picks the closest one-shot to the lane's hits as they are now">Re-pick</button>}
         </div>
+        {detected > 0 && (detect === null
+          ? <div className="chip ask-chip">Detected {detected} hits:
+              <button className="primary" onClick={() => onDetect(true)}>Use</button>
+              <button onClick={() => onDetect(false)}>Clear</button>
+            </div>
+          : <div className="chip">{detect ? `${detected} detected hits in use` : `${detected} detected hits not used`}
+              <button onClick={() => onDetect(!detect)}>{detect ? 'Clear' : 'Use'}</button>
+            </div>)}
       </div>
       <div className="canvas-wrap">
         <canvas ref={ref} style={{ cursor: dragging ? 'grabbing' : 'pointer' }} onContextMenu={e => {
@@ -758,7 +771,8 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
             window.removeEventListener('mousemove', move)
             window.removeEventListener('mouseup', up)
             setDragging(null)
-            if (!moved) { onReject(near.time); return }
+            // A click checks a detected hit (it becomes confirmed); a click on a confirmed one removes it.
+            if (!moved) { if (near.confirmed) onReject(near.time); else onConfirm(near.time); return }
             const to = snapTime(near.output + (m.clientX - startX) / view.pxPerSec)
             if (Math.abs(to - near.output) > 0.002) onMove(near.time, to)
           }
@@ -770,31 +784,52 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   )
 }
 
-/** A hit: lane colour, brightness from velocity; outline marks hits a person or one model alone added. */
+/**
+ * A hit, in the design system's vocabulary: lane by colour, velocity by fill height (40 % to full).
+ * Confirmed hits (placed, checked, or from a named sound group) are solid, with a dot when placed and a
+ * tick when checked; detected suggestions are a hollow outline with a faint fill, so what still needs a
+ * listen stands out. Flagged hits get a flag cap and a dashed outline.
+ */
 function drawHit(ctx: CanvasRenderingContext2D, hit: Hit, x: number, h: number, colour: string, width = 5) {
-  const top = 4, height = h - 8
   const alpha = ctx.globalAlpha
-  // The box starts at the hit's time and fills its grid cell; a brighter bar marks the attack.
-  ctx.globalAlpha = alpha * (0.25 + 0.55 * hit.velocity)
-  ctx.fillStyle = colour
-  ctx.fillRect(x, top, width, height)
-  ctx.globalAlpha = alpha
-  ctx.fillRect(x, top, Math.min(3, width), height)
-  if (hit.flag === 'user-added') {
-    ctx.fillStyle = cssVar('--text')
-    ctx.fillRect(x, top - 3, Math.min(width, 6), 3)
-  } else if (hit.flag === 'autofill') {
-    ctx.fillStyle = cssVar('--positive')
-    ctx.fillRect(x, top + height, Math.min(width, 6), 3)
-  } else if (hit.flag && hit.flag !== 'sound-group') {
+  const full = h - 8, height = Math.max(4, full * (0.4 + 0.6 * hit.velocity)), top = 4 + full - height
+  if (hit.confirmed) {
+    ctx.fillStyle = colour
+    ctx.fillRect(x, top, width, height)
+    ctx.fillStyle = cssVar('--on-lane')
+    if (hit.flag === 'user-added') {
+      if (width >= 6) ctx.fillRect(x + width / 2 - 1.5, top + 3, 3, 3)       // dot: placed by you
+    } else if (hit.flag !== 'sound-group' && width >= 8) {
+      ctx.strokeStyle = cssVar('--on-lane')                                   // tick: checked by you
+      ctx.lineWidth = 1.5
+      ctx.beginPath()
+      ctx.moveTo(x + width / 2 - 3, top + 5)
+      ctx.lineTo(x + width / 2 - 1, top + 7)
+      ctx.lineTo(x + width / 2 + 3, top + 3)
+      ctx.stroke()
+      ctx.lineWidth = 1
+    }
+  } else {
+    ctx.globalAlpha = alpha * 0.28
+    ctx.fillStyle = colour
+    ctx.fillRect(x, top, width, height)
+    ctx.globalAlpha = alpha
+    ctx.strokeStyle = colour
+    ctx.strokeRect(x + 0.5, top + 0.5, Math.max(1, width - 1), height - 1)
+  }
+  if (hit.flag && !['user-added', 'sound-group', 'autofill'].includes(hit.flag)) {
+    ctx.fillStyle = cssVar('--warn')
+    ctx.fillRect(x, top, width, 3)
     ctx.strokeStyle = cssVar('--warn')
     ctx.setLineDash([2, 2])
-    ctx.strokeRect(x - 0.5, top - 1.5, width + 1, height + 3)
+    ctx.strokeRect(x - 0.5, top - 0.5, width + 1, height + 1)
     ctx.setLineDash([])
   }
   if (hit.silent) {
     ctx.strokeStyle = cssVar('--text-dim')
+    ctx.setLineDash([2, 2])
     ctx.strokeRect(x + 0.5, top + 0.5, width - 1, height - 1)
+    ctx.setLineDash([])
   }
 }
 

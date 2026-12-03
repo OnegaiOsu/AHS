@@ -13,6 +13,9 @@ export type SourceMode = 'original' | 'pattern' | 'layered' | 'replaced'
 /** Slider positions 0..1 (gain is the square, so the middle of a slider sounds like half as loud). */
 export type Levels = { master: number; song: number; drums: number; lanes: Record<string, number> }
 
+/** A sample heard in place of a lane's own while the song plays (live audition in the picker). */
+export type Trial = { lane: string; path: string } | null
+
 /** What is sounding now: the song, one sample (tag = its path), or a group's audition (tag = group id). */
 export type Playback = { kind: 'song' | 'sample' | 'clips'; tag?: string } | null
 
@@ -49,7 +52,7 @@ export class AudioEngine {
   private offset = 0
   private scheduledUntil = 0      // song time up to which pattern hits are scheduled
   private project: Project | null = null
-  private snapshot: { now: Playback; levels: Levels }
+  private snapshot: { now: Playback; levels: Levels; trial: Trial }
 
   mode: SourceMode = 'layered'
   loop: { start: number; end: number } | null = null
@@ -67,7 +70,7 @@ export class AudioEngine {
     this.masterGain.connect(this.context.destination)
     this.songGain.connect(this.limiter)
     this.patternGain.connect(this.limiter)
-    this.snapshot = { now: null, levels: loadLevels() }
+    this.snapshot = { now: null, levels: loadLevels(), trial: null }
     this.applyLevels()
   }
 
@@ -80,12 +83,24 @@ export class AudioEngine {
 
   getSnapshot = () => this.snapshot
 
-  private update(change: Partial<{ now: Playback; levels: Levels }>) {
+  private update(change: Partial<{ now: Playback; levels: Levels; trial: Trial }>) {
     this.snapshot = { ...this.snapshot, ...change }
     for (const listener of this.listeners) listener()
   }
 
   get now(): Playback { return this.snapshot.now }
+  get trial(): Trial { return this.snapshot.trial }
+
+  /**
+   * Live audition: while the song plays, a lane's hits play this sample instead of its own, from the
+   * next hit on, without stopping anything. Cleared by using a sample or going back.
+   */
+  setTrial(lane: string, path: string) {
+    void this.load(api.sampleUrl(path))      // fetched now, so the next hit already has it
+    this.update({ trial: { lane, path } })
+  }
+
+  clearTrial() { if (this.trial) this.update({ trial: null }) }
   get levels(): Levels { return this.snapshot.levels }
   get playing() { return this.snapshot.now?.kind === 'song' }
 
@@ -165,8 +180,13 @@ export class AudioEngine {
   /** Stops playback (the playhead stays where it is). */
   stop() { this.stopAll() }
 
-  /** Plays one sample (auditioning a library sample); with `toggle`, playing the same one again stops it. */
-  async preview(path: string, toggle = true) {
+  /**
+   * Auditions a sample. While the song plays and a lane is given, it is heard in place of that lane's
+   * sample inside the loop (see setTrial); otherwise it plays once. With `toggle`, playing the same
+   * one-shot again stops it.
+   */
+  async preview(path: string, toggle = true, lane?: string) {
+    if (lane && this.playing) { this.setTrial(lane, path); return }
     if (toggle && this.now?.kind === 'sample' && this.now.tag === path) { this.stopAll(); return }
     this.stopAll()
     const generation = this.generation
@@ -304,6 +324,7 @@ export class AudioEngine {
   /** What a hit plays (as the MP3 export does): nothing when silent, its sound group's sample, else its lane's samples. */
   private samplesFor(hit: Hit): string[] {
     if (hit.silent) return []
+    if (this.trial && this.trial.lane === hit.sampleLane) return [this.trial.path]
     if (hit.sample) return [hit.sample]
     return this.project?.laneSamples[hit.sampleLane]?.files ?? []
   }
@@ -311,7 +332,18 @@ export class AudioEngine {
   private load(url: string): Promise<AudioBuffer> {
     let buffer = this.buffers.get(url)
     if (!buffer) {
-      buffer = fetch(url).then(r => r.arrayBuffer()).then(data => this.context.decodeAudioData(data))
+      // Stems that peaked over full scale are stored turned down; X-Audio-Gain brings them back.
+      buffer = fetch(url).then(async r => {
+        if (!r.ok) throw new Error(`${r.status} ${url}`)
+        const gain = Number(r.headers.get('X-Audio-Gain') ?? '1')
+        const audio = await this.context.decodeAudioData(await r.arrayBuffer())
+        if (Number.isFinite(gain) && Math.abs(gain - 1) > 1e-9)
+          for (let c = 0; c < audio.numberOfChannels; c++) {
+            const data = audio.getChannelData(c)
+            for (let i = 0; i < data.length; i++) data[i] *= gain
+          }
+        return audio
+      })
       buffer.catch(() => this.buffers.delete(url))     // a failed load is retried next time
       this.buffers.set(url, buffer)
     }

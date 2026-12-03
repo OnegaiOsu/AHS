@@ -59,7 +59,7 @@ public partial class MainWindow : Window
             // built-in zoom is off: Ctrl+wheel belongs to the timeline, and the size is remembered.
             Browser.CoreWebView2.Settings.IsZoomControlEnabled = false;
             Browser.ZoomFactor = Math.Clamp(_settings.Zoom, MinZoom, MaxZoom);
-            Browser.CoreWebView2.WebMessageReceived += (_, e) => OnPageMessage(e.WebMessageAsJson);
+            Browser.CoreWebView2.WebMessageReceived += (_, e) => OnPageMessage(e.WebMessageAsJson, e.AdditionalObjects);
             Browser.CoreWebView2.NavigationCompleted += (_, _) =>
             {
                 Browser.ZoomFactor = Math.Clamp(_settings.Zoom, MinZoom, MaxZoom);
@@ -78,11 +78,31 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnPageMessage(string json)
+    private void OnPageMessage(string json, System.Collections.IEnumerable? objects)
     {
         try
         {
             using var message = JsonDocument.Parse(json);
+            // Windows' Open dialog for Browse: the page gets the chosen song's full path.
+            if (message.RootElement.TryGetProperty("browse", out _))
+            {
+                var dialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Import a song",
+                    Filter = "Songs|*.flac;*.mp3;*.wav;*.ogg;*.m4a;*.aac|All files|*.*",
+                };
+                string? chosen = dialog.ShowDialog(this) == true ? dialog.FileName : null;
+                Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { browsed = chosen }));
+                return;
+            }
+            // Dropped files arrive as File objects; their full paths let the project keep finding the
+            // song's own folder (osu! hitsounds) and import without copying the bytes through the page.
+            if (message.RootElement.TryGetProperty("dropped", out _))
+            {
+                var paths = (objects?.OfType<Microsoft.Web.WebView2.Core.CoreWebView2File>() ?? []).Select(f => f.Path).ToList();
+                Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { dropped = paths }));
+                return;
+            }
             if (message.RootElement.TryGetProperty("zoom", out var zoom) && zoom.TryGetDouble(out double factor))
             {
                 _settings = _settings with { Zoom = Math.Clamp(factor, MinZoom, MaxZoom) };

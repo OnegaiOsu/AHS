@@ -73,8 +73,12 @@ public sealed class RefineFile
     [JsonPropertyName("audioHash")] public string? AudioHash { get; set; }
     /// <summary>The lanes the user added, in order. Null for projects from before instruments: every lane.</summary>
     [JsonPropertyName("instruments")] public List<string>? Instruments { get; set; }
-    /// <summary>Whether the instruments start from the transcription of the whole song (true), start empty (false), or not asked yet (null).</summary>
+    /// <summary>The first answer to "auto-detect the whole song?", kept for projects from before it was asked per lane.</summary>
     [JsonPropertyName("autoDetect")] public bool? AutoDetect { get; set; }
+    /// <summary>Per lane: use the transcription's hits for the whole song (true), or not (false). Missing: not asked yet.</summary>
+    [JsonPropertyName("detect")] public Dictionary<string, bool> Detect { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The closest one-shot picked for each lane, fixed when the lane was added (or Closest was pressed), so it never changes by itself.</summary>
+    [JsonPropertyName("autoSamples")] public Dictionary<string, string> AutoSamples { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The samples the user picked for each lane, for the whole song. Lanes not listed play the closest one-shot.</summary>
     [JsonPropertyName("laneSamples")] public Dictionary<string, List<string>> LaneSamples { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Song and drum levels and each lane's, as slider positions (not part of the undo history).</summary>

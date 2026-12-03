@@ -2,12 +2,13 @@ import { useEffect, useRef, useState } from 'react'
 import { api, fileName, type Project, type SoundGroup, type Sounds as SoundsData } from './api'
 import { useEngine, type AudioEngine } from './audio'
 import { LANES } from './Editor'
+import type { Notify } from './toast'
 
 type Props = {
   project: Project
   setProject: (p: Project) => void
   engine: AudioEngine
-  onError: (message: string | null) => void
+  onError: Notify
 }
 
 const AUDITION = 16   // clips per audition: the most typical one, then 15 spread across the song

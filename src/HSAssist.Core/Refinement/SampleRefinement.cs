@@ -11,6 +11,8 @@ public sealed class LaneCorrections
 {
     [JsonPropertyName("add")] public List<double> Add { get; init; } = [];
     [JsonPropertyName("reject")] public List<double> Reject { get; init; } = [];
+    /// <summary>Detected hits the user confirmed (by their heard time).</summary>
+    [JsonPropertyName("confirm")] public List<double> Confirm { get; init; } = [];
 }
 
 /// <summary>Per-song corrections, keyed by lane name (kick, snare, clap, hat, openhat, crash, ride, tom).</summary>

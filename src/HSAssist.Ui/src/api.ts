@@ -16,6 +16,8 @@ export type Hit = {
   flag: string | null
   sample: string | null
   silent: boolean
+  /** Placed, confirmed, or from a named sound group: Autofill learns from these. Otherwise a detected suggestion. */
+  confirmed: boolean
 }
 
 export type SoundGroup = {
@@ -48,6 +50,8 @@ export type Project = {
   instruments: string[]
   /** Auto-detect the whole song (true), start empty (false), or not asked yet (null). */
   autoDetect: boolean | null
+  /** Per lane: use the transcription's hits (true), not (false), or not asked yet (null). */
+  detect: Record<string, boolean | null>
   /** How many hits the transcription found per lane (what auto-detect would bring in). */
   detectedCounts: Record<string, number>
   /** Where the song was imported from (the project keeps its own copy). */
@@ -86,6 +90,16 @@ export const api = {
   addInstrument: (lane: string) => call<Project>('POST', `/api/instruments/${lane}`),
   removeInstrument: (lane: string) => call<Project>('DELETE', `/api/instruments/${lane}`),
   setAutoDetect: (on: boolean) => call<Project>('PUT', '/api/autodetect', { on }),
+  setLaneDetect: (lane: string, on: boolean) => call<Project>('PUT', `/api/lanes/${lane}/detect`, { on }),
+  confirmHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/confirm', { lane, time }),
+  confirmWindow: (start: number, end: number) => call<Project>('POST', '/api/hits/confirm-window', { start, end }),
+  reveal: (path: string) => call<void>('POST', '/api/reveal', { path }),
+  /** Browser fallback for Browse and drag-and-drop: the file's bytes become the project's copy. */
+  uploadProject: async (file: File) => {
+    const response = await fetch(`/api/projects/upload?name=${encodeURIComponent(file.name)}`, { method: 'POST', body: file })
+    if (!response.ok) throw new Error((await response.json().catch(() => null))?.error ?? `${response.status} ${response.statusText}`)
+    return (await response.json()) as Job
+  },
   job: () => call<Job | undefined>('GET', '/api/job'),
   project: () => call<Project>('GET', '/api/project'),
   setSections: (sections: SectionEntry[]) => call<Project>('PUT', '/api/sections', sections),

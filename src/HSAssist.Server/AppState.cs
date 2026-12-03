@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using HSAssist.Core;
+using HSAssist.Core.Audio;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
 
@@ -54,11 +55,13 @@ public sealed class AppState
             new DrumPipelineOptions(new Dictionary<string, double> { [ModelCatalog.HtDemucsDrums] = 1, [ModelCatalog.BsRoformerSw] = 1 }),
             catalog.CreateTranscriber(ModelCatalog.AdtofKitTranscriber)));
         Library = new SampleLibrary(libraryRoots);
+        Stems = new StemCache(Path.Combine(OutputRoot, "stems"));
     }
 
     public string RepositoryRoot { get; }
     public string OutputRoot { get; }
     public SampleLibrary Library { get; }
+    public StemCache Stems { get; }
     public ProjectSession? Session { get; private set; }
     public OpenJob? Job { get; private set; }
 
@@ -94,6 +97,29 @@ public sealed class AppState
         return StartOpen(song, folder);
     }
 
+    /// <summary>
+    /// A new project from a song's bytes (Browse or drag and drop in a plain browser, which does not
+    /// reveal the file's path): written straight into the new project's folder as its copy.
+    /// </summary>
+    public async Task<OpenJob> NewProjectFromUpload(string fileName, Stream body)
+    {
+        if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
+        fileName = Path.GetFileName(fileName);
+        if (!SongExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant()))
+            throw new InvalidOperationException($"HSAssist opens {string.Join(", ", SongExtensions)} files.");
+        string name = Safe(Path.GetFileNameWithoutExtension(fileName));
+        string folder = Path.Combine(ProjectsRoot, name);
+        for (int n = 2; Directory.Exists(folder); n++) folder = Path.Combine(ProjectsRoot, $"{name} ({n})");
+        Directory.CreateDirectory(folder);
+        string song = Path.Combine(folder, fileName);
+        await using (var file = File.Create(song)) await body.CopyToAsync(file);
+        new HSAssist.Core.Refinement.RefineFile
+        {
+            SongPath = song, AudioHash = ProjectSession.HashOf(song), Instruments = [], AutoDetect = null,
+        }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
+        return StartOpen(song, folder);
+    }
+
     /// <summary>Opens a saved project folder (its own song copy, or the original song for older projects).</summary>
     public OpenJob OpenProject(string folder)
     {
@@ -104,20 +130,27 @@ public sealed class AppState
         return StartOpen(song, folder);
     }
 
-    /// <summary>The separated stems and transcription of an earlier project of the same song, copied in so the new one skips separation.</summary>
+    /// <summary>
+    /// When the stem cache does not have this song yet but an older project of it kept WAV stems in its
+    /// own folder, those are put in the cache (as FLAC), so the new project skips separation.
+    /// </summary>
     private void CopyStemsOfSameSong(string hash, string sourcePath, string folder)
     {
+        if (Stems.Has(hash)) return;
         foreach (string other in ProjectFolders())
         {
-            if (Path.GetFullPath(other) == Path.GetFullPath(folder)) continue;
+            if (Path.GetFullPath(other) == Path.GetFullPath(folder) || !File.Exists(Path.Combine(other, "drums.wav"))) continue;
             try
             {
                 var project = HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(Path.Combine(other, HSAssist.Core.Refinement.RefineFile.DefaultName)));
                 bool same = project.AudioHash == hash
                             || (project.AudioHash is null && project.SongPath is { } p && Path.GetFullPath(p).Equals(Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase));
-                if (!same || !File.Exists(Path.Combine(other, "drums.wav"))) continue;
-                foreach (string f in Directory.GetFiles(other, "kit_*.wav").Append(Path.Combine(other, "drums.wav")).Append(Path.Combine(other, ProjectSession.TranscribedName)))
-                    if (File.Exists(f)) File.Copy(f, Path.Combine(folder, Path.GetFileName(f)));
+                string transcribed = Path.Combine(other, ProjectSession.TranscribedName);
+                var kit = Directory.GetFiles(other, "kit_*.wav");
+                if (!same || kit.Length < 4 || !File.Exists(transcribed)) continue;
+                Stems.Save(hash, AudioFile.Read(Path.Combine(other, "drums.wav")),
+                    new HSAssist.Core.Separation.StemSet(kit.ToDictionary(f => Path.GetFileNameWithoutExtension(f)["kit_".Length..], AudioFile.Read)),
+                    TranscribedHitsFile.Read(transcribed));
                 return;
             }
             catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidDataException) { }
@@ -149,7 +182,7 @@ public sealed class AppState
             try
             {
                 Session = ProjectSession.Open(audioPath, outDir, _pipeline.Value, new SyncProgress<PipelineProgress>(job.Report),
-                                              Candidates, CancellationToken.None);
+                                              Candidates, Stems, CancellationToken.None);
             }
             catch (Exception ex)
             {

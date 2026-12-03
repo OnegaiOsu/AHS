@@ -48,6 +48,12 @@ api.MapPost("/projects/new", (AppState s, OpenRequest request) =>
     catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or IOException or UnauthorizedAccessException)
     { return Results.BadRequest(new { error = ex.Message }); }
 });
+api.MapPost("/projects/upload", async (AppState s, HttpRequest http, string name) =>
+{
+    try { var job = await s.NewProjectFromUpload(name, http.Body); return Results.Json(JobView(job)); }
+    catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+    { return Results.BadRequest(new { error = ex.Message }); }
+});
 api.MapPost("/projects/open", (AppState s, ProjectRequest request) =>
 {
     try { return Results.Json(JobView(s.OpenProject(request.Folder))); }
@@ -57,6 +63,17 @@ api.MapPost("/projects/open", (AppState s, ProjectRequest request) =>
 api.MapPost("/instruments/{lane}", (AppState s, string lane) => Mutate(s, p => p.AddInstrument(lane)));
 api.MapDelete("/instruments/{lane}", (AppState s, string lane) => Mutate(s, p => p.RemoveInstrument(lane)));
 api.MapPut("/autodetect", (AppState s, AutoDetectRequest request) => Mutate(s, p => p.SetAutoDetect(request.On)));
+api.MapPut("/lanes/{lane}/detect", (AppState s, string lane, AutoDetectRequest request) => Mutate(s, p => p.SetLaneDetect(lane, request.On)));
+api.MapPost("/hits/confirm", (AppState s, HitRequest request) => Mutate(s, p => p.ConfirmHit(request.Lane, request.Time)));
+api.MapPost("/hits/confirm-window", (AppState s, AutofillRequest request) => Mutate(s, p => p.ConfirmWindow(request.Start, request.End)));
+// Shows an exported file in File Explorer (only files inside the app's output folder).
+api.MapPost("/reveal", (AppState s, OpenRequest request) =>
+{
+    string full = Path.GetFullPath(request.Path);
+    if (!full.StartsWith(Path.GetFullPath(s.OutputRoot), StringComparison.OrdinalIgnoreCase) || !File.Exists(full)) return Results.NotFound();
+    System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{full}\"");
+    return Results.NoContent();
+});
 
 api.MapGet("/job", (AppState s) => s.Job is null ? Results.NoContent() : Results.Json(JobView(s.Job)));
 
@@ -146,20 +163,16 @@ api.MapGet("/sounds/{id:int}/rank", (AppState s, int id) =>
         .Select(r => new { path = r.Sample.Path, name = Path.GetFileNameWithoutExtension(r.Sample.Path), seconds = Math.Round(r.Sample.Seconds, 3), distance = Math.Round(r.Distance, 3) }));
 });
 
-api.MapGet("/audio/{name}", (AppState s, string name) =>
+api.MapGet("/audio/{name}", (AppState s, string name, HttpResponse response) =>
 {
     var p = s.Session;
     if (p is null) return Results.NotFound();
-    // Audio is written once per song to the output folder and served as a file (seekable, cacheable).
-    string? file = name switch
-    {
-        "song" => Cached(p, "song_decoded.wav", () => p.Mix),
-        "nodrums" => Cached(p, "song_without_drums.wav", () => Subtract(p.Mix, p.Drums)),
-        "drums" => Path.Combine(p.OutDir, "drums.wav"),
-        _ when name.StartsWith("kit_") && p.Kit.Contains(name[4..]) => Path.Combine(p.OutDir, $"{name}.wav"),
-        _ => null,
-    };
-    return file is not null && File.Exists(file) ? Results.File(file, "audio/wav", enableRangeProcessing: true) : Results.NotFound();
+    // Audio is written once per song (24-bit FLAC in the shared stem cache) and served as a file; the
+    // player multiplies it by X-Audio-Gain, which restores stems that peaked over full scale.
+    if (p.PlaybackAudio(name) is not { } audio || !File.Exists(audio.Path)) return Results.NotFound();
+    response.Headers["X-Audio-Gain"] = audio.Gain.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+    return Results.File(audio.Path, audio.Path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase) ? "audio/flac" : "audio/wav",
+                        enableRangeProcessing: true);
 });
 
 api.MapGet("/waveform", (AppState s, int bins) =>
@@ -250,6 +263,7 @@ static object ProjectView(ProjectSession p) => new
     history = new { undo = p.UndoLabel, redo = p.RedoLabel },
     instruments = p.Instruments,
     autoDetect = p.Refine.Instruments is null ? true : p.Refine.AutoDetect,
+    detect = SampleRefinement.LaneNames.ToDictionary(lane => lane, lane => p.LaneDetect(lane)),
     detectedCounts = SampleRefinement.LaneNames.ToDictionary(lane => lane, lane => p.V1Hits.Count(h => SampleRefinement.SampleLaneOf(h.Lane) == lane)),
     source = p.Refine.SourcePath,
     autofills = p.Refine.Autofills.Select(a => new { a.Start, a.End, a.Lanes, hits = a.Hits.Count }),
@@ -265,27 +279,9 @@ static object ProjectView(ProjectSession p) => new
         flag = h.Flag,
         sample = h.Sample,
         silent = h.Silent,
+        confirmed = h.Confirmed,
     }),
 };
-
-static string Cached(ProjectSession p, string fileName, Func<AudioBuffer> make)
-{
-    string path = Path.Combine(p.OutDir, fileName);
-    lock (p)
-    {
-        if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) < File.GetLastWriteTimeUtc(p.AudioPath))
-            AudioFile.WriteWav(path, make());
-    }
-    return path;
-}
-
-static AudioBuffer Subtract(AudioBuffer mix, AudioBuffer drums)
-{
-    var stereo = mix.ToStereo();
-    var d = drums.ToStereo();
-    return new AudioBuffer(stereo.SampleRate, stereo.Channels.Select((ch, c) =>
-        ch.Select((v, i) => i < d.Length ? v - d.Channels[c][i] : v).ToArray()).ToArray());
-}
 
 static string FindRepositoryRoot()
 {

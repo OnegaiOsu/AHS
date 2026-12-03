@@ -3,7 +3,8 @@ import { api, fileName, type Job, type Project, type SavedProject, type Status }
 import { AudioEngine, DEFAULT_LEVELS, useEngine } from './audio'
 import { Editor } from './Editor'
 import { Fader } from './Fader'
-import { inDesktopApp, onUiZoom, setUiZoom, stepZoom } from './host'
+import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
+import { Toasts, useToasts } from './toast'
 import { Sounds } from './Sounds'
 
 
@@ -11,7 +12,8 @@ export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   const [project, setProject] = useState<Project | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { toasts, notify, close } = useToasts()
+  const [dragging, setDragging] = useState(false)
   const [path, setPath] = useState('')
   const [tab, setTab] = useState<'editor' | 'sounds'>('editor')
   const [engine] = useState(() => new AudioEngine())
@@ -54,7 +56,6 @@ export default function App() {
 
   const step = useCallback(async (direction: 'undo' | 'redo') => {
     if (!project || (direction === 'undo' ? !project.history.undo : !project.history.redo)) return
-    setError(null)
     try {
       const next = await (direction === 'undo' ? api.undo() : api.redo())
       setProject(next)
@@ -62,9 +63,9 @@ export default function App() {
       await engine.refresh()
       setHistoryVersion(v => v + 1)
     } catch (e) {
-      setError((e as Error).message)
+      notify((e as Error).message)
     }
-  }, [engine, project])
+  }, [engine, notify, project])
 
   // Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes, except while typing in a field.
   useEffect(() => {
@@ -81,7 +82,7 @@ export default function App() {
   // Escape stops every sound; Ctrl+= / Ctrl+- / Ctrl+0 change the UI size in the desktop app.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') engine.stopAll()
+      if (e.key === 'Escape' && !document.querySelector('.picker')) engine.stopAll()
       if (!inDesktopApp || !e.ctrlKey) return
       if (e.key === '=' || e.key === '+') { e.preventDefault(); setUiZoom(stepZoom(zoom, 1)) }
       if (e.key === '-') { e.preventDefault(); setUiZoom(stepZoom(zoom, -1)) }
@@ -111,7 +112,7 @@ export default function App() {
       setJob(next)
       if (next.finished) {
         window.clearInterval(id)
-        if (next.error) setError(next.error)
+        if (next.error) notify(next.error)
         else {
           engine.clearSongCache()
           setProject(await api.project())
@@ -119,20 +120,31 @@ export default function App() {
       }
     }, 400)
     return () => window.clearInterval(id)
-  }, [engine, job])
+  }, [engine, job, notify])
 
   // Importing makes a new project (the song is copied into the app's own folder); a saved project reopens.
   const start = useCallback(async (begin: () => Promise<Job>) => {
-    setError(null)
     try {
       setJob(await begin())
       setProject(null)
       setTab('editor')
     } catch (e) {
-      setError((e as Error).message)
+      notify((e as Error).message)
     }
-  }, [])
+  }, [notify])
   const importSong = (songPath: string) => start(() => api.newProject(songPath.replace(/^"|"$/g, '')))
+  const browse = async () => {
+    if (inDesktopApp) { const chosen = await browseForSong(); if (chosen) void importSong(chosen); return }
+    document.getElementById('browse-file')?.click()
+  }
+  // A dropped song: its path in the desktop app (so its folder's hitsounds stay findable), else its bytes.
+  const dropped = async (files: FileList) => {
+    const file = files[0]
+    if (!file) return
+    const paths = await pathsOf(files)
+    if (paths?.[0]) void importSong(paths[0])
+    else void start(() => api.uploadProject(file))
+  }
 
   const processing = job && !job.finished
   return (
@@ -160,12 +172,15 @@ export default function App() {
       <div style={{ minHeight: 0, display: 'grid' }}>
         {project && !processing ? (
           tab === 'sounds'
-            ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={setError} />
-            : <Editor project={project} setProject={setProject} engine={engine} onError={setError} />
+            ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={notify} />
+            : <Editor project={project} setProject={setProject} engine={engine} onError={notify} />
         ) : processing ? (
           <Processing job={job} />
         ) : (
-          <div className="open">
+          <div className={`open ${dragging ? 'drag' : ''}`}
+               onDragOver={e => { e.preventDefault(); setDragging(true) }}
+               onDragLeave={() => setDragging(false)}
+               onDrop={e => { e.preventDefault(); setDragging(false); void dropped(e.dataTransfer.files) }}>
             <h2>New project</h2>
             <p className="dim">Paste the full path of a FLAC, MP3, WAV or OGG file. HSAssist copies it into its own project folder;
               your file stays where it is. The first time a song is used its drums are separated (about 1.5 minutes);
@@ -174,7 +189,11 @@ export default function App() {
               <input type="text" value={path} placeholder="D:\Music\song.flac" onChange={e => setPath(e.target.value)}
                      onKeyDown={e => e.key === 'Enter' && path && void importSong(path)} />
               <button className="primary" disabled={!path} onClick={() => void importSong(path)}>Import</button>
+              <button onClick={() => void browse()}>Browse…</button>
+              <input id="browse-file" type="file" accept=".flac,.mp3,.wav,.ogg,.m4a,.aac,audio/*" hidden
+                     onChange={e => { if (e.target.files) void dropped(e.target.files); e.target.value = '' }} />
             </div>
+            <div className="drop-zone">Or drop a FLAC, MP3, WAV or OGG file here</div>
             {projects.length > 0 && <>
               <h3>Projects</h3>
               {projects.map(p => (
@@ -194,7 +213,6 @@ export default function App() {
           ? <span>{status.gpu.name}, {(status.gpu.usedMiB / 1024).toFixed(1)} / {(status.gpu.totalMiB / 1024).toFixed(1)} GB, {status.gpu.utilizationPercent}% busy</span>
           : <span>GPU not detected</span>}
         {status && <span>Samples: {status.library.samples.toLocaleString()} in {status.library.roots.join(', ') || 'no library folder'}</span>}
-        {error && <span className="error">{error}</span>}
         {inDesktopApp && <span className="ui-size" title="UI size (Ctrl + and Ctrl −, Ctrl 0 resets)">
           UI size
           <button onClick={() => setUiZoom(stepZoom(zoom, -1))}>−</button>
@@ -202,6 +220,7 @@ export default function App() {
           <button onClick={() => setUiZoom(stepZoom(zoom, 1))}>+</button>
         </span>}
       </div>
+      <Toasts toasts={toasts} close={close} />
     </div>
   )
 }

@@ -2,6 +2,7 @@
 // timeline can use Ctrl+wheel for itself. In a plain browser (npm run dev) the browser's zoom does.
 type WebView = {
   postMessage: (message: unknown) => void
+  postMessageWithAdditionalObjects?: (message: unknown, objects: ArrayLike<File>) => void
   addEventListener: (type: 'message', listener: (e: { data: unknown }) => void) => void
   removeEventListener: (type: 'message', listener: (e: { data: unknown }) => void) => void
 }
@@ -35,4 +36,32 @@ export function onUiZoom(callback: (zoom: number) => void) {
   webview.addEventListener('message', listener)
   webview.postMessage({ getZoom: true })
   return () => webview.removeEventListener('message', listener)
+}
+
+/** Waits for the window's next message carrying `key`. */
+function reply<T>(key: string): Promise<T | null> {
+  return new Promise(resolve => {
+    if (!webview) { resolve(null); return }
+    const listener = (e: { data: unknown }) => {
+      const data = e.data as Record<string, unknown> | null
+      if (data && key in data) { webview.removeEventListener('message', listener); resolve(data[key] as T) }
+    }
+    webview.addEventListener('message', listener)
+  })
+}
+
+/** Windows' own Open dialog (desktop app only): the chosen song's full path, or null. */
+export async function browseForSong(): Promise<string | null> {
+  if (!webview) return null
+  const answer = reply<string | null>('browsed')
+  webview.postMessage({ browse: true })
+  return answer
+}
+
+/** Full paths of dropped files (desktop app only; a plain browser does not reveal them). */
+export async function pathsOf(files: FileList): Promise<string[] | null> {
+  if (!webview?.postMessageWithAdditionalObjects || files.length === 0) return null
+  const answer = reply<string[]>('dropped')
+  webview.postMessageWithAdditionalObjects({ dropped: true }, files)
+  return answer
 }
