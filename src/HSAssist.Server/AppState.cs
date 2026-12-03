@@ -44,7 +44,7 @@ public sealed class AppState
 {
     private readonly Lazy<DrumPipeline> _pipeline;
 
-    public AppState(string repositoryRoot, string libraryRoot)
+    public AppState(string repositoryRoot, IReadOnlyList<string> libraryRoots)
     {
         RepositoryRoot = repositoryRoot;
         OutputRoot = Path.Combine(repositoryRoot, "out", "app");
@@ -53,7 +53,7 @@ public sealed class AppState
         _pipeline = new Lazy<DrumPipeline>(() => new DrumPipeline(catalog,
             new DrumPipelineOptions(new Dictionary<string, double> { [ModelCatalog.HtDemucsDrums] = 1, [ModelCatalog.BsRoformerSw] = 1 }),
             catalog.CreateTranscriber(ModelCatalog.AdtofKitTranscriber)));
-        Library = new SampleLibrary([libraryRoot]);
+        Library = new SampleLibrary(libraryRoots);
     }
 
     public string RepositoryRoot { get; }

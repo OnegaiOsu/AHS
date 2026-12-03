@@ -12,8 +12,10 @@ builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandlin
     System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals);
 
 string repo = FindRepositoryRoot();
-string library = builder.Configuration["library"] ?? @"D:\Users\Mao\Documents\Splice\Samples\packs";
-builder.Services.AddSingleton(new AppState(repo, library));
+// The sample library: every WAV under these folders (read only). Set "library" on the command line
+// (--library "D:\a;E:\b"), as an environment variable, or in appsettings.json; ';' separates folders.
+string library = builder.Configuration["library"] ?? @"D:\Users\Mao\Documents\Splice\Samples";
+builder.Services.AddSingleton(new AppState(repo, library.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
 
 var app = builder.Build();
 app.UseDefaultFiles();
@@ -30,7 +32,7 @@ var api = app.MapGroup("/api");
 api.MapGet("/status", (AppState s) => Results.Json(new
 {
     gpu = Gpu.Query(),
-    library = new { roots = s.Library.Roots, samples = s.Library.Entries.Count },
+    library = new { roots = s.Library.Roots, samples = s.Library.Entries.Count, duplicates = s.Library.Duplicates, indexSeconds = Math.Round(s.Library.IndexSeconds, 2) },
     open = s.Session is not null,
 }));
 

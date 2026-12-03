@@ -691,7 +691,16 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
         </div>
       </div>
       <div className="canvas-wrap">
-        <canvas ref={ref} style={{ cursor: dragging ? 'grabbing' : 'pointer' }} onMouseDown={e => {
+        <canvas ref={ref} style={{ cursor: dragging ? 'grabbing' : 'pointer' }} onContextMenu={e => {
+          // Right-click removes the hit under the pointer (never adds one).
+          e.preventDefault()
+          const rect = ref.current!.getBoundingClientRect()
+          const t = view.start + (e.clientX - rect.left) / view.pxPerSec
+          const width = hitWidth(project, view, snapDiv)
+          const near = hits.filter(h => { const dx = (t - h.output) * view.pxPerSec; return dx >= -3 && dx <= width + 3 })
+            .sort((a, b) => Math.abs(a.output - t) - Math.abs(b.output - t))[0]
+          if (near) onReject(near.time)
+        }} onMouseDown={e => {
           if (e.button !== 0) return
           if (e.shiftKey) { onBeginWindow(e, ref.current!); return }
           const rect = ref.current!.getBoundingClientRect()

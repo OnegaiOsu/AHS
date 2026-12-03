@@ -12,11 +12,12 @@ public sealed class SampleLibrary
     [
         ("kick", ["kick", "kik", "bd", "bassdrum", "808"]),
         ("snare", ["snare", "snr", "sd", "rim"]),
-        ("clap", ["clap", "clp"]),
+        ("clap", ["clap", "clp", "hitclap"]),               // osu! hitsounds: soft-hitclap, drum-hitclap, ...
+
         ("hat", ["hat", "hh", "hihat", "hi"]),
         ("openhat", ["open", "ohh", "oh"]),
         ("tom", ["tom"]),
-        ("crash", ["crash"]),
+        ("crash", ["crash", "cymbal", "finish", "hitfinish"]),
         ("ride", ["ride"]),
         ("perc", ["perc", "shaker", "tamb", "conga", "bongo"]),
         ("loop", ["loop", "bpm"]),
@@ -32,7 +33,13 @@ public sealed class SampleLibrary
 
     public IReadOnlyList<string> Roots => _roots;
 
-    public IReadOnlyList<SampleEntry> Entries => _entries ??= Index();
+    public IReadOnlyList<SampleEntry> Entries { get { lock (_roots) return _entries ??= Index(); } }
+
+    /// <summary>Copies of a sample found again in another folder (same bytes), left out of the list.</summary>
+    public int Duplicates { get; private set; }
+
+    /// <summary>How long listing the library took (folders, names and the duplicate check).</summary>
+    public double IndexSeconds { get; private set; }
 
     /// <summary>Samples whose name, folder or tags contain every word of the query, in the library's own order.</summary>
     public IEnumerable<SampleEntry> Search(string? query, IEnumerable<string>? extraFolders = null, int limit = 300)
@@ -63,7 +70,41 @@ public sealed class SampleLibrary
                && _roots.Concat(extraFolders).Any(root => full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
     }
 
-    private List<SampleEntry> Index() => _roots.SelectMany(InExplorerOrder).Select(ToEntry).ToList();
+    /// <summary>
+    /// Every WAV under the roots in File Explorer's order, each sample once: a file whose bytes match
+    /// one listed earlier (the same sample in two packs or folders) is left out. Only files of equal
+    /// size are compared, so this reads very little.
+    /// </summary>
+    private List<SampleEntry> Index()
+    {
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var files = _roots.SelectMany(InExplorerOrder).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var sizes = files.ToDictionary(f => f, f => { try { return new FileInfo(f).Length; } catch (IOException) { return -1L; } },
+                                       StringComparer.OrdinalIgnoreCase);
+        var shared = sizes.GroupBy(kv => kv.Value).Where(g => g.Key >= 0 && g.Count() > 1).SelectMany(g => g.Select(kv => kv.Key))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>();
+        var kept = new List<string>(files.Count);
+        foreach (string file in files)
+        {
+            if (shared.Contains(file) && Fingerprint(file, sizes[file]) is { } print && !seen.Add(print)) continue;
+            kept.Add(file);
+        }
+        Duplicates = files.Count - kept.Count;
+        var entries = kept.Select(ToEntry).ToList();
+        IndexSeconds = timer.Elapsed.TotalSeconds;
+        return entries;
+    }
+
+    private static string? Fingerprint(string file, long size)
+    {
+        try
+        {
+            using var stream = File.OpenRead(file);
+            return $"{size}:{Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream))}";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
 
     /// <summary>
     /// WAVs under a folder in the order File Explorer shows them: each folder's subfolders first, then
@@ -96,6 +137,13 @@ public sealed class SampleLibrary
         public int Compare(string? a, string? b) => StrCmpLogicalW(Path.GetFileName(a ?? ""), Path.GetFileName(b ?? ""));
     }
 
+    /// <summary>A word and its singular forms: "kicks" is "kick", "crashes" is "crash", "claps-snares" gives both.</summary>
+    private static IEnumerable<string> Singular(string word)
+    {
+        yield return word.TrimEnd('s');
+        if (word.EndsWith("es", StringComparison.Ordinal) && word.Length > 3) yield return word[..^2];
+    }
+
     private static SampleEntry ToEntry(string path)
     {
         string name = System.IO.Path.GetFileNameWithoutExtension(path);
@@ -104,7 +152,8 @@ public sealed class SampleLibrary
         var words = string.Join(' ', folder.Split(Separators).TakeLast(2).Append(name))
             .ToLowerInvariant()
             .Split(WordBreaks, StringSplitOptions.RemoveEmptyEntries)
-            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray()).TrimEnd('s'))
+            .Select(w => new string(w.Where(char.IsLetterOrDigit).ToArray()))
+            .SelectMany(Singular)
             .ToHashSet();
         var tags = TagWords.Where(t => t.Words.Any(word => words.Contains(word.TrimEnd('s')))).Select(t => t.Tag).ToArray();
         return new SampleEntry(path, name, folder, tags);

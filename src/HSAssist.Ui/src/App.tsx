@@ -28,6 +28,18 @@ export default function App() {
 
   useEffect(() => onUiZoom(setZoom), [])
 
+  // No browser menu ("Save image as", "Back", ...) on the app: right-click is the app's own (it removes a
+  // hit on a lane). Text fields and selected text keep it, for copy and paste.
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement
+      const editable = target.closest('input, textarea, [contenteditable="true"]') !== null
+      if (!editable && !window.getSelection()?.toString()) e.preventDefault()
+    }
+    document.addEventListener('contextmenu', onMenu)
+    return () => document.removeEventListener('contextmenu', onMenu)
+  }, [])
+
   // Saved projects for the open screen.
   useEffect(() => {
     if (project) return
