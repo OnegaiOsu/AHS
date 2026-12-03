@@ -246,14 +246,15 @@ public sealed class ProjectSession
         if (!fixes.Confirm.Any(t => Math.Abs(t - time) <= 0.002)) fixes.Confirm.Add(time);
     });
 
-    /// <summary>Confirms every hit now in [start, end] (the user has checked the window by ear).</summary>
-    public int ConfirmWindow(double start, double end)
+    /// <summary>Confirms every hit of a lane (or of every lane) now in [start, end]: the user has checked them by ear.</summary>
+    public int ConfirmWindow(double start, double end, string? lane = null)
     {
         lock (_gate)
         {
-            var open = Hits.Where(h => !h.Confirmed && !h.Silent && h.Time >= start && h.Time <= end).ToList();
+            var open = Hits.Where(h => !h.Confirmed && !h.Silent && h.Time >= start && h.Time <= end
+                                       && (lane is null || SampleRefinement.SampleLaneOf(h.Lane).Equals(lane, StringComparison.OrdinalIgnoreCase))).ToList();
             if (open.Count == 0) return 0;
-            Edit($"Confirm {open.Count} hits in {Clock(start)}-{Clock(end)}", () =>
+            Edit($"Confirm {open.Count} {lane ?? ""} hits in {Clock(start)}-{Clock(end)}".Replace("  ", " "), () =>
             {
                 foreach (var hit in open) Fixes(SampleRefinement.SampleLaneOf(hit.Lane)).Confirm.Add(hit.Time);
             });
@@ -269,7 +270,7 @@ public sealed class ProjectSession
     /// rest of the song, except inside earlier autofill windows. An undo step; the user's own added and
     /// removed hits always win over what it fills in.
     /// </summary>
-    public AutofillResult AutofillFrom(double start, double end)
+    public AutofillResult AutofillFrom(double start, double end, string? lane = null)
     {
         if (end - start < MinWindowSeconds - 0.01 || end - start > MaxWindowSeconds + 0.01)
             throw new ArgumentException($"Pick a window of {MinWindowSeconds:0} to {MaxWindowSeconds:0} seconds (this one is {end - start:0.#} s).");
@@ -278,14 +279,18 @@ public sealed class ProjectSession
             var groupLanes = Sounds?.NamedLanes() ?? [];
             var placements = Hits.Where(h => h.Time >= start && h.Time <= end && !h.Silent && h.Confirmed)
                 .Select(h => new Placement(SampleRefinement.SampleLaneOf(h.Lane), h.Time))
-                .Where(p => !groupLanes.Contains(p.Lane)).ToList();
+                .Where(p => !groupLanes.Contains(p.Lane) && (lane is null || p.Lane.Equals(lane, StringComparison.OrdinalIgnoreCase))).ToList();
             if (placements.Count == 0)
-                throw new ArgumentException("Autofill learns only from confirmed hits: place hits in the window, or check the detected ones and press Confirm all in window.");
+                throw new ArgumentException("Autofill learns only from confirmed hits: place hits in the window, or check the detected ones and press the lane's Confirm.");
             _drumMel ??= MelFeatures.Compute(Drums);
             _clips ??= ClipExtractor.Extract(Drums);
-            var result = Autofill.Run(_clips, _drumMel, placements, start, end, Hits);
-            if (result.Lanes.Count == 0) throw new ArgumentException("Each lane needs at least two placed hits in the window to fill from.");
-            Edit($"Autofill from {Clock(start)}-{Clock(end)}", () => Refine.Autofills.Add(new AutofillRun
+            // The other instruments' own drum lanes are never replaced by this lane's autofill.
+            var keep = Instruments.Where(l => lane is not null && !l.Equals(lane, StringComparison.OrdinalIgnoreCase)).Select(SoundBoard.LaneOf).ToList();
+            var result = Autofill.Run(_clips, _drumMel, placements, start, end, Hits, keep: keep);
+            if (result.Lanes.Count == 0)
+                throw new ArgumentException(lane is null ? "Each lane needs at least two confirmed hits in the window to fill from."
+                                                         : $"{lane} needs at least two confirmed hits in the window to fill from.");
+            Edit($"Autofill {lane ?? "all lanes"} from {Clock(start)}-{Clock(end)}", () => Refine.Autofills.Add(new AutofillRun
             {
                 Start = start, End = end, Lanes = result.Lanes.ToList(), Replaces = result.Replaces.ToList(),
                 Hits = result.Hits.Select(h => new AutofillHit(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag)).ToList(),

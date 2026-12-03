@@ -92,7 +92,7 @@ export const api = {
   setAutoDetect: (on: boolean) => call<Project>('PUT', '/api/autodetect', { on }),
   setLaneDetect: (lane: string, on: boolean) => call<Project>('PUT', `/api/lanes/${lane}/detect`, { on }),
   confirmHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/confirm', { lane, time }),
-  confirmWindow: (start: number, end: number) => call<Project>('POST', '/api/hits/confirm-window', { start, end }),
+  confirmWindow: (start: number, end: number, lane?: string) => call<Project>('POST', '/api/hits/confirm-window', { start, end, lane }),
   reveal: (path: string) => call<void>('POST', '/api/reveal', { path }),
   /** Browser fallback for Browse and drag-and-drop: the file's bytes become the project's copy. */
   uploadProject: async (file: File) => {
@@ -115,9 +115,9 @@ export const api = {
   addHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/add', { lane, time }),
   rejectHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/reject', { lane, time }),
   moveHit: (lane: string, from: number, to: number) => call<Project>('POST', '/api/hits/move', { lane, from, to }),
-  autofill: (start: number, end: number) =>
+  autofill: (start: number, end: number, lane?: string) =>
     call<{ project: Project; report: { lanes: string[]; examples: number; attacks: number; unknown: number; perLane: Record<string, number> } }>(
-      'POST', '/api/autofill', { start, end }),
+      'POST', '/api/autofill', { start, end, lane }),
   exportMidi: () => call<{ path: string }>('POST', '/api/export'),
   exportMp3: (mix: { mode: string; song: number; drums: number; lanes: Record<string, number>; muted: string[] }) =>
     call<{ path: string; limitedDb: number }>('POST', '/api/export/mp3', mix),

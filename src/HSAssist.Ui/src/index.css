@@ -129,6 +129,9 @@ input[type="text"], input[type="search"], select {
 .open .project { text-align: left; }
 .autofill-bar { display: inline-flex; gap: 6px; align-items: center; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; }
 .autofill-bar.bad { border-color: var(--warn); }
+.warn-text { color: var(--warn); }
+.lane-window { display: flex; gap: 4px; align-items: center; font-size: 11px; }
+.lane-window button { padding: 0 8px; font-size: 11px; }
 .hscroll-row { display: grid; grid-template-columns: var(--lane-head) minmax(0, 1fr); border-top: 1px solid var(--line); }
 .zoom-head { display: flex; gap: 4px; align-items: center; padding: 2px 8px; background: var(--panel); font-size: 12px; }
 .zoom-head button { padding: 0 8px; }

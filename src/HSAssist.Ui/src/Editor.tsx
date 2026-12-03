@@ -35,6 +35,8 @@ function loadSnap() {
 const MIN_PX_PER_SEC = 2, MAX_PX_PER_SEC = 800
 /** A wheel handler for a canvas: `horizontal` means a plain wheel scrolls the song (the timeline). */
 type WheelHandler = (e: WheelEvent, canvas: HTMLCanvasElement, horizontal: boolean) => void
+/** Starts picking the autofill window from where the pointer went down (seconds), following it until release. */
+type WindowDrag = (anchor: number, canvas: HTMLCanvasElement) => void
 
 type Props = {
   project: Project
@@ -197,27 +199,30 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   }
 
   // ---- Autofill window: Shift+drag on the timeline or a lane, or 30 s from the playhead ----------
-  const beginWindow = useCallback((e: React.MouseEvent, canvas: HTMLCanvasElement) => {
+  // Dragging across the timeline or an empty part of a lane picks the window; it never grows past
+  // 60 s, and shows its length (amber while under 20 s) as it is dragged.
+  const beginWindow = useCallback<WindowDrag>((anchorTime, canvas) => {
     const rect = canvas.getBoundingClientRect()
     const timeAt = (x: number) => Math.max(0, Math.min(duration, view.start + (x - rect.left) / view.pxPerSec))
-    const anchor = snapTime(timeAt(e.clientX))
-    setWindow({ start: anchor, end: anchor })
-    const move = (m: MouseEvent) => {
-      const t = snapTime(timeAt(m.clientX))
-      setWindow({ start: Math.min(anchor, t), end: Math.max(anchor, t) })
+    const anchor = snapTime(anchorTime)
+    const follow = (x: number) => {
+      const t = snapTime(timeAt(x))
+      const length = Math.min(MAX_WINDOW, Math.abs(t - anchor))
+      setWindow(t >= anchor ? { start: anchor, end: anchor + length } : { start: anchor - length, end: anchor })
     }
+    const move = (m: MouseEvent) => follow(m.clientX)
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
   }, [duration, snapTime, view])
   const windowLength = window_ ? window_.end - window_.start : 0
   const windowOk = windowLength >= MIN_WINDOW - 0.01 && windowLength <= MAX_WINDOW + 0.01
-  const autofill = async () => {
+  const autofill = async (lane: string) => {
     if (!window_ || !windowOk) return
-    setBusy('Autofilling')
+    setBusy(`Autofilling ${lane}`)
     onError(null)
     try {
-      const { project: next, report } = await api.autofill(window_.start, window_.end)
+      const { project: next, report } = await api.autofill(window_.start, window_.end, lane)
       setProject(next)
       engine.setProject(next)
       await engine.refresh()
@@ -296,16 +301,12 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           <button onClick={mergeWithNext} disabled={selectedSection + 1 >= project.sections.length}>Merge with next</button>
           <button onClick={rename}>Rename</button>
           <span className={`autofill-bar ${window_ && !windowOk ? 'bad' : ''}`}
-                title="Place every hit in a 20-60 s window (Shift+drag on the timeline or a lane to choose it), then Autofill labels the rest of the song from those examples. Undo with Ctrl+Z.">
+                title="Drag across the timeline or an empty part of a lane to pick a 20-60 s window. Then, per lane: check its hits there, Confirm, and Autofill fills the rest of the song for that lane. Each step is undoable.">
             {window_
-              ? <>Window {clock(window_.start)}–{clock(window_.end)} · {windowLength.toFixed(0)} s</>
-              : <span className="dim">Shift+drag a 20–60 s window</span>}
+              ? <>Window <span className="mono">{clock(window_.start)}–{clock(window_.end)}</span> · <b>{windowLength.toFixed(0)} s</b>
+                  {!windowOk && <span className="warn-text"> needs 20–60 s</span>}</>
+              : <span className="dim">Drag across the song to pick a 20–60 s window</span>}
             <button onClick={() => setWindow({ start: snapTime(position), end: Math.min(duration, snapTime(position + 30)) })}>30 s here</button>
-            <button disabled={!windowOk || busy !== null}
-                    title="Mark every hit in the window as checked, so Autofill learns from all of them"
-                    onClick={() => void run('Confirming the window', () => api.confirmWindow(window_!.start, window_!.end))}>Confirm all in window</button>
-            <button className="primary" disabled={!windowOk || busy !== null} onClick={() => void autofill()}
-                    title="Learns from the confirmed hits in the window (placed, confirmed or from named sound groups) and fills the rest of the song">Autofill</button>
             {window_ && <button onClick={() => setWindow(null)} title="Clear the window">×</button>}
           </span>
           <button onClick={() => api.exportMidi().then(r => onError(`MIDI written: ${fileName(r.path)}`, { kind: 'done', reveal: r.path })).catch(e => onError(e.message))}>Export MIDI</button>
@@ -365,7 +366,10 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))}
                      onRemoveLane={() => run(`Removing ${lane.label}`, () => api.removeInstrument(lane.id))}
                      onConfirm={t => run(`Confirming a ${lane.label} hit`, () => api.confirmHit(lane.id, t))}
-                     onDetect={on => run(on ? `Using detected ${lane.label} hits` : `Clearing detected ${lane.label} hits`, () => api.setLaneDetect(lane.id, on))} />
+                     onDetect={on => run(on ? `Using detected ${lane.label} hits` : `Clearing detected ${lane.label} hits`, () => api.setLaneDetect(lane.id, on))}
+                     windowOk={windowOk} busy={busy !== null}
+                     onConfirmWindow={() => run(`Confirming ${lane.label} in the window`, () => api.confirmWindow(window_!.start, window_!.end, lane.id))}
+                     onAutofill={() => void autofill(lane.id)} />
           ))}
           {LANES.some(l => !project.instruments.includes(l.id)) && (
             <div className="add-lanes">
@@ -527,14 +531,31 @@ function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: View, w
 }
 
 /** The autofill window (shaded) and earlier autofill windows (outlined). */
-function drawWindows(ctx: CanvasRenderingContext2D, project: Project, view: View, height: number, current: Span | null) {
+function drawWindows(ctx: CanvasRenderingContext2D, project: Project, view: View, height: number, current: Span | null, label = false) {
   const x = (t: number) => (t - view.start) * view.pxPerSec
   ctx.strokeStyle = 'rgba(101,211,167,0.35)'
   for (const run of project.autofills ?? []) ctx.strokeRect(x(run.start) + 0.5, 0.5, x(run.end) - x(run.start), height - 1)
   if (current) {
-    const ok = current.end - current.start >= MIN_WINDOW - 0.01 && current.end - current.start <= MAX_WINDOW + 0.01
-    ctx.fillStyle = ok ? 'rgba(78,161,255,0.10)' : 'rgba(250,176,72,0.10)'
-    ctx.fillRect(x(current.start), 0, x(current.end) - x(current.start), height)
+    const length = current.end - current.start
+    const ok = length >= MIN_WINDOW - 0.01 && length <= MAX_WINDOW + 0.01
+    const colour = cssVar(ok ? '--accent' : '--warn')
+    const x0 = x(current.start), x1 = x(current.end)
+    ctx.globalAlpha = 0.14
+    ctx.fillStyle = colour
+    ctx.fillRect(x0, 0, x1 - x0, height)
+    ctx.globalAlpha = 1
+    ctx.fillStyle = colour
+    ctx.fillRect(Math.round(x0), 0, 2, height)
+    ctx.fillRect(Math.round(x1) - 2, 0, 2, height)
+    if (label) {
+      const text = `${clock(current.start)}–${clock(current.end)} · ${length.toFixed(0)} s${ok ? '' : length < MIN_WINDOW ? ' (needs 20)' : ''}`
+      ctx.font = '600 12px Segoe UI'
+      const w = ctx.measureText(text).width + 10
+      ctx.fillStyle = colour
+      ctx.fillRect(x0 + 2, 24, w, 16)
+      ctx.fillStyle = cssVar('--on-accent')
+      ctx.fillText(text, x0 + 7, 36)
+    }
   }
 }
 
@@ -547,7 +568,7 @@ function hitWidth(project: Project, view: View, div: number) {
 
 function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_, onBeginWindow, selectedSection, onSeek, onSelectSection, onMoveCut }: {
   project: Project; view: View; position: number; onWheel: WheelHandler; onWidth: (width: number) => void; selectedSection: number
-  snapDiv: number; window_: Span | null; onBeginWindow: (e: React.MouseEvent, canvas: HTMLCanvasElement) => void
+  snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   onSeek: (t: number) => void; onSelectSection: (i: number) => void; onMoveCut: (index: number, bar: number) => void
 }) {
   const [peaks, setPeaks] = useState<{ min: number[]; max: number[]; duration: number } | null>(null)
@@ -581,7 +602,7 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
 
     // Bar ruler (22..40).
     drawGrid(ctx, project, view, w, h, snapDiv)
-    drawWindows(ctx, project, view, h, window_)
+    drawWindows(ctx, project, view, h, window_, true)
     const beats = project.grid.beatTimes
     ctx.fillStyle = cssVar('--text-dim')
     ctx.font = '11px Segoe UI'
@@ -626,14 +647,25 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
     <div className="canvas-wrap timeline">
       <canvas ref={ref}
         onMouseDown={e => {
-          if (e.shiftKey) { onBeginWindow(e, ref.current!); return }
           const index = e.nativeEvent.offsetY < 22 ? cutNear(e.clientX) : -1
           if (index > 0) { drag.current = { index, bar: project.sections[index].firstBar }; setDragBar(drag.current); return }
           const t = timeAt(e.clientX)
           if (e.nativeEvent.offsetY < 22) {
             const i = project.plan.findIndex(s => t >= s.start && t < s.end)
             if (i >= 0) onSelectSection(i)
-          } else onSeek(t)
+            return
+          }
+          // A click seeks; a drag picks the autofill window.
+          const startX = e.clientX, canvas = ref.current!
+          const move = (m: MouseEvent) => {
+            if (Math.abs(m.clientX - startX) < 5) return
+            window.removeEventListener('mousemove', move)
+            window.removeEventListener('mouseup', up)
+            onBeginWindow(t, canvas)
+          }
+          const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); onSeek(t) }
+          window.addEventListener('mousemove', move)
+          window.addEventListener('mouseup', up)
         }}
         onMouseMove={e => {
           if (!drag.current) return
@@ -654,15 +686,18 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill }: {
   lane: typeof LANES[number]; project: Project; view: View; position: number; onWheel: WheelHandler
-  snapDiv: number; window_: Span | null; onBeginWindow: (e: React.MouseEvent, canvas: HTMLCanvasElement) => void
+  snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
+  windowOk: boolean; busy: boolean; onConfirmWindow: () => void; onAutofill: () => void
   sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
   onMute: () => void; onPick: () => void; onPreview: (path: string) => void; onUseClosest: () => void
   onAdd: (t: number) => void; onReject: (t: number) => void; onRemoveLane: () => void
   onConfirm: (t: number) => void; onDetect: (on: boolean) => void
 }) {
+  const inWindow = window_ ? project.hits.filter(h => h.sampleLane === lane.id && !h.silent && h.time >= window_.start && h.time <= window_.end) : []
+  const confirmedInWindow = inWindow.filter(h => h.confirmed).length
   const detect = project.detect[lane.id] ?? null
   const detected = project.detectedCounts[lane.id] ?? 0
   const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
@@ -729,6 +764,13 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
           {auto && groups.length === 0 && shown.length > 0 &&
             <button onClick={onUseClosest} title="The pick stays fixed; this picks the closest one-shot to the lane's hits as they are now">Re-pick</button>}
         </div>
+        {window_ && (
+          <div className="lane-window" title="This lane in the window: Confirm marks its hits there as checked; Autofill learns from the confirmed ones and fills the rest of the song for this lane only">
+            <span className="dim mono">{confirmedInWindow}/{inWindow.length} ✓</span>
+            <button disabled={!windowOk || busy || confirmedInWindow === inWindow.length} onClick={onConfirmWindow}>Confirm</button>
+            <button className="primary" disabled={!windowOk || busy || confirmedInWindow + (inWindow.length - confirmedInWindow) < 2} onClick={onAutofill}>Autofill</button>
+          </div>
+        )}
         {detected > 0 && (detect === null
           ? <div className="chip ask-chip">Detected {detected} hits:
               <button className="primary" onClick={() => onDetect(true)}>Use</button>
@@ -750,7 +792,6 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
           if (near) onReject(near.time)
         }} onMouseDown={e => {
           if (e.button !== 0) return
-          if (e.shiftKey) { onBeginWindow(e, ref.current!); return }
           const rect = ref.current!.getBoundingClientRect()
           const timeAt = (x: number) => view.start + (x - rect.left) / view.pxPerSec
           const t = timeAt(e.clientX)
@@ -760,7 +801,20 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
             const dx = (t - h.output) * view.pxPerSec
             return dx >= -3 && dx <= width + 3
           }).sort((a, b) => Math.abs(a.output - t) - Math.abs(b.output - t))[0]
-          if (!near) { onAdd(t); return }
+          if (!near) {
+            // Empty space: a click adds a hit, a drag picks the autofill window.
+            const downX = e.clientX, canvas = ref.current!
+            const move = (m: MouseEvent) => {
+              if (Math.abs(m.clientX - downX) < 5) return
+              window.removeEventListener('mousemove', move)
+              window.removeEventListener('mouseup', up)
+              onBeginWindow(t, canvas)
+            }
+            const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); onAdd(t) }
+            window.addEventListener('mousemove', move)
+            window.addEventListener('mouseup', up)
+            return
+          }
           const startX = e.clientX
           let moved = false
           const move = (m: MouseEvent) => {

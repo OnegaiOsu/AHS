@@ -35,7 +35,8 @@ public sealed record AutofillResult(List<DrumHit> Hits, IReadOnlyList<string> La
 public static class Autofill
 {
     public static AutofillResult Run(IReadOnlyList<SoundClip> clips, MelSpectrogram drumMel, IReadOnlyList<Placement> placements,
-                                     double windowStart, double windowEnd, IReadOnlyList<DrumHit> existing, AutofillOptions? options = null)
+                                     double windowStart, double windowEnd, IReadOnlyList<DrumHit> existing, AutofillOptions? options = null,
+                                     IReadOnlyCollection<DrumLane>? keep = null)
     {
         options ??= new AutofillOptions();
         double tol = options.ToleranceSeconds;
@@ -57,8 +58,10 @@ public static class Autofill
 
         var lanes = examples.SelectMany(e => Lanes(e.Label)).GroupBy(l => l)
             .Where(g => g.Count() >= options.MinExamples).Select(g => g.Key).Order().ToList();
+        // A lane replaces its own drum lanes outside the window (clap also v1's snares, hat also open hats),
+        // except those another instrument owns (`keep`), whose hits are left alone.
         var replaces = lanes.SelectMany(lane => SampleRefinement.DrumLanesOf(lane)
-                .Where(d => !lanes.Any(other => other != lane && Own(other) == d)))
+                .Where(d => !lanes.Any(other => other != lane && Own(other) == d) && (keep is null || !keep.Contains(d) || Own(lane) == d)))
             .Distinct().ToList();
         if (lanes.Count == 0)
             return new AutofillResult([], [], [], examples.Count, 0, 0, new Dictionary<string, int>());

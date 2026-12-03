@@ -65,7 +65,7 @@ api.MapDelete("/instruments/{lane}", (AppState s, string lane) => Mutate(s, p =>
 api.MapPut("/autodetect", (AppState s, AutoDetectRequest request) => Mutate(s, p => p.SetAutoDetect(request.On)));
 api.MapPut("/lanes/{lane}/detect", (AppState s, string lane, AutoDetectRequest request) => Mutate(s, p => p.SetLaneDetect(lane, request.On)));
 api.MapPost("/hits/confirm", (AppState s, HitRequest request) => Mutate(s, p => p.ConfirmHit(request.Lane, request.Time)));
-api.MapPost("/hits/confirm-window", (AppState s, AutofillRequest request) => Mutate(s, p => p.ConfirmWindow(request.Start, request.End)));
+api.MapPost("/hits/confirm-window", (AppState s, AutofillRequest request) => Mutate(s, p => p.ConfirmWindow(request.Start, request.End, request.Lane)));
 // Shows an exported file in File Explorer (only files inside the app's output folder).
 api.MapPost("/reveal", (AppState s, OpenRequest request) =>
 {
@@ -92,7 +92,7 @@ api.MapPost("/autofill", (AppState s, AutofillRequest request) =>
     if (s.Session is null) return Results.NotFound();
     try
     {
-        var result = s.Session.AutofillFrom(request.Start, request.End);
+        var result = s.Session.AutofillFrom(request.Start, request.End, request.Lane);
         return Results.Json(new
         {
             project = ProjectView(s.Session),
@@ -296,7 +296,7 @@ record HitRequest(string Lane, double Time);
 record MergeRequest(int Other);
 record LanesRequest(List<string> Lanes);
 record SampleRequest(string? Path);
-record AutofillRequest(double Start, double End);
+record AutofillRequest(double Start, double End, string? Lane = null);
 record MoveRequest(string Lane, double From, double To);
 record ProjectRequest(string Folder);
 record AutoDetectRequest(bool On);
