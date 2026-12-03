@@ -13,6 +13,14 @@ export type SourceMode = 'original' | 'pattern' | 'layered' | 'replaced'
 /** Slider positions 0..1 (gain is the square, so the middle of a slider sounds like half as loud). */
 export type Levels = { master: number; song: number; drums: number; lanes: Record<string, number> }
 
+/**
+ * Mixer channels: the song, the sample pattern, the separated drum stem and each kit stem
+ * (kit_kick, kit_snare, ...). Mute and solo are per listening session; stems start muted.
+ */
+export type Channel = { mute: boolean; solo: boolean }
+export type Channels = Record<string, Channel>
+export const STEM_CHANNELS = (stems: string[]) => ['drums', ...stems.map(s => `kit_${s}`)]
+
 /** A sample heard in place of a lane's own while the song plays (live audition in the picker). */
 export type Trial = { lane: string; path: string } | null
 
@@ -27,6 +35,10 @@ const TICK_MS = 40
 
 /** Slider position to linear gain. */
 export const gainOf = (level: number) => level * level
+
+/** Stems that are not muted (and so play with the song). */
+const STEM_NAMES_PLAYING = (engine: { stemChannels: string[]; channel: (n: string) => Channel }) =>
+  engine.stemChannels.filter(s => !engine.channel(s).mute)
 
 function loadLevels(): Levels {
   try {
@@ -52,7 +64,8 @@ export class AudioEngine {
   private offset = 0
   private scheduledUntil = 0      // song time up to which pattern hits are scheduled
   private project: Project | null = null
-  private snapshot: { now: Playback; levels: Levels; trial: Trial }
+  private snapshot: { now: Playback; levels: Levels; trial: Trial; channels: Channels }
+  private readonly stemGains = new Map<string, GainNode>()
 
   mode: SourceMode = 'layered'
   loop: { start: number; end: number } | null = null
@@ -70,7 +83,7 @@ export class AudioEngine {
     this.masterGain.connect(this.context.destination)
     this.songGain.connect(this.limiter)
     this.patternGain.connect(this.limiter)
-    this.snapshot = { now: null, levels: loadLevels(), trial: null }
+    this.snapshot = { now: null, levels: loadLevels(), trial: null, channels: { song: { mute: false, solo: false }, pattern: { mute: false, solo: false } } }
     this.applyLevels()
   }
 
@@ -83,7 +96,7 @@ export class AudioEngine {
 
   getSnapshot = () => this.snapshot
 
-  private update(change: Partial<{ now: Playback; levels: Levels; trial: Trial }>) {
+  private update(change: Partial<{ now: Playback; levels: Levels; trial: Trial; channels: Channels }>) {
     this.snapshot = { ...this.snapshot, ...change }
     for (const listener of this.listeners) listener()
   }
@@ -148,9 +161,58 @@ export class AudioEngine {
     const now = this.context.currentTime
     // Short ramps, so dragging a slider never clicks.
     this.masterGain.gain.setTargetAtTime(gainOf(master), now, 0.015)
-    this.songGain.gain.setTargetAtTime(gainOf(song), now, 0.015)
-    this.patternGain.gain.setTargetAtTime(gainOf(drums), now, 0.015)
+    this.songGain.gain.setTargetAtTime(this.audible('song') ? gainOf(song) : 0, now, 0.015)
+    this.patternGain.gain.setTargetAtTime(this.audible('pattern') ? gainOf(drums) : 0, now, 0.015)
     for (const [lane, node] of this.laneGains) node.gain.setTargetAtTime(gainOf(this.laneLevel(lane)), now, 0.015)
+    for (const [stem, node] of this.stemGains) node.gain.setTargetAtTime(this.audible(stem) ? gainOf(this.stemLevel(stem)) : 0, now, 0.015)
+  }
+
+  // ---- Mixer -------------------------------------------------------------------------------
+
+  get channels(): Channels { return this.snapshot.channels }
+
+  channel(name: string): Channel { return this.channels[name] ?? { mute: name !== 'song' && name !== 'pattern', solo: false } }
+
+  /** Heard: not muted, and soloed if anything is soloed. */
+  audible(name: string) {
+    const anySolo = Object.values(this.channels).some(c => c.solo)
+    const c = this.channel(name)
+    return !c.mute && (!anySolo || c.solo)
+  }
+
+  stemLevel(stem: string) { return this.levels.lanes[`stem.${stem}`] ?? 1 }
+
+  setStemLevel(stem: string, value: number) { this.setLaneLevel(`stem.${stem}`, value) }
+
+  /** Mute or solo a channel. A stem that starts sounding while the song plays joins it in sync. */
+  async setChannel(name: string, change: Partial<Channel>) {
+    const wasPlaying = this.playing
+    const before = STEM_NAMES_PLAYING(this)
+    this.update({ channels: { ...this.channels, [name]: { ...this.channel(name), ...change } } })
+    this.applyLevels()
+    const added = STEM_NAMES_PLAYING(this).filter(s => !before.includes(s))
+    if (wasPlaying && added.length > 0) {
+      await Promise.all(added.map(s => this.load(`/api/audio/${s}`)))      // loaded first, so the restart is instant
+      await this.refresh()
+    }
+  }
+
+  private stems: string[] = []
+
+  /** The song's kit stems (from the project), so the mixer knows which channels exist. */
+  setStems(stems: string[]) { this.stems = stems }
+
+  get stemChannels() { return STEM_CHANNELS(this.stems) }
+
+  private stemGain(stem: string): GainNode {
+    let node = this.stemGains.get(stem)
+    if (!node) {
+      node = this.context.createGain()
+      node.gain.value = this.audible(stem) ? gainOf(this.stemLevel(stem)) : 0
+      node.connect(this.limiter)
+      this.stemGains.set(stem, node)
+    }
+    return node
   }
 
   private laneGain(lane: string): GainNode {
@@ -233,6 +295,12 @@ export class AudioEngine {
     this.startedAt = this.context.currentTime + 0.05
     this.scheduledUntil = from
     if (song) this.startSong(song, from, this.startedAt)
+    // Stems that are not muted play along, on the same clock (they were loaded when unmuted).
+    for (const stem of STEM_NAMES_PLAYING(this)) {
+      const buffer = await this.load(`/api/audio/${stem}`)
+      if (generation !== this.generation) return
+      this.startLooping(buffer, this.stemGain(stem), from, this.startedAt)
+    }
     this.timer = window.setInterval(() => this.schedule(generation), TICK_MS)
     this.schedule(generation)
   }
@@ -259,9 +327,14 @@ export class AudioEngine {
   }
 
   private startSong(buffer: AudioBuffer, from: number, when: number) {
+    this.startLooping(buffer, this.songGain, from, when)
+  }
+
+  /** A whole-song buffer from song position `from`, at context time `when`, looping with the loop. */
+  private startLooping(buffer: AudioBuffer, destination: AudioNode, from: number, when: number) {
     const source = this.context.createBufferSource()
     source.buffer = buffer
-    source.connect(this.songGain)
+    source.connect(destination)
     if (this.loop) {
       source.loop = true
       source.loopStart = this.loop.start

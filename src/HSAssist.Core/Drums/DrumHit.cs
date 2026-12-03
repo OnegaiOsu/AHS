@@ -63,5 +63,11 @@ public sealed record DrumHit(DrumLane Lane, double Time, double Velocity, double
     /// </summary>
     public bool Confirmed { get; init; }
 
+    /// <summary>The project lane this hit belongs to (kick, or a second kick lane "kick-2"); null outside the editor.</summary>
+    public string? Instrument { get; init; }
+
+    /// <summary>The MIDI note to write, when the lane has its own (else the drum lane's General MIDI note).</summary>
+    public int? Note { get; init; }
+
     public double OutputTime => SnappedTime ?? Time;
 }

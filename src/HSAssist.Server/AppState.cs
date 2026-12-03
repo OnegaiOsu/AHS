@@ -231,7 +231,7 @@ public sealed class AppState
     private static readonly Dictionary<string, string[]> LaneTags = new(StringComparer.OrdinalIgnoreCase)
     {
         ["kick"] = ["kick"], ["snare"] = ["snare"], ["clap"] = ["clap"], ["hat"] = ["hat"], ["openhat"] = ["openhat"],
-        ["tom"] = ["tom"], ["crash"] = ["crash"], ["ride"] = ["ride"],
+        ["tom"] = ["tom"], ["crash"] = ["crash"], ["ride"] = ["ride"], ["perc"] = ["perc"],
     };
     /// <summary>One-shots are up to 1 s; crashes, rides and open hats ring longer, so theirs may be up to 4 s.</summary>
     private const double OneShotMaxSeconds = 1.0, CymbalMaxSeconds = 4.0;

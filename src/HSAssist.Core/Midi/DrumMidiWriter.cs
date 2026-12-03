@@ -37,7 +37,8 @@ public static class DrumMidiWriter
         }
 
         var notes = new List<(long Tick, MidiEvent Event)> { (0, new SequenceTrackNameEvent(trackName)) };
-        foreach (var lane in hits.GroupBy(h => h.Lane))
+        // Lanes that share a note (two kick lanes, say) are one note in the file; a lane with its own note is its own.
+        foreach (var lane in hits.GroupBy(h => h.Note ?? h.Lane.GeneralMidiNote()))
         {
             var ticks = lane.Select(h => (Tick: Tick(grid, h.OutputTime), Hit: h)).OrderBy(x => x.Tick).ToList();
             for (int i = 0; i < ticks.Count; i++)
@@ -45,7 +46,7 @@ public static class DrumMidiWriter
                 var (tick, hit) = ticks[i];
                 if (i > 0 && tick == ticks[i - 1].Tick) continue;   // two hits snapped onto one slot
                 long length = i + 1 < ticks.Count ? Math.Min(NoteTicks, Math.Max(1, ticks[i + 1].Tick - tick - 1)) : NoteTicks;
-                var note = (SevenBitNumber)lane.Key.GeneralMidiNote();
+                var note = (SevenBitNumber)(byte)Math.Clamp(lane.Key, 0, 127);
                 var velocity = (SevenBitNumber)(byte)Math.Clamp(Math.Round(1 + 126 * hit.Velocity), 1, 127);
                 notes.Add((tick, new NoteOnEvent(note, velocity) { Channel = (FourBitNumber)DrumChannel }));
                 notes.Add((tick + length, new NoteOffEvent(note, (SevenBitNumber)0) { Channel = (FourBitNumber)DrumChannel }));

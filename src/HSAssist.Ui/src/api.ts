@@ -46,8 +46,12 @@ export type Project = {
   soundLanes: Record<string, { id: number; sample: string | null; sampleAuto: boolean }[]>
   history: { undo: string | null; redo: string | null }
   autofills: { start: number; end: number; lanes: string[]; hits: number }[]
-  /** The lanes the user added, in order. */
-  instruments: string[]
+  /** The project's lanes in order: a type (kick, ..., perc), and optionally the user's name and MIDI note. */
+  instruments: Instrument[]
+  /** Hits the transcription found per lane type, for lanes not added yet. */
+  detectedByType: Record<string, number>
+  /** The kit stems the song was split into (kick, snare, hh, toms, crash, ride). */
+  stems: string[]
   /** Auto-detect the whole song (true), start empty (false), or not asked yet (null). */
   autoDetect: boolean | null
   /** Per lane: use the transcription's hits (true), not (false), or not asked yet (null). */
@@ -59,6 +63,8 @@ export type Project = {
   levels: Record<string, number> | null
   hits: Hit[]
 }
+
+export type Instrument = { id: string; type: string; name: string | null; note: number | null }
 
 export type SavedProject = { folder: string; song: string; name: string; source: string | null; instruments: string[] | null; saved: string }
 
@@ -87,7 +93,11 @@ export const api = {
   /** A new project: the song is copied into the app's project folder (the original stays put). */
   newProject: (path: string) => call<Job>('POST', '/api/projects/new', { path }),
   openProject: (folder: string) => call<Job>('POST', '/api/projects/open', { folder }),
-  addInstrument: (lane: string) => call<Project>('POST', `/api/instruments/${lane}`),
+  addInstrument: (type: string) => call<Project>('POST', `/api/instruments/${type}`),
+  /** A lane for any other sound (shaker, cowbell, FX): its own name and MIDI note. */
+  addCustomInstrument: (name: string, note: number | null) => call<Project>('POST', '/api/instruments', { type: 'perc', name, note }),
+  duplicateInstrument: (id: string) => call<Project>('POST', `/api/instruments/${id}/duplicate`),
+  setInstrument: (id: string, name: string | null, note: number | null) => call<Project>('PUT', `/api/instruments/${id}`, { name, note }),
   removeInstrument: (lane: string) => call<Project>('DELETE', `/api/instruments/${lane}`),
   setAutoDetect: (on: boolean) => call<Project>('PUT', '/api/autodetect', { on }),
   setLaneDetect: (lane: string, on: boolean) => call<Project>('PUT', `/api/lanes/${lane}/detect`, { on }),

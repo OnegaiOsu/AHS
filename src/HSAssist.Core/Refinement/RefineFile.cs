@@ -21,7 +21,20 @@ public sealed record AutofillHit(
     [property: JsonPropertyName("time")] double Time,
     [property: JsonPropertyName("velocity")] double Velocity,
     [property: JsonPropertyName("confidence")] double Confidence,
-    [property: JsonPropertyName("flag")] string? Flag);
+    [property: JsonPropertyName("flag")] string? Flag,
+    [property: JsonPropertyName("instrument")] string? Instrument = null);
+
+/// <summary>
+/// One lane of the project: its id (kick, or kick-2 for a second kick lane), its sound type (one of the
+/// sample lanes, or perc for any other sound), and optionally its own name and MIDI note.
+/// </summary>
+public sealed class InstrumentEntry
+{
+    [JsonPropertyName("id")] public string Id { get; set; } = "";
+    [JsonPropertyName("type")] public string Type { get; set; } = "";
+    [JsonPropertyName("name")] public string? Name { get; set; }
+    [JsonPropertyName("note")] public int? Note { get; set; }
+}
 
 public sealed class SectionEntry
 {
@@ -73,6 +86,8 @@ public sealed class RefineFile
     [JsonPropertyName("audioHash")] public string? AudioHash { get; set; }
     /// <summary>The lanes the user added, in order. Null for projects from before instruments: every lane.</summary>
     [JsonPropertyName("instruments")] public List<string>? Instruments { get; set; }
+    /// <summary>The lanes with their types, names and notes (replaces "instruments", which stays readable).</summary>
+    [JsonPropertyName("instrumentLanes")] public List<InstrumentEntry>? InstrumentLanes { get; set; }
     /// <summary>The first answer to "auto-detect the whole song?", kept for projects from before it was asked per lane.</summary>
     [JsonPropertyName("autoDetect")] public bool? AutoDetect { get; set; }
     /// <summary>Per lane: use the transcription's hits for the whole song (true), or not (false). Missing: not asked yet.</summary>

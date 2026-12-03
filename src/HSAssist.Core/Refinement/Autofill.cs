@@ -36,8 +36,10 @@ public static class Autofill
 {
     public static AutofillResult Run(IReadOnlyList<SoundClip> clips, MelSpectrogram drumMel, IReadOnlyList<Placement> placements,
                                      double windowStart, double windowEnd, IReadOnlyList<DrumHit> existing, AutofillOptions? options = null,
-                                     IReadOnlyCollection<DrumLane>? keep = null)
+                                     IReadOnlyCollection<DrumLane>? keep = null, Func<string, DrumLane>? drumLaneOf = null)
     {
+        // Lanes are sample lanes (kick, clap, ...) or, from the editor, project lanes ("kick-2", "perc"),
+        // whose drum lane drumLaneOf gives; their new hits carry the project lane.
         options ??= new AutofillOptions();
         double tol = options.ToleranceSeconds;
         bool InWindow(double t) => t >= windowStart - tol && t <= windowEnd + tol;
@@ -60,9 +62,11 @@ public static class Autofill
             .Where(g => g.Count() >= options.MinExamples).Select(g => g.Key).Order().ToList();
         // A lane replaces its own drum lanes outside the window (clap also v1's snares, hat also open hats),
         // except those another instrument owns (`keep`), whose hits are left alone.
-        var replaces = lanes.SelectMany(lane => SampleRefinement.DrumLanesOf(lane)
-                .Where(d => !lanes.Any(other => other != lane && Own(other) == d) && (keep is null || !keep.Contains(d) || Own(lane) == d)))
-            .Distinct().ToList();
+        var replaces = drumLaneOf is not null
+            ? lanes.Select(drumLaneOf).Distinct().ToList()
+            : lanes.SelectMany(lane => SampleRefinement.DrumLanesOf(lane)
+                    .Where(d => !lanes.Any(other => other != lane && Own(other) == d) && (keep is null || !keep.Contains(d) || Own(lane) == d)))
+                .Distinct().ToList();
         if (lanes.Count == 0)
             return new AutofillResult([], [], [], examples.Count, 0, 0, new Dictionary<string, int>());
 
@@ -101,7 +105,8 @@ public static class Autofill
             foreach (string lane in Lanes(votes[0].Label).Where(lanes.Contains))
             {
                 double velocity = Math.Clamp(1 + (clip.LevelDb - loud[lane]) / 36, 0.05, 1);
-                hits.Add(new DrumHit(SoundBoard.LaneOf(lane), clip.Time, velocity, share) { Flag = "autofill" });
+                hits.Add(new DrumHit(drumLaneOf?.Invoke(lane) ?? SoundBoard.LaneOf(lane), clip.Time, velocity, share)
+                         { Flag = "autofill", Instrument = drumLaneOf is null ? null : lane });
                 perLane[lane]++;
             }
         }

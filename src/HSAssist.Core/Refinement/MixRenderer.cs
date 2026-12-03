@@ -46,7 +46,7 @@ public static class MixRenderer
             var samples = new Dictionary<string, AudioBuffer?>(StringComparer.OrdinalIgnoreCase);
             foreach (var hit in hits)
             {
-                string lane = SampleRefinement.SampleLaneOf(hit.Lane);
+                string lane = hit.Instrument ?? SampleRefinement.SampleLaneOf(hit.Lane);
                 double gain = levels.Drums * levels.Lane(lane) * (0.25 + 0.75 * hit.Velocity);
                 if (gain <= 0) continue;
                 long start = (long)Math.Round(hit.OutputTime * rate);

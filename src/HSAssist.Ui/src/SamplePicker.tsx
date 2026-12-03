@@ -14,12 +14,12 @@ type Item = { path: string; name: string; detail: string }
  * folder order (and the song's own folder). Click a row to hear it, Up and Down step through the
  * list and play each one, Enter uses the highlighted one.
  */
-export function SamplePicker({ lane, project, engine, onAssign, onClose }: {
-  lane: string; project: Project; engine: AudioEngine
+export function SamplePicker({ lane, type, project, engine, onAssign, onClose }: {
+  lane: string; type: string; project: Project; engine: AudioEngine
   onAssign: (files: string[]) => void; onClose: () => void
 }) {
   const [byShape, setByShape] = useState(true)
-  const [query, setQuery] = useState(DEFAULT_QUERY[lane] ?? lane)
+  const [query, setQuery] = useState(DEFAULT_QUERY[type] ?? type)
   const [items, setItems] = useState<Item[]>([])
   const [active, setActive] = useState(0)
   const { now, trial } = useEngine(engine)
@@ -34,7 +34,7 @@ export function SamplePicker({ lane, project, engine, onAssign, onClose }: {
   if (shownLane !== lane) {
     setShownLane(lane)
     setByShape(true)
-    setQuery(DEFAULT_QUERY[lane] ?? lane)
+    setQuery(DEFAULT_QUERY[type] ?? type)
   }
 
   useEffect(() => {

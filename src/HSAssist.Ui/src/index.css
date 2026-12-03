@@ -56,11 +56,12 @@
   --lane-tom: #b096d9;
   --lane-crash: #7eccdc;
   --lane-ride: #60bdb5;
+  --lane-perc: #a9b48f;     /* any other sound: not one of the design system's eight lanes */
   --section-a: var(--ds-group-a);
   --section-b: var(--ds-group-b);
   --font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
-  --lane-head: 280px;
+  --lane-head: 320px;
   color-scheme: dark;
 }
 
@@ -130,6 +131,14 @@ input[type="text"], input[type="search"], select {
 .autofill-bar { display: inline-flex; gap: 6px; align-items: center; padding: 1px 6px; border: 1px solid var(--line); border-radius: 4px; }
 .autofill-bar.bad { border-color: var(--warn); }
 .warn-text { color: var(--warn); }
+.mixer-row { grid-template-columns: minmax(0, 1fr) auto !important; align-items: center; cursor: default !important; }
+.mixer-row.silent > div:first-child { color: var(--text-faint); }
+.mixer-controls { display: flex; gap: 4px; align-items: center; }
+.mixer-controls button { padding: 0 7px; }
+.mixer-controls button.mute.on { color: var(--text-dim); border-color: var(--text-dim); background: var(--hover); }
+.lane-name { cursor: text; }
+.lane-note { cursor: pointer; font-size: 11px; }
+.lane-note:not(.dim) { color: var(--accent); }
 .lane-window { display: flex; gap: 4px; align-items: center; font-size: 11px; }
 .lane-window button { padding: 0 8px; font-size: 11px; }
 .hscroll-row { display: grid; grid-template-columns: var(--lane-head) minmax(0, 1fr); border-top: 1px solid var(--line); }
