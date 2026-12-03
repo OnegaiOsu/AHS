@@ -62,15 +62,88 @@ public sealed class AppState
     public ProjectSession? Session { get; private set; }
     public OpenJob? Job { get; private set; }
 
+    /// <summary>Where projects live: one folder each, holding the song's copy, its stems and the project files.</summary>
+    public string ProjectsRoot => Path.Combine(OutputRoot, "projects");
+
+    private static readonly string[] SongExtensions = [".flac", ".mp3", ".wav", ".ogg", ".m4a", ".aac"];
+
+    /// <summary>
+    /// Starts a new project from a song: the file is copied (never moved or changed) into a new folder
+    /// under <see cref="ProjectsRoot"/>, the project starts with no instruments and an empty grid, and the
+    /// song is processed in the background. A song imported before (same bytes) reuses its stems.
+    /// </summary>
+    public OpenJob NewProject(string sourcePath)
+    {
+        if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
+        if (!File.Exists(sourcePath)) throw new FileNotFoundException("Song not found.", sourcePath);
+        if (!SongExtensions.Contains(Path.GetExtension(sourcePath).ToLowerInvariant()))
+            throw new InvalidOperationException($"HSAssist opens {string.Join(", ", SongExtensions)} files.");
+        string hash;
+        using (var stream = File.OpenRead(sourcePath)) hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+        string name = Safe(Path.GetFileNameWithoutExtension(sourcePath));
+        string folder = Path.Combine(ProjectsRoot, name);
+        for (int n = 2; Directory.Exists(folder); n++) folder = Path.Combine(ProjectsRoot, $"{name} ({n})");
+        Directory.CreateDirectory(folder);
+        string song = Path.Combine(folder, Path.GetFileName(sourcePath));
+        File.Copy(sourcePath, song);
+        CopyStemsOfSameSong(hash, sourcePath, folder);
+        new HSAssist.Core.Refinement.RefineFile
+        {
+            SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, Instruments = [], AutoDetect = null,
+        }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
+        return StartOpen(song, folder);
+    }
+
+    /// <summary>Opens a saved project folder (its own song copy, or the original song for older projects).</summary>
+    public OpenJob OpenProject(string folder)
+    {
+        string file = Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName);
+        if (!File.Exists(file)) throw new FileNotFoundException("No project in that folder.", file);
+        string song = HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file)).SongPath
+                      ?? throw new InvalidOperationException("The project does not say which song it belongs to.");
+        return StartOpen(song, folder);
+    }
+
+    /// <summary>The separated stems and transcription of an earlier project of the same song, copied in so the new one skips separation.</summary>
+    private void CopyStemsOfSameSong(string hash, string sourcePath, string folder)
+    {
+        foreach (string other in ProjectFolders())
+        {
+            if (Path.GetFullPath(other) == Path.GetFullPath(folder)) continue;
+            try
+            {
+                var project = HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(Path.Combine(other, HSAssist.Core.Refinement.RefineFile.DefaultName)));
+                bool same = project.AudioHash == hash
+                            || (project.AudioHash is null && project.SongPath is { } p && Path.GetFullPath(p).Equals(Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase));
+                if (!same || !File.Exists(Path.Combine(other, "drums.wav"))) continue;
+                foreach (string f in Directory.GetFiles(other, "kit_*.wav").Append(Path.Combine(other, "drums.wav")).Append(Path.Combine(other, ProjectSession.TranscribedName)))
+                    if (File.Exists(f)) File.Copy(f, Path.Combine(folder, Path.GetFileName(f)));
+                return;
+            }
+            catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidDataException) { }
+        }
+    }
+
+    /// <summary>Every folder holding a project: new ones under projects\, and older per-song folders.</summary>
+    public IEnumerable<string> ProjectFolders() =>
+        new[] { ProjectsRoot, OutputRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
+            .Where(d => File.Exists(Path.Combine(d, HSAssist.Core.Refinement.RefineFile.DefaultName)));
+
+    private static string Safe(string name)
+    {
+        var safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.');
+        return safe.Length == 0 ? "song" : safe.Length > 80 ? safe[..80] : safe;
+    }
+
     /// <summary>Starts opening a song in the background; one at a time.</summary>
-    public OpenJob StartOpen(string audioPath)
+    public OpenJob StartOpen(string audioPath, string? projectFolder = null)
     {
         if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
         if (!File.Exists(audioPath)) throw new FileNotFoundException("Song not found.", audioPath);
         var job = new OpenJob(audioPath);
         Job = job;
         string folder = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(audioPath))) ?? "song";
-        string outDir = Path.Combine(OutputRoot, string.Concat(folder.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)));
+        string outDir = projectFolder ?? Path.Combine(OutputRoot, Safe(folder));
         _ = Task.Run(() =>
         {
             try
@@ -113,8 +186,12 @@ public sealed class AppState
         var assigned = Session.Refine.LaneSamples.Values.SelectMany(files => files)
             .Concat(Session.Sounds?.File.Groups.Select(g => g.Sample).OfType<string>() ?? [])
             .Select(f => Path.GetDirectoryName(Path.GetFullPath(f))!);
-        return assigned.Prepend(Path.GetDirectoryName(Path.GetFullPath(Session.AudioPath))!)
-            .Where(folder => !Library.Contains(folder))
+        // The song's original folder (osu! hitsounds sit next to the song), never the project folder
+        // itself, which holds the stems.
+        string songFolder = Path.GetDirectoryName(Path.GetFullPath(Session.Refine.SourcePath ?? Session.AudioPath))!;
+        string projectFolder = Path.GetFullPath(Session.OutDir);
+        return assigned.Prepend(songFolder)
+            .Where(folder => !Library.Contains(folder) && !Path.GetFullPath(folder).Equals(projectFolder, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase);
     }
 

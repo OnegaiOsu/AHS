@@ -44,11 +44,19 @@ export type Project = {
   soundLanes: Record<string, { id: number; sample: string | null; sampleAuto: boolean }[]>
   history: { undo: string | null; redo: string | null }
   autofills: { start: number; end: number; lanes: string[]; hits: number }[]
+  /** The lanes the user added, in order. */
+  instruments: string[]
+  /** Auto-detect the whole song (true), start empty (false), or not asked yet (null). */
+  autoDetect: boolean | null
+  /** How many hits the transcription found per lane (what auto-detect would bring in). */
+  detectedCounts: Record<string, number>
+  /** Where the song was imported from (the project keeps its own copy). */
+  source: string | null
   levels: Record<string, number> | null
   hits: Hit[]
 }
 
-export type SavedProject = { song: string; name: string; saved: string }
+export type SavedProject = { folder: string; song: string; name: string; source: string | null; instruments: string[] | null; saved: string }
 
 export type Gpu = { name: string; usedMiB: number; totalMiB: number; utilizationPercent: number }
 export type Status = { gpu: Gpu | null; library: { roots: string[]; samples: number }; open: boolean }
@@ -72,6 +80,12 @@ async function call<T>(method: string, url: string, body?: unknown): Promise<T> 
 export const api = {
   status: () => call<Status>('GET', '/api/status'),
   open: (path: string) => call<Job>('POST', '/api/open', { path }),
+  /** A new project: the song is copied into the app's project folder (the original stays put). */
+  newProject: (path: string) => call<Job>('POST', '/api/projects/new', { path }),
+  openProject: (folder: string) => call<Job>('POST', '/api/projects/open', { folder }),
+  addInstrument: (lane: string) => call<Project>('POST', `/api/instruments/${lane}`),
+  removeInstrument: (lane: string) => call<Project>('DELETE', `/api/instruments/${lane}`),
+  setAutoDetect: (on: boolean) => call<Project>('PUT', '/api/autodetect', { on }),
   job: () => call<Job | undefined>('GET', '/api/job'),
   project: () => call<Project>('GET', '/api/project'),
   setSections: (sections: SectionEntry[]) => call<Project>('PUT', '/api/sections', sections),

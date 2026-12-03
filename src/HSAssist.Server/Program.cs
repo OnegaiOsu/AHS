@@ -42,6 +42,22 @@ api.MapPost("/open", (AppState s, OpenRequest request) =>
     catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException) { return Results.BadRequest(new { error = ex.Message }); }
 });
 
+api.MapPost("/projects/new", (AppState s, OpenRequest request) =>
+{
+    try { var job = s.NewProject(request.Path); return Results.Json(JobView(job)); }
+    catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or IOException or UnauthorizedAccessException)
+    { return Results.BadRequest(new { error = ex.Message }); }
+});
+api.MapPost("/projects/open", (AppState s, ProjectRequest request) =>
+{
+    try { return Results.Json(JobView(s.OpenProject(request.Folder))); }
+    catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or IOException)
+    { return Results.BadRequest(new { error = ex.Message }); }
+});
+api.MapPost("/instruments/{lane}", (AppState s, string lane) => Mutate(s, p => p.AddInstrument(lane)));
+api.MapDelete("/instruments/{lane}", (AppState s, string lane) => Mutate(s, p => p.RemoveInstrument(lane)));
+api.MapPut("/autodetect", (AppState s, AutoDetectRequest request) => Mutate(s, p => p.SetAutoDetect(request.On)));
+
 api.MapGet("/job", (AppState s) => s.Job is null ? Results.NoContent() : Results.Json(JobView(s.Job)));
 
 api.MapGet("/project", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(ProjectView(s.Session)));
@@ -76,18 +92,22 @@ api.MapPut("/levels", (AppState s, Dictionary<string, double> levels) =>
     s.Session.SetLevels(levels);
     return Results.NoContent();
 });
-// Saved projects: every song folder under out/app with a project file, most recently changed first.
+// Saved projects, most recently changed first.
 api.MapGet("/projects", (AppState s) => Results.Json(
-    (Directory.Exists(s.OutputRoot) ? Directory.GetDirectories(s.OutputRoot) : [])
-        .Select(dir => Path.Combine(dir, RefineFile.DefaultName)).Where(File.Exists)
-        .Select(file =>
+    s.ProjectFolders()
+        .Select(dir =>
         {
-            try { return (File: file, Song: RefineFile.Parse(File.ReadAllText(file)).SongPath); }
-            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException) { return (File: file, Song: null); }
+            string file = Path.Combine(dir, RefineFile.DefaultName);
+            try { return (Folder: dir, File: file, Project: RefineFile.Parse(File.ReadAllText(file))); }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException) { return (Folder: dir, File: file, Project: (RefineFile?)null); }
         })
-        .Where(x => x.Song is not null && File.Exists(x.Song))
+        .Where(x => x.Project?.SongPath is { } song && File.Exists(song))
         .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
-        .Select(x => new { song = x.Song, name = Path.GetFileNameWithoutExtension(x.Song), saved = File.GetLastWriteTimeUtc(x.File) })));
+        .Select(x => new
+        {
+            folder = x.Folder, song = x.Project!.SongPath, name = Path.GetFileName(x.Folder),
+            source = x.Project.SourcePath, instruments = x.Project.Instruments, saved = File.GetLastWriteTimeUtc(x.File),
+        })));
 api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.AddHit(request.Lane, request.Time)));
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
 api.MapPost("/hits/move", (AppState s, MoveRequest request) => Mutate(s, p => p.MoveHit(request.Lane, request.From, request.To)));
@@ -228,6 +248,10 @@ static object ProjectView(ProjectSession p) => new
         p.Sounds?.File.Groups.Where(g => g.Lanes.Contains(lane)).Select(g => new { g.Id, g.Sample, g.SampleAuto }).ToList()
         ?? []),
     history = new { undo = p.UndoLabel, redo = p.RedoLabel },
+    instruments = p.Instruments,
+    autoDetect = p.Refine.Instruments is null ? true : p.Refine.AutoDetect,
+    detectedCounts = SampleRefinement.LaneNames.ToDictionary(lane => lane, lane => p.V1Hits.Count(h => SampleRefinement.SampleLaneOf(h.Lane) == lane)),
+    source = p.Refine.SourcePath,
     autofills = p.Refine.Autofills.Select(a => new { a.Start, a.End, a.Lanes, hits = a.Hits.Count }),
     levels = p.Refine.Levels,
     hits = p.Hits.Select(h => new
@@ -278,4 +302,6 @@ record LanesRequest(List<string> Lanes);
 record SampleRequest(string? Path);
 record AutofillRequest(double Start, double End);
 record MoveRequest(string Lane, double From, double To);
+record ProjectRequest(string Folder);
+record AutoDetectRequest(bool On);
 record Mp3Request(string Mode, double Song = 1, double Drums = 1, Dictionary<string, double>? Lanes = null, List<string>? Muted = null);

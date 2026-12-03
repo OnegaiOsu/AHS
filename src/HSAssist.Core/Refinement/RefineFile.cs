@@ -65,8 +65,16 @@ public sealed class RefineFile
     [JsonPropertyName("samples")] public Dictionary<string, List<string>>? Samples { get; set; }
     [JsonPropertyName("kickPitchBank")] public List<double>? KickPitchBank { get; set; }
     [JsonPropertyName("corrections")] public SongCorrections Corrections { get; set; } = new();
-    /// <summary>The song this project belongs to (listed on the open screen).</summary>
+    /// <summary>The song this project belongs to (listed on the open screen): the project's own copy.</summary>
     [JsonPropertyName("songPath")] public string? SongPath { get; set; }
+    /// <summary>Where the song was imported from (never moved or changed); its folder is searched for hitsounds.</summary>
+    [JsonPropertyName("sourcePath")] public string? SourcePath { get; set; }
+    /// <summary>SHA-256 of the song's file, so importing the same song again reuses its separated stems.</summary>
+    [JsonPropertyName("audioHash")] public string? AudioHash { get; set; }
+    /// <summary>The lanes the user added, in order. Null for projects from before instruments: every lane.</summary>
+    [JsonPropertyName("instruments")] public List<string>? Instruments { get; set; }
+    /// <summary>Whether the instruments start from the transcription of the whole song (true), start empty (false), or not asked yet (null).</summary>
+    [JsonPropertyName("autoDetect")] public bool? AutoDetect { get; set; }
     /// <summary>The samples the user picked for each lane, for the whole song. Lanes not listed play the closest one-shot.</summary>
     [JsonPropertyName("laneSamples")] public Dictionary<string, List<string>> LaneSamples { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>Song and drum levels and each lane's, as slider positions (not part of the undo history).</summary>

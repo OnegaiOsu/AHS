@@ -328,8 +328,24 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                     }} />
         </div>
 
+        {project.instruments.length > 0 && project.autoDetect === null && (
+          <div className="ask">
+            <span>
+              Auto-detect the whole song for {project.instruments.map(l => LANES.find(x => x.id === l)?.label ?? l).join(', ')}?
+              <span className="dim"> The transcription found {project.instruments.map(l => `${project.detectedCounts[l] ?? 0} ${l}`).join(', ')}.
+                Or start empty: place hits in a 20–60 s window and Autofill the rest.</span>
+            </span>
+            <button className="primary" onClick={() => void run('Detecting the whole song', () => api.setAutoDetect(true))}>Detect the whole song</button>
+            <button onClick={() => void run('Starting empty', () => api.setAutoDetect(false))}>Start empty</button>
+          </div>
+        )}
         <div className="lanes">
-          {LANES.map(lane => (
+          {project.instruments.length === 0 && (
+            <div className="empty-lanes">
+              <p>An empty grid. Add the instruments you want, one by one; each gets the closest sample from your library.</p>
+            </div>
+          )}
+          {LANES.filter(l => project.instruments.includes(l.id)).map(lane => (
             <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position} onWheel={onWheel}
                      snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow} snapTime={snapTime}
                      onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
@@ -341,8 +357,26 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      onPreview={path => void engine.preview(path)}
                      onUseClosest={() => run(`Using the closest ${lane.label}`, () => api.setLaneSamples(lane.id, []))}
                      onAdd={t => run(`Adding a ${lane.label} hit`, () => api.addHit(lane.id, snapTime(t)))}
-                     onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))} />
+                     onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))}
+                     onRemoveLane={() => run(`Removing ${lane.label}`, () => api.removeInstrument(lane.id))} />
           ))}
+          {LANES.some(l => !project.instruments.includes(l.id)) && (
+            <div className="add-lanes">
+              <span className="dim">Add instrument:</span>
+              {LANES.filter(l => !project.instruments.includes(l.id)).map(l => (
+                <button key={l.id} onClick={() => void run(`Adding ${l.label}`, () => api.addInstrument(l.id))}>
+                  <span className="swatch" style={{ background: l.colour }} /> {l.label}
+                </button>
+              ))}
+              {project.autoDetect !== null && project.instruments.length > 0 && (
+                <label title="Whether the instruments start from the transcription of the whole song (an undo step)">
+                  <input type="checkbox" checked={project.autoDetect}
+                         onChange={e => void run(e.target.checked ? 'Detecting the whole song' : 'Hiding detected hits', () => api.setAutoDetect(e.target.checked))} />
+                  {' '}Auto-detected hits
+                </label>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="hscroll-row">
@@ -620,13 +654,13 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane }: {
   lane: typeof LANES[number]; project: Project; view: View; position: number; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: (e: React.MouseEvent, canvas: HTMLCanvasElement) => void
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
   sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
   onMute: () => void; onPick: () => void; onPreview: (path: string) => void; onUseClosest: () => void
-  onAdd: (t: number) => void; onReject: (t: number) => void
+  onAdd: (t: number) => void; onReject: (t: number) => void; onRemoveLane: () => void
 }) {
   const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
   const span = project.plan[sectionIndex]
@@ -678,6 +712,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
           <span className="dim" title="Hits in the selected section">{inSection} hits</span>
           <Fader compact value={level} onChange={onLevel} title={`${lane.label} volume`} />
           <button className={muted ? 'on' : ''} onClick={onMute} title="Mute this lane's samples">M</button>
+          <button onClick={onRemoveLane} title="Remove this instrument (its hits and sample stay saved; undo brings it back)">×</button>
         </div>
         <div className="slot" title={shown.join('\n')}>
           {groups.length > 0 && <span className="dim">Sound groups: </span>}

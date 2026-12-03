@@ -19,6 +19,7 @@ namespace HSAssist.Server;
 public sealed class ProjectSession
 {
     private const int MaxHistory = 100;
+    public const string TranscribedName = TranscribedHitsFile.Name;
 
     private readonly object _gate = new();
     private readonly Func<IReadOnlyList<string>, IReadOnlyList<SampleShape>> _candidates;
@@ -202,6 +203,31 @@ public sealed class ProjectSession
 
     private static string Clock(double seconds) => $"{(int)seconds / 60}:{seconds % 60:00}";
 
+    // ---- Instruments -------------------------------------------------------------------------
+
+    /// <summary>The lanes shown and played, in the user's order (every lane in a project from before instruments).</summary>
+    public IReadOnlyList<string> Instruments => Refine.Instruments ?? SampleRefinement.LaneNames.ToList();
+
+    /// <summary>Adds a lane (kick, snare, hat, ...); its sample is picked automatically from the closest one-shot.</summary>
+    public void AddInstrument(string lane)
+    {
+        _ = SampleRefinement.DrumLanesOf(lane);
+        lane = lane.ToLowerInvariant();
+        if (Instruments.Contains(lane)) return;
+        Edit($"Add {lane}", () => Refine.Instruments = [.. Instruments, lane]);
+    }
+
+    /// <summary>Hides a lane; its hits, fixes and sample choice stay saved for when it is added back.</summary>
+    public void RemoveInstrument(string lane)
+    {
+        if (!Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) return;
+        Edit($"Remove {lane}", () => Refine.Instruments = Instruments.Where(l => !l.Equals(lane, StringComparison.OrdinalIgnoreCase)).ToList());
+    }
+
+    /// <summary>The answer to "auto-detect the whole song?": the transcription's hits for the instruments, or an empty grid.</summary>
+    public void SetAutoDetect(bool on) =>
+        Edit(on ? "Auto-detect the whole song" : "Start with an empty grid", () => Refine.AutoDetect = on);
+
     /// <summary>Song, drum and lane levels: saved with the project, but not undo steps.</summary>
     public void SetLevels(Dictionary<string, double> levels)
     {
@@ -242,6 +268,10 @@ public sealed class ProjectSession
         {
             change(board);
             board.AutoPickSamples(_candidates);
+            // Naming a group for a lane adds that lane to the project.
+            if (Refine.Instruments is { } instruments)
+                foreach (string lane in board.NamedLanes().Where(l => !instruments.Contains(l, StringComparer.OrdinalIgnoreCase)))
+                    instruments.Add(lane.ToLowerInvariant());
         });
     }
 
@@ -292,28 +322,33 @@ public sealed class ProjectSession
     // ---- Hits ----------------------------------------------------------------------------
 
     /// <summary>
-    /// The hits from the user's decisions: the transcription with their added and removed hits,
-    /// snapped to the grid, then the lanes named by sound groups taken from the groups.
+    /// The hits from the user's decisions: the transcription (when auto-detect is on) with the autofills
+    /// and their added and removed hits, snapped to the grid, then the lanes named by sound groups taken
+    /// from the groups; only the project's instruments are kept.
     /// </summary>
     private void Recompute()
     {
         var plain = Plan().Select(p => p with { Samples = new Dictionary<string, IReadOnlyList<string>>() }).ToList();
         _baseHits = GridQuantizer.Snap(SampleRefinement.ApplyManualCorrections(WithAutofills(), Refine.Corrections, plain), Grid);
-        if (Sounds is null || Sounds.NamedLanes().Count == 0)
+        var hits = _baseHits;
+        if (Sounds is not null && Sounds.NamedLanes().Count > 0)
         {
-            Hits = _baseHits.ToList();
-            return;
+            var replaced = Sounds.NamedLanes().SelectMany(SampleRefinement.DrumLanesOf).ToHashSet();
+            hits = _baseHits.Where(h => !replaced.Contains(h.Lane))
+                .Concat(GridQuantizer.Snap(Sounds.ToHits(), Grid))
+                .OrderBy(h => h.OutputTime).ThenBy(h => h.Lane).ToList();
         }
-        var replaced = Sounds.NamedLanes().SelectMany(SampleRefinement.DrumLanesOf).ToHashSet();
-        Hits = _baseHits.Where(h => !replaced.Contains(h.Lane))
-            .Concat(GridQuantizer.Snap(Sounds.ToHits(), Grid))
-            .OrderBy(h => h.OutputTime).ThenBy(h => h.Lane).ToList();
+        var shown = Instruments.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        Hits = hits.Where(h => shown.Contains(SampleRefinement.SampleLaneOf(h.Lane))).ToList();
     }
+
+    /// <summary>The transcription's hits, unless the user chose to start with an empty grid (or has not chosen yet).</summary>
+    private IReadOnlyList<DrumHit> Detected => Refine.Instruments is null || Refine.AutoDetect == true ? V1Hits : [];
 
     /// <summary>The transcription with each autofill applied in turn; earlier windows are never filled over.</summary>
     private List<DrumHit> WithAutofills()
     {
-        var hits = V1Hits.ToList();
+        var hits = Detected.ToList();
         var kept = new List<(double Start, double End)>();
         foreach (var run in Refine.Autofills)
         {
@@ -349,7 +384,7 @@ public sealed class ProjectSession
 
     private SampleShape? Closest(string lane)
     {
-        var hits = Hits.Where(h => SampleRefinement.SampleLaneOf(h.Lane) == lane).ToList();
+        var hits = ReferenceHits(lane);
         string key = $"{hits.Count}:{hits.Sum(h => h.Time):F3}";
         if (_closest.TryGetValue(lane, out var cached) && cached.Key == key) return cached.Sample;
         var shape = LaneShape(lane);
@@ -359,12 +394,24 @@ public sealed class ProjectSession
     }
 
     /// <summary>
+    /// The hits that say what a lane sounds like: its own once it has a few (8), else the transcription's
+    /// for that lane (on an empty grid), so the pick does not jump while the first hits are placed.
+    /// </summary>
+    private List<DrumHit> ReferenceHits(string lane)
+    {
+        var own = Hits.Where(h => SampleRefinement.SampleLaneOf(h.Lane) == lane && !h.Silent).ToList();
+        if (own.Count >= 8) return own;
+        var detected = V1Hits.Where(h => SampleRefinement.SampleLaneOf(h.Lane) == lane).ToList();
+        return detected.Count > 0 ? detected : own;
+    }
+
+    /// <summary>
     /// The lane's typical hit as a sound description: the medoid of up to 150 of its hits, spread
     /// over the song, each described from the drum stem the same way sound groups are.
     /// </summary>
     private float[]? LaneShape(string lane)
     {
-        var times = Hits.Where(h => SampleRefinement.SampleLaneOf(h.Lane) == lane && !h.Silent).Select(h => h.Time).ToList();
+        var times = ReferenceHits(lane).Select(h => h.Time).ToList();
         if (times.Count == 0) return null;
         if (times.Count > 150) times = Enumerable.Range(0, 150).Select(i => times[(int)((long)i * times.Count / 150)]).ToList();
         _drumMel ??= MelFeatures.Compute(Drums);

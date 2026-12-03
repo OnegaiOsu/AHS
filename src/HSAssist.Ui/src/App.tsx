@@ -6,11 +6,6 @@ import { Fader } from './Fader'
 import { inDesktopApp, onUiZoom, setUiZoom, stepZoom } from './host'
 import { Sounds } from './Sounds'
 
-const RECENT_KEY = 'hsassist.recent'
-
-function loadRecent(): string[] {
-  try { return JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]') } catch { return [] }
-}
 
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
@@ -18,7 +13,6 @@ export default function App() {
   const [project, setProject] = useState<Project | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [path, setPath] = useState('')
-  const [recent, setRecent] = useState<string[]>(loadRecent)
   const [tab, setTab] = useState<'editor' | 'sounds'>('editor')
   const [engine] = useState(() => new AudioEngine())
   const { levels } = useEngine(engine)
@@ -127,19 +121,18 @@ export default function App() {
     return () => window.clearInterval(id)
   }, [engine, job])
 
-  const open = useCallback(async (songPath: string) => {
+  // Importing makes a new project (the song is copied into the app's own folder); a saved project reopens.
+  const start = useCallback(async (begin: () => Promise<Job>) => {
     setError(null)
     try {
-      const started = await api.open(songPath)
-      setJob(started)
+      setJob(await begin())
       setProject(null)
-      const next = [songPath, ...recent.filter(r => r !== songPath)].slice(0, 10)
-      setRecent(next)
-      localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+      setTab('editor')
     } catch (e) {
       setError((e as Error).message)
     }
-  }, [recent])
+  }, [])
+  const importSong = (songPath: string) => start(() => api.newProject(songPath.replace(/^"|"$/g, '')))
 
   const processing = job && !job.finished
   return (
@@ -161,7 +154,7 @@ export default function App() {
         <span style={{ flex: 1 }} />
         <Fader label="Volume" value={levels.master} reset={DEFAULT_LEVELS.master}
                onChange={v => engine.setLevel('master', v)} title="Master volume for everything you hear" />
-        {project && <button onClick={() => { engine.stop(); setProject(null); setJob(null) }}>Open another song</button>}
+        {project && <button onClick={() => { engine.stop(); setProject(null); setJob(null) }}>Projects</button>}
       </div>
 
       <div style={{ minHeight: 0, display: 'grid' }}>
@@ -173,25 +166,24 @@ export default function App() {
           <Processing job={job} />
         ) : (
           <div className="open">
-            <h2>Open a song</h2>
-            <p className="dim">Paste the full path of a FLAC, WAV, MP3 or OGG file. Lossless files give cleaner results.
-              The first run separates the drums (about 1.5 minutes); reopening a song reuses that work.</p>
+            <h2>New project</h2>
+            <p className="dim">Paste the full path of a FLAC, MP3, WAV or OGG file. HSAssist copies it into its own project folder;
+              your file stays where it is. The first time a song is used its drums are separated (about 1.5 minutes);
+              another project of the same song reuses that work.</p>
             <div className="row">
               <input type="text" value={path} placeholder="D:\Music\song.flac" onChange={e => setPath(e.target.value)}
-                     onKeyDown={e => e.key === 'Enter' && path && open(path.replace(/^"|"$/g, ''))} />
-              <button className="primary" disabled={!path} onClick={() => open(path.replace(/^"|"$/g, ''))}>Open</button>
+                     onKeyDown={e => e.key === 'Enter' && path && void importSong(path)} />
+              <button className="primary" disabled={!path} onClick={() => void importSong(path)}>Import</button>
             </div>
             {projects.length > 0 && <>
-              <h3>Saved projects</h3>
+              <h3>Projects</h3>
               {projects.map(p => (
-                <button key={p.song} style={{ textAlign: 'left' }} onClick={() => open(p.song)} title={p.song}>
-                  <b>{p.name}</b> <span className="dim">· saved {new Date(p.saved).toLocaleString()}</span>
+                <button key={p.folder} className="project" onClick={() => void start(() => api.openProject(p.folder))} title={p.source ?? p.song}>
+                  <b>{p.name}</b>
+                  <span className="dim"> · {p.instruments ? `${p.instruments.length} instrument${p.instruments.length === 1 ? '' : 's'}` : 'all lanes'}
+                    {' '}· saved {new Date(p.saved).toLocaleString()}</span>
                 </button>
               ))}
-            </>}
-            {recent.filter(r => !projects.some(p => p.song === r)).length > 0 && <>
-              <h3>Recent</h3>
-              {recent.filter(r => !projects.some(p => p.song === r)).map(r => <button key={r} style={{ textAlign: 'left' }} onClick={() => open(r)}>{r}</button>)}
             </>}
           </div>
         )}
