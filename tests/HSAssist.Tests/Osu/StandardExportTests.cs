@@ -1,0 +1,195 @@
+using HSAssist.Core.Audio;
+using HSAssist.Osu;
+using Mapping_Tools.Core.Audio;
+using NAudio.Wave;
+
+namespace HSAssist.Tests.Osu;
+
+public sealed class StandardExportTests : IDisposable
+{
+    private const string BaseMap = """
+        osu file format v14
+
+        [General]
+        AudioFilename: audio.mp3
+        AudioLeadIn: 0
+        PreviewTime: -1
+        Countdown: 0
+        SampleSet: Soft
+        StackLeniency: 0.7
+        Mode: 0
+        LetterboxInBreaks: 0
+        WidescreenStoryboard: 0
+
+        [Editor]
+        DistanceSpacing: 1
+        BeatDivisor: 4
+        GridSize: 32
+        TimelineZoom: 1
+
+        [Metadata]
+        Title:Test
+        TitleUnicode:Test
+        Artist:HSAssist
+        ArtistUnicode:HSAssist
+        Creator:tester
+        Version:Normal
+        Source:
+        Tags:
+        BeatmapID:0
+        BeatmapSetID:-1
+
+        [Difficulty]
+        HPDrainRate:5
+        CircleSize:4
+        OverallDifficulty:5
+        ApproachRate:5
+        SliderMultiplier:1.4
+        SliderTickRate:1
+
+        [Events]
+        //Background and Video events
+        //Break Periods
+        //Storyboard Layer 0 (Background)
+        //Storyboard Layer 1 (Fail)
+        //Storyboard Layer 2 (Pass)
+        //Storyboard Layer 3 (Foreground)
+        //Storyboard Layer 4 (Overlay)
+        //Storyboard Sound Samples
+
+        [TimingPoints]
+        1000,500,4,2,0,60,1,0
+        1200,-200,4,2,0,60,0,0
+
+
+        [HitObjects]
+        256,192,1000,1,0,0:0:0:0:
+        256,192,1500,1,0,0:0:0:0:
+
+        """;
+
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-osu-" + Guid.NewGuid().ToString("N"));
+    private readonly string _basePath;
+    private readonly string _kick;
+    private readonly string _clap;
+
+    public StandardExportTests()
+    {
+        Directory.CreateDirectory(_folder);
+        _basePath = Path.Combine(_folder, "base.osu");
+        File.WriteAllText(_basePath, BaseMap.ReplaceLineEndings("\r\n"));
+        _kick = Path.Combine(_folder, "kick.wav");
+        _clap = Path.Combine(_folder, "clap.wav");
+        AudioFile.WriteWav(_kick, Burst(44100, channels: 1, frequency: 60, peak: 0.8f));
+        AudioFile.WriteWav(_clap, Burst(48000, channels: 2, frequency: 1500, peak: 0.5f));
+    }
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private OsuLayer[] Layers() =>
+    [
+        new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000.4, 1499.6, 2000]) { Priority = 0 },
+        new("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1500.2, 2500]) { Priority = 1, Volume = 0.5 },
+    ];
+
+    private StandardExportOptions Options(string output) => new()
+    {
+        BaseBeatmapPath = _basePath,
+        OutputFolder = output,
+        SchemaPath = Path.Combine(_folder, "schema.json"),
+    };
+
+    [Fact]
+    public void Base_map_round_trips_unchanged()
+    {
+        var result = OsuRoundTrip.Check(_basePath);
+        Assert.Null(result.Error);
+        Assert.Empty(result.Removed);
+        Assert.Empty(result.Added);
+    }
+
+    [Fact]
+    public void Export_writes_one_object_per_moment_and_one_file_per_used_slot()
+    {
+        string output = Path.Combine(_folder, "export");
+        var layers = Layers();
+        var result = StandardExport.Run(layers, Options(output));
+
+        Assert.Equal(4, result.Moments);                 // 1000, 1500 (kick + clap), 2000, 2500
+        Assert.Equal(1, result.CustomIndices);
+        Assert.Equal(["drum-hitnormal.wav", "normal-hitclap.wav"], result.SampleFiles);
+        Assert.Empty(result.Warnings);
+        Assert.Equal("HSAssist - Test (tester) [Hitsounds].osu", Path.GetFileName(result.BeatmapPath));
+
+        // The lone kick at full volume is copied byte for byte; the clap at volume 0.5 is rendered.
+        Assert.Equal(File.ReadAllBytes(_kick), File.ReadAllBytes(Path.Combine(output, "drum-hitnormal.wav")));
+        using (var reader = new WaveFileReader(Path.Combine(output, "normal-hitclap.wav")))
+        {
+            Assert.Equal(16, reader.WaveFormat.BitsPerSample);
+            Assert.Equal(48000, reader.WaveFormat.SampleRate);
+            Assert.Equal(2, reader.WaveFormat.Channels);
+        }
+        float peak = AudioFile.Read(Path.Combine(output, "normal-hitclap.wav")).Channels[0].Max(Math.Abs);
+        Assert.Equal(0.5 * AudioVolume.ToAmplitude(0.5), peak, 3);
+
+        var check = ExportCheck.Run(result, layers);
+        Assert.Equal(5, check.Hits);
+        Assert.Equal(5, check.HitsPlaced);
+        Assert.Equal(6, check.Lookups);                  // four hitnormals and two claps
+        Assert.Equal(5, check.LookupsFound);
+        Assert.Equal(["normal-hitnormal"], check.MissingFiles);   // 2500 has no kick: skin hitnormal plays
+        Assert.Empty(check.UnusedFiles);
+        Assert.Equal(60, check.MinVolume);
+        Assert.Equal(1, check.MaxIndex);
+        Assert.True(check.RoundTrip.Identical);
+
+        // One index and one volume throughout, so the index rides on the red line and no green
+        // line is needed (the base map's slider-velocity line is not kept in a hitsound-only map).
+        var timing = File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).ToList();
+        Assert.Equal(["1000,500,4,2,1,60,1,0"], timing);
+        var objectTimes = File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[HitObjects]").Skip(1).TakeWhile(l => l.Length > 0)
+            .Select(l => l.Split(',')[2]).ToList();
+        Assert.Equal(["1000", "1500", "2000", "2500"], objectTimes);   // 1000.4, 1499.6 and 1500.2 rounded and grouped
+    }
+
+    [Fact]
+    public void Saved_schema_keeps_indices_and_new_mixes_get_new_ones()
+    {
+        var first = StandardExport.Run(Layers(), Options(Path.Combine(_folder, "a")));
+        string schema = File.ReadAllText(Path.Combine(_folder, "schema.json"));
+
+        var second = StandardExport.Run(Layers(), Options(Path.Combine(_folder, "b")));
+        Assert.Equal(first.SampleFiles, second.SampleFiles);
+        Assert.Equal(schema, File.ReadAllText(Path.Combine(_folder, "schema.json")));
+
+        // A second kick sound at the same moment as the first cannot share the drum-hitnormal file.
+        var layers = Layers().Append(new OsuLayer("kick 2", OsuSampleSet.Drum, OsuHitsound.Normal, _clap, [2000]) { Priority = 0 }).ToArray();
+        var third = StandardExport.Run(layers, Options(Path.Combine(_folder, "c")));
+        Assert.Equal(2, third.CustomIndices);
+        Assert.Contains("drum-hitnormal.wav", third.SampleFiles);
+        Assert.Contains("drum-hitnormal2.wav", third.SampleFiles);
+    }
+
+    [Fact]
+    public void Missing_sample_is_reported_and_not_written()
+    {
+        var layers = new[] { new OsuLayer("ghost", OsuSampleSet.Soft, OsuHitsound.Whistle, Path.Combine(_folder, "none.wav"), [1000]) };
+        var result = StandardExport.Run(layers, Options(Path.Combine(_folder, "export")));
+        Assert.Empty(result.SampleFiles);
+        Assert.Single(result.Warnings);
+        Assert.Equal(1, result.Moments);
+    }
+
+    private static AudioBuffer Burst(int rate, int channels, double frequency, float peak)
+    {
+        int length = rate / 10;
+        var data = new float[channels][];
+        for (int c = 0; c < channels; c++)
+        {
+            data[c] = new float[length];
+            for (int i = 0; i < length; i++)
+                data[c][i] = (float)(peak * Math.Cos(2 * Math.PI * frequency * i / rate) * Math.Exp(-30.0 * i / rate));
+        }
+        return new AudioBuffer(rate, data);
+    }
+}

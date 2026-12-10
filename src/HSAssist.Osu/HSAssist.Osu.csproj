@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HSAssist.Core\HSAssist.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Pinned exactly: the 2.0.x line is new and moves fast. MIT; notice in THIRD-PARTY-NOTICES.md. -->
+    <PackageReference Include="Mapping_Tools.Core" Version="[2.0.9.2]" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HSAssist.Tests" />
+  </ItemGroup>
+
+</Project>

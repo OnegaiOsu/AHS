@@ -1,0 +1,104 @@
+using HSAssist.Core.Audio;
+using Mapping_Tools.Core.Audio;
+using Mapping_Tools.Core.HitsoundStuff;
+using NAudio.Wave;
+
+namespace HSAssist.Osu;
+
+/// <summary>
+/// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged source is
+/// copied as it is, anything else is decoded, scaled, summed and written as 16-bit WAV. This is
+/// what Mapping Tools' sample export does, minus float WAV (untested in osu!) and plus a check
+/// that a copied file is a format osu! plays.
+/// </summary>
+internal static class SampleWriter
+{
+    private static readonly string[] OsuFormats = [".wav", ".ogg", ".mp3"];
+
+    public static IReadOnlyList<string> WriteSchema(SampleSchema schema, string folder,
+        SampleGeneratingArgsComparer comparer, List<string> warnings)
+    {
+        var written = new List<string>();
+        foreach ((string key, var sources) in schema)
+        {
+            var valid = sources.Where(s => !string.IsNullOrWhiteSpace(s.Path) && File.Exists(s.Path))
+                               .Distinct(comparer).ToList();
+            if (valid.Count == 0)
+                continue;
+
+            // A file of the same name in another format would shadow or confuse the new one.
+            foreach (string extension in OsuFormats)
+                File.Delete(Path.Combine(folder, key + extension));
+
+            string extensionOfSource = valid[0].GetExtension().ToLowerInvariant();
+            if (valid.Count == 1 && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
+            {
+                string name = key + extensionOfSource;
+                File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
+                written.Add(name);
+                continue;
+            }
+
+            var mix = Mix(valid);
+            int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
+            if (clipped > 0)
+                warnings.Add($"{key}.wav: {clipped} samples clipped after mixing {valid.Count} sounds");
+            written.Add(key + ".wav");
+        }
+        written.Sort(StringComparer.OrdinalIgnoreCase);
+        return written;
+    }
+
+    /// <summary>Sums the sources at the highest sample rate among them, stereo if any is stereo.</summary>
+    internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources)
+    {
+        if (sources.Any(s => Math.Abs(s.Panning) > 1e-12 || Math.Abs(s.PitchShift) > 1e-12 || s.UsesSoundFont))
+            throw new NotSupportedException("Pan, pitch and SoundFonts are baked into HSAssist's own renders, not applied at export.");
+
+        var clips = sources.Select(s => (Audio: AudioFile.Read(s.Path), Gain: (float)AudioVolume.ToAmplitude(s.Volume))).ToList();
+        int rate = clips.Max(c => c.Audio.SampleRate);
+        int channels = Math.Min(2, clips.Max(c => c.Audio.ChannelCount));
+        var prepared = clips.Select(c =>
+        {
+            var audio = Resampler.Resample(c.Audio, rate);
+            return (Audio: channels == 2 ? audio.ToStereo() : audio, c.Gain);
+        }).ToList();
+
+        int length = prepared.Max(c => c.Audio.Length);
+        var output = AudioBuffer.Silence(rate, channels, length);
+        foreach (var (audio, gain) in prepared)
+            for (int ch = 0; ch < channels; ch++)
+            {
+                var source = audio.Channels[ch];
+                var target = output.Channels[ch];
+                for (int i = 0; i < source.Length; i++)
+                    target[i] += source[i] * gain;
+            }
+        return output;
+    }
+
+    /// <summary>Writes 16-bit PCM and returns how many samples had to be clipped.</summary>
+    internal static int WritePcm16(string path, AudioBuffer audio)
+    {
+        int clipped = 0;
+        var bytes = new byte[audio.Length * audio.ChannelCount * 2];
+        int at = 0;
+        for (int i = 0; i < audio.Length; i++)
+            for (int c = 0; c < audio.ChannelCount; c++)
+            {
+                float value = audio.Channels[c][i];
+                if (value is > 1f or < -1f)
+                {
+                    clipped++;
+                    value = Math.Clamp(value, -1f, 1f);
+                }
+                short pcm = (short)Math.Round(value * short.MaxValue);
+                bytes[at++] = (byte)pcm;
+                bytes[at++] = (byte)(pcm >> 8);
+            }
+
+        using var writer = new WaveFileWriter(path, new WaveFormat(audio.SampleRate, 16, audio.ChannelCount));
+        writer.Write(bytes, 0, bytes.Length);
+        return clipped;
+    }
+}

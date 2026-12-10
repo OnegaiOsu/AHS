@@ -6,6 +6,8 @@ using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
 
 var arguments = CommandLine.Parse(args);
+if (arguments.Command == "osu")
+    return OsuCommands.Run(arguments, Paths.FindRepositoryRoot());
 if (arguments.Command == "bench-noise")
 {
     Commands.BenchNoise(arguments.GetOrNull("kick"), arguments.GetOrNull("snare"), arguments.GetOrNull("hat"), arguments.GetOrNull("out"));

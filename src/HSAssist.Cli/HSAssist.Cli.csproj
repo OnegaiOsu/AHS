@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\HSAssist.Core\HSAssist.Core.csproj" />
+    <ProjectReference Include="..\HSAssist.Osu\HSAssist.Osu.csproj" />
   </ItemGroup>
 
   <ItemGroup>
