@@ -125,7 +125,10 @@ api.MapGet("/projects", (AppState s) => Results.Json(
         .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
         .Select(x => new
         {
-            folder = x.Folder, song = x.Project!.SongPath, name = Path.GetFileName(x.Folder),
+            folder = x.Folder, song = x.Project!.SongPath,
+            // Older projects of osu! maps are folders named "audio (3)": show the song's own name.
+            name = x.Project.SourcePath is { } source && Path.GetFileName(x.Folder).StartsWith("audio", StringComparison.OrdinalIgnoreCase)
+                ? AppState.ProjectName(source) : Path.GetFileName(x.Folder),
             source = x.Project.SourcePath, instruments = x.Project.InstrumentLanes?.Select(l => l.Id).ToList() ?? x.Project.Instruments,
             saved = File.GetLastWriteTimeUtc(x.File),
         })));

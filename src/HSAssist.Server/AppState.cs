@@ -83,7 +83,7 @@ public sealed class AppState
             throw new InvalidOperationException($"HSAssist opens {string.Join(", ", SongExtensions)} files.");
         string hash;
         using (var stream = File.OpenRead(sourcePath)) hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
-        string name = Safe(Path.GetFileNameWithoutExtension(sourcePath));
+        string name = Safe(ProjectName(sourcePath));
         string folder = Path.Combine(ProjectsRoot, name);
         for (int n = 2; Directory.Exists(folder); n++) folder = Path.Combine(ProjectsRoot, $"{name} ({n})");
         Directory.CreateDirectory(folder);
@@ -162,6 +162,22 @@ public sealed class AppState
         new[] { ProjectsRoot, OutputRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
             .Where(d => File.Exists(Path.Combine(d, HSAssist.Core.Refinement.RefineFile.DefaultName)));
 
+    /// <summary>
+    /// What a project is called: the song file's name, unless it is a generic one in an osu! beatmap folder
+    /// (they all call their song audio.mp3 or audio.ogg): then the folder's, without the beatmap number in front.
+    /// </summary>
+    public static string ProjectName(string songPath)
+    {
+        string name = Path.GetFileNameWithoutExtension(songPath);
+        string dir = Path.GetDirectoryName(Path.GetFullPath(songPath)) ?? "";
+        bool beatmap = Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.osu").Any();
+        if (!GenericNames.Contains(name.Trim()) || !beatmap) return name;
+        string folder = Path.GetFileName(dir) ?? name;
+        return System.Text.RegularExpressions.Regex.Replace(folder, @"^\d+\s+", "");
+    }
+
+    private static readonly HashSet<string> GenericNames = new(StringComparer.OrdinalIgnoreCase) { "audio", "song", "track", "music", "master", "mix" };
+
     private static string Safe(string name)
     {
         var safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.');
@@ -236,6 +252,25 @@ public sealed class AppState
     /// <summary>One-shots are up to 1 s; crashes, rides and open hats ring longer, so theirs may be up to 4 s.</summary>
     private const double OneShotMaxSeconds = 1.0, CymbalMaxSeconds = 4.0;
     private static readonly HashSet<string> Cymbals = new(StringComparer.OrdinalIgnoreCase) { "crash", "ride", "openhat" };
+    private (string? Folder, List<HSAssist.Core.Sounds.SampleShape> Shapes) _songShapes = (null, []);
+
+    /// <summary>
+    /// The one-shots in the open song's own folder, when that folder is outside the library (an osu!
+    /// beatmap's hitsounds sit next to its audio). Described once per folder; nothing is written there.
+    /// </summary>
+    private (string? Folder, List<HSAssist.Core.Sounds.SampleShape> Shapes) SongFolderShapes()
+    {
+        if (Session is null) return (null, []);
+        string folder = Path.GetDirectoryName(Path.GetFullPath(Session.Refine.SourcePath ?? Session.AudioPath))!;
+        if (Library.Contains(folder) || Path.GetFullPath(folder).Equals(Path.GetFullPath(Session.OutDir), StringComparison.OrdinalIgnoreCase))
+            return (null, []);
+        if (_songShapes.Folder != folder)
+            _songShapes = (folder, Directory.Exists(folder)
+                ? HSAssist.Core.Sounds.SampleShapes.Index(Directory.EnumerateFiles(folder, "*.wav"), maxSeconds: CymbalMaxSeconds)
+                : []);
+        return _songShapes;
+    }
+
     private static readonly string[] DrumTags = ["kick", "snare", "clap", "hat", "openhat", "tom", "crash", "ride", "perc"];
     private readonly Dictionary<string, IReadOnlyList<HSAssist.Core.Sounds.SampleShape>> _candidates = new();
 
@@ -249,10 +284,15 @@ public sealed class AppState
         string key = string.Join('+', lanes.Select(l => l.ToLowerInvariant()).Order());
         lock (_candidates)
         {
+            var song = SongFolderShapes();
+            key += "|" + (song.Folder ?? "");
             if (_candidates.TryGetValue(key, out var cached)) return cached;
             double maxSeconds = lanes.Count > 0 && lanes.All(Cymbals.Contains) ? CymbalMaxSeconds : OneShotMaxSeconds;
-            var shapes = SampleShapes().Where(s => s.Seconds <= maxSeconds).ToList();
+            // The library's one-shots and the song's own folder's (an osu! beatmap's hitsounds), read only.
+            var shapes = SampleShapes().Concat(song.Shapes).Where(s => s.Seconds <= maxSeconds)
+                .DistinctBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToList();
             var tags = Library.Entries.ToDictionary(e => e.Path, e => e.Tags, StringComparer.OrdinalIgnoreCase);
+            foreach (var shape in song.Shapes) tags.TryAdd(shape.Path, SampleLibrary.TagsOf(shape.Path));
             List<HSAssist.Core.Sounds.SampleShape> With(IEnumerable<string> wanted)
             {
                 var set = wanted.ToHashSet();
