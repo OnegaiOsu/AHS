@@ -16,8 +16,9 @@ internal static class SampleWriter
     private static readonly string[] OsuFormats = [".wav", ".ogg", ".mp3"];
 
     public static IReadOnlyList<string> WriteSchema(SampleSchema schema, string folder,
-        SampleGeneratingArgsComparer comparer, List<string> warnings)
+        SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null)
     {
+        effects ??= [];
         var written = new List<string>();
         foreach ((string key, var sources) in schema)
         {
@@ -31,7 +32,7 @@ internal static class SampleWriter
                 File.Delete(Path.Combine(folder, key + extension));
 
             string extensionOfSource = valid[0].GetExtension().ToLowerInvariant();
-            if (valid.Count == 1 && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
+            if (valid.Count == 1 && effects.Count == 0 && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
             {
                 string name = key + extensionOfSource;
                 File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
@@ -40,6 +41,8 @@ internal static class SampleWriter
             }
 
             var mix = Mix(valid);
+            foreach (var effect in effects)
+                mix = effect.Process(mix);
             int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
             if (clipped > 0)
                 warnings.Add($"{key}.wav: {clipped} samples clipped after mixing {valid.Count} sounds");

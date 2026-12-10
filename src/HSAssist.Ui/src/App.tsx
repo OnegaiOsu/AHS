@@ -6,6 +6,7 @@ import { Fader } from './Fader'
 import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
 import { Toasts, useToasts } from './toast'
 import { Sounds } from './Sounds'
+import { Hitsounds } from './Hitsounds'
 
 
 export default function App() {
@@ -15,7 +16,7 @@ export default function App() {
   const { toasts, notify, close } = useToasts()
   const [dragging, setDragging] = useState(false)
   const [path, setPath] = useState('')
-  const [tab, setTab] = useState<'editor' | 'sounds'>('editor')
+  const [tab, setTab] = useState<'editor' | 'sounds' | 'osu'>('editor')
   const [engine] = useState(() => new AudioEngine())
   const { levels } = useEngine(engine)
   const [zoom, setZoom] = useState(1)
@@ -155,6 +156,8 @@ export default function App() {
         {project && !processing && <>
           <button className={tab === 'editor' ? 'on' : ''} onClick={() => setTab('editor')}>Editor</button>
           <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.stop(); setTab('sounds') }}>Sounds</button>
+          <button className={tab === 'osu' ? 'on' : ''} onClick={() => { engine.stop(); setTab('osu') }}
+                  title="Export the hitsounds to an osu! mapset">osu! export</button>
         </>}
         {project && !processing && <>
           <button disabled={!project.history.undo} onClick={() => void step('undo')}
@@ -171,7 +174,9 @@ export default function App() {
 
       <div style={{ minHeight: 0, display: 'grid' }}>
         {project && !processing ? (
-          tab === 'sounds'
+          tab === 'osu'
+            ? <Hitsounds onError={notify} />
+            : tab === 'sounds'
             ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={notify} />
             : <Editor project={project} setProject={setProject} engine={engine} onError={notify} />
         ) : processing ? (

@@ -1,6 +1,5 @@
 using System.Globalization;
 using Mapping_Tools.Core.BeatmapHelper;
-using Mapping_Tools.Core.BeatmapHelper.Serialization;
 using Mapping_Tools.Core.HitsoundStuff;
 using Mapping_Tools.Core.Tools.HitsoundStudio;
 using MtHitsound = Mapping_Tools.Core.BeatmapHelper.Enums.Hitsound;
@@ -31,6 +30,9 @@ public sealed record StandardExportOptions
     /// mixes get new numbers), and written back after the export.
     /// </summary>
     public string? SchemaPath { get; init; }
+
+    /// <summary>Effects on every mixed hitsound file (the limiter seam). None by default.</summary>
+    public IReadOnlyList<ISampleEffect> SlotEffects { get; init; } = [];
 }
 
 /// <summary>What one export wrote.</summary>
@@ -84,7 +86,7 @@ public static class StandardExport
 
         Directory.CreateDirectory(options.OutputFolder);
         string beatmapPath = WriteBeatmap(engine, options, standard.Events);
-        var files = SampleWriter.WriteSchema(standard.Schema, options.OutputFolder, comparer, warnings);
+        var files = SampleWriter.WriteSchema(standard.Schema, options.OutputFolder, comparer, warnings, options.SlotEffects);
         if (options.SchemaPath is not null)
             SchemaFile.Write(options.SchemaPath, standard.Schema);
 
@@ -97,7 +99,7 @@ public static class StandardExport
             warnings);
     }
 
-    private static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings)
+    internal static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings)
     {
         if (!File.Exists(layer.SamplePath))
             warnings.Add($"{layer.Name}: sample file not found, its {layer.TimesMs.Count} hits fall back to the skin sound ({layer.SamplePath})");
@@ -118,7 +120,8 @@ public static class StandardExport
     private static string WriteBeatmap(HitsoundStudioEngine engine, StandardExportOptions options,
         IReadOnlyList<HitsoundEvent> events)
     {
-        var beatmap = new BeatmapDecoder().Decode(File.ReadAllText(options.BaseBeatmapPath));
+        var (beatmap, error, _) = OsuFiles.Decode(File.ReadAllText(options.BaseBeatmapPath));
+        if (beatmap is null) throw new InvalidDataException($"{Path.GetFileName(options.BaseBeatmapPath)}: {error}");
         var timingPoints = engine.BuildStandardTimingPoints(beatmap.BeatmapTiming, events).ToList();
 
         beatmap.HitObjects.Clear();
@@ -136,7 +139,7 @@ public static class StandardExport
         beatmap.Difficulty["CircleSize"] = new StringValue(4.ToString(CultureInfo.InvariantCulture));
 
         string path = Path.Combine(options.OutputFolder, beatmap.GetFileName());
-        File.WriteAllText(path, new BeatmapEncoder().Encode(beatmap));
+        File.WriteAllText(path, OsuFiles.Encode(beatmap));
         return path;
     }
 

@@ -1,0 +1,265 @@
+using System.Text.Json;
+using HSAssist.Core.Refinement;
+using HSAssist.Osu;
+
+namespace HSAssist.Server;
+
+/// <summary>
+/// The osu! export screen's API: the project's lanes as osu! layers, the mapset and its
+/// difficulties, a dry run on copies, then a write with a backup, and restoring a backup.
+/// Nothing touches a mapset until <c>POST /api/osu/write</c>, which only writes the last dry run.
+/// </summary>
+public static class OsuEndpoints
+{
+    /// <summary>A lane's osu! target: the sample set and slot it plays as.</summary>
+    public sealed record SlotEntry(OsuSampleSet Set, OsuHitsound Sound);
+
+    /// <summary>The project's export settings, saved in its folder as osu/settings.json.</summary>
+    public sealed record OsuSettings
+    {
+        public string? SongsFolder { get; init; }
+        public string? MapsetFolder { get; init; }
+        public List<string> Difficulties { get; init; } = [];
+        public string? BaseDifficulty { get; init; }
+        public CopyMode Mode { get; init; } = CopyMode.Smart;
+        public bool HitsOnNoObject { get; init; }
+        public bool PreviewDifficulty { get; init; } = true;
+        /// <summary>Export only hits you placed or confirmed; detections stay out.</summary>
+        public bool ConfirmedOnly { get; init; }
+        /// <summary>Volume levels per lane from hit velocity (0: every hit at full volume, which costs the fewest files).</summary>
+        public int VelocitySteps { get; init; }
+        public Dictionary<string, SlotEntry> Slots { get; init; } = [];
+    }
+
+    // The feature doc's example slot table, extended to every lane type.
+    private static readonly Dictionary<string, SlotEntry> DefaultSlots = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["kick"] = new(OsuSampleSet.Drum, OsuHitsound.Normal),
+        ["snare"] = new(OsuSampleSet.Normal, OsuHitsound.Clap),
+        ["clap"] = new(OsuSampleSet.Normal, OsuHitsound.Clap),
+        ["hat"] = new(OsuSampleSet.Soft, OsuHitsound.Whistle),
+        ["openhat"] = new(OsuSampleSet.Soft, OsuHitsound.Finish),
+        ["tom"] = new(OsuSampleSet.Drum, OsuHitsound.Whistle),
+        ["crash"] = new(OsuSampleSet.Soft, OsuHitsound.Finish),
+        ["ride"] = new(OsuSampleSet.Soft, OsuHitsound.Whistle),
+        ["perc"] = new(OsuSampleSet.Normal, OsuHitsound.Whistle),
+    };
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+    };
+
+    // The last dry run per project folder: the write step writes exactly this.
+    private static readonly Dictionary<string, ApplyPlan> LastPlans = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Lock Gate = new();
+
+    public static void MapOsu(this RouteGroupBuilder api)
+    {
+        api.MapGet("/osu", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(View(p, Load(p)), Json));
+
+        api.MapPut("/osu/settings", async (AppState s, HttpRequest http) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            var settings = await JsonSerializer.DeserializeAsync<OsuSettings>(http.Body, Json);
+            if (settings is null) return Results.BadRequest(new { error = "No settings sent." });
+            Save(p, settings);
+            lock (Gate) LastPlans.Remove(p.OutDir);   // a dry run no longer matches what would be written
+            return Results.Json(View(p, settings), Json);
+        });
+
+        api.MapGet("/osu/mapsets", (AppState s, string? q) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            string? songs = SongsFolder(p, Load(p));
+            if (songs is null) return Results.Json(Array.Empty<object>(), Json);
+            var words = (q ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var found = Directory.EnumerateDirectories(songs)
+                .Select(d => new { folder = d, name = Path.GetFileName(d) })
+                .Where(m => words.All(w => m.name.Contains(w, StringComparison.OrdinalIgnoreCase)))
+                .OrderBy(m => m.name, StringComparer.OrdinalIgnoreCase)
+                .Take(40);
+            return Results.Json(found, Json);
+        });
+
+        api.MapGet("/osu/difficulties", (string folder) =>
+            Directory.Exists(folder) ? Results.Json(OsuFiles.ListDifficulties(folder), Json) : Results.BadRequest(new { error = $"No such folder: {folder}" }));
+
+        api.MapPost("/osu/dry-run", (AppState s) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            try
+            {
+                var settings = Load(p);
+                var (layers, suggested) = Layers(p, settings);
+                if (layers.Count == 0) return Results.BadRequest(new { error = "No hits with a sample to export." });
+                if (settings.MapsetFolder is null) return Results.BadRequest(new { error = "Pick a mapset first." });
+                var plan = MapsetApply.Plan(layers, new ApplyOptions
+                {
+                    MapsetFolder = settings.MapsetFolder,
+                    Difficulties = settings.Difficulties,
+                    BaseDifficulty = settings.BaseDifficulty,
+                    WorkFolder = WorkFolder(p),
+                    Mode = settings.Mode,
+                    HitsOnNoObject = settings.HitsOnNoObject,
+                    PreviewDifficulty = settings.PreviewDifficulty,
+                    SuggestedHits = suggested,
+                });
+                lock (Gate) LastPlans[p.OutDir] = plan;
+                return Results.Json(PlanView(plan, layers), Json);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        api.MapPost("/osu/write", (AppState s) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            ApplyPlan? plan;
+            lock (Gate) LastPlans.Remove(p.OutDir, out plan);
+            if (plan is null) return Results.BadRequest(new { error = "Run a dry run first; only what it showed is written." });
+            try
+            {
+                var result = MapsetApply.Write(plan);
+                return Results.Json(result, Json);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
+
+        api.MapGet("/osu/backups", (AppState s) => s.Session is not { } p ? Results.NotFound() :
+            Results.Json(MapsetApply.Backups(WorkFolder(p)).Select(b => new
+            {
+                folder = b.Folder, name = Path.GetFileName(b.Folder), mapset = Path.GetFileName(b.Manifest.MapsetFolder),
+                time = b.Manifest.Time, created = b.Manifest.Created.Count, replaced = b.Manifest.Replaced.Count,
+                removed = b.Manifest.Removed.Count, complete = b.Manifest.Complete, restored = b.Manifest.Restored,
+            }), Json));
+
+        api.MapPost("/osu/restore", (AppState s, RestoreRequest request) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            string folder = Path.GetFullPath(request.Folder);
+            if (!folder.StartsWith(Path.GetFullPath(Path.Combine(WorkFolder(p), "backups")), StringComparison.OrdinalIgnoreCase))
+                return Results.BadRequest(new { error = "Not one of this project's backups." });
+            try { return Results.Json(MapsetApply.Restore(folder), Json); }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException) { return Results.BadRequest(new { error = ex.Message }); }
+        });
+    }
+
+    public sealed record RestoreRequest(string Folder);
+
+    private static string WorkFolder(ProjectSession p) => Path.Combine(p.OutDir, "osu");
+
+    private static string SettingsPath(ProjectSession p) => Path.Combine(WorkFolder(p), "settings.json");
+
+    private static OsuSettings Load(ProjectSession p)
+    {
+        string path = SettingsPath(p);
+        var settings = File.Exists(path) ? JsonSerializer.Deserialize<OsuSettings>(File.ReadAllText(path), Json) ?? new() : new();
+        if (settings.MapsetFolder is null && SuggestedMapset(p) is { } suggested)
+            settings = settings with { MapsetFolder = suggested };
+        return settings;
+    }
+
+    private static void Save(ProjectSession p, OsuSettings settings)
+    {
+        Directory.CreateDirectory(WorkFolder(p));
+        File.WriteAllText(SettingsPath(p), JsonSerializer.Serialize(settings, Json));
+    }
+
+    /// <summary>The mapset the song was imported from, when it came from an osu! mapset.</summary>
+    private static string? SuggestedMapset(ProjectSession p)
+    {
+        string? folder = p.Refine.SourcePath is { } source ? Path.GetDirectoryName(source) : null;
+        return folder is not null && Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.osu").Any() ? folder : null;
+    }
+
+    private static string? SongsFolder(ProjectSession p, OsuSettings settings)
+    {
+        if (settings.SongsFolder is { } own && Directory.Exists(own)) return own;
+        if (SuggestedMapset(p) is { } mapset) return Path.GetDirectoryName(mapset);
+        string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu!", "Songs");
+        return Directory.Exists(local) ? local : null;
+    }
+
+    private static SlotEntry SlotOf(ProjectSession p, OsuSettings settings, string lane) =>
+        settings.Slots.TryGetValue(lane, out var own) ? own
+        : DefaultSlots.TryGetValue(p.TypeOf(lane), out var slot) ? slot
+        : DefaultSlots["perc"];
+
+    /// <summary>
+    /// The project's hits as layers: one per lane, sample file and volume step. Every sample a lane
+    /// plays is its own layer at the lane's slot, as the editor layers them. Lane order is priority.
+    /// </summary>
+    private static (List<OsuLayer> Layers, int Suggested) Layers(ProjectSession p, OsuSettings settings)
+    {
+        var order = p.Instruments.ToList();
+        var hits = p.Hits.Where(h => !h.Silent && (!settings.ConfirmedOnly || h.Confirmed)).ToList();
+        int suggested = hits.Count(h => !h.Confirmed);
+        var layers = new List<OsuLayer>();
+        var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
+        IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
+        foreach (var lane in hits.GroupBy(h => h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
+        {
+            var slot = SlotOf(p, settings, lane.Key);
+            int priority = order.FindIndex(id => id.Equals(lane.Key, StringComparison.OrdinalIgnoreCase));
+            var placed = lane.SelectMany(h => MixRenderer.SamplesFor(h, lane.Key, FilesOf)
+                    .Select(file => (File: file, Volume: Step(h.Velocity, settings.VelocitySteps), Ms: h.OutputTime * 1000)))
+                .GroupBy(x => (x.File, x.Volume));
+            foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))
+                layers.Add(new OsuLayer($"{lane.Key} {Path.GetFileNameWithoutExtension(group.Key.File)}", slot.Set, slot.Sound,
+                    group.Key.File, group.Select(x => x.Ms).OrderBy(t => t).ToList())
+                {
+                    Priority = priority < 0 ? order.Count : priority,
+                    Volume = group.Key.Volume,
+                });
+        }
+        return (layers, suggested);
+    }
+
+    private static double Step(double velocity, int steps) =>
+        steps <= 0 ? 1 : Math.Clamp(Math.Ceiling(Math.Clamp(velocity, 0, 1) * steps - 1e-9) / steps, 1.0 / steps, 1);
+
+    private static object View(ProjectSession p, OsuSettings settings) => new
+    {
+        settings,
+        songsFolder = SongsFolder(p, settings),
+        suggestedMapset = SuggestedMapset(p),
+        lanes = p.Lanes.Select(l =>
+        {
+            var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+            return new
+            {
+                l.Id, l.Type, l.Name,
+                hits = hits.Count,
+                confirmed = hits.Count(h => h.Confirmed),
+                samples = p.LaneSamples(l.Id).Files,
+                slot = SlotOf(p, settings, l.Id),
+                customSlot = settings.Slots.ContainsKey(l.Id),
+            };
+        }),
+        backups = MapsetApply.Backups(WorkFolder(p)).Count,
+    };
+
+    private static object PlanView(ApplyPlan plan, IReadOnlyList<OsuLayer> layers) => new
+    {
+        layers = layers.Select(l => new { l.Name, l.SampleSet, l.Hitsound, l.Volume, hits = l.TimesMs.Count, sample = Path.GetFileName(l.SamplePath) }),
+        export = new
+        {
+            plan.Export.Moments, plan.Export.CustomIndices, plan.Export.IndexChanges, plan.Export.SampleFiles,
+            hitsPlaced = plan.Check.HitsPlaced, hits = plan.Check.Hits, lookups = plan.Check.Lookups, lookupsFound = plan.Check.LookupsFound,
+            skinFallbacks = plan.Check.MissingFiles, minVolume = plan.Check.MinVolume, maxIndex = plan.Check.MaxIndex,
+        },
+        preview = plan.Preview is { } pv ? new { file = Path.GetFileName(pv.BeatmapPath), pv.Objects, samples = pv.SampleFiles.Count } : null,
+        difficulties = plan.Difficulties,
+        files = plan.Files.Select(f => new { f.Name, f.Action, f.Kind }),
+        plan.Warnings,
+        plan.TickSamples,
+        mapset = plan.Options.MapsetFolder,
+    };
+}

@@ -1,0 +1,197 @@
+using HSAssist.Core.Audio;
+using HSAssist.Osu;
+
+namespace HSAssist.Tests.Osu;
+
+/// <summary>Applying to a mapset made up in a temp folder: dry run, write, restore.</summary>
+public sealed class MapsetApplyTests : IDisposable
+{
+    private static string Map(string version, string formatVersion, bool approachRate, string objects) => $"""
+        osu file format v{formatVersion}
+
+        [General]
+        AudioFilename: audio.mp3
+        AudioLeadIn: 0
+        PreviewTime: -1
+        Countdown: 0
+        SampleSet: Soft
+        StackLeniency: 0.7
+        Mode: 0
+        LetterboxInBreaks: 0
+        WidescreenStoryboard: 0
+
+        [Editor]
+        DistanceSpacing: 1
+        BeatDivisor: 4
+        GridSize: 32
+        TimelineZoom: 1
+
+        [Metadata]
+        Title:Test
+        TitleUnicode:Test
+        Artist:HSAssist
+        ArtistUnicode:HSAssist
+        Creator:tester
+        Version:{version}
+        Source:
+        Tags:
+        BeatmapID:123
+        BeatmapSetID:45
+
+        [Difficulty]
+        HPDrainRate:5
+        CircleSize:4
+        OverallDifficulty:8
+        {(approachRate ? "ApproachRate:9" : "")}
+        SliderMultiplier:1.4
+        SliderTickRate:1
+
+        [Events]
+        //Background and Video events
+        //Break Periods
+        //Storyboard Layer 0 (Background)
+        //Storyboard Layer 1 (Fail)
+        //Storyboard Layer 2 (Pass)
+        //Storyboard Layer 3 (Foreground)
+        //Storyboard Layer 4 (Overlay)
+        //Storyboard Sound Samples
+
+        [TimingPoints]
+        1000,500,4,2,0,60,1,0
+        1800,-50,4,2,0,60,0,0
+
+
+        [HitObjects]
+        {objects}
+
+        """;
+
+    // Circles at 1000 and 1500, a slider from 2000 (at 2x slider velocity), and a circle at 3000
+    // with its own whistle that no HSAssist hit lands on.
+    private const string Objects = """
+        256,192,1000,1,0,0:0:0:0:
+        256,192,1500,1,0,0:0:0:0:
+        256,192,2000,2,0,L|356:192,1,140
+        256,192,3000,1,2,0:0:0:0:
+        """;
+
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-apply-" + Guid.NewGuid().ToString("N"));
+    private readonly string _mapset;
+    private readonly string _work;
+    private readonly string _kick;
+    private readonly string _clap;
+    private const string Normal = "HSAssist - Test (tester) [Normal].osu";
+    private const string Old = "HSAssist - Test (tester) [Old].osu";
+
+    public MapsetApplyTests()
+    {
+        _mapset = Path.Combine(_root, "Songs", "1 HSAssist - Test");
+        _work = Path.Combine(_root, "project", "osu");
+        Directory.CreateDirectory(_mapset);
+        File.WriteAllText(Path.Combine(_mapset, Normal), Map("Normal", "14", true, Objects).ReplaceLineEndings("\r\n"));
+        File.WriteAllText(Path.Combine(_mapset, Old), Map("Old", "7", false, Objects).ReplaceLineEndings("\r\n"));
+        // A file of the mapset's own under a name the export will use, in another format.
+        File.WriteAllBytes(Path.Combine(_mapset, "drum-hitnormal.ogg"), [1, 2, 3]);
+
+        string samples = Path.Combine(_root, "samples");
+        Directory.CreateDirectory(samples);
+        _kick = Path.Combine(samples, "kick.wav");
+        _clap = Path.Combine(samples, "clap.wav");
+        AudioFile.WriteWav(_kick, Burst(44100, 60, 0.8f));
+        AudioFile.WriteWav(_clap, Burst(44100, 1500, 0.5f));
+    }
+
+    public void Dispose() => Directory.Delete(_root, recursive: true);
+
+    private OsuLayer[] Layers() =>
+    [
+        new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 1500, 2000]) { Priority = 0 },
+        new("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1500, 2500]) { Priority = 1 },   // 2500: no object there
+    ];
+
+    private ApplyOptions Options(CopyMode mode = CopyMode.Smart) => new()
+    {
+        MapsetFolder = _mapset,
+        Difficulties = [Normal, Old],
+        WorkFolder = _work,
+        Mode = mode,
+        SuggestedHits = 2,
+    };
+
+    private Dictionary<string, byte[]> Snapshot() =>
+        Directory.EnumerateFiles(_mapset).ToDictionary(f => Path.GetFileName(f), File.ReadAllBytes);
+
+    [Fact]
+    public void Dry_run_changes_nothing_in_the_mapset_and_reports_each_difficulty()
+    {
+        var before = Snapshot();
+        var plan = MapsetApply.Plan(Layers(), Options());
+        var after = Snapshot();
+        Assert.Equal(before.Keys.Order(), after.Keys.Order());
+        Assert.All(before, kv => Assert.Equal(kv.Value, after[kv.Key]));
+
+        Assert.Equal(2, plan.Difficulties.Count);
+        foreach (var d in plan.Difficulties)
+        {
+            Assert.Null(d.Error);
+            Assert.True(d.TimingSafe);                 // red lines and slider velocity untouched
+            Assert.True(d.WillWrite);
+            Assert.Equal(4, d.SourceHits);             // moments 1000, 1500, 2000, 2500
+            Assert.Equal(3, d.Matched);
+            Assert.Equal(1, d.Unmatched);              // 2500 lands on no object and is dropped
+            Assert.Equal(0, d.ObjectsWithOwnHitsoundsChanged);   // smart mode leaves the whistle at 3000 alone
+        }
+        Assert.Contains(plan.Difficulties.Single(d => d.FileName == Old).Notes, n => n.Contains("ApproachRate:8"));
+
+        Assert.Contains(plan.Files, f => f is { Name: "drum-hitnormal.wav", Action: "new" });
+        Assert.Contains(plan.Files, f => f is { Name: "drum-hitnormal.ogg", Action: "remove" });
+        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "new", Kind: "preview" });
+        Assert.Contains(plan.Warnings, w => w.Code == "H1");
+        Assert.Contains(plan.Warnings, w => w.Code == "E7");
+        Assert.False(File.Exists(Path.Combine(_work, "sample-schema.json")));   // saved only by a write
+    }
+
+    [Fact]
+    public void Overwrite_everything_clears_the_unmatched_whistle()
+    {
+        var plan = MapsetApply.Plan(Layers(), Options(CopyMode.OverwriteEverything));
+        var normal = plan.Difficulties.Single(d => d.FileName == Normal);
+        Assert.Equal(1, normal.ObjectsWithOwnHitsoundsChanged);
+        Assert.Equal(1, normal.ObjectsCleared);
+        Assert.Contains(plan.Warnings, w => w.Code == "H4");
+    }
+
+    [Fact]
+    public void Write_backs_up_and_restore_puts_the_mapset_back()
+    {
+        var original = Snapshot();
+        var plan = MapsetApply.Plan(Layers(), Options());
+        var result = MapsetApply.Write(plan);
+
+        var written = Snapshot();
+        Assert.True(written.ContainsKey("drum-hitnormal.wav"));
+        Assert.False(written.ContainsKey("drum-hitnormal.ogg"));
+        string oldText = File.ReadAllText(Path.Combine(_mapset, Old));
+        Assert.Contains("ApproachRate:8", oldText);                 // old map keeps AR = OD
+        Assert.Contains("BeatmapID:0", File.ReadAllText(Path.Combine(_mapset, "HSAssist - Test (tester) [HSAssist preview].osu")));
+        Assert.True(File.Exists(Path.Combine(_work, "sample-schema.json")));
+        Assert.Equal(2, result.Replaced);                           // the two difficulties
+        Assert.Equal(1, result.Removed);
+
+        var backups = MapsetApply.Backups(_work);
+        Assert.Single(backups);
+        MapsetApply.Restore(backups[0].Folder);
+        var restored = Snapshot();
+        Assert.Equal(original.Keys.Order(), restored.Keys.Order());
+        Assert.All(original, kv => Assert.Equal(kv.Value, restored[kv.Key]));
+        Assert.Throws<InvalidOperationException>(() => MapsetApply.Restore(backups[0].Folder));
+    }
+
+    private static AudioBuffer Burst(int rate, double frequency, float peak)
+    {
+        var data = new float[rate / 10];
+        for (int i = 0; i < data.Length; i++)
+            data[i] = (float)(peak * Math.Cos(2 * Math.PI * frequency * i / rate) * Math.Exp(-30.0 * i / rate));
+        return new AudioBuffer(rate, [data]);
+    }
+}

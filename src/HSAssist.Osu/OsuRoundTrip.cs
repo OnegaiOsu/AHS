@@ -42,13 +42,16 @@ public static class OsuRoundTrip
             return new RoundTripResult(path, 0, [], [], $"{ex.GetType().Name}: {ex.Message}");
         }
 
-        var before = Sectioned(original);
-        var after = Sectioned(encoded);
-        var removed = new List<RoundTripLine>();
-        var added = new List<RoundTripLine>();
-        foreach (var line in Subtract(before, after)) removed.Add(line);
-        foreach (var line in Subtract(after, before)) added.Add(line);
-        return new RoundTripResult(path, before.Count, removed, added, null);
+        var (lines, removed, added) = Compare(original, encoded);
+        return new RoundTripResult(path, lines, removed, added, null);
+    }
+
+    /// <summary>Lines only <paramref name="before"/> has and lines only <paramref name="after"/> has, per section.</summary>
+    public static (int Lines, IReadOnlyList<RoundTripLine> Removed, IReadOnlyList<RoundTripLine> Added) Compare(string before, string after)
+    {
+        var a = Sectioned(before);
+        var b = Sectioned(after);
+        return (a.Count, Subtract(a, b).ToList(), Subtract(b, a).ToList());
     }
 
     private static List<RoundTripLine> Sectioned(string text)
