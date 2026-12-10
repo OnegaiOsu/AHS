@@ -26,7 +26,14 @@ if ($songs.Count -eq 0) {
     $songs = Get-Content (Join-Path $PSScriptRoot 'test-songs.txt') | Where-Object { $_ -and -not $_.StartsWith('#') }
 }
 
+# Use the .NET 10 SDK unpacked in .deps when the machine has no .NET 10 of its own.
+$localDotnet = Join-Path $repo '.deps\dotnet10'
+if (Test-Path (Join-Path $localDotnet 'dotnet.exe')) {
+    $env:DOTNET_ROOT = $localDotnet
+    $env:PATH = "$localDotnet;$env:PATH"
+}
+
 dotnet build (Join-Path $repo 'src\HSAssist.Cli') -c Release --nologo -v quiet
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-& (Join-Path $repo 'src\HSAssist.Cli\bin\Release\net8.0-windows\win-x64\HSAssist.Cli.exe') drums @songs @options
+& (Join-Path $repo 'src\HSAssist.Cli\bin\Release\net10.0-windows\win-x64\HSAssist.Cli.exe') drums @songs @options
 exit $LASTEXITCODE

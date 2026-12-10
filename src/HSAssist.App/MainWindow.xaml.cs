@@ -39,7 +39,7 @@ public partial class MainWindow : Window
             string repo = FindRepositoryRoot()
                 ?? throw new InvalidOperationException("Could not find HSAssist.sln above the app's folder.");
             string serverDir = Path.Combine(repo, "src", "HSAssist.Server");
-            string exe = Path.Combine(serverDir, "bin", "Release", "net8.0-windows", "win-x64", "HSAssist.Server.exe");
+            string exe = Path.Combine(serverDir, "bin", "Release", "net10.0-windows", "win-x64", "HSAssist.Server.exe");
             if (!File.Exists(exe))
                 throw new FileNotFoundException("Build the server first: dotnet build -c Release src\\HSAssist.Server", exe);
 
