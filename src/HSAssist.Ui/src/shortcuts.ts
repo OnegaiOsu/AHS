@@ -11,7 +11,7 @@ export type ShortcutId =
   | 'playStop' | 'loop' | 'follow' | 'zoomIn' | 'zoomOut' | 'zoomFit'
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
-  | 'renameLane' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
+  | 'renameLane' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -60,6 +60,8 @@ export const SHORTCUTS: Shortcut[] = [
 
   { id: 'renameLane', keys: 'Ctrl+R', description: 'Rename the selected lane', scope: 'editor', prevent: true,
     match: e => e.ctrlKey && !e.shiftKey && !typing(e) && key(e) === 'r' },
+  { id: 'splitClip', keys: 'Ctrl+E', description: 'Split the section at the playhead', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !typing(e) && key(e) === 'e' },
   { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
     match: e => !typing(e) && e.code === 'Space' },
   { id: 'loop', keys: 'Ctrl+L', description: 'Loop on or off (the loop brace, else the selected section); L too', scope: 'editor', prevent: true,

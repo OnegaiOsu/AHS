@@ -217,6 +217,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     zoomFit: () => zoomToFit(),
     zoomToSelection: () => zoomTo(window_ ?? loopRange ?? span),
     zoomBack: () => zoomBack(),
+    splitClip: () => splitAtPlayhead(),
     modeOriginal: () => setMode('original'),
     modePattern: () => setMode('pattern'),
     modeLayered: () => setMode('layered'),
@@ -287,6 +288,12 @@ export function Editor({ project, setProject, engine, onError }: Props) {
 
   // ---- Section edits ----------------------------------------------------------------------
   const saveSections = (sections: SectionEntry[]) => run('Refitting all sections', () => api.setSections(sections))
+  const moveCut = (index: number, bar: number) => {
+    const next = project.sections.map(s => ({ ...s }))
+    next[index - 1].lastBar = bar - 1
+    next[index].firstBar = bar
+    void saveSections(next)
+  }
   const splitAtPlayhead = () => {
     const bar = barAt(project, position)
     const index = project.sections.findIndex(s => bar >= s.firstBar && bar <= s.lastBar)
@@ -351,7 +358,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           <button className={follow ? 'on' : ''} onClick={() => setFollow(!follow)} title="Scroll with the playhead while playing (F)">Follow</button>
           <span style={{ flex: 1 }} />
           <span className="dim">Section: <b>{section.name}</b> (bars {section.firstBar}–{section.lastBar})</span>
-          <button onClick={splitAtPlayhead}>Split at playhead</button>
+          <button onClick={splitAtPlayhead} title={withKeys('Split the section (every lane\'s clip) at the playhead', 'splitClip')}>Split at playhead</button>
           <button onClick={mergeWithNext} disabled={selectedSection + 1 >= project.sections.length}>Merge with next</button>
           <button onClick={rename}>Rename</button>
           <span className={`autofill-bar ${window_ && !windowOk ? 'bad' : ''}`}
@@ -386,12 +393,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                     onLoopRange={r => transport.set({ loopRange: r, loop: r !== null ? true : loop })}
                     snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow}
                     selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
-                    onMoveCut={(index, bar) => {
-                      const next = project.sections.map(s => ({ ...s }))
-                      next[index - 1].lastBar = bar - 1
-                      next[index].firstBar = bar
-                      void saveSections(next)
-                    }} />
+                    onMoveCut={moveCut} />
         </div>
 
         <div className="pinned-tracks">
@@ -430,6 +432,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
                      sectionIndex={selectedSection}
                      muted={muted.has(lane.id)} soloed={soloed.has(lane.id)} selected={selectedLane === lane.id} height={trackHeight}
+                     onSelectSection={setSelectedSection} onMoveCut={moveCut}
                      onSelect={() => layout.set({ selectedLane: lane.id })}
                      onSolo={() => setSoloed(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
@@ -653,6 +656,11 @@ function drawWindows(ctx: CanvasRenderingContext2D, project: Project, view: View
       ctx.fillText(text, x0 + 7, 36)
     }
   }
+}
+
+/** Height of a clip's title bar on a lane of this height (none on short lanes). */
+function clipTitle(height: number) {
+  return height >= 56 ? 15 : 0
 }
 
 /** Hit boxes fill most of a grid cell (at least 5 px, at most 28 px), so they are easy to see and grab. */
@@ -924,8 +932,9 @@ function AudioTrack({ name, label, project, view, position, onWheel, engine, lev
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill, onDuplicate, onRename, onNote }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill, onDuplicate, onRename, onNote }: {
   soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void; height: number
+  onSelectSection: (index: number) => void; onMoveCut: (index: number, bar: number) => void
   lane: LaneView; project: Project; view: View; position: number; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
@@ -946,6 +955,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   // Dragging a hit moves it (snapped to the grid); a click without moving removes it.
   const [dragging, setDragging] = useState<{ hit: Hit; to: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)     // the header menu, where it opens
+  const [cutDraft, setCutDraft] = useState<{ index: number; bar: number } | null>(null)
   const groups = project.soundLanes[lane.id] ?? []
   const own = project.laneSamples[lane.id] ?? { files: [], auto: true }
   // A lane named by sound groups plays the groups' samples; otherwise its own pick or the closest one-shot.
@@ -957,24 +967,53 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   const { ref } = useCanvas((ctx, w, h) => {
     ctx.fillStyle = cssVar('--bg')
     ctx.fillRect(0, 0, w, h)
-    const x0 = (span.start - view.start) * view.pxPerSec, x1 = (span.end - view.start) * view.pxPerSec
-    ctx.fillStyle = 'rgba(255,255,255,0.03)'
-    ctx.fillRect(x0, 0, x1 - x0, h)
-    drawGrid(ctx, project, view, w, h, snapDiv)
-    drawWindows(ctx, project, view, h, window_)
     const colour = cssVar(lane.colour.slice(4, -1))
+    const title = clipTitle(h)
+    // Each section is a clip on the lane: a box over its bars with a title bar (section and sample).
+    project.plan.forEach((s, i) => {
+      const cx0 = (s.start - view.start) * view.pxPerSec, cx1 = (s.end - view.start) * view.pxPerSec
+      if (cx1 < 0 || cx0 > w) return
+      const selected = i === sectionIndex
+      ctx.globalAlpha = selected ? 0.13 : 0.07
+      ctx.fillStyle = colour
+      ctx.fillRect(cx0 + 1, 1, cx1 - cx0 - 2, h - 2)
+      ctx.globalAlpha = 1
+      if (title > 0) {
+        ctx.globalAlpha = selected ? 0.55 : 0.3
+        ctx.fillRect(cx0 + 1, 1, cx1 - cx0 - 2, title)
+        ctx.globalAlpha = 1
+        ctx.fillStyle = cssVar('--text')
+        ctx.font = '11px Segoe UI'
+        ctx.save()
+        ctx.beginPath(); ctx.rect(cx0 + 1, 0, Math.max(0, cx1 - cx0 - 6), title); ctx.clip()
+        ctx.fillText(`${project.sections[i]?.name ?? s.name}${shown[0] ? ' · ' + fileName(shown[0]) : ''}`, Math.max(cx0, 0) + 5, title - 3)
+        ctx.restore()
+      }
+      ctx.strokeStyle = selected ? colour : cssVar('--line-strong')
+      ctx.strokeRect(cx0 + 0.5, 0.5, cx1 - cx0 - 1, h - 1)
+    })
+    ctx.save()
+    ctx.translate(0, title)
+    const body = h - title
+    drawGrid(ctx, project, view, w, body, snapDiv)
+    drawWindows(ctx, project, view, body, window_)
     const width = hitWidth(project, view, snapDiv)
     for (const hit of hits) {
       if (dragging && hit === dragging.hit) continue
       const x = (hit.output - view.start) * view.pxPerSec
       if (x < -width || x > w + 2) continue
-      drawHit(ctx, hit, x, h, colour, width)
+      drawHit(ctx, hit, x, body, colour, width)
     }
     if (dragging) {
       const x = (dragging.to - view.start) * view.pxPerSec
       ctx.globalAlpha = 0.6
-      drawHit(ctx, dragging.hit, x, h, colour, width)
+      drawHit(ctx, dragging.hit, x, body, colour, width)
       ctx.globalAlpha = 1
+    }
+    ctx.restore()
+    if (cutDraft) {
+      ctx.fillStyle = cssVar('--accent')
+      ctx.fillRect((barStart(project, cutDraft.bar) - view.start) * view.pxPerSec - 1, 0, 3, h)
     }
     ctx.fillStyle = cssVar('--accent')
     ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
@@ -1048,6 +1087,29 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
           const rect = ref.current!.getBoundingClientRect()
           const timeAt = (x: number) => view.start + (x - rect.left) / view.pxPerSec
           const t = timeAt(e.clientX)
+          // A clip edge (a section cut): drag it to move the cut, on whole bars, for every lane.
+          const cut = project.plan.findIndex((s, i) => i > 0 && Math.abs((s.start - view.start) * view.pxPerSec - (e.clientX - rect.left)) < 5)
+          if (cut > 0) {
+            const limit = (bar: number) => Math.max(project.sections[cut - 1].firstBar + 1, Math.min(project.sections[cut].lastBar, bar))
+            const move = (m: MouseEvent) => setCutDraft({ index: cut, bar: limit(barAt(project, timeAt(m.clientX) + 0.05)) })
+            const up = (m: MouseEvent) => {
+              window.removeEventListener('mousemove', move)
+              window.removeEventListener('mouseup', up)
+              setCutDraft(null)
+              const bar = limit(barAt(project, timeAt(m.clientX) + 0.05))
+              if (bar !== project.sections[cut].firstBar) onMoveCut(cut, bar)
+            }
+            window.addEventListener('mousemove', move)
+            window.addEventListener('mouseup', up)
+            return
+          }
+          // The clip's title bar selects that section (and this lane).
+          if (e.nativeEvent.offsetY < clipTitle(rect.height)) {
+            const i = project.plan.findIndex(s => t >= s.start && t < s.end)
+            if (i >= 0) onSelectSection(i)
+            onSelect()
+            return
+          }
           const width = hitWidth(project, view, snapDiv)
           // The box spans [x, x + width]; a few pixels of slack either side make small boxes easy to hit.
           const near = hits.filter(h => {
