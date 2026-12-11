@@ -166,7 +166,32 @@ public sealed class AppState
     /// What a project is called: the song file's name, unless it is a generic one in an osu! beatmap folder
     /// (they all call their song audio.mp3 or audio.ogg): then the folder's, without the beatmap number in front.
     /// </summary>
-    public static string ProjectName(string songPath)
+    /// <summary>
+    /// A new project's name: "Artist - Title - Mapper" for a song from an osu! mapset, else the
+    /// song's file name (or its folder's, for a generic name such as audio.mp3).
+    /// </summary>
+    public static string ProjectName(string songPath) =>
+        HSAssist.Osu.OsuTimingSource.MapsetName(songPath) ?? FileProjectName(songPath);
+
+    /// <summary>
+    /// The name shown for a project. A project of an osu! song whose folder still carries a name
+    /// HSAssist gave it (the file or mapset folder name, "audio", with or without " (2)") shows
+    /// "Artist - Title - Mapper"; a folder the user renamed keeps its own name.
+    /// </summary>
+    public static string DisplayName(string projectFolder, string? sourcePath)
+    {
+        string folder = Path.GetFileName(Path.GetFullPath(projectFolder).TrimEnd('\\', '/'));
+        if (sourcePath is null) return folder;
+        string? mapset = HSAssist.Osu.OsuTimingSource.MapsetName(sourcePath);
+        if (mapset is null) return folder;
+        var match = System.Text.RegularExpressions.Regex.Match(folder, @"^(.*?)( \(\d+\))?$");
+        string stem = match.Groups[1].Value, suffix = match.Groups[2].Value;
+        string[] defaults = [Safe(FileProjectName(sourcePath)), Safe(Path.GetFileNameWithoutExtension(sourcePath)), Safe(mapset)];
+        bool generated = defaults.Contains(stem, StringComparer.OrdinalIgnoreCase) || GenericNames.Contains(stem);
+        return generated ? mapset + suffix : folder;
+    }
+
+    private static string FileProjectName(string songPath)
     {
         string name = Path.GetFileNameWithoutExtension(songPath);
         string dir = Path.GetDirectoryName(Path.GetFullPath(songPath)) ?? "";

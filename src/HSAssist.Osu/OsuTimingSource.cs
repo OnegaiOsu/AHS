@@ -41,6 +41,20 @@ public static class OsuTimingSource
         return list.OrderByDescending(c => c.Objects).ThenBy(c => c.Version, StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>
+    /// "Artist - Title - Mapper" for a song from an osu! mapset (from the difficulty with the most
+    /// objects that plays it), or null when the song is not from one. Romanised fields, as osu! shows
+    /// its folders.
+    /// </summary>
+    public static string? MapsetName(string audioPath)
+    {
+        var best = Find(audioPath).FirstOrDefault();
+        if (best is null) return null;
+        var parsed = Parse(File.ReadAllLines(best.Path));
+        var parts = new[] { parsed.Artist, parsed.Title, parsed.Creator }.Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p!.Trim()).ToList();
+        return parts.Count == 0 ? null : string.Join(" - ", parts);
+    }
+
     /// <summary>The difficulty's red lines as a timing map (audio offset as given).</summary>
     public static TimingMap Lift(string osuPath, double audioOffsetMs = 0) =>
         new(Parse(File.ReadAllLines(osuPath)).RedLines, audioOffsetMs, TimingSources.Osu, osuPath);
@@ -48,12 +62,13 @@ public static class OsuTimingSource
     /// <summary>Hit object start times in milliseconds.</summary>
     public static IReadOnlyList<double> ObjectTimes(string osuPath) => Parse(File.ReadAllLines(osuPath)).ObjectTimes;
 
-    private sealed record Parsed(string? AudioFilename, string? Version, int Mode, int AudioLeadIn, List<RedLine> RedLines, List<double> ObjectTimes);
+    private sealed record Parsed(string? AudioFilename, string? Version, int Mode, int AudioLeadIn, List<RedLine> RedLines, List<double> ObjectTimes,
+        string? Artist = null, string? Title = null, string? Creator = null);
 
     private static Parsed Parse(string[] lines)
     {
         string section = "";
-        string? audio = null, version = null;
+        string? audio = null, version = null, artist = null, title = null, creator = null;
         int mode = 0, leadIn = 0;
         var red = new List<RedLine>();
         var objects = new List<double>();
@@ -72,6 +87,9 @@ public static class OsuTimingSource
                     else if (key == "Mode") int.TryParse(value, CultureInfo.InvariantCulture, out mode);
                     else if (key == "AudioLeadIn") int.TryParse(value, CultureInfo.InvariantCulture, out leadIn);
                     else if (key == "Version") version = value;
+                    else if (key == "Artist") artist = value;
+                    else if (key == "Title") title = value;
+                    else if (key == "Creator") creator = value;
                     break;
                 case "[TimingPoints]":
                     var f = line.Split(',');
@@ -88,7 +106,7 @@ public static class OsuTimingSource
                     break;
             }
         }
-        return new Parsed(audio, version, mode, leadIn, red.OrderBy(r => r.OffsetMs).ToList(), objects);
+        return new Parsed(audio, version, mode, leadIn, red.OrderBy(r => r.OffsetMs).ToList(), objects, artist, title, creator);
     }
 
     private static bool TryDouble(string text, out double value) =>
