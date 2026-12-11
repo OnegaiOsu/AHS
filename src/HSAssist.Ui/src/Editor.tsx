@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, barAt, barStart, beatAtTime, fileName, timeAtBeat, type Hit, type Project, type SectionEntry } from './api'
 import { gainOf, useEngine, type AudioEngine, type SourceMode } from './audio'
 import { Fader } from './Fader'
-import { Mixer } from './Mixer'
 import { SamplePicker } from './SamplePicker'
 import type { Notify } from './toast'
-import { useShortcuts } from './shortcuts'
+import { layout, useLayout } from './layout'
+import { useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
 
 /** Lanes in rack order, with the server's sample-lane names. */
@@ -79,9 +79,14 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const [window_, setWindow] = useState<Span | null>(null)     // the autofill example window
   const [selectedSection, setSelectedSection] = useState(0)
   const [pickerLane, setPickerLane] = useState<string | null>(null)
-  const [showMixer, setShowMixer] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [muted, setMuted] = useState<Set<string>>(new Set())
+  const [soloed, setSoloed] = useState<Set<string>>(new Set())
+  const [stemsOpen, setStemsOpen] = useState(false)
+  const { selectedLane } = useLayout()
+  // What the engine mutes: muted lanes, and with any lane soloed every lane that is not.
+  const silenced = useMemo(() => soloed.size === 0 ? muted
+    : new Set([...project.instruments.map(i => i.id).filter(id => !soloed.has(id)), ...muted]), [muted, soloed, project])
   const { levels } = useEngine(engine)
 
   useEffect(() => { engine.setProject(project); engine.setStems(project.stems ?? []) }, [engine, project])
@@ -169,11 +174,11 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const togglePlay = useCallback(async () => {
     if (engine.playing) { engine.stop(); return }
     engine.mode = mode
-    engine.muted = muted
+    engine.muted = silenced
     engine.loop = loop ? { start: span.start, end: span.end } : null
     const from = engine.loop && (position < span.start || position >= span.end) ? span.start : position
     await engine.play(from)
-  }, [engine, loop, mode, muted, position, span])
+  }, [engine, loop, mode, silenced, position, span])
 
   // The control bar's Play button plays as Space does here.
   useEffect(() => transport.registerPlay(() => void togglePlay()), [togglePlay])
@@ -181,16 +186,15 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   // Changes of mode, loop or mutes apply at once while playing.
   useEffect(() => {
     engine.mode = mode
-    engine.muted = muted
+    engine.muted = silenced
     engine.loop = loop ? { start: span.start, end: span.end } : null
     void engine.refresh()
-  }, [engine, mode, loop, muted, span])
+  }, [engine, mode, loop, silenced, span])
 
   useShortcuts({
     playStop: () => void togglePlay(),
     loop: () => setLoop(l => !l),
     follow: () => setFollow(f => !f),
-    mixer: () => setShowMixer(m => !m),
     zoomIn: () => zoomBy(1.5),
     zoomOut: () => zoomBy(1 / 1.5),
     zoomFit: () => zoomToFit(),
@@ -198,6 +202,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     modePattern: () => setMode('pattern'),
     modeLayered: () => setMode('layered'),
     modeReplaced: () => setMode('replaced'),
+    renameLane: () => { const lane = laneViews(project).find(l => l.id === selectedLane); if (lane) renameLane(lane) },
   })
 
   const seek = useCallback((time: number) => {
@@ -294,6 +299,10 @@ export function Editor({ project, setProject, engine, onError }: Props) {
       setBusy(null)
     }
   }
+  const renameLane = (lane: LaneView) => {
+    const name = window.prompt(`Name for this ${lane.label} lane (empty: the type's name)`, lane.named ? lane.label : '')
+    if (name !== null) void run(`Renaming ${lane.label}`, () => api.setInstrument(lane.id, name || null, lane.ownNote ? lane.note : null))
+  }
   const rename = () => {
     const name = window.prompt('Section name', section.name)
     if (!name) return
@@ -320,8 +329,6 @@ export function Editor({ project, setProject, engine, onError }: Props) {
             </select>
           </label>
           <button className={follow ? 'on' : ''} onClick={() => setFollow(!follow)} title="Scroll with the playhead while playing (F)">Follow</button>
-          <button className={showMixer ? 'on' : ''} onClick={() => setShowMixer(!showMixer)}
-                  title="Song, samples, the separated drum stem and each kit stem: mute, solo and volume (X)">Mixer</button>
           <span style={{ flex: 1 }} />
           <span className="dim">Section: <b>{section.name}</b> (bars {section.firstBar}–{section.lastBar})</span>
           <button onClick={splitAtPlayhead}>Split at playhead</button>
@@ -344,12 +351,10 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           {busy && <span className="dim">{busy}…</span>}
         </div>
 
-        <div className="timeline-row">
+        <div className="timeline-row ruler-row">
           <div className="lane-head mix-head">
-            <Fader label="Song" value={levels.song} onChange={v => engine.setLevel('song', v)}
-                   title="Song volume (the original, or the song without drums)" />
-            <Fader label="Drums" value={levels.drums} reset={0.95} onChange={v => engine.setLevel('drums', v)}
-                   title="Volume of the sample pattern" />
+            <Fader label="Pattern" value={levels.drums} reset={0.95} onChange={v => engine.setLevel('drums', v)}
+                   title="Volume of every lane's samples together" />
           </div>
           <Timeline project={project} view={view} position={position} onWheel={onWheel} onWidth={setTrackWidth}
                     snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow}
@@ -363,6 +368,17 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         </div>
 
         <div className="lanes">
+          <AudioTrack name="song" label="Song" project={project} view={view} position={position} onWheel={onWheel} engine={engine}
+                      level={levels.song} onLevel={v => engine.setLevel('song', v)} tall />
+          <div className="track-group" onClick={() => setStemsOpen(o => !o)} title="The drum stem and each kit stem, separated from the song">
+            <span>{stemsOpen ? '▾' : '▸'} Stems</span>
+            <span className="dim">{engine.stemChannels.length} tracks, muted until you unmute one</span>
+          </div>
+          {stemsOpen && engine.stemChannels.map(stem => (
+            <AudioTrack key={stem} name={stem} label={STEM_LABELS[stem] ?? stem.replace('kit_', '') + ' stem'} project={project} view={view}
+                        position={position} onWheel={onWheel} engine={engine}
+                        level={engine.stemLevel(stem)} onLevel={v => engine.setStemLevel(stem, v)} />
+          ))}
           {project.instruments.length === 0 && (
             <div className="empty-lanes">
               <p>An empty grid. Add instruments one by one: each gets the closest drum one-shot from your library, and
@@ -383,7 +399,9 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow} snapTime={snapTime}
                      onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
                      sectionIndex={selectedSection}
-                     muted={muted.has(lane.id)}
+                     muted={muted.has(lane.id)} soloed={soloed.has(lane.id)} selected={selectedLane === lane.id}
+                     onSelect={() => layout.set({ selectedLane: lane.id })}
+                     onSolo={() => setSoloed(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
                      onMute={() => setMuted(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      onPick={() => setPickerLane(lane.id)}
@@ -393,10 +411,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))}
                      onRemoveLane={() => run(`Removing ${lane.label}`, () => api.removeInstrument(lane.id))}
                      onDuplicate={() => run(`Duplicating ${lane.label}`, () => api.duplicateInstrument(lane.id))}
-                     onRename={() => {
-                       const name = window.prompt(`Name for this ${lane.label} lane (empty: the type's name)`, lane.named ? lane.label : '')
-                       if (name !== null) void run(`Renaming ${lane.label}`, () => api.setInstrument(lane.id, name || null, lane.ownNote ? lane.note : null))
-                     }}
+                     onRename={() => renameLane(lane)}
                      onNote={() => {
                        const text = window.prompt(`MIDI note for ${lane.label} (0-127; empty: ${lane.type === 'perc' ? PERC.note : LANES.find(l => l.id === lane.type)?.note}, shared with lanes of its type)`, lane.ownNote ? String(lane.note) : '')
                        if (text === null) return
@@ -446,7 +461,6 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         </div>
       </div>
 
-      {showMixer && !pickerLane && <Mixer engine={engine} mode={mode} onClose={() => setShowMixer(false)} />}
       {pickerLane && (
         <SamplePicker lane={pickerLane} type={project.instruments.find(i => i.id === pickerLane)?.type ?? pickerLane} project={project} engine={engine}
                       onAssign={files => (project.soundLanes[pickerLane]?.length ?? 0) > 0
@@ -623,10 +637,8 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   onSeek: (t: number) => void; onSelectSection: (i: number) => void; onMoveCut: (index: number, bar: number) => void
 }) {
-  const [peaks, setPeaks] = useState<{ min: number[]; max: number[]; duration: number } | null>(null)
   const drag = useRef<{ index: number; bar: number } | null>(null)
   const [dragBar, setDragBar] = useState<{ index: number; bar: number } | null>(null)
-  useEffect(() => { api.waveform(8000).then(setPeaks).catch(() => setPeaks(null)) }, [project.song.path])
 
   const { ref, width } = useCanvas((ctx, w, h) => {
     ctx.fillStyle = cssVar('--panel')
@@ -664,19 +676,6 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
     const every = barWide > 40 ? 1 : barWide > 12 ? 4 : 16
     for (let bar = firstBar; bar <= lastBar; bar++)
       if ((bar - 1) % every === 0) ctx.fillText(String(bar), toX(barStart(project, bar)) + 3, 36)
-
-    // Waveform (40..h).
-    if (peaks) {
-      const mid = (40 + h) / 2, amp = (h - 44) / 2
-      ctx.fillStyle = cssVar('--text-dim')
-      for (let x = 0; x < w; x++) {
-        const t = view.start + x / view.pxPerSec
-        const i = Math.floor((t / peaks.duration) * peaks.min.length)
-        if (i < 0 || i >= peaks.min.length) continue
-        const top = mid - peaks.max[i] * amp, bottom = mid - peaks.min[i] * amp
-        ctx.fillRect(x, top, 1, Math.max(1, bottom - top))
-      }
-    }
 
     // Playhead.
     ctx.fillStyle = cssVar('--accent')
@@ -736,9 +735,68 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
   )
 }
 
+// ---- Audio tracks: the song and its stems -------------------------------------------------
+
+const STEM_LABELS: Record<string, string> = {
+  drums: 'Drum stem', kit_kick: 'Kick stem', kit_snare: 'Snare stem', kit_hh: 'Hi-hat stem', kit_toms: 'Toms stem',
+  kit_crash: 'Crash stem', kit_ride: 'Ride stem',
+}
+
+/**
+ * A pinned audio track (the song, or a separated stem): its waveform on the timeline, with volume,
+ * mute and solo in its header, on the same channels the mixer used. Stems start muted.
+ */
+function AudioTrack({ name, label, project, view, position, onWheel, engine, level, onLevel, tall }: {
+  name: string; label: string; project: Project; view: View; position: number; onWheel: WheelHandler
+  engine: AudioEngine; level: number; onLevel: (v: number) => void; tall?: boolean
+}) {
+  useEngine(engine)
+  const [peaks, setPeaks] = useState<{ min: number[]; max: number[]; duration: number } | null>(null)
+  useEffect(() => { api.waveform(8000, name === 'song' ? undefined : name).then(setPeaks).catch(() => setPeaks(null)) }, [name, project.song.path])
+  const channel = engine.channel(name)
+  const heard = engine.audible(name)
+  const { ref } = useCanvas((ctx, w, h) => {
+    ctx.fillStyle = cssVar('--bg')
+    ctx.fillRect(0, 0, w, h)
+    drawGrid(ctx, project, view, w, h, 1)
+    if (peaks) {
+      const mid = h / 2, amp = h / 2 - 3
+      ctx.fillStyle = cssVar(heard ? '--text-dim' : '--line-strong')
+      for (let x = 0; x < w; x++) {
+        const t = view.start + x / view.pxPerSec
+        const i = Math.floor((t / peaks.duration) * peaks.min.length)
+        if (i < 0 || i >= peaks.min.length) continue
+        const top = mid - peaks.max[i] * amp, bottom = mid - peaks.min[i] * amp
+        ctx.fillRect(x, top, 1, Math.max(1, bottom - top))
+      }
+    }
+    ctx.fillStyle = cssVar('--accent')
+    ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
+  })
+  useNativeWheel(ref, true, onWheel)
+  return (
+    <div className={`lane audio-track ${tall ? 'tall' : ''}`}>
+      <div className="lane-head track-head">
+        <span className="track-colour" style={{ background: 'var(--line-strong)' }} />
+        <div className="name">
+          <span className="lane-name">{label}</span>
+          <span style={{ flex: 1 }} />
+          <button className={`activator ${channel.mute ? '' : 'on'}`} onClick={() => void engine.setChannel(name, { mute: !channel.mute })}
+                  title={channel.mute ? 'Muted: click to hear it' : 'Click to mute'}>{channel.mute ? '○' : '●'}</button>
+          <button className={channel.solo ? 'on' : ''} onClick={() => void engine.setChannel(name, { solo: !channel.solo, mute: false })}
+                  title="Solo: hear only soloed tracks">S</button>
+        </div>
+        <div className="controls"><Fader compact value={level} onChange={onLevel} title={`${label} volume`} /></div>
+      </div>
+      <div className="canvas-wrap"><canvas ref={ref} /></div>
+    </div>
+  )
+}
+
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill, onDuplicate, onRename, onNote }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill, onDuplicate, onRename, onNote }: {
+  soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void
   lane: LaneView; project: Project; view: View; position: number; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
@@ -758,6 +816,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   const inSection = hits.filter(h => h.time >= span.start && h.time < span.end).length
   // Dragging a hit moves it (snapped to the grid); a click without moving removes it.
   const [dragging, setDragging] = useState<{ hit: Hit; to: number } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)     // the header menu, where it opens
   const groups = project.soundLanes[lane.id] ?? []
   const own = project.laneSamples[lane.id] ?? { files: [], auto: true }
   // A lane named by sound groups plays the groups' samples; otherwise its own pick or the closest one-shot.
@@ -794,47 +853,56 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   useNativeWheel(ref, false, onWheel)
 
   return (
-    <div className="lane">
-      <div className="lane-head">
+    <div className={`lane ${selected ? 'selected' : ''}`}>
+      <div className="lane-head track-head" onMouseDown={onSelect}
+           onContextMenu={e => { e.preventDefault(); onSelect(); setMenu({ x: e.clientX, y: e.clientY }) }}>
+        <span className="track-colour" style={{ background: lane.colour }} />
         <div className="name">
-          <span className="swatch" style={{ background: lane.colour }} />
-          <span className="lane-name" onClick={onRename} title="Rename this lane">{lane.label}</span>
+          <span className="lane-name" onDoubleClick={onRename} title={withKeys('Double-click to rename', 'renameLane')}>{lane.label}</span>
           <span className={`mono lane-note ${lane.ownNote ? '' : 'dim'}`} onClick={onNote}
                 title={lane.ownNote ? `MIDI note ${lane.note} (this lane's own)` : `MIDI note ${lane.note}, shared with lanes of its type: click to give it its own`}>{lane.note}</span>
           <span style={{ flex: 1 }} />
-          <span className="dim" title="Hits in the selected section">{inSection} hits</span>
-          <Fader compact value={level} onChange={onLevel} title={`${lane.label} volume`} />
-          <button className={muted ? 'on' : ''} onClick={onMute} title="Mute this lane's samples">M</button>
-          <button onClick={onDuplicate} title="Another lane of this type: its own sample, hits, confirm and Autofill">⧉</button>
-          <button onClick={onRemoveLane} title="Remove this instrument (its hits and sample stay saved; undo brings it back)">×</button>
+          <span className="dim mono" title="Hits in the selected section">{inSection}</span>
+          <button className={`activator ${muted ? '' : 'on'}`} onClick={onMute} title={muted ? 'Muted: click to hear this lane' : 'Click to mute this lane'}>{muted ? '○' : '●'}</button>
+          <button className={soloed ? 'on' : ''} onClick={onSolo} title="Solo: hear only soloed lanes">S</button>
+          <button onClick={e => { const r = e.currentTarget.getBoundingClientRect(); setMenu(m => m ? null : { x: r.right - 210, y: r.bottom + 2 }) }}
+                  title="More (or right-click the header)">⋮</button>
         </div>
-        <div className="slot" title={shown.join('\n')}>
-          {groups.length > 0 && <span className="dim">Sound groups: </span>}
+        <div className="slot" title={shown.join('\n')} onDoubleClick={onPick}>
+          {groups.length > 0 && <span className="dim">Groups: </span>}
           {shown.length > 0 ? shown.map(fileName).join(' + ') : 'No drum one-shot found'}
           {shown.length > 0 && auto && <span className="dim"> (closest)</span>}
         </div>
         <div className="controls">
-          <button onClick={onPick} title="Choose this lane's sample for the whole song">Change</button>
-          {shown.length > 0 && <button onClick={() => onPreview(shown[0])} title="Play the sample">▶</button>}
-          {!auto && groups.length === 0 && <button onClick={onUseClosest} title="Go back to the closest one-shot">Closest</button>}
-          {auto && groups.length === 0 && shown.length > 0 &&
-            <button onClick={onUseClosest} title="The pick stays fixed; this picks the closest one-shot to the lane's hits as they are now">Re-pick</button>}
+          <Fader compact value={level} onChange={onLevel} title={`${lane.label} volume`} />
+          {window_ && (
+            <span className="lane-window" title="This lane in the window: Confirm marks its hits there as checked; Autofill learns from the confirmed ones and fills the rest of the song for this lane only">
+              <span className="dim mono">{confirmedInWindow}/{inWindow.length} ✓</span>
+              <button disabled={!windowOk || busy || confirmedInWindow === inWindow.length} onClick={onConfirmWindow}>Confirm</button>
+              <button className="primary" disabled={!windowOk || busy || confirmedInWindow + (inWindow.length - confirmedInWindow) < 2} onClick={onAutofill}>Autofill</button>
+            </span>
+          )}
         </div>
-        {window_ && (
-          <div className="lane-window" title="This lane in the window: Confirm marks its hits there as checked; Autofill learns from the confirmed ones and fills the rest of the song for this lane only">
-            <span className="dim mono">{confirmedInWindow}/{inWindow.length} ✓</span>
-            <button disabled={!windowOk || busy || confirmedInWindow === inWindow.length} onClick={onConfirmWindow}>Confirm</button>
-            <button className="primary" disabled={!windowOk || busy || confirmedInWindow + (inWindow.length - confirmedInWindow) < 2} onClick={onAutofill}>Autofill</button>
-          </div>
-        )}
         {detected > 0 && (detect === null
-          ? <div className="chip ask-chip">Detected {detected} hits:
+          ? <div className="chip ask-chip">Detected {detected}:
               <button className="primary" onClick={() => onDetect(true)}>Use</button>
               <button onClick={() => onDetect(false)}>Clear</button>
             </div>
-          : <div className="chip">{detect ? `${detected} detected hits in use` : `${detected} detected hits not used`}
+          : !window_ && <div className="chip">{detect ? `${detected} detected in use` : `${detected} detected not used`}
               <button onClick={() => onDetect(!detect)}>{detect ? 'Clear' : 'Use'}</button>
             </div>)}
+        {menu && (
+          <div className="lane-menu" style={{ left: menu.x, top: menu.y }} onMouseLeave={() => setMenu(null)} onClick={() => setMenu(null)}>
+            <button onClick={onPick}>Change sample…</button>
+            {shown.length > 0 && <button onClick={() => onPreview(shown[0])}>Play the sample</button>}
+            {!auto && groups.length === 0 && <button onClick={onUseClosest}>Back to the closest one-shot</button>}
+            {auto && groups.length === 0 && shown.length > 0 && <button onClick={onUseClosest}>Re-pick the closest one-shot</button>}
+            <button onClick={onRename}>{withKeys('Rename…', 'renameLane')}</button>
+            <button onClick={onNote}>MIDI note…</button>
+            <button onClick={onDuplicate}>Duplicate the lane</button>
+            <button onClick={onRemoveLane}>Remove the lane</button>
+          </div>
+        )}
       </div>
       <div className="canvas-wrap">
         <canvas ref={ref} style={{ cursor: dragging ? 'grabbing' : 'pointer' }} onContextMenu={e => {

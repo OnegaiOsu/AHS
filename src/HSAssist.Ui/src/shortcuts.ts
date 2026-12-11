@@ -8,10 +8,10 @@ import { useEffect, useRef } from 'react'
  */
 export type ShortcutId =
   | 'undo' | 'redo' | 'stopAll' | 'uiZoomIn' | 'uiZoomOut' | 'uiZoomReset'
-  | 'playStop' | 'loop' | 'follow' | 'mixer' | 'zoomIn' | 'zoomOut' | 'zoomFit'
+  | 'playStop' | 'loop' | 'follow' | 'zoomIn' | 'zoomOut' | 'zoomFit'
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
-  | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
+  | 'renameLane' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -58,11 +58,12 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'metronome', keys: 'O', description: 'Metronome on or off', scope: 'app',
     match: e => !typing(e) && !e.ctrlKey && key(e) === 'o' },
 
+  { id: 'renameLane', keys: 'Ctrl+R', description: 'Rename the selected lane', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !typing(e) && key(e) === 'r' },
   { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
     match: e => !typing(e) && e.code === 'Space' },
   { id: 'loop', keys: 'L', description: 'Loop the shown span', scope: 'editor', match: e => !typing(e) && e.key === 'l' },
   { id: 'follow', keys: 'F', description: 'Follow the playhead', scope: 'editor', match: e => !typing(e) && e.key === 'f' },
-  { id: 'mixer', keys: 'X', description: 'Mixer', scope: 'editor', match: e => !typing(e) && e.key === 'x' },
   { id: 'zoomIn', keys: '=', description: 'Zoom in', scope: 'editor', match: e => !typing(e) && e.key === '=' && !e.ctrlKey },
   { id: 'zoomOut', keys: '-', description: 'Zoom out', scope: 'editor', match: e => !typing(e) && e.key === '-' && !e.ctrlKey },
   { id: 'zoomFit', keys: '0', description: 'Zoom to fit', scope: 'editor', match: e => !typing(e) && e.key === '0' && !e.ctrlKey },

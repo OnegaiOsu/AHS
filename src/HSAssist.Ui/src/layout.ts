@@ -22,7 +22,7 @@ const DEFAULT: Layout = {
   view: 'editor',
   regions: { browser: true, detail: true },
   detailView: 'clip',
-  sizes: { browser: 240, detail: 260 },
+  sizes: { browser: 220, detail: 180 },
   selectedLane: null,
 }
 

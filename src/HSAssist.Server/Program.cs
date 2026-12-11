@@ -187,10 +187,19 @@ api.MapGet("/audio/{name}", (AppState s, string name, HttpResponse response) =>
                         enableRangeProcessing: true);
 });
 
-api.MapGet("/waveform", (AppState s, int bins) =>
+api.MapGet("/waveform", (AppState s, int bins, string? name) =>
 {
     if (s.Session is null) return Results.NotFound();
-    var mono = s.Session.Mix.ToMono();
+    // The song by default; "drums" or "kit_<stem>" for the separated stems (the arrangement's audio tracks).
+    var audio = name switch
+    {
+        null or "" or "song" => s.Session.Mix,
+        "drums" => s.Session.Drums,
+        _ when name.StartsWith("kit_", StringComparison.Ordinal) && s.Session.Kit.Names.Contains(name[4..]) => s.Session.Kit[name[4..]],
+        _ => null,
+    };
+    if (audio is null) return Results.NotFound();
+    var mono = audio.ToMono();
     bins = Math.Clamp(bins, 100, 20000);
     var min = new float[bins];
     var max = new float[bins];
@@ -199,7 +208,7 @@ api.MapGet("/waveform", (AppState s, int bins) =>
         int from = (int)((long)mono.Length * b / bins), to = (int)((long)mono.Length * (b + 1) / bins);
         for (int i = from; i < to; i++) { min[b] = Math.Min(min[b], mono[i]); max[b] = Math.Max(max[b], mono[i]); }
     }
-    return Results.Json(new { min, max, duration = s.Session.Mix.DurationSeconds });
+    return Results.Json(new { min, max, duration = audio.DurationSeconds });
 });
 
 api.MapGet("/library", (AppState s, string? q) => Results.Json(s.Library.Search(q, s.ExtraSampleFolders())));

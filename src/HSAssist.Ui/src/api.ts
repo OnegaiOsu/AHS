@@ -131,7 +131,8 @@ export const api = {
   exportMidi: () => call<{ path: string }>('POST', '/api/export'),
   exportMp3: (mix: { mode: string; song: number; drums: number; lanes: Record<string, number>; muted: string[] }) =>
     call<{ path: string; limitedDb: number }>('POST', '/api/export/mp3', mix),
-  waveform: (bins: number) => call<{ min: number[]; max: number[]; duration: number }>('GET', `/api/waveform?bins=${bins}`),
+  /** Min/max peaks of the song, or of a stem ("drums", "kit_kick", ...). */
+  waveform: (bins: number, name?: string) => call<{ min: number[]; max: number[]; duration: number }>('GET', `/api/waveform?bins=${bins}${name ? `&name=${encodeURIComponent(name)}` : ''}`),
   library: (query: string) => call<Sample[]>('GET', `/api/library?q=${encodeURIComponent(query)}`),
   sounds: () => call<Sounds>('GET', '/api/sounds'),
   splitSound: (id: number) => call<SoundsChange>('POST', `/api/sounds/${id}/split`),
