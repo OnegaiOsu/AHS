@@ -1,24 +1,30 @@
 import { useCallback, useEffect, useState } from 'react'
-import { api, fileName, type Job, type Project, type SavedProject, type Status } from './api'
-import { AudioEngine, DEFAULT_LEVELS, useEngine } from './audio'
-import { Editor } from './Editor'
-import { Fader } from './Fader'
-import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
-import { Toasts, useToasts } from './toast'
-import { Sounds } from './Sounds'
-import { Hitsounds } from './Hitsounds'
-import { Timing } from './Timing'
+import { api, type Job, type Project, type SavedProject, type Status } from './api'
+import { AudioEngine, useEngine } from './audio'
 import { Automation } from './Automation'
+import { Editor } from './Editor'
+import { Hitsounds } from './Hitsounds'
+import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
+import { layout, useLayout } from './layout'
+import { OpenScreen } from './shell/OpenScreen'
+import { Processing } from './shell/Processing'
+import { StatusBar } from './shell/StatusBar'
+import { TopBar } from './shell/TopBar'
+import { useShortcuts } from './shortcuts'
+import { Sounds } from './Sounds'
+import { Timing } from './Timing'
+import { Toasts, useToasts } from './toast'
 
-
+/**
+ * The shell: holds the open project, the job that opens one, and the audio engine, and lays out
+ * the top bar, the current view and the status bar. The views live in their own files.
+ */
 export default function App() {
   const [status, setStatus] = useState<Status | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   const [project, setProject] = useState<Project | null>(null)
   const { toasts, notify, close } = useToasts()
-  const [dragging, setDragging] = useState(false)
-  const [path, setPath] = useState('')
-  const [tab, setTab] = useState<'editor' | 'sounds' | 'timing' | 'automation' | 'osu'>('editor')
+  const { view } = useLayout()
   const [engine] = useState(() => new AudioEngine())
   const { levels } = useEngine(engine)
   const [zoom, setZoom] = useState(1)
@@ -82,30 +88,16 @@ export default function App() {
     }
   }, [engine, notify, project])
 
-  // Ctrl+Z undoes and Ctrl+Y (or Ctrl+Shift+Z) redoes, except while typing in a field.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.ctrlKey || (e.target as HTMLElement).tagName === 'INPUT') return
-      const key = e.key.toLowerCase()
-      if (key === 'z' && !e.shiftKey) { e.preventDefault(); void step('undo') }
-      if (key === 'y' || (key === 'z' && e.shiftKey)) { e.preventDefault(); void step('redo') }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [step])
-
-  // Escape stops every sound; Ctrl+= / Ctrl+- / Ctrl+0 change the UI size in the desktop app.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('.picker')) engine.stopAll()
-      if (!inDesktopApp || !e.ctrlKey) return
-      if (e.key === '=' || e.key === '+') { e.preventDefault(); setUiZoom(stepZoom(zoom, 1)) }
-      if (e.key === '-') { e.preventDefault(); setUiZoom(stepZoom(zoom, -1)) }
-      if (e.key === '0') { e.preventDefault(); setUiZoom(1) }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [engine, zoom])
+  useShortcuts({
+    undo: () => void step('undo'),
+    redo: () => void step('redo'),
+    stopAll: () => engine.stopAll(),
+    ...(inDesktopApp ? {
+      uiZoomIn: () => setUiZoom(stepZoom(zoom, 1)),
+      uiZoomOut: () => setUiZoom(stepZoom(zoom, -1)),
+      uiZoomReset: () => setUiZoom(1),
+    } : {}),
+  })
 
   // GPU and library status, refreshed every 2 s for the status bar.
   useEffect(() => {
@@ -142,7 +134,7 @@ export default function App() {
     try {
       setJob(await begin())
       setProject(null)
-      setTab('editor')
+      layout.set({ view: 'editor' })
     } catch (e) {
       notify((e as Error).message)
     }
@@ -161,114 +153,34 @@ export default function App() {
     else void start(() => api.uploadProject(file))
   }
 
-  const processing = job && !job.finished
+  const processing = job !== null && !job.finished
   return (
     <div className="app">
-      <div className="topbar">
-        <span className="title">HSAssist</span>
-        {project && <span className="dim">{project.song.folder}</span>}
-        {project && !processing && <>
-          <button className={tab === 'editor' ? 'on' : ''} onClick={() => setTab('editor')}>Editor</button>
-          <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.stop(); setTab('sounds') }}>Sounds</button>
-          <button className={tab === 'timing' ? 'on' : ''} onClick={() => setTab('timing')}
-                  title="The song's timing: lifted from its osu! mapset, or the detected beats, and editable">Timing</button>
-          <button className={tab === 'automation' ? 'on' : ''} onClick={() => setTab('automation')}
-                  title="Volume, pan and pitch per lane">Automation</button>
-          <button className={tab === 'osu' ? 'on' : ''} onClick={() => { engine.stop(); setTab('osu') }}
-                  title="Export the hitsounds to an osu! mapset">osu! export</button>
-        </>}
-        {project && !processing && <>
-          <button disabled={!project.history.undo} onClick={() => void step('undo')}
-                  title={project.history.undo ? `Undo: ${project.history.undo} (Ctrl+Z)` : 'Nothing to undo'}>Undo</button>
-          <button disabled={!project.history.redo} onClick={() => void step('redo')}
-                  title={project.history.redo ? `Redo: ${project.history.redo} (Ctrl+Y)` : 'Nothing to redo'}>Redo</button>
-          <span className="dim" title="Every change is saved with the song's project as you make it">Saved</span>
-        </>}
-        <span style={{ flex: 1 }} />
-        <Fader label="Volume" value={levels.master} reset={DEFAULT_LEVELS.master}
-               onChange={v => engine.setLevel('master', v)} title="Master volume for everything you hear" />
-        {project && <button onClick={() => { engine.stop(); setProject(null); setJob(null) }}>Projects</button>}
-      </div>
+      <TopBar project={project} ready={project !== null && !processing} view={view}
+              onView={v => layout.set({ view: v })} onStep={d => void step(d)}
+              onProjects={() => { setProject(null); setJob(null) }} engine={engine} />
 
       <div style={{ minHeight: 0, display: 'grid' }}>
         {project && !processing ? (
-          tab === 'osu'
+          view === 'osu'
             ? <Hitsounds onError={notify} />
-            : tab === 'automation'
+            : view === 'automation'
             ? <Automation project={project} engine={engine} onError={notify} />
-            : tab === 'timing'
+            : view === 'timing'
             ? <Timing engine={engine} onError={notify} onApplied={() => void refreshProject()} />
-            : tab === 'sounds'
+            : view === 'sounds'
             ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={notify} />
             : <Editor project={project} setProject={setProject} engine={engine} onError={notify} />
         ) : processing ? (
           <Processing job={job} />
         ) : (
-          <div className={`open ${dragging ? 'drag' : ''}`}
-               onDragOver={e => { e.preventDefault(); setDragging(true) }}
-               onDragLeave={() => setDragging(false)}
-               onDrop={e => { e.preventDefault(); setDragging(false); void dropped(e.dataTransfer.files) }}>
-            <h2>New project</h2>
-            <p className="dim">Paste the full path of a FLAC, MP3, WAV or OGG file. HSAssist copies it into its own project folder;
-              your file stays where it is. The first time a song is used its drums are separated (about 1.5 minutes);
-              another project of the same song reuses that work.</p>
-            <div className="row">
-              <input type="text" value={path} placeholder="D:\Music\song.flac" onChange={e => setPath(e.target.value)}
-                     onKeyDown={e => e.key === 'Enter' && path && void importSong(path)} />
-              <button className="primary" disabled={!path} onClick={() => void importSong(path)}>Import</button>
-              <button onClick={() => void browse()}>Browse…</button>
-              <input id="browse-file" type="file" accept=".flac,.mp3,.wav,.ogg,.m4a,.aac,audio/*" hidden
-                     onChange={e => { if (e.target.files) void dropped(e.target.files); e.target.value = '' }} />
-            </div>
-            <div className="drop-zone">Or drop a FLAC, MP3, WAV or OGG file here</div>
-            {projects.length > 0 && <>
-              <h3>Projects</h3>
-              {projects.map(p => (
-                <button key={p.folder} className="project" onClick={() => void start(() => api.openProject(p.folder))} title={p.source ?? p.song}>
-                  <b>{p.name}</b>
-                  <span className="dim"> · {p.instruments ? `${p.instruments.length} instrument${p.instruments.length === 1 ? '' : 's'}` : 'all lanes'}
-                    {' '}· saved {new Date(p.saved).toLocaleString()}</span>
-                </button>
-              ))}
-            </>}
-          </div>
+          <OpenScreen projects={projects} onImport={p => void importSong(p)} onBrowse={() => void browse()}
+                      onDrop={files => void dropped(files)} onOpen={p => void start(() => api.openProject(p.folder))} />
         )}
       </div>
 
-      <div className="statusbar">
-        {status?.gpu
-          ? <span>{status.gpu.name}, {(status.gpu.usedMiB / 1024).toFixed(1)} / {(status.gpu.totalMiB / 1024).toFixed(1)} GB, {status.gpu.utilizationPercent}% busy</span>
-          : <span>GPU not detected</span>}
-        {status && <span>Samples: {status.library.samples.toLocaleString()} in {status.library.roots.join(', ') || 'no library folder'}</span>}
-        {inDesktopApp && <span className="ui-size" title="UI size (Ctrl + and Ctrl −, Ctrl 0 resets)">
-          UI size
-          <button onClick={() => setUiZoom(stepZoom(zoom, -1))}>−</button>
-          <button onClick={() => setUiZoom(1)} className="mono">{Math.round(zoom * 100)}%</button>
-          <button onClick={() => setUiZoom(stepZoom(zoom, 1))}>+</button>
-        </span>}
-      </div>
+      <StatusBar status={status} zoom={zoom} />
       <Toasts toasts={toasts} close={close} />
-    </div>
-  )
-}
-
-const STAGES = ['Decode audio', 'Beat grid', 'Drum stem', 'Kit split', 'Transcription', 'Sample refinement', 'Grid check and snapping']
-
-function Processing({ job }: { job: Job }) {
-  return (
-    <div className="stages">
-      <h2>Processing {fileName(job.audioPath)}</h2>
-      <div className="dim">{job.seconds.toFixed(0)} s elapsed</div>
-      {STAGES.filter(name => name !== 'Decode audio').map(name => {
-        const stage = job.stages.find(s => s.name === name)
-        return (
-          <div key={name} className={`stage ${stage ? '' : 'waiting'}`}>
-            <span>{name}{stage?.detail && <span className="dim"> · {stage.detail}</span>}</span>
-            <div className="bar"><div style={{ width: `${Math.round((stage?.fraction ?? 0) * 100)}%` }} /></div>
-            <span className="mono dim">{stage ? `${stage.seconds.toFixed(1)} s` : 'waiting'}</span>
-          </div>
-        )
-      })}
     </div>
   )
 }

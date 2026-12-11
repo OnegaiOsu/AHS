@@ -1,0 +1,105 @@
+import { useEffect, useRef } from 'react'
+
+/**
+ * Every key binding in the app, in one place. A view says which ones it handles with
+ * useShortcuts({ id: handler }); one window listener dispatches them. Each binding's own match
+ * decides when it applies (for example, not while typing in a field), so the behaviour is the same
+ * as when each view had its own listener.
+ */
+export type ShortcutId =
+  | 'undo' | 'redo' | 'stopAll' | 'uiZoomIn' | 'uiZoomOut' | 'uiZoomReset'
+  | 'playStop' | 'loop' | 'follow' | 'mixer' | 'zoomIn' | 'zoomOut' | 'zoomFit'
+  | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
+  | 'tap'
+  | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
+
+export type Shortcut = {
+  id: ShortcutId
+  /** As shown to the user (tooltips, cheat sheet). */
+  keys: string
+  description: string
+  /** Where it applies: everywhere, the editor, the timing view or the sample picker. */
+  scope: 'app' | 'editor' | 'timing' | 'picker'
+  match: (e: KeyboardEvent) => boolean
+  /** Keep the browser from acting on the key as well. */
+  prevent?: boolean
+}
+
+const target = (e: KeyboardEvent) => e.target as HTMLElement
+const typing = (e: KeyboardEvent) => target(e).tagName === 'INPUT'
+const key = (e: KeyboardEvent) => e.key.toLowerCase()
+// The picker's keys work wherever the focus is, except in a text field outside the picker.
+const pickerKey = (e: KeyboardEvent, name: string) =>
+  e.key === name && !(typing(e) && !target(e).closest('.picker'))
+
+export const SHORTCUTS: Shortcut[] = [
+  { id: 'undo', keys: 'Ctrl+Z', description: 'Undo', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && !typing(e) && key(e) === 'z' && !e.shiftKey },
+  { id: 'redo', keys: 'Ctrl+Y', description: 'Redo (also Ctrl+Shift+Z)', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && !typing(e) && (key(e) === 'y' || (key(e) === 'z' && e.shiftKey)) },
+  { id: 'stopAll', keys: 'Esc', description: 'Stop every sound', scope: 'app',
+    match: e => e.key === 'Escape' && !document.querySelector('.picker') },
+  { id: 'uiZoomIn', keys: 'Ctrl+=', description: 'Larger UI (desktop app)', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && (e.key === '=' || e.key === '+') },
+  { id: 'uiZoomOut', keys: 'Ctrl+-', description: 'Smaller UI (desktop app)', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.key === '-' },
+  { id: 'uiZoomReset', keys: 'Ctrl+0', description: 'UI size 100 % (desktop app)', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.key === '0' },
+
+  { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
+    match: e => !typing(e) && e.code === 'Space' },
+  { id: 'loop', keys: 'L', description: 'Loop the shown span', scope: 'editor', match: e => !typing(e) && e.key === 'l' },
+  { id: 'follow', keys: 'F', description: 'Follow the playhead', scope: 'editor', match: e => !typing(e) && e.key === 'f' },
+  { id: 'mixer', keys: 'X', description: 'Mixer', scope: 'editor', match: e => !typing(e) && e.key === 'x' },
+  { id: 'zoomIn', keys: '=', description: 'Zoom in', scope: 'editor', match: e => !typing(e) && e.key === '=' && !e.ctrlKey },
+  { id: 'zoomOut', keys: '-', description: 'Zoom out', scope: 'editor', match: e => !typing(e) && e.key === '-' && !e.ctrlKey },
+  { id: 'zoomFit', keys: '0', description: 'Zoom to fit', scope: 'editor', match: e => !typing(e) && e.key === '0' && !e.ctrlKey },
+  { id: 'modeOriginal', keys: '1', description: 'Hear the original song', scope: 'editor', match: e => !typing(e) && e.key === '1' },
+  { id: 'modePattern', keys: '2', description: 'Hear the pattern only', scope: 'editor', match: e => !typing(e) && e.key === '2' },
+  { id: 'modeLayered', keys: '3', description: 'Hear the song and the pattern', scope: 'editor', match: e => !typing(e) && e.key === '3' },
+  { id: 'modeReplaced', keys: '4', description: 'Hear the pattern in place of the drums', scope: 'editor', match: e => !typing(e) && e.key === '4' },
+
+  { id: 'tap', keys: 'T', description: 'Tap along to sync the tempo', scope: 'timing', prevent: true,
+    match: e => !typing(e) && key(e) === 't' },
+
+  { id: 'pickerNext', keys: 'Down', description: 'Audition the next sample', scope: 'picker', prevent: true, match: e => pickerKey(e, 'ArrowDown') },
+  { id: 'pickerPrevious', keys: 'Up', description: 'Audition the previous sample', scope: 'picker', prevent: true, match: e => pickerKey(e, 'ArrowUp') },
+  { id: 'pickerUse', keys: 'Enter', description: 'Use the sample', scope: 'picker', prevent: true, match: e => pickerKey(e, 'Enter') },
+  { id: 'pickerBack', keys: 'Esc', description: 'Back to the lane\'s sample, then close', scope: 'picker', prevent: true, match: e => pickerKey(e, 'Escape') },
+]
+
+const byId = new Map(SHORTCUTS.map(s => [s.id, s]))
+
+/** "Undo (Ctrl+Z)" style text for a tooltip. */
+export function withKeys(text: string, id: ShortcutId): string {
+  const s = byId.get(id)
+  return s ? `${text} (${s.keys})` : text
+}
+
+type Handlers = Partial<Record<ShortcutId, (e: KeyboardEvent) => void>>
+const registered = new Set<{ current: Handlers }>()
+
+function dispatch(e: KeyboardEvent) {
+  for (const handlers of [...registered])
+    for (const s of SHORTCUTS) {
+      const handler = handlers.current[s.id]
+      if (!handler || !s.match(e)) continue
+      if (s.prevent) e.preventDefault()
+      handler(e)
+    }
+}
+
+/** Handles the given shortcuts while the calling component is mounted (and `enabled`). */
+export function useShortcuts(handlers: Handlers, enabled = true) {
+  const ref = useRef(handlers)
+  useEffect(() => { ref.current = handlers })
+  useEffect(() => {
+    if (!enabled) return
+    if (registered.size === 0) window.addEventListener('keydown', dispatch)
+    registered.add(ref)
+    return () => {
+      registered.delete(ref)
+      if (registered.size === 0) window.removeEventListener('keydown', dispatch)
+    }
+  }, [enabled])
+}

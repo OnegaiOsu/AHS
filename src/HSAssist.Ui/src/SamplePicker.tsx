@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, fileName, type Project } from './api'
 import { useEngine, type AudioEngine } from './audio'
+import { useShortcuts } from './shortcuts'
 
 const DEFAULT_QUERY: Record<string, string> = {
   kick: 'kick', snare: 'snare', clap: 'clap', hat: 'hat', openhat: 'open hat', tom: 'tom', crash: 'crash', ride: 'ride',
@@ -56,22 +57,12 @@ export function SamplePicker({ lane, type, project, engine, onAssign, onClose }:
 
   // Keys work wherever the focus is while the picker is open (clicking a row used to drop it), except
   // in another text field. Up/Down audition, Enter uses, Esc goes back to the lane's sample, then closes.
-  const keys = useRef<(e: KeyboardEvent) => void>(() => {})
-  useEffect(() => {
-    keys.current = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement
-      if (target.tagName === 'INPUT' && !target.closest('.picker')) return
-      if (e.key === 'ArrowDown') { e.preventDefault(); choose(Math.min(items.length - 1, active + 1), false) }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); choose(Math.max(0, active - 1), false) }
-      else if (e.key === 'Enter' && items[active]) { e.preventDefault(); apply([items[active].path]) }
-      else if (e.key === 'Escape') { e.preventDefault(); if (engine.trial) engine.clearTrial(); else onClose() }
-    }
+  useShortcuts({
+    pickerNext: () => choose(Math.min(items.length - 1, active + 1), false),
+    pickerPrevious: () => choose(Math.max(0, active - 1), false),
+    pickerUse: () => { if (items[active]) apply([items[active].path]) },
+    pickerBack: () => { if (engine.trial) engine.clearTrial(); else onClose() },
   })
-  useEffect(() => {
-    const listener = (e: KeyboardEvent) => keys.current(e)
-    window.addEventListener('keydown', listener)
-    return () => window.removeEventListener('keydown', listener)
-  }, [])
   const list = useRef<HTMLUListElement>(null)
   useEffect(() => { list.current?.children[active]?.scrollIntoView({ block: 'nearest' }) }, [active])
 

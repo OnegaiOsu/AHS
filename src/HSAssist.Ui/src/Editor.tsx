@@ -5,6 +5,7 @@ import { Fader } from './Fader'
 import { Mixer } from './Mixer'
 import { SamplePicker } from './SamplePicker'
 import type { Notify } from './toast'
+import { useShortcuts } from './shortcuts'
 
 /** Lanes in rack order, with the server's sample-lane names. */
 export const LANES: { id: string; label: string; colour: string; note: number }[] = [
@@ -180,21 +181,19 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     void engine.refresh()
   }, [engine, mode, loop, muted, span])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).tagName === 'INPUT') return
-      if (e.code === 'Space') { e.preventDefault(); void togglePlay() }
-      if (e.key === 'l') setLoop(l => !l)
-      if (e.key === 'f') setFollow(f => !f)
-      if (e.key === 'x') setShowMixer(m => !m)
-      if (e.key === '=' && !e.ctrlKey) zoomBy(1.5)
-      if (e.key === '-' && !e.ctrlKey) zoomBy(1 / 1.5)
-      if (e.key === '0' && !e.ctrlKey) zoomToFit()
-      if (e.key >= '1' && e.key <= '4') setMode((['original', 'pattern', 'layered', 'replaced'] as SourceMode[])[Number(e.key) - 1])
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, zoomBy, zoomToFit])
+  useShortcuts({
+    playStop: () => void togglePlay(),
+    loop: () => setLoop(l => !l),
+    follow: () => setFollow(f => !f),
+    mixer: () => setShowMixer(m => !m),
+    zoomIn: () => zoomBy(1.5),
+    zoomOut: () => zoomBy(1 / 1.5),
+    zoomFit: () => zoomToFit(),
+    modeOriginal: () => setMode('original'),
+    modePattern: () => setMode('pattern'),
+    modeLayered: () => setMode('layered'),
+    modeReplaced: () => setMode('replaced'),
+  })
 
   const seek = useCallback((time: number) => {
     const clamped = Math.max(0, Math.min(project.song.duration, time))

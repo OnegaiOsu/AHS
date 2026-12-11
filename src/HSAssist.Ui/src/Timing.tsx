@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useEngine, type AudioEngine } from './audio'
 import type { Notify } from './toast'
 import './hitsounds.css'
+import { useShortcuts } from './shortcuts'
 
 // Types and calls for /api/timing.
 export type RedLine = { offsetMs: number; msPerBeat: number; meter: number }
@@ -87,13 +88,7 @@ export function Timing({ engine, onError, onApplied }: { engine: AudioEngine; on
     const t = engine.position
     setTaps(list => (list.length > 0 && t - list[list.length - 1] > 2 ? [t] : [...list, t]).slice(-32))
   }, [engine, onError])
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 't' && (e.target as HTMLElement).tagName !== 'INPUT') { e.preventDefault(); tap() }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [tap])
+  useShortcuts({ tap })
   const fit = tapFit(taps)
 
   if (!view || !draft) return <div className="hs"><p className="dim">Loading…</p></div>
