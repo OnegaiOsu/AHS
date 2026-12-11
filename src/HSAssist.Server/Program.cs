@@ -129,7 +129,7 @@ api.MapGet("/projects", (AppState s) => Results.Json(
         {
             folder = x.Folder, song = x.Project!.SongPath,
             // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
-            name = AppState.DisplayName(x.Folder, x.Project.SourcePath),
+            name = AppState.DisplayName(x.Folder, x.Project.SourcePath ?? x.Project.SongPath),
             source = x.Project.SourcePath, instruments = x.Project.InstrumentLanes?.Select(l => l.Id).ToList() ?? x.Project.Instruments,
             saved = File.GetLastWriteTimeUtc(x.File),
         })));
@@ -256,7 +256,7 @@ static object JobView(OpenJob job) => new { job.AudioPath, stages = job.Stages, 
 
 static object ProjectView(ProjectSession p) => new
 {
-    song = new { path = p.AudioPath, name = Path.GetFileNameWithoutExtension(p.AudioPath), folder = AppState.DisplayName(p.OutDir, p.Refine.SourcePath), duration = p.Mix.DurationSeconds, p.OutDir },
+    song = new { path = p.AudioPath, name = Path.GetFileNameWithoutExtension(p.AudioPath), folder = AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath), duration = p.Mix.DurationSeconds, p.OutDir },
     grid = new { beatsPerBar = p.Grid.BeatsPerBar, beatTimes = p.Grid.BeatTimes },
     sections = p.Refine.Sections,
     plan = p.Plan().Select(x => new { x.Name, start = Math.Max(0, x.Start), end = Math.Min(p.Mix.DurationSeconds, x.End) }),

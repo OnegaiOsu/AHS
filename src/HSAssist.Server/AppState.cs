@@ -174,29 +174,42 @@ public sealed class AppState
         HSAssist.Osu.OsuTimingSource.MapsetName(songPath) ?? FileProjectName(songPath);
 
     /// <summary>
-    /// The name shown for a project. A project of an osu! song whose folder still carries a name
-    /// HSAssist gave it (the file or mapset folder name, "audio", with or without " (2)") shows
-    /// "Artist - Title - Mapper"; a folder the user renamed keeps its own name.
+    /// The name shown for a project. While its folder still carries a name HSAssist gave it (the
+    /// song's file name, "audio", the mapset folder, or for projects from before project folders
+    /// the name of the folder the song sat in, such as an album folder; with or without " (2)"),
+    /// it shows "Artist - Title - Mapper" for an osu! song, else the song's own file name. A folder
+    /// the user renamed keeps its own name.
     /// </summary>
-    public static string DisplayName(string projectFolder, string? sourcePath)
+    /// <param name="songPath">Where the song was imported from, or for older projects the song itself.</param>
+    public static string DisplayName(string projectFolder, string? songPath)
     {
         string folder = Path.GetFileName(Path.GetFullPath(projectFolder).TrimEnd('\\', '/'));
-        if (sourcePath is null) return folder;
-        string? mapset = HSAssist.Osu.OsuTimingSource.MapsetName(sourcePath);
-        if (mapset is null) return folder;
+        if (songPath is null) return folder;
+        string? mapset = HSAssist.Osu.OsuTimingSource.MapsetName(songPath);
+        string own = mapset ?? FileProjectName(songPath);
         var match = System.Text.RegularExpressions.Regex.Match(folder, @"^(.*?)( \(\d+\))?$");
         string stem = match.Groups[1].Value, suffix = match.Groups[2].Value;
-        string[] defaults = [Safe(FileProjectName(sourcePath)), Safe(Path.GetFileNameWithoutExtension(sourcePath)), Safe(mapset)];
-        bool generated = defaults.Contains(stem, StringComparer.OrdinalIgnoreCase) || GenericNames.Contains(stem);
-        return generated ? mapset + suffix : folder;
+        string songFolder = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(songPath)) ?? "") ?? "";
+        string[] generated =
+        [
+            Safe(own), Safe(FileProjectName(songPath)), Safe(Path.GetFileNameWithoutExtension(songPath)),
+            Safe(songFolder), string.Concat(songFolder.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)),
+        ];
+        bool byHsAssist = generated.Contains(stem, StringComparer.OrdinalIgnoreCase) || GenericNames.Contains(stem);
+        return byHsAssist ? own + suffix : folder;
     }
 
+    /// <summary>The song's file name without a leading track number ("33. VOLTAGE" is "VOLTAGE").</summary>
     private static string FileProjectName(string songPath)
     {
         string name = Path.GetFileNameWithoutExtension(songPath);
         string dir = Path.GetDirectoryName(Path.GetFullPath(songPath)) ?? "";
         bool beatmap = Directory.Exists(dir) && Directory.EnumerateFiles(dir, "*.osu").Any();
-        if (!GenericNames.Contains(name.Trim()) || !beatmap) return name;
+        if (!GenericNames.Contains(name.Trim()) || !beatmap)
+        {
+            string trimmed = System.Text.RegularExpressions.Regex.Replace(name, @"^\d{1,3}\s*[.\-_]\s*(?=\S)", "");
+            return trimmed.Length > 0 ? trimmed : name;
+        }
         string folder = Path.GetFileName(dir) ?? name;
         return System.Text.RegularExpressions.Regex.Replace(folder, @"^\d+\s+", "");
     }
