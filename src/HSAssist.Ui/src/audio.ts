@@ -68,6 +68,13 @@ export class AudioEngine {
   private readonly stemGains = new Map<string, GainNode>()
 
   mode: SourceMode = 'layered'
+  /** A click on every beat of the project's grid while the song plays (the control bar's Click). */
+  private metronome = false
+  setMetronome(on: boolean) {
+    if (this.metronome === on) return
+    this.metronome = on
+    void this.refresh()
+  }
   loop: { start: number; end: number } | null = null
   muted = new Set<string>()
 
@@ -357,18 +364,41 @@ export class AudioEngine {
     if (!project || generation !== this.generation) return
     const now = this.offset + (this.context.currentTime - this.startedAt)
     if (!this.loop && now > project.song.duration + 2) { this.stopAll(); this.offset = project.song.duration; return }
-    if (this.mode === 'original') return
+    // The original song alone plays no pattern hits (the metronome still clicks).
+    const hits = this.mode === 'original' ? [] : project.hits
     const horizon = now + LOOKAHEAD
     while (this.scheduledUntil < horizon) {
       const from = this.scheduledUntil
       const to = Math.min(horizon, this.loop ? this.wrapEnd(from) : horizon)
-      for (const hit of project.hits) {
+      for (const hit of hits) {
         const songTime = this.loopTime(hit.output, from)
         if (songTime === null || songTime < from || songTime >= to) continue
         void this.trigger(hit, this.startedAt + (songTime - this.offset), generation)
       }
+      if (this.metronome)
+        project.grid.beatTimes.forEach((beat, i) => {
+          const songTime = this.loopTime(beat, from)
+          if (songTime === null || songTime < from || songTime >= to) return
+          this.click(this.startedAt + (songTime - this.offset), i % project.grid.beatsPerBar === 0)
+        })
       this.scheduledUntil = to
     }
+  }
+
+  /** A short sine blip, higher on the bar line, after the limiter so it never ducks the mix. */
+  private click(when: number, downbeat: boolean) {
+    if (when < this.context.currentTime) return
+    const osc = this.context.createOscillator()
+    const gain = this.context.createGain()
+    osc.frequency.value = downbeat ? 1760 : 1320
+    gain.gain.setValueAtTime(0.35, when)
+    gain.gain.exponentialRampToValueAtTime(0.001, when + 0.05)
+    osc.connect(gain)
+    gain.connect(this.masterGain)
+    osc.start(when)
+    osc.stop(when + 0.06)
+    this.sources.push(osc)
+    osc.addEventListener('ended', () => { this.sources = this.sources.filter(s => s !== osc) })
   }
 
   /** In loop mode the timeline keeps running; maps a hit into the current loop pass. */

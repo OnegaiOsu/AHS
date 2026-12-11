@@ -6,7 +6,7 @@ export function StatusBar({ status, zoom }: { status: Status | null; zoom: numbe
   return (
     <div className="statusbar">
       {status?.gpu
-        ? <span>{status.gpu.name}, {(status.gpu.usedMiB / 1024).toFixed(1)} / {(status.gpu.totalMiB / 1024).toFixed(1)} GB, {status.gpu.utilizationPercent}% busy</span>
+        ? <span>{status.gpu.name}, {(status.gpu.usedMiB / 1024).toFixed(1)} / {(status.gpu.totalMiB / 1024).toFixed(1)} GB</span>
         : <span>GPU not detected</span>}
       {status && <span>Samples: {status.library.samples.toLocaleString()} in {status.library.roots.join(', ') || 'no library folder'}</span>}
       {inDesktopApp && <span className="ui-size" title="UI size (Ctrl + and Ctrl −, Ctrl 0 resets)">

@@ -11,6 +11,7 @@ export type ShortcutId =
   | 'playStop' | 'loop' | 'follow' | 'mixer' | 'zoomIn' | 'zoomOut' | 'zoomFit'
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
+  | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -46,6 +47,17 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'uiZoomReset', keys: 'Ctrl+0', description: 'UI size 100 % (desktop app)', scope: 'app', prevent: true,
     match: e => e.ctrlKey && e.key === '0' },
 
+  { id: 'toggleBrowser', keys: 'Ctrl+Alt+B', description: 'Show or hide the browser', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.altKey && key(e) === 'b' },
+  { id: 'showClipView', keys: 'Ctrl+Alt+3', description: 'Show or hide the clip view', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.altKey && e.key === '3' },
+  { id: 'showDeviceView', keys: 'Ctrl+Alt+4', description: 'Show or hide the device view', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.altKey && e.key === '4' },
+  { id: 'goToStart', keys: 'Home', description: 'Go to the start of the song', scope: 'app', prevent: true,
+    match: e => !typing(e) && e.key === 'Home' },
+  { id: 'metronome', keys: 'O', description: 'Metronome on or off', scope: 'app',
+    match: e => !typing(e) && !e.ctrlKey && key(e) === 'o' },
+
   { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
     match: e => !typing(e) && e.code === 'Space' },
   { id: 'loop', keys: 'L', description: 'Loop the shown span', scope: 'editor', match: e => !typing(e) && e.key === 'l' },
@@ -56,8 +68,8 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'zoomFit', keys: '0', description: 'Zoom to fit', scope: 'editor', match: e => !typing(e) && e.key === '0' && !e.ctrlKey },
   { id: 'modeOriginal', keys: '1', description: 'Hear the original song', scope: 'editor', match: e => !typing(e) && e.key === '1' },
   { id: 'modePattern', keys: '2', description: 'Hear the pattern only', scope: 'editor', match: e => !typing(e) && e.key === '2' },
-  { id: 'modeLayered', keys: '3', description: 'Hear the song and the pattern', scope: 'editor', match: e => !typing(e) && e.key === '3' },
-  { id: 'modeReplaced', keys: '4', description: 'Hear the pattern in place of the drums', scope: 'editor', match: e => !typing(e) && e.key === '4' },
+  { id: 'modeLayered', keys: '3', description: 'Hear the song and the pattern', scope: 'editor', match: e => !typing(e) && e.key === '3' && !(e.ctrlKey && e.altKey) },
+  { id: 'modeReplaced', keys: '4', description: 'Hear the pattern in place of the drums', scope: 'editor', match: e => !typing(e) && e.key === '4' && !(e.ctrlKey && e.altKey) },
 
   { id: 'tap', keys: 'T', description: 'Tap along to sync the tempo', scope: 'timing', prevent: true,
     match: e => !typing(e) && key(e) === 't' },

@@ -1,0 +1,30 @@
+/* The arrangement window's shell: control bar, regions and splitters. Colours come only from the
+   design tokens in index.css. */
+.controlbar { row-gap: 4px; }
+.controlbar button, .controlbar .fader { white-space: nowrap; flex-shrink: 0; }
+.controlbar .project-name { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-group { display: inline-flex; gap: 2px; }
+.cb-readout { padding: 2px 8px; background: var(--sunken); border: 1px solid var(--line); border-radius: 4px; white-space: nowrap; }
+.cb-menu { position: relative; }
+.cb-menu-list { position: absolute; top: 100%; left: 0; z-index: 20; display: grid; min-width: 160px; padding: 4px;
+  background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: 4px; }
+.cb-menu-list button { text-align: left; border-color: transparent; }
+
+.regions { display: grid; min-height: 0; height: 100%; }
+.regions .center { display: grid; min-height: 0; min-width: 0; }
+.regions .arrangement { display: grid; min-height: 0; min-width: 0; overflow: hidden; }
+.region { min-height: 0; min-width: 0; overflow: auto; background: var(--panel); }
+.region-title { display: flex; gap: 6px; align-items: center; padding: 4px 8px; border-bottom: 1px solid var(--line);
+  color: var(--text-dim); font-size: 12px; position: sticky; top: 0; background: var(--panel); }
+.browser { border-right: 1px solid var(--line); }
+.browser-category { padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.detail { border-top: 1px solid var(--line); }
+.detail-body { padding: 8px 12px; display: grid; gap: 4px; align-content: start; }
+.detail-body.chain { display: flex; gap: 8px; align-items: center; }
+.device { padding: 6px 12px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; }
+.device.empty { color: var(--text-faint); border-style: dashed; }
+
+.splitter { background: var(--line); }
+.splitter:hover, .splitter:active { background: var(--accent); }
+.splitter-x { cursor: col-resize; }
+.splitter-y { cursor: row-resize; }

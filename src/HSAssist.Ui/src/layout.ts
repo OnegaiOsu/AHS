@@ -10,6 +10,8 @@ export type Layout = {
   view: View
   /** Regions of the arrangement window (U1): shown or hidden, and their sizes in CSS pixels. */
   regions: { browser: boolean; detail: boolean }
+  /** What the detail region shows: the selected clip, or the selected lane's device chain. */
+  detailView: 'clip' | 'device'
   sizes: { browser: number; detail: number }
   /** The selected lane (instrument id), shared by the views that work on one lane. */
   selectedLane: string | null
@@ -19,6 +21,7 @@ const KEY = 'hsassist.layout'
 const DEFAULT: Layout = {
   view: 'editor',
   regions: { browser: true, detail: true },
+  detailView: 'clip',
   sizes: { browser: 240, detail: 260 },
   selectedLane: null,
 }
@@ -52,4 +55,15 @@ export const layout = {
 /** The current layout; re-renders the caller when it changes. */
 export function useLayout(): Layout {
   return useSyncExternalStore(layout.subscribe, layout.get)
+}
+
+/** Ctrl+Alt+B, 3 and 4: show or hide the browser, the clip view and the device view. */
+export const regionShortcuts = {
+  toggleBrowser: () => layout.set(l => ({ regions: { ...l.regions, browser: !l.regions.browser } })),
+  showClipView: () => layout.set(l => l.regions.detail && l.detailView === 'clip'
+    ? { regions: { ...l.regions, detail: false } }
+    : { regions: { ...l.regions, detail: true }, detailView: 'clip' }),
+  showDeviceView: () => layout.set(l => l.regions.detail && l.detailView === 'device'
+    ? { regions: { ...l.regions, detail: false } }
+    : { regions: { ...l.regions, detail: true }, detailView: 'device' }),
 }

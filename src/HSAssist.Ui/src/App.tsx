@@ -5,12 +5,14 @@ import { Automation } from './Automation'
 import { Editor } from './Editor'
 import { Hitsounds } from './Hitsounds'
 import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
-import { layout, useLayout } from './layout'
+import { layout, regionShortcuts, useLayout } from './layout'
 import { OpenScreen } from './shell/OpenScreen'
 import { Processing } from './shell/Processing'
 import { StatusBar } from './shell/StatusBar'
-import { TopBar } from './shell/TopBar'
+import { ControlBar } from './shell/ControlBar'
+import { Regions } from './shell/Regions'
 import { useShortcuts } from './shortcuts'
+import { transport, useTransport } from './transport'
 import { Sounds } from './Sounds'
 import { Timing } from './Timing'
 import { Toasts, useToasts } from './toast'
@@ -88,7 +90,14 @@ export default function App() {
     }
   }, [engine, notify, project])
 
+  // The control bar's Click switch drives the engine's metronome.
+  const { metronome } = useTransport()
+  useEffect(() => engine.setMetronome(metronome), [engine, metronome])
+
   useShortcuts({
+    ...regionShortcuts,
+    goToStart: () => void engine.seek(0),
+    metronome: () => transport.set(t => ({ metronome: !t.metronome })),
     undo: () => void step('undo'),
     redo: () => void step('redo'),
     stopAll: () => engine.stopAll(),
@@ -156,12 +165,12 @@ export default function App() {
   const processing = job !== null && !job.finished
   return (
     <div className="app">
-      <TopBar project={project} ready={project !== null && !processing} view={view}
-              onView={v => layout.set({ view: v })} onStep={d => void step(d)}
-              onProjects={() => { setProject(null); setJob(null) }} engine={engine} />
+      <ControlBar project={project} ready={project !== null && !processing} view={view} status={status}
+                  onView={v => layout.set({ view: v })} onStep={d => void step(d)}
+                  onProjects={() => { setProject(null); setJob(null) }} engine={engine} />
 
       <div style={{ minHeight: 0, display: 'grid' }}>
-        {project && !processing ? (
+        {project && !processing ? <Regions project={project}>{
           view === 'osu'
             ? <Hitsounds onError={notify} />
             : view === 'automation'
@@ -171,7 +180,7 @@ export default function App() {
             : view === 'sounds'
             ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={notify} />
             : <Editor project={project} setProject={setProject} engine={engine} onError={notify} />
-        ) : processing ? (
+        }</Regions> : processing ? (
           <Processing job={job} />
         ) : (
           <OpenScreen projects={projects} onImport={p => void importSong(p)} onBrowse={() => void browse()}

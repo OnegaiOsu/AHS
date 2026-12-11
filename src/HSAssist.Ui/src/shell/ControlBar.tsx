@@ -1,0 +1,126 @@
+import { useEffect, useRef, useState } from 'react'
+import { beatAtTime, type Project, type Status } from '../api'
+import { DEFAULT_LEVELS, useEngine, type AudioEngine } from '../audio'
+import { Fader } from '../Fader'
+import type { View } from '../layout'
+import { withKeys } from '../shortcuts'
+import { transport, useTransport } from '../transport'
+
+const VIEWS: { view: View; label: string; stops?: boolean }[] = [
+  { view: 'editor', label: 'Editor' },
+  { view: 'sounds', label: 'Sounds', stops: true },
+  { view: 'timing', label: 'Timing' },
+  { view: 'automation', label: 'Automation' },
+  { view: 'osu', label: 'osu! export', stops: true },
+]
+
+/** The playhead's song time, updated about 30 times a second while playing. */
+function usePosition(engine: AudioEngine): number {
+  const { now } = useEngine(engine)
+  const [position, setPosition] = useState(engine.position)
+  const frame = useRef(0)
+  useEffect(() => {
+    let last = 0
+    const tick = (t: number) => {
+      if (t - last > 33) { setPosition(engine.position); last = t }
+      frame.current = requestAnimationFrame(tick)
+    }
+    frame.current = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame.current)
+  }, [engine, now])
+  return position
+}
+
+function clock(seconds: number): string {
+  const s = Math.max(0, seconds)
+  const minutes = Math.floor(s / 60)
+  return `${String(minutes).padStart(2, '0')}:${(s - minutes * 60).toFixed(1).padStart(4, '0')}`
+}
+
+/** Bar.beat.sixteenth (1-based) and the tempo of the beat under the playhead, from the project's grid. */
+function musical(project: Project, time: number): { position: string; bpm: number } {
+  const beats = project.grid.beatTimes
+  const per = project.grid.beatsPerBar
+  const at = Math.max(0, beatAtTime(beats, time))
+  const bar = Math.floor(at / per) + 1
+  const beat = Math.floor(at % per) + 1
+  const sixteenth = Math.floor((at % 1) * 4) + 1
+  const i = Math.min(beats.length - 2, Math.max(0, Math.floor(at)))
+  return { position: `${bar}.${beat}.${sixteenth}`, bpm: 60 / (beats[i + 1] - beats[i]) }
+}
+
+/**
+ * The control bar (Live's top strip): transport, position, tempo and meter from the project's
+ * timing, loop, follow and metronome, undo and redo, the views (a temporary menu until the
+ * arrangement takes them over), Export to osu!, GPU use, master volume and Projects.
+ */
+export function ControlBar({ project, ready, view, onView, onStep, onProjects, engine, status }: {
+  project: Project | null
+  ready: boolean
+  view: View
+  onView: (view: View) => void
+  onStep: (direction: 'undo' | 'redo') => void
+  onProjects: () => void
+  engine: AudioEngine
+  status: Status | null
+}) {
+  const { levels } = useEngine(engine)
+  const { loop, follow, metronome } = useTransport()
+  const position = usePosition(engine)
+  const [menu, setMenu] = useState(false)
+  const playing = engine.playing
+
+  const play = () => {
+    const action = transport.play()
+    if (action) action()
+    else if (engine.playing) engine.stop()
+    else void engine.play(engine.position)
+  }
+  const info = project ? musical(project, position) : null
+
+  return (
+    <div className="topbar controlbar">
+      <span className="title">HSAssist</span>
+      {project && <span className="dim project-name">{project.song.folder}</span>}
+      {project && ready && <>
+        <span className="cb-group">
+          <button onClick={() => void engine.seek(0)} title={withKeys('Go to the start', 'goToStart')}>⏮</button>
+          <button className={playing ? 'on' : ''} onClick={play} title={withKeys(playing ? 'Stop' : 'Play', 'playStop')}>{playing ? '■' : '▶'}</button>
+        </span>
+        <span className="cb-readout mono" title="Position: bar.beat.sixteenth, and minutes:seconds">
+          {info?.position} <span className="dim">{clock(position)}</span>
+        </span>
+        <span className="cb-readout mono" title={project && 'Tempo and meter at the playhead, from the project\'s timing'}>
+          {info && info.bpm.toFixed(2)} <span className="dim">BPM {project.grid.beatsPerBar}/4</span>
+        </span>
+        <span className="cb-group">
+          <button className={loop ? 'on' : ''} onClick={() => transport.set(t => ({ loop: !t.loop }))} title={withKeys('Loop the section', 'loop')}>Loop</button>
+          <button className={follow ? 'on' : ''} onClick={() => transport.set(t => ({ follow: !t.follow }))} title={withKeys('Follow the playhead', 'follow')}>Follow</button>
+          <button className={metronome ? 'on' : ''} onClick={() => { transport.set(t => ({ metronome: !t.metronome })) }}
+                  title={withKeys('Metronome', 'metronome')}>Click</button>
+        </span>
+        <span className="cb-group">
+          <button disabled={!project.history.undo} onClick={() => onStep('undo')}
+                  title={project.history.undo ? withKeys(`Undo: ${project.history.undo}`, 'undo') : 'Nothing to undo'}>Undo</button>
+          <button disabled={!project.history.redo} onClick={() => onStep('redo')}
+                  title={project.history.redo ? withKeys(`Redo: ${project.history.redo}`, 'redo') : 'Nothing to redo'}>Redo</button>
+        </span>
+        <span className="cb-menu">
+          <button className={menu ? 'on' : ''} onClick={() => setMenu(m => !m)} title="The views from before the arrangement (temporary)">
+            View: {VIEWS.find(v => v.view === view)?.label} ▾</button>
+          {menu && <div className="cb-menu-list" onMouseLeave={() => setMenu(false)}>
+            {VIEWS.map(v => <button key={v.view} className={v.view === view ? 'on' : ''}
+                                    onClick={() => { if (v.stops) engine.stop(); onView(v.view); setMenu(false) }}>{v.label}</button>)}
+          </div>}
+        </span>
+        <button className="primary" onClick={() => { engine.stop(); onView('osu') }} title="Export the hitsounds to an osu! mapset">Export to osu!</button>
+      </>}
+      <span style={{ flex: 1 }} />
+      {status?.gpu && <span className="dim mono" title={`${status.gpu.name}: ${(status.gpu.usedMiB / 1024).toFixed(1)} of ${(status.gpu.totalMiB / 1024).toFixed(1)} GB`}>
+        GPU {status.gpu.utilizationPercent}%</span>}
+      <Fader label="Volume" value={levels.master} reset={DEFAULT_LEVELS.master}
+             onChange={v => engine.setLevel('master', v)} title="Master volume for everything you hear" />
+      {project && <button onClick={() => { engine.stop(); onProjects() }}>Projects</button>}
+    </div>
+  )
+}

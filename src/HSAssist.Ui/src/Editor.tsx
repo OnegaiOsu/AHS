@@ -6,6 +6,7 @@ import { Mixer } from './Mixer'
 import { SamplePicker } from './SamplePicker'
 import type { Notify } from './toast'
 import { useShortcuts } from './shortcuts'
+import { transport, useTransport } from './transport'
 
 /** Lanes in rack order, with the server's sample-lane names. */
 export const LANES: { id: string; label: string; colour: string; note: number }[] = [
@@ -68,11 +69,12 @@ type Props = {
 export function Editor({ project, setProject, engine, onError }: Props) {
   const [rawView, setViewRaw] = useState<View>({ start: 0, pxPerSec: 40 })
   const [trackWidth, setTrackWidth] = useState(800)     // px of song visible right of the lane heads
-  const [follow, setFollow] = useState(true)
+  const { follow, loop } = useTransport()      // shared with the control bar
+  const setFollow = (f: boolean | ((f: boolean) => boolean)) => transport.set(t => ({ follow: typeof f === 'function' ? f(t.follow) : f }))
   const [position, setPosition] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [mode, setMode] = useState<SourceMode>('layered')
-  const [loop, setLoop] = useState(false)
+  const setLoop = (l: boolean | ((l: boolean) => boolean)) => transport.set(t => ({ loop: typeof l === 'function' ? l(t.loop) : l }))
   const [snapDiv, setSnapDiv] = useState(loadSnap)
   const [window_, setWindow] = useState<Span | null>(null)     // the autofill example window
   const [selectedSection, setSelectedSection] = useState(0)
@@ -172,6 +174,9 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     const from = engine.loop && (position < span.start || position >= span.end) ? span.start : position
     await engine.play(from)
   }, [engine, loop, mode, muted, position, span])
+
+  // The control bar's Play button plays as Space does here.
+  useEffect(() => transport.registerPlay(() => void togglePlay()), [togglePlay])
 
   // Changes of mode, loop or mutes apply at once while playing.
   useEffect(() => {
