@@ -1,5 +1,8 @@
 import { useRef, type ReactNode } from 'react'
-import { fileName, type Project } from '../api'
+import { fileName, type Project, type Status } from '../api'
+import type { AudioEngine } from '../audio'
+import type { Notify } from '../toast'
+import { Browser } from './Browser'
 import { layout, useLayout } from '../layout'
 import { withKeys } from '../shortcuts'
 import { slots } from '../slots'
@@ -19,29 +22,6 @@ function Splitter({ axis, size, min, max, invert, onSize }: {
            onSize(Math.round(Math.min(max, Math.max(min, start.current.size + (invert ? -delta : delta)))))
          }}
          onPointerUp={() => { start.current = null }} />
-  )
-}
-
-const CATEGORIES = [
-  { name: 'Samples', text: 'Your sample folders: search, preview, drag onto a clip.' },
-  { name: 'Plug-ins', text: 'Scanned VST3 plug-ins.' },
-  { name: 'Devices', text: 'Built-in Utility and Limiter.' },
-  { name: 'Project', text: 'The song, its stems and its sound groups.' },
-  { name: 'Places', text: 'The osu! Songs folder and extra sample folders.' },
-]
-
-/** The browser region (left). Its categories fill in with the browser step; until then they are listed. */
-function Browser() {
-  return (
-    <div className="region browser">
-      <div className="region-title">Browser</div>
-      {CATEGORIES.map(c => (
-        <div key={c.name} className="browser-category">
-          <b>{c.name}</b>
-          <div className="dim">{c.text}</div>
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -83,12 +63,14 @@ function Detail({ project }: { project: Project }) {
  * The arrangement window's regions: browser on the left, the arrangement in the middle, the
  * detail view along the bottom, each resizable by its splitter and shown or hidden from the keys.
  */
-export function Regions({ project, children }: { project: Project; children: ReactNode }) {
+export function Regions({ project, setProject, engine, status, onError, children }: {
+  project: Project; setProject: (p: Project) => void; engine: AudioEngine; status: Status | null; onError: Notify; children: ReactNode
+}) {
   const { regions, sizes } = useLayout()
   return (
     <div className="regions" style={{ gridTemplateColumns: regions.browser ? `${sizes.browser}px 5px minmax(0, 1fr)` : 'minmax(0, 1fr)' }}>
       {regions.browser && <>
-        <Browser />
+        <Browser project={project} setProject={setProject} engine={engine} status={status} onError={onError} />
         <Splitter axis="x" size={sizes.browser} min={160} max={520}
                   onSize={browser => layout.set(l => ({ sizes: { ...l.sizes, browser } }))} />
       </>}

@@ -170,7 +170,7 @@ export default function App() {
                   onProjects={() => { setProject(null); setJob(null) }} engine={engine} />
 
       <div style={{ minHeight: 0, display: 'grid' }}>
-        {project && !processing ? <Regions project={project}>{
+        {project && !processing ? <Regions project={project} setProject={setProject} engine={engine} status={status} onError={notify}>{
           view === 'osu'
             ? <Hitsounds onError={notify} />
             : view === 'automation'

@@ -8,6 +8,7 @@ import { gridStep, layout, useLayout } from './layout'
 import { useClipSlot } from './slots'
 import { ClipView } from './Clip'
 import { createPortal } from 'react-dom'
+import { SAMPLE_DRAG } from './shell/Browser'
 import { useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
 
@@ -469,6 +470,11 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      sectionIndex={selectedSection}
                      muted={muted.has(lane.id)} soloed={soloed.has(lane.id)} selected={selectedLane === lane.id} height={trackHeight}
                      onSelectSection={setSelectedSection} onMoveCut={moveCut}
+                     onDropSample={path => void run(`Setting ${lane.label}'s sample`, async () => {
+                       const next = (project.soundLanes[lane.id]?.length ?? 0) > 0 ? (await api.setLaneGroupSample(lane.id, path)).project : await api.setLaneSamples(lane.id, [path])
+                       void engine.preview(path, false)
+                       return next
+                     })}
                      onSelect={() => layout.set({ selectedLane: lane.id })}
                      onSolo={() => setSoloed(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
@@ -984,9 +990,10 @@ function AudioTrack({ name, label, project, view, position, onWheel, engine, lev
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, onDropSample, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
   soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void; height: number
   onSelectSection: (index: number) => void; onMoveCut: (index: number, bar: number) => void
+  onDropSample: (path: string) => void
   lane: LaneView; project: Project; view: View; position: number; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
@@ -1004,6 +1011,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   const [dragging, setDragging] = useState<{ hit: Hit; to: number } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)     // the header menu, where it opens
   const [cutDraft, setCutDraft] = useState<{ index: number; bar: number } | null>(null)
+  const [dropping, setDropping] = useState(false)       // a sample from the browser is over this lane
   const groups = project.soundLanes[lane.id] ?? []
   const own = project.laneSamples[lane.id] ?? { files: [], auto: true }
   // A lane named by sound groups plays the groups' samples; otherwise its own pick or the closest one-shot.
@@ -1069,7 +1077,10 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   useNativeWheel(ref, false, onWheel)
 
   return (
-    <div className={`lane ${selected ? 'selected' : ''}`} style={{ flex: `0 0 ${height}px`, maxHeight: 'none' }}>
+    <div className={`lane ${selected ? 'selected' : ''} ${dropping ? 'dropping' : ''}`} style={{ flex: `0 0 ${height}px`, maxHeight: 'none' }}
+         onDragOver={e => { if (e.dataTransfer.types.includes(SAMPLE_DRAG)) { e.preventDefault(); setDropping(true) } }}
+         onDragLeave={() => setDropping(false)}
+         onDrop={e => { const path = e.dataTransfer.getData(SAMPLE_DRAG); setDropping(false); if (path) { e.preventDefault(); onSelect(); onDropSample(path) } }}>
       <div className="lane-head track-head" onMouseDown={onSelect}
            onContextMenu={e => { e.preventDefault(); onSelect(); setMenu({ x: e.clientX, y: e.clientY }) }}>
         <span className="track-colour" style={{ background: lane.colour }} />
