@@ -8,6 +8,7 @@ import { Toasts, useToasts } from './toast'
 import { Sounds } from './Sounds'
 import { Hitsounds } from './Hitsounds'
 import { Timing } from './Timing'
+import { Automation } from './Automation'
 
 
 export default function App() {
@@ -17,7 +18,7 @@ export default function App() {
   const { toasts, notify, close } = useToasts()
   const [dragging, setDragging] = useState(false)
   const [path, setPath] = useState('')
-  const [tab, setTab] = useState<'editor' | 'sounds' | 'timing' | 'osu'>('editor')
+  const [tab, setTab] = useState<'editor' | 'sounds' | 'timing' | 'automation' | 'osu'>('editor')
   const [engine] = useState(() => new AudioEngine())
   const { levels } = useEngine(engine)
   const [zoom, setZoom] = useState(1)
@@ -171,6 +172,8 @@ export default function App() {
           <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.stop(); setTab('sounds') }}>Sounds</button>
           <button className={tab === 'timing' ? 'on' : ''} onClick={() => setTab('timing')}
                   title="The song's timing: lifted from its osu! mapset, or the detected beats, and editable">Timing</button>
+          <button className={tab === 'automation' ? 'on' : ''} onClick={() => setTab('automation')}
+                  title="Volume, pan and pitch per lane">Automation</button>
           <button className={tab === 'osu' ? 'on' : ''} onClick={() => { engine.stop(); setTab('osu') }}
                   title="Export the hitsounds to an osu! mapset">osu! export</button>
         </>}
@@ -191,6 +194,8 @@ export default function App() {
         {project && !processing ? (
           tab === 'osu'
             ? <Hitsounds onError={notify} />
+            : tab === 'automation'
+            ? <Automation project={project} engine={engine} onError={notify} />
             : tab === 'timing'
             ? <Timing engine={engine} onError={notify} onApplied={() => void refreshProject()} />
             : tab === 'sounds'

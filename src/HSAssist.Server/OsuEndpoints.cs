@@ -1,4 +1,5 @@
 using System.Text.Json;
+using HSAssist.Core.Automation;
 using HSAssist.Core.Refinement;
 using HSAssist.Osu;
 
@@ -196,20 +197,42 @@ public static class OsuEndpoints
     /// The project's hits as layers: one per lane, sample file and volume step. Every sample a lane
     /// plays is its own layer at the lane's slot, as the editor layers them. Lane order is priority.
     /// </summary>
-    private static (List<OsuLayer> Layers, int Suggested) Layers(ProjectSession p, OsuSettings settings)
+    /// <summary>
+    /// The project's hits as layers: one per lane, sound and volume. A hit's sound is its sample
+    /// with the lane's pan and pitch automation at the hit baked in (bounced when
+    /// <paramref name="render"/>, else only named, for the budget meter); its volume is the lane's
+    /// volume automation times the velocity step. Lane order is priority.
+    /// </summary>
+    internal static (List<OsuLayer> Layers, int Suggested) Layers(ProjectSession p, OsuSettings settings, bool render = true)
     {
         var order = p.Instruments.ToList();
+        var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
+        string bounces = Path.Combine(WorkFolder(p), "bounce");
         var hits = p.Hits.Where(h => !h.Silent && (!settings.ConfirmedOnly || h.Confirmed)).ToList();
         int suggested = hits.Count(h => !h.Confirmed);
         var layers = new List<OsuLayer>();
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
+        var sounds = new Dictionary<(string, double, double), string>();
+        string SoundOf(string file, AutomationValues v)
+        {
+            if (v.NeutralSound) return file;
+            if (sounds.TryGetValue((file, v.Pan, v.Pitch), out var done)) return done;
+            return sounds[(file, v.Pan, v.Pitch)] = render
+                ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces)
+                : SampleBouncer.PathFor(file, v.Pan, v.Pitch, bounces);
+        }
         foreach (var lane in hits.GroupBy(h => h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
             var slot = SlotOf(p, settings, lane.Key);
             int priority = order.FindIndex(id => id.Equals(lane.Key, StringComparison.OrdinalIgnoreCase));
-            var placed = lane.SelectMany(h => MixRenderer.SamplesFor(h, lane.Key, FilesOf)
-                    .Select(file => (File: file, Volume: Step(h.Velocity, settings.VelocitySteps), Ms: p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000)))
+            var placed = lane.SelectMany(h =>
+                {
+                    var values = automation.At(lane.Key, h.OutputTime);
+                    double volume = Math.Round(Math.Clamp(values.Volume / 100 * Step(h.Velocity, settings.VelocitySteps), 0.05, 1), 4);
+                    double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
+                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(file, values), Volume: volume, Ms: ms));
+                })
                 .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))
                 layers.Add(new OsuLayer($"{lane.Key} {Path.GetFileNameWithoutExtension(group.Key.File)}", slot.Set, slot.Sound,
@@ -221,6 +244,9 @@ public static class OsuEndpoints
         }
         return (layers, suggested);
     }
+
+    /// <summary>The project's saved osu! export settings.</summary>
+    internal static OsuSettings SettingsOf(ProjectSession p) => Load(p);
 
     private static double Step(double velocity, int steps) =>
         steps <= 0 ? 1 : Math.Clamp(Math.Ceiling(Math.Clamp(velocity, 0, 1) * steps - 1e-9) / steps, 1.0 / steps, 1);

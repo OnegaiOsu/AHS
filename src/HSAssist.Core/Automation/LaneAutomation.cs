@@ -1,0 +1,113 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace HSAssist.Core.Automation;
+
+/// <summary>What an automation lane controls.</summary>
+public enum AutomationParameter
+{
+    /// <summary>Lane level in percent of osu!'s volume scale (5 to 100). Rides on green lines where it can.</summary>
+    Volume,
+    /// <summary>Stereo position, -1 (left) to 1 (right). Baked into the bounced sample.</summary>
+    Pan,
+    /// <summary>Pitch in semitones, -12 to 12. Baked into the bounced sample.</summary>
+    Pitch,
+}
+
+/// <summary>A point of an automation curve.</summary>
+/// <param name="Time">Song time in seconds (as the editor plays it).</param>
+/// <param name="Value">The parameter's value at that time.</param>
+/// <param name="Hold">Keep this value until the next point (a step); otherwise slide linearly to it.</param>
+public sealed record AutomationPoint(double Time, double Value, bool Hold = false);
+
+/// <summary>One parameter's curve on one lane, and the step its values are rounded to before export.</summary>
+public sealed record AutomationCurve(IReadOnlyList<AutomationPoint> Points, double Step);
+
+/// <summary>The values a hit takes from its lane's automation.</summary>
+public sealed record AutomationValues(double Volume, double Pan, double Pitch)
+{
+    public static readonly AutomationValues Neutral = new(100, 0, 0);
+    public bool NeutralSound => Math.Abs(Pan) < 1e-9 && Math.Abs(Pitch) < 1e-9;
+}
+
+/// <summary>
+/// Volume, pan and pitch automation per lane. osu! plays whole files, so a hit takes the curve's
+/// value at its start, rounded to the curve's step; every distinct pan and pitch is a separate
+/// bounced file, which is what the step keeps in check.
+/// </summary>
+public sealed class AutomationFile
+{
+    public const string DefaultName = "automation.json";
+
+    /// <summary>Lane id to its curves.</summary>
+    public Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>> Lanes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static (double Min, double Max, double Default, double Step) Range(AutomationParameter parameter) => parameter switch
+    {
+        AutomationParameter.Volume => (5, 100, 100, 0),     // unquantised: volume rides on green lines
+        AutomationParameter.Pan => (-1, 1, 0, 0.5),         // five positions
+        AutomationParameter.Pitch => (-12, 12, 0, 1),       // whole semitones
+        _ => throw new ArgumentOutOfRangeException(nameof(parameter)),
+    };
+
+    public static AutomationFile Load(string path)
+    {
+        if (!File.Exists(path)) return new AutomationFile();
+        var file = JsonSerializer.Deserialize<AutomationFile>(File.ReadAllText(path), Json) ?? new AutomationFile();
+        file.Lanes = new Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>>(file.Lanes, StringComparer.OrdinalIgnoreCase);
+        return file;
+    }
+
+    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+
+    /// <summary>Sets or (with no points) clears one curve.</summary>
+    public void Set(string lane, AutomationParameter parameter, AutomationCurve curve)
+    {
+        var (min, max, _, _) = Range(parameter);
+        var points = curve.Points
+            .Where(p => double.IsFinite(p.Time) && double.IsFinite(p.Value))
+            .Select(p => p with { Value = Math.Clamp(p.Value, min, max) })
+            .OrderBy(p => p.Time).ToList();
+        if (!Lanes.TryGetValue(lane, out var curves)) Lanes[lane] = curves = [];
+        if (points.Count == 0) curves.Remove(parameter);
+        else curves[parameter] = new AutomationCurve(points, Math.Max(0, double.IsFinite(curve.Step) ? curve.Step : 0));
+        if (curves.Count == 0) Lanes.Remove(lane);
+    }
+
+    /// <summary>A lane's volume, pan and pitch at <paramref name="time"/>, each rounded to its step.</summary>
+    public AutomationValues At(string lane, double time)
+    {
+        if (!Lanes.TryGetValue(lane, out var curves)) return AutomationValues.Neutral;
+        double Value(AutomationParameter p) =>
+            curves.TryGetValue(p, out var curve) ? Quantise(Evaluate(curve, time, Range(p).Default), curve.Step, p) : Range(p).Default;
+        return new AutomationValues(Value(AutomationParameter.Volume), Value(AutomationParameter.Pan), Value(AutomationParameter.Pitch));
+    }
+
+    /// <summary>The curve's raw value at a time: held before the first and after the last point.</summary>
+    public static double Evaluate(AutomationCurve curve, double time, double fallback)
+    {
+        var points = curve.Points;
+        if (points.Count == 0) return fallback;
+        if (time <= points[0].Time) return points[0].Value;
+        if (time >= points[^1].Time) return points[^1].Value;
+        int hi = 1;
+        while (points[hi].Time < time) hi++;
+        var a = points[hi - 1];
+        var b = points[hi];
+        if (a.Hold || b.Time <= a.Time) return a.Value;
+        return a.Value + (b.Value - a.Value) * (time - a.Time) / (b.Time - a.Time);
+    }
+
+    public static double Quantise(double value, double step, AutomationParameter parameter)
+    {
+        var (min, max, _, _) = Range(parameter);
+        double rounded = step > 0 ? Math.Round(value / step) * step : value;
+        return Math.Round(Math.Clamp(rounded, min, max), 6);
+    }
+}

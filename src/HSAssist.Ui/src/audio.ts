@@ -126,6 +126,13 @@ export class AudioEngine {
 
   setProject(project: Project) { this.project = project }
 
+  /**
+   * Lane automation for playback: a hit takes the lane's volume (percent), pan and pitch at its
+   * start, rounded as the export rounds them, so what plays here is what osu! will play.
+   */
+  private automation: ((lane: string, time: number) => { volume: number; pan: number; pitch: number }) | null = null
+  setAutomation(automation: ((lane: string, time: number) => { volume: number; pan: number; pitch: number }) | null) { this.automation = automation }
+
   // ---- Levels ----------------------------------------------------------------------------
 
   setLevel(key: 'master' | 'song' | 'drums', value: number) {
@@ -389,8 +396,19 @@ export class AudioEngine {
       if (generation !== this.generation || when < this.context.currentTime - 0.01) return
       const gain = this.context.createGain()
       gain.gain.value = 0.25 + 0.75 * hit.velocity
-      gain.connect(this.laneGain(hit.sampleLane))
-      this.start(buffer, gain, when)
+      const values = this.automation?.(hit.sampleLane, hit.output)
+      if (values && values.pan !== 0) {
+        const panner = this.context.createStereoPanner()
+        panner.pan.value = values.pan
+        gain.connect(panner)
+        panner.connect(this.laneGain(hit.sampleLane))
+      } else {
+        gain.connect(this.laneGain(hit.sampleLane))
+      }
+      // osu!'s volume curve (amplitude grows with volume^1.5), as Mapping Tools mixes it.
+      if (values) gain.gain.value *= 0.995 * Math.pow(values.volume / 100, 1.5) + 0.005
+      const source = this.start(buffer, gain, when)
+      if (values && values.pitch !== 0) source.playbackRate.value = Math.pow(2, values.pitch / 12)
     }
   }
 

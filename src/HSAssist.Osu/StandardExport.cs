@@ -99,9 +99,9 @@ public static class StandardExport
             warnings);
     }
 
-    internal static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings)
+    internal static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings, bool checkFile = true)
     {
-        if (!File.Exists(layer.SamplePath))
+        if (checkFile && !File.Exists(layer.SamplePath))
             warnings.Add($"{layer.Name}: sample file not found, its {layer.TimesMs.Count} hits fall back to the skin sound ({layer.SamplePath})");
         if (layer.Volume is < 0 or > 1 || double.IsNaN(layer.Volume))
             throw new ArgumentOutOfRangeException(nameof(layer), $"{layer.Name}: volume {layer.Volume} is outside 0 to 1.");
@@ -153,6 +153,26 @@ public static class StandardExport
             count++;
         }
         return count;
+    }
+
+    /// <summary>
+    /// What an export of these layers would need, without writing or rendering anything: the same
+    /// grouping, balancing and index allocation as <see cref="Run"/> (every non-empty sample path
+    /// counts as present). This is the budget meter's count.
+    /// </summary>
+    public static (int Moments, int CustomIndices, int SampleFiles) Estimate(IReadOnlyList<OsuLayer> layers,
+        double groupingLeniencyMs = 15, int firstCustomIndex = 1)
+    {
+        if (layers.Count == 0) return (0, 0, 0);
+        var warnings = new List<string>();
+        var comparer = new SampleGeneratingArgsComparer(false);
+        var engine = new HitsoundStudioEngine();
+        var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, new SampleGeneratingArgs(), int.MaxValue, 1);
+        var packages = engine.ZipLayers(layers.Select(l => ToStudioLayer(l, warnings, checkFile: false)), defaultSample, groupingLeniencyMs).ToList();
+        engine.BalanceVolumes(packages, 0, false);
+        var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);
+        int files = standard.Schema.Count(entry => entry.Value.Any(s => !string.IsNullOrWhiteSpace(s.Path)));
+        return (standard.Events.Count, standard.Schema.GetCustomIndices(comparer).Count, files);
     }
 
     internal static MtSampleSet ToStudio(OsuSampleSet set) => set switch

@@ -153,6 +153,15 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
+    public void Budget_estimate_matches_what_the_export_writes()
+    {
+        var layers = Layers().Append(new OsuLayer("kick 2", OsuSampleSet.Drum, OsuHitsound.Normal, _clap, [2000]) { Priority = 0 }).ToArray();
+        var estimate = StandardExport.Estimate(layers);
+        var result = StandardExport.Run(layers, Options(Path.Combine(_folder, "budget")));
+        Assert.Equal((result.Moments, result.CustomIndices, result.SampleFiles.Count), estimate);
+    }
+
+    [Fact]
     public void Saved_schema_keeps_indices_and_new_mixes_get_new_ones()
     {
         var first = StandardExport.Run(Layers(), Options(Path.Combine(_folder, "a")));
