@@ -60,7 +60,7 @@ public static partial class Commands
           foreach (bool keep in new[] { false, true })
           {
             timer.Restart();
-            var fill = Autofill.Run(clips, mel, placements, start, end, v1, new AutofillOptions(KeepUnmatched: keep));
+            var fill = Autofill.Run(clips, mel, placements, start, end, v1, keep ? new AutofillOptions() : new AutofillOptions(KeepUnmatched: false, MinShare: 0, AddShare: 0, AddFactor: 1.5));
             double ms = timer.Elapsed.TotalMilliseconds;
             Console.WriteLine($"  {(keep ? "correct v1 (keep its hits where no attack was judged)" : "replace v1 outside the window")}");
             var after = v1.Where(h => !(fill.Replaces.Contains(h.Lane) && (h.Time < start || h.Time > end))).Concat(fill.Hits).ToList();

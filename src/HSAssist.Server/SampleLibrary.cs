@@ -140,9 +140,15 @@ public sealed class SampleLibrary
     /// <summary>A word and its singular forms: "kicks" is "kick", "crashes" is "crash", "claps-snares" gives both.</summary>
     private static IEnumerable<string> Singular(string word)
     {
+        // osu! numbers its variants (normal-hitclap2, soft-hitfinish3): the digits do not change the sound.
+        string bare = word.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+        if (bare.Length > 0 && bare != word) yield return bare.TrimEnd('s');
         yield return word.TrimEnd('s');
         if (word.EndsWith("es", StringComparison.Ordinal) && word.Length > 3) yield return word[..^2];
     }
+
+    /// <summary>The tags a WAV gets from its file and folder names (for samples outside the library too).</summary>
+    public static string[] TagsOf(string path) => ToEntry(path).Tags;
 
     private static SampleEntry ToEntry(string path)
     {

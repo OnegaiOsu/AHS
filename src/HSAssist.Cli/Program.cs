@@ -26,7 +26,7 @@ if (arguments.Command == "sounds")
     return 0;
 }
 
-if (arguments.Command is null or "help" || (arguments.Positional.Count == 0 && arguments.Command != "bench-autofill"))
+if (arguments.Command is null or "help" || (arguments.Positional.Count == 0 && arguments.Command is not ("bench-autofill" or "bench-autofill-real")))
 {
     Console.WriteLine("""
         HSAssist M0: song in, beat grid, drum stems and drum MIDI out.
@@ -45,6 +45,8 @@ if (arguments.Command is null or "help" || (arguments.Positional.Count == 0 && a
           hsassist bench-autofill [--kick f] [--clap f] [--hat f] [--windows 31:51,31:61] [--reuse-stems]
                                                 Placement + autofill on a song with known hits:
                                                 kick/clap/hat F before and after
+          hsassist bench-autofill-real [--items items.json] [--stems dir] [--datasets mdb,star] [--window 30]
+                                                The same on annotated real recordings (MDB/STAR Drums)
 
         Options:
           --out <dir>        Output root (default: out/ in the repository)
@@ -99,6 +101,21 @@ if (arguments.Command is "drums" or "bench-autofill")
         catalog.CreateTranscriber(arguments.Get("transcriber", ModelCatalog.AdtofKitTranscriber)));
 }
 
+if (arguments.Command == "bench-autofill-real")
+{
+    Commands.BenchAutofillReal(settings,
+        arguments.Get("items", @"X:\dev\HSAssist-experiments\items.json"),
+        arguments.Get("stems", @"X:\dev\HSAssist-experiments\run\stems"),
+        arguments.Get("datasets", "mdb,star").Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet(),
+        double.Parse(arguments.Get("window", "30"), CultureInfo.InvariantCulture),
+        new HSAssist.Core.Refinement.AutofillOptions(
+            Neighbours: int.Parse(arguments.Get("neighbours", "5")),
+            MinShare: double.Parse(arguments.Get("min-share", "0.9"), CultureInfo.InvariantCulture),
+            AddShare: double.Parse(arguments.Get("add-share", "0.95"), CultureInfo.InvariantCulture),
+            AddFactor: double.Parse(arguments.Get("add-factor", "1.0"), CultureInfo.InvariantCulture)),
+        arguments.GetOrNull("quiet") is not null);
+    return 0;
+}
 if (arguments.Command == "bench-autofill")
 {
     Commands.BenchAutofill(settings, pipeline!, arguments.GetOrNull("kick"), arguments.GetOrNull("clap"), arguments.GetOrNull("hat"),

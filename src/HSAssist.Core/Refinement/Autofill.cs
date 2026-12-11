@@ -14,8 +14,10 @@ public sealed record Placement(string Lane, double Time);
 /// <param name="KeepUnmatched">Keep the transcription's hits where the drum stem shows no attack the examples
 /// could label (attacks too quiet for the onset picker, or hits under others): autofill then corrects the
 /// transcription where it can judge, instead of replacing it.</param>
+/// <param name="MinShare">An attack whose winning vote has less than this share of the neighbours' weight is
+/// left as the transcription had it, like an unknown sound: autofill only overrules it when the examples agree.</param>
 public sealed record AutofillOptions(int Neighbours = 5, double ToleranceSeconds = 0.035, double UnknownFactor = 1.5, int MinExamples = 2,
-                                     bool KeepUnmatched = true);
+                                     bool KeepUnmatched = true, double MinShare = 0.9, double AddShare = 0.95, double AddFactor = 1.0);
 
 /// <param name="Hits">The new hits for the filled lanes outside the window (raw attack times, not snapped).</param>
 /// <param name="Lanes">Lanes that were filled (those with at least <see cref="AutofillOptions.MinExamples"/> placements).</param>
@@ -98,12 +100,22 @@ public static class Autofill
                 unknownTimes.Add(clip.Time);
                 continue;
             }
-            judged.Add(clip.Time);
             var votes = closest.GroupBy(x => x.Label).Select(g => (Label: g.Key, Weight: g.Sum(x => 1.0 / (x.Distance + 0.01))))
                 .OrderByDescending(v => v.Weight).ToList();
             double share = votes[0].Weight / votes.Sum(v => v.Weight);
+            if (share < options.MinShare)
+            {
+                unknown++;
+                unknownTimes.Add(clip.Time);
+                continue;
+            }
+            judged.Add(clip.Time);
             foreach (string lane in Lanes(votes[0].Label).Where(lanes.Contains))
             {
+                // A hit the transcription did not have needs the examples to agree more, and to be closer.
+                bool isNew = !existing.Any(h => Math.Abs(h.Time - clip.Time) <= tol
+                                                && (drumLaneOf is null ? SampleRefinement.DrumLanesOf(lane).Contains(h.Lane) : h.Instrument == lane));
+                if (isNew && (share < options.AddShare || closest[0].Distance > unknownBeyond / options.UnknownFactor * options.AddFactor)) continue;
                 double velocity = Math.Clamp(1 + (clip.LevelDb - loud[lane]) / 36, 0.05, 1);
                 hits.Add(new DrumHit(drumLaneOf?.Invoke(lane) ?? SoundBoard.LaneOf(lane), clip.Time, velocity, share)
                          { Flag = "autofill", Instrument = drumLaneOf is null ? null : lane });
