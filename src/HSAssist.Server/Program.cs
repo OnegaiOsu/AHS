@@ -179,6 +179,9 @@ api.MapGet("/audio/{name}", (AppState s, string name, HttpResponse response) =>
     // player multiplies it by X-Audio-Gain, which restores stems that peaked over full scale.
     if (p.PlaybackAudio(name) is not { } audio || !File.Exists(audio.Path)) return Results.NotFound();
     response.Headers["X-Audio-Gain"] = audio.Gain.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+    // Every project serves its song under the same URL: without this the browser may reuse the last
+    // project's file (an old file's Last-Modified makes it cacheable by heuristic).
+    response.Headers.CacheControl = "no-store";
     return Results.File(audio.Path, audio.Path.EndsWith(".flac", StringComparison.OrdinalIgnoreCase) ? "audio/flac" : "audio/wav",
                         enableRangeProcessing: true);
 });

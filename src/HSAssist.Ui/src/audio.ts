@@ -406,7 +406,8 @@ export class AudioEngine {
     let buffer = this.buffers.get(url)
     if (!buffer) {
       // Stems that peaked over full scale are stored turned down; X-Audio-Gain brings them back.
-      buffer = fetch(url).then(async r => {
+      // Song and stem URLs are the same for every project: never take them from the browser cache.
+      buffer = fetch(url, { cache: url.startsWith('/api/audio/') ? 'no-store' : 'default' }).then(async r => {
         if (!r.ok) throw new Error(`${r.status} ${url}`)
         const gain = Number(r.headers.get('X-Audio-Gain') ?? '1')
         const audio = await this.context.decodeAudioData(await r.arrayBuffer())
