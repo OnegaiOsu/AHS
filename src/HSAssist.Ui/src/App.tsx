@@ -7,6 +7,7 @@ import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } f
 import { Toasts, useToasts } from './toast'
 import { Sounds } from './Sounds'
 import { Hitsounds } from './Hitsounds'
+import { Timing } from './Timing'
 
 
 export default function App() {
@@ -16,7 +17,7 @@ export default function App() {
   const { toasts, notify, close } = useToasts()
   const [dragging, setDragging] = useState(false)
   const [path, setPath] = useState('')
-  const [tab, setTab] = useState<'editor' | 'sounds' | 'osu'>('editor')
+  const [tab, setTab] = useState<'editor' | 'sounds' | 'timing' | 'osu'>('editor')
   const [engine] = useState(() => new AudioEngine())
   const { levels } = useEngine(engine)
   const [zoom, setZoom] = useState(1)
@@ -54,6 +55,18 @@ export default function App() {
     const id = window.setTimeout(() => void api.setLevels(engine.projectLevels()).catch(() => { /* saved next time */ }), 600)
     return () => window.clearTimeout(id)
   }, [engine, levels, projectSong])
+
+  // After the timing changes the grid and the snapped hits are new.
+  const refreshProject = useCallback(async () => {
+    try {
+      const next = await api.project()
+      setProject(next)
+      engine.setProject(next)
+      await engine.refresh()
+    } catch (e) {
+      notify((e as Error).message)
+    }
+  }, [engine, notify])
 
   const step = useCallback(async (direction: 'undo' | 'redo') => {
     if (!project || (direction === 'undo' ? !project.history.undo : !project.history.redo)) return
@@ -156,6 +169,8 @@ export default function App() {
         {project && !processing && <>
           <button className={tab === 'editor' ? 'on' : ''} onClick={() => setTab('editor')}>Editor</button>
           <button className={tab === 'sounds' ? 'on' : ''} onClick={() => { engine.stop(); setTab('sounds') }}>Sounds</button>
+          <button className={tab === 'timing' ? 'on' : ''} onClick={() => setTab('timing')}
+                  title="The song's timing: lifted from its osu! mapset, or the detected beats, and editable">Timing</button>
           <button className={tab === 'osu' ? 'on' : ''} onClick={() => { engine.stop(); setTab('osu') }}
                   title="Export the hitsounds to an osu! mapset">osu! export</button>
         </>}
@@ -176,6 +191,8 @@ export default function App() {
         {project && !processing ? (
           tab === 'osu'
             ? <Hitsounds onError={notify} />
+            : tab === 'timing'
+            ? <Timing engine={engine} onError={notify} onApplied={() => void refreshProject()} />
             : tab === 'sounds'
             ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={notify} />
             : <Editor project={project} setProject={setProject} engine={engine} onError={notify} />

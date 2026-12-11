@@ -209,7 +209,7 @@ public static class OsuEndpoints
             var slot = SlotOf(p, settings, lane.Key);
             int priority = order.FindIndex(id => id.Equals(lane.Key, StringComparison.OrdinalIgnoreCase));
             var placed = lane.SelectMany(h => MixRenderer.SamplesFor(h, lane.Key, FilesOf)
-                    .Select(file => (File: file, Volume: Step(h.Velocity, settings.VelocitySteps), Ms: h.OutputTime * 1000)))
+                    .Select(file => (File: file, Volume: Step(h.Velocity, settings.VelocitySteps), Ms: p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000)))
                 .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))
                 layers.Add(new OsuLayer($"{lane.Key} {Path.GetFileNameWithoutExtension(group.Key.File)}", slot.Set, slot.Sound,

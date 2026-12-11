@@ -29,6 +29,7 @@ app.UseStaticFiles(new StaticFileOptions
 
 var api = app.MapGroup("/api");
 api.MapOsu();
+api.MapTiming();
 
 api.MapGet("/status", (AppState s) => Results.Json(new
 {

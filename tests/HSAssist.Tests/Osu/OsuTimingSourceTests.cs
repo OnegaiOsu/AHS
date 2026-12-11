@@ -1,0 +1,53 @@
+using HSAssist.Core.Beats;
+using HSAssist.Osu;
+
+namespace HSAssist.Tests.Osu;
+
+public sealed class OsuTimingSourceTests : IDisposable
+{
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-timing-" + Guid.NewGuid().ToString("N"));
+
+    public OsuTimingSourceTests() => Directory.CreateDirectory(_folder);
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private void Write(string name, string audio, string version, int objects, string timing) =>
+        File.WriteAllText(Path.Combine(_folder, name), $"""
+            osu file format v14
+
+            [General]
+            AudioFilename: {audio}
+            AudioLeadIn: 1500
+            Mode: 0
+
+            [Metadata]
+            Version:{version}
+
+            [TimingPoints]
+            {timing}
+
+            [HitObjects]
+            {string.Join("\n", Enumerable.Range(0, objects).Select(i => $"256,192,{1000 + 250 * i},1,0,0:0:0:0:"))}
+            """);
+
+    [Fact]
+    public void Finds_difficulties_that_play_the_song_most_objects_first()
+    {
+        File.WriteAllBytes(Path.Combine(_folder, "audio.mp3"), [0]);
+        Write("a [Easy].osu", "audio.mp3", "Easy", 10, "1000,500,4,2,0,60,1,0");
+        Write("b [Hard].osu", "audio.mp3", "Hard", 40, "1000,500,4,2,0,60,1,0\n1500,-100,4,2,0,60,0,0\n9000,400,3,2,0,60,1,0");
+        Write("c [Other].osu", "other.mp3", "Other", 99, "0,300,4,2,0,60,1,0");
+
+        var found = OsuTimingSource.Find(Path.Combine(_folder, "audio.mp3"));
+        Assert.Equal(["Hard", "Easy"], found.Select(c => c.Version));
+        Assert.Equal(2, found[0].RedLines);               // the green line is not a red line
+        Assert.Equal(120, found[0].Bpm, 6);
+        Assert.Equal(1500, found[0].AudioLeadInMs);
+
+        var map = OsuTimingSource.Lift(found[0].Path);
+        Assert.Equal(TimingSources.Osu, map.Source);
+        Assert.Equal([1000.0, 9000.0], map.RedLines.Select(l => l.OffsetMs));
+        Assert.Equal(3, map.RedLines[1].Meter);
+        Assert.Equal(40, OsuTimingSource.ObjectTimes(found[0].Path).Count);
+    }
+}

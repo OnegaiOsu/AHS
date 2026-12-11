@@ -27,3 +27,4 @@
 .hs-action.new { color: var(--positive); }
 .hs-action.replace { color: var(--warn); }
 .hs-action.remove { color: var(--error); }
+.hs-table tr.on td { background: var(--accent-soft); }
