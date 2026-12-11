@@ -11,7 +11,7 @@ export type ShortcutId =
   | 'playStop' | 'loop' | 'follow' | 'zoomIn' | 'zoomOut' | 'zoomFit'
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
-  | 'renameLane' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
+  | 'renameLane' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -62,11 +62,15 @@ export const SHORTCUTS: Shortcut[] = [
     match: e => e.ctrlKey && !e.shiftKey && !typing(e) && key(e) === 'r' },
   { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
     match: e => !typing(e) && e.code === 'Space' },
-  { id: 'loop', keys: 'L', description: 'Loop the shown span', scope: 'editor', match: e => !typing(e) && e.key === 'l' },
+  { id: 'loop', keys: 'Ctrl+L', description: 'Loop on or off (the loop brace, else the selected section); L too', scope: 'editor', prevent: true,
+    match: e => !typing(e) && key(e) === 'l' && !e.altKey },
   { id: 'follow', keys: 'F', description: 'Follow the playhead', scope: 'editor', match: e => !typing(e) && e.key === 'f' },
-  { id: 'zoomIn', keys: '=', description: 'Zoom in', scope: 'editor', match: e => !typing(e) && e.key === '=' && !e.ctrlKey },
+  { id: 'zoomIn', keys: '+', description: 'Zoom in (= too)', scope: 'editor', match: e => !typing(e) && (e.key === '=' || e.key === '+') && !e.ctrlKey },
   { id: 'zoomOut', keys: '-', description: 'Zoom out', scope: 'editor', match: e => !typing(e) && e.key === '-' && !e.ctrlKey },
   { id: 'zoomFit', keys: '0', description: 'Zoom to fit', scope: 'editor', match: e => !typing(e) && e.key === '0' && !e.ctrlKey },
+  { id: 'zoomToSelection', keys: 'Z', description: 'Zoom to the selection (window, loop brace, or section)', scope: 'editor',
+    match: e => !typing(e) && !e.ctrlKey && key(e) === 'z' },
+  { id: 'zoomBack', keys: 'X', description: 'Back to the view before Z', scope: 'editor', match: e => !typing(e) && !e.ctrlKey && key(e) === 'x' },
   { id: 'modeOriginal', keys: '1', description: 'Hear the original song', scope: 'editor', match: e => !typing(e) && e.key === '1' },
   { id: 'modePattern', keys: '2', description: 'Hear the pattern only', scope: 'editor', match: e => !typing(e) && e.key === '2' },
   { id: 'modeLayered', keys: '3', description: 'Hear the song and the pattern', scope: 'editor', match: e => !typing(e) && e.key === '3' && !(e.ctrlKey && e.altKey) },

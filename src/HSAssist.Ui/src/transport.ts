@@ -5,9 +5,13 @@ import { useSyncExternalStore } from 'react'
  * the metronome, plus the play/stop action of the view that is showing (it knows the loop span
  * and the listening mode). Without one, the control bar plays from the playhead itself.
  */
-export type TransportState = { loop: boolean; follow: boolean; metronome: boolean }
+export type TransportState = {
+  loop: boolean; follow: boolean; metronome: boolean
+  /** The loop brace in song seconds (whole bars), or null to loop the selected section. */
+  loopRange: { start: number; end: number } | null
+}
 
-let state: TransportState = { loop: false, follow: true, metronome: false }
+let state: TransportState = { loop: false, follow: true, metronome: false, loopRange: null }
 let playAction: (() => void) | null = null
 const listeners = new Set<() => void>()
 

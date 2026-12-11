@@ -32,7 +32,7 @@
 /* The arrangement: narrow track headers with a colour bar, pinned audio tracks, the lane menu. */
 .arrangement { --lane-head: 232px; }
 .arrangement .ruler-row { height: 46px; }
-.track-head { position: relative; padding-left: 13px; overflow: visible; }
+.track-head { position: relative; padding-left: 13px; overflow: hidden; align-content: start; }
 .track-colour { position: absolute; left: 0; top: 0; bottom: 0; width: 5px; }
 .track-head .name { gap: 4px; }
 .track-head .name button { padding: 0 6px; min-width: 24px; }
@@ -48,3 +48,8 @@
 .lane.audio-track { flex: 0 0 40px; }
 .lane.audio-track.tall { flex: 0 0 64px; }
 .lane.audio-track .lane-head { align-content: start; }
+.arrangement .overview-row { height: 26px; }
+.arrangement .overview-row .lane-head { font-size: 11px; }
+.pinned-tracks { flex: 0 0 auto; max-height: 45%; overflow-y: auto; display: flex; flex-direction: column;
+  border-bottom: 2px solid var(--line-strong); }
+.arrangement .lane { min-height: 0; }

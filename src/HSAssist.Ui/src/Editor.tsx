@@ -69,7 +69,8 @@ type Props = {
 export function Editor({ project, setProject, engine, onError }: Props) {
   const [rawView, setViewRaw] = useState<View>({ start: 0, pxPerSec: 40 })
   const [trackWidth, setTrackWidth] = useState(800)     // px of song visible right of the lane heads
-  const { follow, loop } = useTransport()      // shared with the control bar
+  const { follow, loop, loopRange } = useTransport()      // shared with the control bar
+  const { trackHeight } = useLayout()
   const setFollow = (f: boolean | ((f: boolean) => boolean)) => transport.set(t => ({ follow: typeof f === 'function' ? f(t.follow) : f }))
   const [position, setPosition] = useState(0)
   const [playing, setPlaying] = useState(false)
@@ -126,6 +127,14 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     return { pxPerSec, start: t - x / pxPerSec }
   }), [clampView, engine, setView, trackWidth])
   const zoomToFit = useCallback(() => setView({ start: 0, pxPerSec: trackWidth / Math.max(1, duration) }), [duration, setView, trackWidth])
+  // Z zooms to the selection (the autofill window, the loop brace, else the section); X goes back.
+  const viewBeforeZoom = useRef<View | null>(null)
+  const zoomTo = useCallback((s: Span) => {
+    viewBeforeZoom.current = view
+    const length = Math.max(0.5, s.end - s.start)
+    setView({ start: s.start - length * 0.03, pxPerSec: trackWidth / (length * 1.06) })
+  }, [setView, trackWidth, view])
+  const zoomBack = useCallback(() => { if (viewBeforeZoom.current) { setView(viewBeforeZoom.current); viewBeforeZoom.current = null } }, [setView])
 
   // Wheel, the same on the timeline and the lanes: Ctrl (or Alt) zooms around the pointer; Shift or
   // a sideways trackpad swipe scrolls the song; a plain wheel scrolls the song on the timeline and
@@ -133,7 +142,13 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const onWheel = useCallback<WheelHandler>((e, canvas, horizontal) => {
     const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? trackWidth : 1
     const x = e.clientX - canvas.getBoundingClientRect().left
-    if (e.ctrlKey || e.altKey) {
+    if (e.altKey) {
+      // Alt+wheel: taller or shorter lane tracks.
+      e.preventDefault()
+      layout.set(l => ({ trackHeight: Math.round(Math.max(40, Math.min(220, l.trackHeight * Math.pow(1.0015, -e.deltaY * scale)))) }))
+      return
+    }
+    if (e.ctrlKey) {
       e.preventDefault()
       zoomBy(Math.pow(1.0015, -e.deltaY * scale), x)
       return
@@ -155,6 +170,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
 
   const section = project.sections[Math.min(selectedSection, project.sections.length - 1)]
   const span = project.plan[Math.min(selectedSection, project.plan.length - 1)]
+  // What loops: the loop brace when there is one, else the selected section.
+  const loopSpan = loopRange ?? span
 
   const run = useCallback(async (label: string, action: () => Promise<Project>) => {
     setBusy(label)
@@ -175,10 +192,10 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     if (engine.playing) { engine.stop(); return }
     engine.mode = mode
     engine.muted = silenced
-    engine.loop = loop ? { start: span.start, end: span.end } : null
-    const from = engine.loop && (position < span.start || position >= span.end) ? span.start : position
+    engine.loop = loop ? { start: loopSpan.start, end: loopSpan.end } : null
+    const from = engine.loop && (position < loopSpan.start || position >= loopSpan.end) ? loopSpan.start : position
     await engine.play(from)
-  }, [engine, loop, mode, silenced, position, span])
+  }, [engine, loop, mode, silenced, position, loopSpan])
 
   // The control bar's Play button plays as Space does here.
   useEffect(() => transport.registerPlay(() => void togglePlay()), [togglePlay])
@@ -187,9 +204,9 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   useEffect(() => {
     engine.mode = mode
     engine.muted = silenced
-    engine.loop = loop ? { start: span.start, end: span.end } : null
+    engine.loop = loop ? { start: loopSpan.start, end: loopSpan.end } : null
     void engine.refresh()
-  }, [engine, mode, loop, silenced, span])
+  }, [engine, mode, loop, silenced, loopSpan])
 
   useShortcuts({
     playStop: () => void togglePlay(),
@@ -198,6 +215,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     zoomIn: () => zoomBy(1.5),
     zoomOut: () => zoomBy(1 / 1.5),
     zoomFit: () => zoomToFit(),
+    zoomToSelection: () => zoomTo(window_ ?? loopRange ?? span),
+    zoomBack: () => zoomBack(),
     modeOriginal: () => setMode('original'),
     modePattern: () => setMode('pattern'),
     modeLayered: () => setMode('layered'),
@@ -315,7 +334,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         <div className="topbar">
           <button className="primary" onClick={() => void togglePlay()}>{playing ? 'Pause' : 'Play'}</button>
           <button onClick={() => seek(0)}>To start</button>
-          <button className={loop ? 'on' : ''} onClick={() => setLoop(!loop)} title="L">Loop section</button>
+          <button className={loop ? 'on' : ''} onClick={() => setLoop(!loop)}
+                  title={withKeys(loopRange ? 'Loop the brace (draw it in the ruler under the sections)' : 'Loop the selected section (or draw a loop brace in the ruler)', 'loop')}>Loop</button>
           <span className="mono">{formatTime(position)} · bar {barAt(project, position)}</span>
           <select value={mode} onChange={e => setMode(e.target.value as SourceMode)} title="1 to 4">
             <option value="original">Original</option>
@@ -351,12 +371,19 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           {busy && <span className="dim">{busy}…</span>}
         </div>
 
+        <div className="timeline-row overview-row">
+          <div className="lane-head mix-head dim" title="The whole song: drag the box to scroll, click to jump">Overview</div>
+          <Overview project={project} view={view} visible={trackWidth / view.pxPerSec} position={position} loopRange={loop ? loopSpan : null}
+                    onScroll={start => setView(v => ({ ...v, start }))} />
+        </div>
         <div className="timeline-row ruler-row">
           <div className="lane-head mix-head">
             <Fader label="Pattern" value={levels.drums} reset={0.95} onChange={v => engine.setLevel('drums', v)}
                    title="Volume of every lane's samples together" />
           </div>
           <Timeline project={project} view={view} position={position} onWheel={onWheel} onWidth={setTrackWidth}
+                    loopRange={loopRange} loopOn={loop}
+                    onLoopRange={r => transport.set({ loopRange: r, loop: r !== null ? true : loop })}
                     snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow}
                     selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
                     onMoveCut={(index, bar) => {
@@ -367,7 +394,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                     }} />
         </div>
 
-        <div className="lanes">
+        <div className="pinned-tracks">
           <AudioTrack name="song" label="Song" project={project} view={view} position={position} onWheel={onWheel} engine={engine}
                       level={levels.song} onLevel={v => engine.setLevel('song', v)} tall />
           <div className="track-group" onClick={() => setStemsOpen(o => !o)} title="The drum stem and each kit stem, separated from the song">
@@ -379,6 +406,9 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                         position={position} onWheel={onWheel} engine={engine}
                         level={engine.stemLevel(stem)} onLevel={v => engine.setStemLevel(stem, v)} />
           ))}
+        </div>
+
+        <div className="lanes">
           {project.instruments.length === 0 && (
             <div className="empty-lanes">
               <p>An empty grid. Add instruments one by one: each gets the closest drum one-shot from your library, and
@@ -399,7 +429,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow} snapTime={snapTime}
                      onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
                      sectionIndex={selectedSection}
-                     muted={muted.has(lane.id)} soloed={soloed.has(lane.id)} selected={selectedLane === lane.id}
+                     muted={muted.has(lane.id)} soloed={soloed.has(lane.id)} selected={selectedLane === lane.id} height={trackHeight}
                      onSelect={() => layout.set({ selectedLane: lane.id })}
                      onSolo={() => setSoloed(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      level={levels.lanes[lane.id] ?? 1} onLevel={v => engine.setLaneLevel(lane.id, v)}
@@ -632,13 +662,18 @@ function hitWidth(project: Project, view: View, div: number) {
 
 // ---- Timeline: waveform, bar ruler, sections ----------------------------------------------
 
-function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_, onBeginWindow, selectedSection, onSeek, onSelectSection, onMoveCut }: {
+function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_, onBeginWindow, selectedSection, onSeek, onSelectSection, onMoveCut, loopRange, loopOn, onLoopRange }: {
   project: Project; view: View; position: number; onWheel: WheelHandler; onWidth: (width: number) => void; selectedSection: number
+  loopRange: Span | null; loopOn: boolean; onLoopRange: (range: Span | null) => void
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   onSeek: (t: number) => void; onSelectSection: (i: number) => void; onMoveCut: (index: number, bar: number) => void
 }) {
   const drag = useRef<{ index: number; bar: number } | null>(null)
   const [dragBar, setDragBar] = useState<{ index: number; bar: number } | null>(null)
+  // The loop brace (y 22-31): drag to draw it over whole bars, drag an end to move it, click it to
+  // switch looping, right-click to remove it.
+  const brace = useRef<{ anchor: number; moved: boolean } | null>(null)
+  const [braceDraft, setBraceDraft] = useState<Span | null>(null)
 
   const { ref, width } = useCanvas((ctx, w, h) => {
     ctx.fillStyle = cssVar('--panel')
@@ -664,7 +699,19 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
       ctx.fillRect(toX(barStart(project, dragBar.bar)) - 1, 0, 3, h)
     }
 
-    // Bar ruler (22..40).
+    // Loop brace (22..31).
+    const shownBrace = braceDraft ?? loopRange
+    ctx.fillStyle = cssVar('--sunken')
+    ctx.fillRect(0, 22, w, 9)
+    if (shownBrace) {
+      const bx0 = toX(shownBrace.start), bx1 = toX(shownBrace.end)
+      ctx.fillStyle = cssVar(loopOn || braceDraft ? '--accent' : '--line-strong')
+      ctx.fillRect(bx0, 23, bx1 - bx0, 7)
+      ctx.fillRect(bx0, 22, 2, 9)
+      ctx.fillRect(bx1 - 2, 22, 2, 9)
+    }
+
+    // Bar ruler (31..h).
     drawGrid(ctx, project, view, w, h, snapDiv)
     drawWindows(ctx, project, view, h, window_, true)
     const beats = project.grid.beatTimes
@@ -675,7 +722,7 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
     const barWide = (beats[Math.min(beats.length - 1, project.grid.beatsPerBar)] - beats[0]) * view.pxPerSec
     const every = barWide > 40 ? 1 : barWide > 12 ? 4 : 16
     for (let bar = firstBar; bar <= lastBar; bar++)
-      if ((bar - 1) % every === 0) ctx.fillText(String(bar), toX(barStart(project, bar)) + 3, 36)
+      if ((bar - 1) % every === 0) ctx.fillText(String(bar), toX(barStart(project, bar)) + 3, 42)
 
     // Playhead.
     ctx.fillStyle = cssVar('--accent')
@@ -697,7 +744,19 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
   return (
     <div className="canvas-wrap timeline">
       <canvas ref={ref}
+        onContextMenu={e => { if (e.nativeEvent.offsetY >= 22 && e.nativeEvent.offsetY < 31) { e.preventDefault(); onLoopRange(null) } }}
         onMouseDown={e => {
+          if (e.button !== 0) return
+          if (e.nativeEvent.offsetY >= 22 && e.nativeEvent.offsetY < 31) {
+            const t = timeAt(e.clientX)
+            const px = (x: number) => (x - view.start) * view.pxPerSec
+            const x = e.clientX - ref.current!.getBoundingClientRect().left
+            // Grabbing an end keeps the other end as the anchor.
+            if (loopRange && Math.abs(px(loopRange.start) - x) < 6) brace.current = { anchor: loopRange.end - 0.001, moved: false }
+            else if (loopRange && Math.abs(px(loopRange.end) - x) < 6) brace.current = { anchor: loopRange.start + 0.001, moved: false }
+            else brace.current = { anchor: t, moved: false }
+            return
+          }
           const index = e.nativeEvent.offsetY < 22 ? cutNear(e.clientX) : -1
           if (index > 0) { drag.current = { index, bar: project.sections[index].firstBar }; setDragBar(drag.current); return }
           const t = timeAt(e.clientX)
@@ -719,6 +778,12 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
           window.addEventListener('mouseup', up)
         }}
         onMouseMove={e => {
+          if (brace.current && e.buttons === 1) {
+            const a = barAt(project, brace.current.anchor), b = barAt(project, timeAt(e.clientX))
+            brace.current.moved = true
+            setBraceDraft({ start: barStart(project, Math.min(a, b)), end: barStart(project, Math.max(a, b) + 1) })
+            return
+          }
           if (!drag.current) return
           const { index } = drag.current
           const bar = Math.max(project.sections[index - 1].firstBar + 1, Math.min(project.sections[index].lastBar, barAt(project, timeAt(e.clientX) + 0.05)))
@@ -726,11 +791,75 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
           setDragBar(drag.current)
         }}
         onMouseUp={() => {
+          if (brace.current) {
+            const b = brace.current
+            brace.current = null
+            if (b.moved && braceDraft) onLoopRange(braceDraft)
+            else if (loopRange) transport.set(t => ({ loop: !t.loop }))
+            setBraceDraft(null)
+            return
+          }
           const d = drag.current
           drag.current = null
           setDragBar(null)
           if (d && d.bar !== project.sections[d.index].firstBar) onMoveCut(d.index, d.bar)
         }} />
+    </div>
+  )
+}
+
+// ---- Overview strip ---------------------------------------------------------------------
+
+/** The whole song in one strip: sections, waveform, the part in view (drag it), the loop and the playhead. */
+function Overview({ project, view, visible, position, loopRange, onScroll }: {
+  project: Project; view: View; visible: number; position: number; loopRange: Span | null; onScroll: (start: number) => void
+}) {
+  const [peaks, setPeaks] = useState<{ min: number[]; max: number[]; duration: number } | null>(null)
+  useEffect(() => { api.waveform(1500).then(setPeaks).catch(() => setPeaks(null)) }, [project.song.path])
+  const duration = project.song.duration
+  const drag = useRef<{ x: number; start: number } | null>(null)
+  const { ref, width } = useCanvas((ctx, w, h) => {
+    const toX = (t: number) => t / Math.max(duration, 0.001) * w
+    ctx.fillStyle = cssVar('--sunken')
+    ctx.fillRect(0, 0, w, h)
+    project.plan.forEach((s, i) => {
+      ctx.fillStyle = cssVar(i % 2 === 0 ? '--section-a' : '--section-b')
+      ctx.globalAlpha = 0.45
+      ctx.fillRect(toX(Math.max(0, s.start)), 0, toX(Math.min(duration, s.end)) - toX(Math.max(0, s.start)), h)
+      ctx.globalAlpha = 1
+    })
+    if (peaks) {
+      ctx.fillStyle = cssVar('--text-faint')
+      for (let x = 0; x < w; x++) {
+        const i = Math.floor(x / w * peaks.min.length)
+        const top = h / 2 - peaks.max[i] * (h / 2 - 2), bottom = h / 2 - peaks.min[i] * (h / 2 - 2)
+        ctx.fillRect(x, top, 1, Math.max(1, bottom - top))
+      }
+    }
+    if (loopRange) {
+      ctx.fillStyle = cssVar('--accent')
+      ctx.fillRect(toX(loopRange.start), 0, toX(loopRange.end) - toX(loopRange.start), 3)
+    }
+    ctx.strokeStyle = cssVar('--accent')
+    ctx.lineWidth = 1.5
+    ctx.strokeRect(toX(view.start) + 0.75, 0.75, Math.max(4, toX(view.start + visible) - toX(view.start)) - 1.5, h - 1.5)
+    ctx.fillStyle = cssVar('--text')
+    ctx.fillRect(Math.round(toX(position)), 0, 1, h)
+  })
+  const secondsAt = (clientX: number) => (clientX - ref.current!.getBoundingClientRect().left) / Math.max(1, width) * duration
+  return (
+    <div className="canvas-wrap overview">
+      <canvas ref={ref} style={{ cursor: 'grab' }}
+        onPointerDown={e => {
+          const t = secondsAt(e.clientX)
+          const inside = t >= view.start && t <= view.start + visible
+          const start = inside ? view.start : t - visible / 2
+          if (!inside) onScroll(start)
+          drag.current = { x: e.clientX, start }
+          ref.current!.setPointerCapture(e.pointerId)
+        }}
+        onPointerMove={e => { if (drag.current) onScroll(drag.current.start + (e.clientX - drag.current.x) / Math.max(1, width) * duration) }}
+        onPointerUp={() => { drag.current = null }} />
     </div>
   )
 }
@@ -795,8 +924,8 @@ function AudioTrack({ name, label, project, view, position, onWheel, engine, lev
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill, onDuplicate, onRename, onNote }: {
-  soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill, onDuplicate, onRename, onNote }: {
+  soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void; height: number
   lane: LaneView; project: Project; view: View; position: number; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
@@ -853,7 +982,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   useNativeWheel(ref, false, onWheel)
 
   return (
-    <div className={`lane ${selected ? 'selected' : ''}`}>
+    <div className={`lane ${selected ? 'selected' : ''}`} style={{ flex: `0 0 ${height}px`, maxHeight: 'none' }}>
       <div className="lane-head track-head" onMouseDown={onSelect}
            onContextMenu={e => { e.preventDefault(); onSelect(); setMenu({ x: e.clientX, y: e.clientY }) }}>
         <span className="track-colour" style={{ background: lane.colour }} />

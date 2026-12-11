@@ -13,6 +13,8 @@ export type Layout = {
   /** What the detail region shows: the selected clip, or the selected lane's device chain. */
   detailView: 'clip' | 'device'
   sizes: { browser: number; detail: number }
+  /** Height of a lane track in the arrangement (Alt+wheel), CSS pixels. */
+  trackHeight: number
   /** The selected lane (instrument id), shared by the views that work on one lane. */
   selectedLane: string | null
 }
@@ -23,6 +25,7 @@ const DEFAULT: Layout = {
   regions: { browser: true, detail: true },
   detailView: 'clip',
   sizes: { browser: 220, detail: 180 },
+  trackHeight: 76,
   selectedLane: null,
 }
 
