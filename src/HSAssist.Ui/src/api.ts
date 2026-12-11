@@ -64,6 +64,9 @@ export type Project = {
   hits: Hit[]
 }
 
+/** A lane's sample box: where its sample starts and ends (ms; end 0 = the file's end) and its gain. */
+export type ClipTrim = { startMs: number; endMs: number; gainDb: number }
+
 export type Instrument = { id: string; type: string; name: string | null; note: number | null }
 
 export type SavedProject = { folder: string; song: string; name: string; source: string | null; instruments: string[] | null; saved: string }
@@ -125,6 +128,13 @@ export const api = {
   addHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/add', { lane, time }),
   rejectHit: (lane: string, time: number) => call<Project>('POST', '/api/hits/reject', { lane, time }),
   moveHit: (lane: string, from: number, to: number) => call<Project>('POST', '/api/hits/move', { lane, from, to }),
+  /** Several hits at once, one undo step (draw mode). */
+  addHits: (lane: string, times: number[]) => call<Project>('POST', '/api/hits/add-many', { lane, times }),
+  /** Moves a lane's hits in [start, end) onto a grid of `division` slots per beat, one undo step. */
+  quantise: (lane: string, start: number, end: number, division: number) => call<Project>('POST', '/api/hits/quantise', { lane, start, end, division }),
+  /** Each lane's sample box: start and end in ms (0 = the sample's end) and gain in dB. */
+  clips: () => call<Record<string, ClipTrim>>('GET', '/api/clips'),
+  setClip: (lane: string, trim: ClipTrim) => call<Record<string, ClipTrim>>('PUT', `/api/clips/${encodeURIComponent(lane)}`, trim),
   autofill: (start: number, end: number, lane?: string) =>
     call<{ project: Project; report: { lanes: string[]; examples: number; attacks: number; unknown: number; perLane: Record<string, number> } }>(
       'POST', '/api/autofill', { start, end, lane }),

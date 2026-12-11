@@ -2,6 +2,7 @@ import { useRef, type ReactNode } from 'react'
 import { fileName, type Project } from '../api'
 import { layout, useLayout } from '../layout'
 import { withKeys } from '../shortcuts'
+import { slots } from '../slots'
 import './shell.css'
 
 /** A bar between two regions that resizes the one it belongs to. */
@@ -62,11 +63,12 @@ function Detail({ project }: { project: Project }) {
       </div>
       {!lane ? <p className="dim">No lanes yet.</p>
         : detailView === 'clip'
-          ? <div className="detail-body">
-              <div><span className="dim">Lane</span> {lane.name ?? lane.id} <span className="dim">({lane.type})</span></div>
-              <div><span className="dim">Sample</span> {samples.map(fileName).join(', ') || 'none'}
-                {project.laneSamples[lane.id]?.auto && <span className="dim"> (closest one-shot)</span>}</div>
-              <div><span className="dim">Hits</span> {project.hits.filter(h => h.sampleLane === lane.id && !h.silent).length}</div>
+          ? <div className="clip-slot" ref={slots.setClip}>
+              {/* The arrangement draws the clip view here; this shows only while it has not. */}
+              <div className="detail-body">
+                <div><span className="dim">Lane</span> {lane.name ?? lane.id} <span className="dim">({lane.type})</span></div>
+                <div><span className="dim">Sample</span> {samples.map(fileName).join(', ') || 'none'}</div>
+              </div>
             </div>
           : <div className="detail-body chain">
               <span className="device">Pitch</span><span className="dim">→</span>

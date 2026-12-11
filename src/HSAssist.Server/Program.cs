@@ -31,6 +31,7 @@ var api = app.MapGroup("/api");
 api.MapOsu();
 api.MapTiming();
 api.MapAutomation();
+api.MapClips();
 
 api.MapGet("/status", (AppState s) => Results.Json(new
 {
@@ -137,6 +138,8 @@ api.MapGet("/projects", (AppState s) => Results.Json(
 api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.AddHit(request.Lane, request.Time)));
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
 api.MapPost("/hits/move", (AppState s, MoveRequest request) => Mutate(s, p => p.MoveHit(request.Lane, request.From, request.To)));
+api.MapPost("/hits/add-many", (AppState s, AddHitsRequest request) => Mutate(s, p => p.AddHits(request.Lane, request.Times)));
+api.MapPost("/hits/quantise", (AppState s, QuantiseRequest request) => Mutate(s, p => p.QuantiseHits(request.Lane, request.Start, request.End, request.Division)));
 api.MapPost("/export", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(new { path = s.Session.ExportMidi() }));
 api.MapPost("/export/mp3", (AppState s, Mp3Request request) =>
 {
@@ -319,6 +322,8 @@ record LanesRequest(List<string> Lanes);
 record SampleRequest(string? Path);
 record AutofillRequest(double Start, double End, string? Lane = null);
 record MoveRequest(string Lane, double From, double To);
+record QuantiseRequest(string Lane, double Start, double End, int Division);
+record AddHitsRequest(string Lane, List<double> Times);
 record ProjectRequest(string Folder);
 record AutoDetectRequest(bool On);
 record InstrumentRequest(string? Type, string? Name, int? Note);

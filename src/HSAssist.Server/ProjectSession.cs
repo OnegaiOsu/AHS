@@ -232,6 +232,38 @@ public sealed class ProjectSession
         Correct(lane, to, add: true);
     });
 
+    /// <summary>Adds several hits to a lane in one undo step (the clip view's draw mode).</summary>
+    public void AddHits(string lane, IReadOnlyList<double> times)
+    {
+        if (times.Count == 0) return;
+        Edit($"Draw {times.Count} {lane} hits", () => { foreach (double t in times) Correct(lane, t, add: true); });
+    }
+
+    /// <summary>
+    /// Moves every hit of a lane in [start, end) onto the nearest slot of a grid with
+    /// <paramref name="division"/> slots per beat (one undo step). Hits already on a slot stay.
+    /// Returns how many moved.
+    /// </summary>
+    public int QuantiseHits(string lane, double start, double end, int division)
+    {
+        if (division < 1 || division > 32) throw new ArgumentException("The grid division must be 1 to 32 slots per beat.");
+        int moved = 0;
+        Edit($"Quantise {lane}", () =>
+        {
+            var own = Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent
+                                      && h.OutputTime >= start && h.OutputTime < end).ToList();
+            foreach (var hit in own)
+            {
+                double target = Grid.TimeAt(Math.Round(Grid.BeatPosition(hit.OutputTime) * division) / division);
+                if (Math.Abs(target - hit.OutputTime) <= 0.001) continue;
+                Correct(lane, hit.Time, add: false);
+                Correct(lane, target, add: true);
+                moved++;
+            }
+        });
+        return moved;
+    }
+
     private void Correct(string lane, double time, bool add)
     {
         var fixes = Fixes(lane);

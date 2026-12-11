@@ -6,7 +6,7 @@
 // was still loading when something newer started (a sample buffer, the song file) finds its
 // generation stale and never plays, so nothing can leak in after a stop.
 import { useSyncExternalStore } from 'react'
-import { api, type Hit, type Project } from './api'
+import { api, type ClipTrim, type Hit, type Project } from './api'
 
 export type SourceMode = 'original' | 'pattern' | 'layered' | 'replaced'
 
@@ -261,6 +261,33 @@ export class AudioEngine {
    * sample inside the loop (see setTrial); otherwise it plays once. With `toggle`, playing the same
    * one-shot again stops it.
    */
+  /** Each lane's sample box (start, end, gain), as the export bakes it. */
+  private clips: Record<string, ClipTrim> = {}
+  setClips(clips: Record<string, ClipTrim>) { this.clips = clips }
+  /** The playable bounds of a buffer under a sample box: offset and duration in seconds, and linear gain. */
+  private bounds(buffer: AudioBuffer, trim?: ClipTrim): { offset: number; duration?: number; gain: number } {
+    if (!trim) return { offset: 0, gain: 1 }
+    const offset = Math.min(buffer.duration, Math.max(0, trim.startMs / 1000))
+    const end = trim.endMs > 0 ? Math.min(buffer.duration, trim.endMs / 1000) : buffer.duration
+    return { offset, duration: Math.max(0.001, end - offset), gain: Math.pow(10, trim.gainDb / 20) }
+  }
+
+  /** Plays a sample once through a sample box (the clip view's Play). */
+  async previewClip(path: string, trim: ClipTrim) {
+    this.stopAll()
+    const generation = this.generation
+    const buffer = await this.load(api.sampleUrl(path))
+    await this.context.resume()
+    if (generation !== this.generation) return
+    const { offset, duration, gain } = this.bounds(buffer, trim)
+    const node = this.context.createGain()
+    node.gain.value = gain
+    node.connect(this.masterGain)
+    const source = this.start(buffer, node, this.context.currentTime, offset, duration)
+    this.update({ now: { kind: 'sample', tag: path } })
+    source.onended = () => { if (generation === this.generation) this.stopAll() }
+  }
+
   async preview(path: string, toggle = true, lane?: string) {
     if (lane && this.playing) { this.setTrial(lane, path); return }
     if (toggle && this.now?.kind === 'sample' && this.now.tag === path) { this.stopAll(); return }
@@ -437,7 +464,11 @@ export class AudioEngine {
       }
       // osu!'s volume curve (amplitude grows with volume^1.5), as Mapping Tools mixes it.
       if (values) gain.gain.value *= 0.995 * Math.pow(values.volume / 100, 1.5) + 0.005
-      const source = this.start(buffer, gain, when)
+      // The lane's sample box (not for a sample being auditioned in its place).
+      const box = this.trial?.lane === hit.sampleLane ? undefined : this.clips[hit.sampleLane]
+      const { offset, duration, gain: boxGain } = this.bounds(buffer, box)
+      gain.gain.value *= boxGain
+      const source = this.start(buffer, gain, when, offset, duration)
       if (values && values.pitch !== 0) source.playbackRate.value = Math.pow(2, values.pitch / 12)
     }
   }

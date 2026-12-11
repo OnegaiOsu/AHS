@@ -54,6 +54,13 @@ public sealed class AutomationTests : IDisposable
         Assert.Equal(2, audio.ChannelCount);
         Assert.True(audio.Channels[0].Max(Math.Abs) < audio.Channels[1].Max(Math.Abs));   // panned right
 
+        // The sample box: start 20 ms, end 70 ms, -6 dB is its own cached sound, 50 ms long.
+        string boxed = SampleBouncer.Bounce(source, 0, 0, cache, new SampleTrim(20, 70, -6));
+        Assert.NotEqual(source, boxed);
+        var box = AudioFile.Read(boxed);
+        Assert.InRange(box.Length, 2200, 2210);
+        Assert.InRange(box.Channels[0].Max(Math.Abs), 0.24f, 0.26f);
+
         var written = File.GetLastWriteTimeUtc(up);
         Assert.Equal(up, SampleBouncer.Bounce(source, 0.5, 12, cache));
         Assert.Equal(written, File.GetLastWriteTimeUtc(up));     // cached, not rendered again

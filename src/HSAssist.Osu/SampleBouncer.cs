@@ -5,6 +5,12 @@ using HSAssist.Core.Audio;
 
 namespace HSAssist.Osu;
 
+/// <summary>A lane's sample box: where the sample starts and ends (ms in the file; 0 = its own end) and its gain.</summary>
+public sealed record SampleTrim(double StartMs = 0, double EndMs = 0, double GainDb = 0)
+{
+    public bool Neutral => StartMs <= 0 && EndMs <= 0 && Math.Abs(GainDb) < 1e-9;
+}
+
 /// <summary>
 /// Bakes pan and pitch into a sample file, once per distinct sound (the bounce engine, E1/E2).
 /// Files are named by a hash of what made them (source file, its size and date, pan, pitch), so
@@ -16,29 +22,50 @@ public static class SampleBouncer
     private const int Version = 1;
 
     /// <summary>The file that plays <paramref name="source"/> at this pan and pitch (not rendered yet).</summary>
-    public static string PathFor(string source, double pan, double pitch, string cacheFolder)
+    public static string PathFor(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim = null)
     {
-        if (Math.Abs(pan) < 1e-9 && Math.Abs(pitch) < 1e-9) return source;
+        trim ??= new SampleTrim();
+        if (Math.Abs(pan) < 1e-9 && Math.Abs(pitch) < 1e-9 && trim.Neutral) return source;
         var info = new FileInfo(source);
         string key = string.Join('|', Version, Path.GetFullPath(source).ToLowerInvariant(),
             info.Exists ? info.Length : -1, info.Exists ? info.LastWriteTimeUtc.Ticks : 0,
-            pan.ToString("R", CultureInfo.InvariantCulture), pitch.ToString("R", CultureInfo.InvariantCulture));
+            pan.ToString("R", CultureInfo.InvariantCulture), pitch.ToString("R", CultureInfo.InvariantCulture),
+            trim.StartMs.ToString("R", CultureInfo.InvariantCulture), trim.EndMs.ToString("R", CultureInfo.InvariantCulture),
+            trim.GainDb.ToString("R", CultureInfo.InvariantCulture));
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         string label = string.Concat(Path.GetFileNameWithoutExtension(source).Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(24));
         return Path.Combine(cacheFolder, $"{label}-p{pan.ToString("0.##", CultureInfo.InvariantCulture)}-t{pitch.ToString("0.##", CultureInfo.InvariantCulture)}-{hash}.wav");
     }
 
     /// <summary>Renders the sound if its file is not in the cache yet, and returns the file.</summary>
-    public static string Bounce(string source, double pan, double pitch, string cacheFolder)
+    public static string Bounce(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim = null)
     {
-        string path = PathFor(source, pan, pitch, cacheFolder);
+        string path = PathFor(source, pan, pitch, cacheFolder, trim);
         if (path == source || File.Exists(path) || !File.Exists(source)) return path;
         Directory.CreateDirectory(cacheFolder);
-        var audio = Render(AudioFile.Read(source), pan, pitch);
+        var audio = Render(Trim(AudioFile.Read(source), trim ?? new SampleTrim()), pan, pitch);
         string temp = path + ".tmp";
         SampleWriter.WritePcm16(temp, audio);
         File.Move(temp, path, overwrite: true);
         return path;
+    }
+
+    /// <summary>The sample box: cut to start and end (a 2 ms fade where the end cuts the sound) and the gain applied.</summary>
+    public static AudioBuffer Trim(AudioBuffer audio, SampleTrim trim)
+    {
+        if (trim.Neutral) return audio;
+        int from = Math.Clamp((int)Math.Round(trim.StartMs / 1000 * audio.SampleRate), 0, Math.Max(0, audio.Length - 1));
+        int to = trim.EndMs > 0 ? Math.Clamp((int)Math.Round(trim.EndMs / 1000 * audio.SampleRate), from + 1, audio.Length) : audio.Length;
+        float gain = (float)Math.Pow(10, trim.GainDb / 20);
+        int fade = trim.EndMs > 0 ? Math.Min(to - from, audio.SampleRate / 500) : 0;
+        var channels = audio.Channels.Select(c =>
+        {
+            var part = new float[to - from];
+            for (int i = 0; i < part.Length; i++) part[i] = c[from + i] * gain;
+            for (int i = 0; i < fade; i++) part[part.Length - 1 - i] *= (float)i / fade;
+            return part;
+        }).ToArray();
+        return new AudioBuffer(audio.SampleRate, channels);
     }
 
     /// <summary>

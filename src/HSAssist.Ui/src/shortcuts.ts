@@ -11,7 +11,7 @@ export type ShortcutId =
   | 'playStop' | 'loop' | 'follow' | 'zoomIn' | 'zoomOut' | 'zoomFit'
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
-  | 'renameLane' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
+  | 'renameLane' | 'gridNarrower' | 'gridWider' | 'gridTriplet' | 'gridSnap' | 'gridAdaptive' | 'drawMode' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -62,6 +62,13 @@ export const SHORTCUTS: Shortcut[] = [
     match: e => e.ctrlKey && !e.shiftKey && !typing(e) && key(e) === 'r' },
   { id: 'splitClip', keys: 'Ctrl+E', description: 'Split the section at the playhead', scope: 'editor', prevent: true,
     match: e => e.ctrlKey && !typing(e) && key(e) === 'e' },
+  { id: 'gridNarrower', keys: 'Ctrl+1', description: 'Narrower grid', scope: 'editor', prevent: true, match: e => e.ctrlKey && !e.altKey && e.key === '1' },
+  { id: 'gridWider', keys: 'Ctrl+2', description: 'Wider grid', scope: 'editor', prevent: true, match: e => e.ctrlKey && !e.altKey && e.key === '2' },
+  { id: 'gridTriplet', keys: 'Ctrl+3', description: 'Triplet grid on or off', scope: 'editor', prevent: true, match: e => e.ctrlKey && !e.altKey && e.key === '3' },
+  { id: 'gridSnap', keys: 'Ctrl+4', description: 'Snap to the grid on or off', scope: 'editor', prevent: true, match: e => e.ctrlKey && !e.altKey && e.key === '4' },
+  { id: 'gridAdaptive', keys: 'Ctrl+5', description: 'Grid follows the zoom, or stays fixed', scope: 'editor', prevent: true, match: e => e.ctrlKey && !e.altKey && e.key === '5' },
+  { id: 'drawMode', keys: 'B', description: 'Draw mode in the clip view: drag to place a hit on every grid cell', scope: 'editor',
+    match: e => !typing(e) && !e.ctrlKey && key(e) === 'b' },
   { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
     match: e => !typing(e) && e.code === 'Space' },
   { id: 'loop', keys: 'Ctrl+L', description: 'Loop on or off (the loop brace, else the selected section); L too', scope: 'editor', prevent: true,
@@ -73,10 +80,10 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'zoomToSelection', keys: 'Z', description: 'Zoom to the selection (window, loop brace, or section)', scope: 'editor',
     match: e => !typing(e) && !e.ctrlKey && key(e) === 'z' },
   { id: 'zoomBack', keys: 'X', description: 'Back to the view before Z', scope: 'editor', match: e => !typing(e) && !e.ctrlKey && key(e) === 'x' },
-  { id: 'modeOriginal', keys: '1', description: 'Hear the original song', scope: 'editor', match: e => !typing(e) && e.key === '1' },
-  { id: 'modePattern', keys: '2', description: 'Hear the pattern only', scope: 'editor', match: e => !typing(e) && e.key === '2' },
-  { id: 'modeLayered', keys: '3', description: 'Hear the song and the pattern', scope: 'editor', match: e => !typing(e) && e.key === '3' && !(e.ctrlKey && e.altKey) },
-  { id: 'modeReplaced', keys: '4', description: 'Hear the pattern in place of the drums', scope: 'editor', match: e => !typing(e) && e.key === '4' && !(e.ctrlKey && e.altKey) },
+  { id: 'modeOriginal', keys: '1', description: 'Hear the original song', scope: 'editor', match: e => !typing(e) && !e.ctrlKey && e.key === '1' },
+  { id: 'modePattern', keys: '2', description: 'Hear the pattern only', scope: 'editor', match: e => !typing(e) && !e.ctrlKey && e.key === '2' },
+  { id: 'modeLayered', keys: '3', description: 'Hear the song and the pattern', scope: 'editor', match: e => !typing(e) && !e.ctrlKey && e.key === '3' },
+  { id: 'modeReplaced', keys: '4', description: 'Hear the pattern in place of the drums', scope: 'editor', match: e => !typing(e) && !e.ctrlKey && e.key === '4' },
 
   { id: 'tap', keys: 'T', description: 'Tap along to sync the tempo', scope: 'timing', prevent: true,
     match: e => !typing(e) && key(e) === 't' },

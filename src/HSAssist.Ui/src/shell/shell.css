@@ -53,3 +53,16 @@
 .pinned-tracks { flex: 0 0 auto; max-height: 45%; overflow-y: auto; display: flex; flex-direction: column;
   border-bottom: 2px solid var(--line-strong); }
 .arrangement .lane { min-height: 0; }
+
+/* The clip view in the detail region: the sample box on the left, the hit editor on the right. */
+.detail { display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.clip-slot { min-height: 0; height: 100%; }
+.clip-slot:has(.clip-view) > .detail-body { display: none; }
+.clip-view { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); height: 100%; min-height: 0; }
+.sample-box { display: grid; grid-template-rows: auto minmax(40px, 1fr) auto; border-right: 1px solid var(--line); min-height: 0; }
+.hit-editor { display: grid; grid-template-rows: auto minmax(40px, 1fr); min-height: 0; min-width: 0; }
+.clip-toolbar { display: flex; gap: 6px; align-items: center; padding: 3px 8px; font-size: 12px; white-space: nowrap; overflow: hidden; }
+.clip-toolbar label { display: inline-flex; gap: 4px; align-items: center; }
+.clip-toolbar input[type="range"] { width: 90px; }
+.sample-wave, .hit-canvas { min-height: 40px; }
+.track-colour-inline { display: inline-block; width: 4px; height: 14px; border-radius: 1px; }

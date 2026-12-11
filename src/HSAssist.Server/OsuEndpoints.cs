@@ -207,31 +207,33 @@ public static class OsuEndpoints
     {
         var order = p.Instruments.ToList();
         var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
+        var clips = ClipEndpoints.Load(p);
         string bounces = Path.Combine(WorkFolder(p), "bounce");
         var hits = p.Hits.Where(h => !h.Silent && (!settings.ConfirmedOnly || h.Confirmed)).ToList();
         int suggested = hits.Count(h => !h.Confirmed);
         var layers = new List<OsuLayer>();
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
-        var sounds = new Dictionary<(string, double, double), string>();
-        string SoundOf(string file, AutomationValues v)
+        var sounds = new Dictionary<(string, double, double, SampleTrim?), string>();
+        string SoundOf(string file, AutomationValues v, SampleTrim? trim)
         {
-            if (v.NeutralSound) return file;
-            if (sounds.TryGetValue((file, v.Pan, v.Pitch), out var done)) return done;
-            return sounds[(file, v.Pan, v.Pitch)] = render
-                ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces)
-                : SampleBouncer.PathFor(file, v.Pan, v.Pitch, bounces);
+            if (v.NeutralSound && trim is null) return file;
+            if (sounds.TryGetValue((file, v.Pan, v.Pitch, trim), out var done)) return done;
+            return sounds[(file, v.Pan, v.Pitch, trim)] = render
+                ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim)
+                : SampleBouncer.PathFor(file, v.Pan, v.Pitch, bounces, trim);
         }
         foreach (var lane in hits.GroupBy(h => h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
             var slot = SlotOf(p, settings, lane.Key);
+            var trim = clips.GetValueOrDefault(lane.Key);
             int priority = order.FindIndex(id => id.Equals(lane.Key, StringComparison.OrdinalIgnoreCase));
             var placed = lane.SelectMany(h =>
                 {
                     var values = automation.At(lane.Key, h.OutputTime);
                     double volume = Math.Round(Math.Clamp(values.Volume / 100 * Step(h.Velocity, settings.VelocitySteps), 0.05, 1), 4);
                     double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
-                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(file, values), Volume: volume, Ms: ms));
+                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(file, values, trim), Volume: volume, Ms: ms));
                 })
                 .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))

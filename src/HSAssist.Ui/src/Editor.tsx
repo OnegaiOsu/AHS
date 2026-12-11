@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, barAt, barStart, beatAtTime, fileName, timeAtBeat, type Hit, type Project, type SectionEntry } from './api'
+import { api, barAt, barStart, beatAtTime, fileName, timeAtBeat, type ClipTrim, type Hit, type Project, type SectionEntry } from './api'
 import { gainOf, useEngine, type AudioEngine, type SourceMode } from './audio'
 import { Fader } from './Fader'
 import { SamplePicker } from './SamplePicker'
 import type { Notify } from './toast'
-import { layout, useLayout } from './layout'
+import { gridStep, layout, useLayout } from './layout'
+import { useClipSlot } from './slots'
+import { ClipView } from './Clip'
+import { createPortal } from 'react-dom'
 import { useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
 
@@ -38,7 +41,7 @@ export function laneViews(project: Project): LaneView[] {
   })
 }
 
-type View = { start: number; pxPerSec: number }
+export type View = { start: number; pxPerSec: number }
 type Span = { start: number; end: number }
 
 /** Snap settings: grid cells per beat (0 = off). Triplets divide the beat in 3 (1/8T) or 6 (1/16T). */
@@ -46,12 +49,8 @@ const SNAPS = [
   { label: 'Off', div: 0 }, { label: '1/4', div: 1 }, { label: '1/8', div: 2 }, { label: '1/16', div: 4 },
   { label: '1/32', div: 8 }, { label: '1/8T', div: 3 }, { label: '1/16T', div: 6 },
 ]
-const SNAP_KEY = 'hsassist.snap'
 const MIN_WINDOW = 20, MAX_WINDOW = 60
 
-function loadSnap() {
-  try { const v = Number(localStorage.getItem(SNAP_KEY)); return SNAPS.some(s => s.div === v) && localStorage.getItem(SNAP_KEY) !== null ? v : 4 } catch { return 4 }
-}
 
 const MIN_PX_PER_SEC = 2, MAX_PX_PER_SEC = 800
 /** A wheel handler for a canvas: `horizontal` means a plain wheel scrolls the song (the timeline). */
@@ -76,7 +75,11 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const [playing, setPlaying] = useState(false)
   const [mode, setMode] = useState<SourceMode>('layered')
   const setLoop = (l: boolean | ((l: boolean) => boolean)) => transport.set(t => ({ loop: typeof l === 'function' ? l(t.loop) : l }))
-  const [snapDiv, setSnapDiv] = useState(loadSnap)
+  const { snapDiv: chosenDiv, adaptiveGrid } = useLayout()
+  const lastDiv = useRef(chosenDiv || 4)
+  const [clips, setClips] = useState<Record<string, ClipTrim>>({})
+  const [drawMode, setDrawMode] = useState(false)
+  const clipSlot = useClipSlot()
   const [window_, setWindow] = useState<Span | null>(null)     // the autofill example window
   const [selectedSection, setSelectedSection] = useState(0)
   const [pickerLane, setPickerLane] = useState<string | null>(null)
@@ -218,6 +221,12 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     zoomToSelection: () => zoomTo(window_ ?? loopRange ?? span),
     zoomBack: () => zoomBack(),
     splitClip: () => splitAtPlayhead(),
+    gridNarrower: () => changeSnap(gridStep(chosenDiv, 'narrower', lastDiv.current)),
+    gridWider: () => changeSnap(gridStep(chosenDiv, 'wider', lastDiv.current)),
+    gridTriplet: () => changeSnap(gridStep(chosenDiv, 'triplet', lastDiv.current)),
+    gridSnap: () => changeSnap(gridStep(chosenDiv, 'snap', lastDiv.current)),
+    gridAdaptive: () => layout.set(l => ({ adaptiveGrid: !l.adaptiveGrid })),
+    drawMode: () => setDrawMode(d => !d),
     modeOriginal: () => setMode('original'),
     modePattern: () => setMode('pattern'),
     modeLayered: () => setMode('layered'),
@@ -238,15 +247,33 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     if (index >= 0) setSelectedSection(index)
   }, [engine, project, setView, trackWidth])
 
+  // Ctrl+5: an adaptive grid picks the finest straight (or triplet) cell at least 12 px wide.
+  const snapDiv = useMemo(() => {
+    if (!adaptiveGrid || chosenDiv === 0) return chosenDiv
+    const family = chosenDiv === 3 || chosenDiv === 6 ? [6, 3] : [8, 4, 2, 1]
+    return family.find(d => cellPx(project, view, d) >= 12) ?? family[family.length - 1]
+  }, [adaptiveGrid, chosenDiv, project, view])
   const snapTime = useCallback((time: number) => {
     if (snapDiv === 0) return time
     const beats = project.grid.beatTimes
     return timeAtBeat(beats, Math.round(beatAtTime(beats, time) * snapDiv) / snapDiv)
   }, [project, snapDiv])
-  const changeSnap = (div: number) => {
-    setSnapDiv(div)
-    try { localStorage.setItem(SNAP_KEY, String(div)) } catch { /* not remembered */ }
+  // The project's sample boxes, for playback and the clip view.
+  useEffect(() => { api.clips().then(c => { setClips(c); engine.setClips(c) }).catch(() => { /* none yet */ }) }, [engine, project.song.path])
+  const saveClip = useRef<number | null>(null)
+  const changeClip = (lane: string, trim: ClipTrim) => {
+    const next = { ...clips, [lane]: trim }
+    setClips(next)
+    engine.setClips(next)
+    if (saveClip.current) window.clearTimeout(saveClip.current)
+    saveClip.current = window.setTimeout(() => void api.setClip(lane, trim).catch(e => onError((e as Error).message)), 350)
   }
+  const changeSnap = (div: number) => {
+    if (div > 0) lastDiv.current = div
+    layout.set({ snapDiv: div })
+    try { localStorage.setItem('hsassist.snap', String(div)) } catch { /* not remembered */ }
+  }
+
 
   // ---- Autofill window: Shift+drag on the timeline or a lane, or 30 s from the playhead ----------
   // Dragging across the timeline or an empty part of a lane picks the window; it never grows past
@@ -335,6 +362,15 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     void saveSections(project.sections.map((s, i) => i === selectedSection ? { ...s, name } : s))
   }
 
+  // The clip view shows the selected lane (else the first) in the selected section.
+  const clipLane = laneViews(project).find(l => l.id === selectedLane) ?? laneViews(project)[0]
+  const clipSamples = (() => {
+    if (!clipLane) return { files: [] as string[], auto: true }
+    const groups = project.soundLanes[clipLane.id] ?? []
+    if (groups.length > 0) return { files: [...new Set(groups.map(g => g.sample).filter((x): x is string => !!x))], auto: groups.every(g => g.sampleAuto) }
+    return project.laneSamples[clipLane.id] ?? { files: [], auto: true }
+  })()
+
   return (
     <div className="main">
       <div className="editor">
@@ -351,7 +387,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
             <option value="replaced">Drums replaced</option>
           </select>
           <label title="Grid: where added and moved hits land, and the grid lines">
-            Grid <select value={snapDiv} onChange={e => changeSnap(Number(e.target.value))}>
+            Grid <select value={chosenDiv} onChange={e => changeSnap(Number(e.target.value))}>
               {SNAPS.map(s => <option key={s.div} value={s.div}>{s.label}</option>)}
             </select>
           </label>
@@ -494,6 +530,22 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         </div>
       </div>
 
+      {clipSlot && clipLane && createPortal(
+        <ClipView project={project} lane={clipLane} sectionName={section.name} span={span} snapDiv={snapDiv} engine={engine}
+                  samples={clipSamples.files} auto={clipSamples.auto}
+                  trim={clips[clipLane.id] ?? { startMs: 0, endMs: 0, gainDb: 0 }} onTrim={t => changeClip(clipLane.id, t)}
+                  onSwap={() => setPickerLane(clipLane.id)} drawMode={drawMode} onDrawMode={setDrawMode}
+                  onAdd={t => run(`Adding a ${clipLane.label} hit`, () => api.addHit(clipLane.id, t))}
+                  onAddMany={times => run(`Drawing ${times.length} ${clipLane.label} hits`, () => api.addHits(clipLane.id, times))}
+                  onReject={t => run(`Removing a ${clipLane.label} hit`, () => api.rejectHit(clipLane.id, t))}
+                  onConfirm={t => run(`Confirming a ${clipLane.label} hit`, () => api.confirmHit(clipLane.id, t))}
+                  onMove={(from, to) => run(`Moving a ${clipLane.label} hit`, () => api.moveHit(clipLane.id, from, to))}
+                  onQuantise={() => run(`Quantising ${clipLane.label}`, () => api.quantise(clipLane.id, span.start, span.end, snapDiv || 4))}
+                  window_={window_} windowOk={windowOk} busy={busy !== null}
+                  onConfirmWindow={() => run(`Confirming ${clipLane.label} in the window`, () => api.confirmWindow(window_!.start, window_!.end, clipLane.id))}
+                  onAutofill={() => void autofill(clipLane.id)}
+                  onDetect={on => run(on ? `Using detected ${clipLane.label} hits` : `Clearing detected ${clipLane.label} hits`, () => api.setLaneDetect(clipLane.id, on))} />,
+        clipSlot)}
       {pickerLane && (
         <SamplePicker lane={pickerLane} type={project.instruments.find(i => i.id === pickerLane)?.type ?? pickerLane} project={project} engine={engine}
                       onAssign={files => (project.soundLanes[pickerLane]?.length ?? 0) > 0
@@ -517,7 +569,7 @@ function formatTime(t: number) {
  * the parent resizes or the density changes (UI zoom, Windows display scaling, or moving the window
  * to a monitor with other scaling).
  */
-function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void) {
+export function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [size, setSize] = useState({ width: 800, height: 72 })
   const dpr = useDevicePixelRatio()
@@ -595,19 +647,19 @@ function useDevicePixelRatio() {
   return dpr
 }
 
-function cssVar(name: string) {
+export function cssVar(name: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 }
 
 /** Pixels per grid cell around the view (beats differ slightly in length; the first visible one is used). */
-function cellPx(project: Project, view: View, div: number) {
+export function cellPx(project: Project, view: View, div: number) {
   const beats = project.grid.beatTimes
   const b = Math.max(0, Math.min(beats.length - 2, Math.floor(beatAtTime(beats, view.start))))
   return (beats[b + 1] - beats[b]) * view.pxPerSec / Math.max(1, div)
 }
 
 /** Bar lines, beat lines, and the snap grid's cell lines (each only when far enough apart to read). */
-function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: View, width: number, height: number, div = 4) {
+export function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: View, width: number, height: number, div = 4) {
   const beats = project.grid.beatTimes
   const perBar = project.grid.beatsPerBar
   const cells = Math.max(1, div)
@@ -664,7 +716,7 @@ function clipTitle(height: number) {
 }
 
 /** Hit boxes fill most of a grid cell (at least 5 px, at most 28 px), so they are easy to see and grab. */
-function hitWidth(project: Project, view: View, div: number) {
+export function hitWidth(project: Project, view: View, div: number) {
   return Math.max(5, Math.min(28, cellPx(project, view, div || 4) * 0.85))
 }
 
@@ -932,7 +984,7 @@ function AudioTrack({ name, label, project, view, position, onWheel, engine, lev
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDetect, windowOk, busy, onConfirmWindow, onAutofill, onDuplicate, onRename, onNote }: {
+function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
   soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void; height: number
   onSelectSection: (index: number) => void; onMoveCut: (index: number, bar: number) => void
   lane: LaneView; project: Project; view: View; position: number; onWheel: WheelHandler
@@ -945,10 +997,6 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
   onAdd: (t: number) => void; onReject: (t: number) => void; onRemoveLane: () => void
   onConfirm: (t: number) => void; onDetect: (on: boolean) => void
 }) {
-  const inWindow = window_ ? project.hits.filter(h => h.sampleLane === lane.id && !h.silent && h.time >= window_.start && h.time <= window_.end) : []
-  const confirmedInWindow = inWindow.filter(h => h.confirmed).length
-  const detect = project.detect[lane.id] ?? null
-  const detected = project.detectedCounts[lane.id] ?? 0
   const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
   const span = project.plan[sectionIndex]
   const inSection = hits.filter(h => h.time >= span.start && h.time < span.end).length
@@ -1043,22 +1091,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
         </div>
         <div className="controls">
           <Fader compact value={level} onChange={onLevel} title={`${lane.label} volume`} />
-          {window_ && (
-            <span className="lane-window" title="This lane in the window: Confirm marks its hits there as checked; Autofill learns from the confirmed ones and fills the rest of the song for this lane only">
-              <span className="dim mono">{confirmedInWindow}/{inWindow.length} ✓</span>
-              <button disabled={!windowOk || busy || confirmedInWindow === inWindow.length} onClick={onConfirmWindow}>Confirm</button>
-              <button className="primary" disabled={!windowOk || busy || confirmedInWindow + (inWindow.length - confirmedInWindow) < 2} onClick={onAutofill}>Autofill</button>
-            </span>
-          )}
         </div>
-        {detected > 0 && (detect === null
-          ? <div className="chip ask-chip">Detected {detected}:
-              <button className="primary" onClick={() => onDetect(true)}>Use</button>
-              <button onClick={() => onDetect(false)}>Clear</button>
-            </div>
-          : !window_ && <div className="chip">{detect ? `${detected} detected in use` : `${detected} detected not used`}
-              <button onClick={() => onDetect(!detect)}>{detect ? 'Clear' : 'Use'}</button>
-            </div>)}
         {menu && (
           <div className="lane-menu" style={{ left: menu.x, top: menu.y }} onMouseLeave={() => setMenu(null)} onClick={() => setMenu(null)}>
             <button onClick={onPick}>Change sample…</button>
@@ -1159,7 +1192,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
  * tick when checked; detected suggestions are a hollow outline with a faint fill, so what still needs a
  * listen stands out. Flagged hits get a flag cap and a dashed outline.
  */
-function drawHit(ctx: CanvasRenderingContext2D, hit: Hit, x: number, h: number, colour: string, width = 5) {
+export function drawHit(ctx: CanvasRenderingContext2D, hit: Hit, x: number, h: number, colour: string, width = 5) {
   const alpha = ctx.globalAlpha
   const full = h - 8, height = Math.max(4, full * (0.4 + 0.6 * hit.velocity)), top = 4 + full - height
   if (hit.confirmed) {
