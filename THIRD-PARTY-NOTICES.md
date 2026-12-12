@@ -25,3 +25,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 ```
+
+## NAudio.Vst3 (with NAudio.Core and NAudio.Midi 3.3.0)
+
+Source: https://github.com/naudio/NAudio (NuGet package NAudio.Vst3 3.3.0), used only by the plug-in host (src/HSAssist.PluginHost). Copyright © Mark Heath 2026. MIT licence (https://licenses.nuget.org/MIT); the permission notice is the same text as the one above.
+
+VST is a registered trademark of Steinberg Media Technologies GmbH.

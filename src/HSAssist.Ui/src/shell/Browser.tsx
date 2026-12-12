@@ -5,6 +5,7 @@ import { layout, useLayout } from '../layout'
 import { osuApi } from '../osuApi'
 import { useShortcuts, withKeys } from '../shortcuts'
 import type { Notify } from '../toast'
+import { PluginList } from './PluginList'
 
 /** The drag type a sample carries from the browser onto a lane. */
 export const SAMPLE_DRAG = 'application/x-hsassist-sample'
@@ -85,7 +86,7 @@ export function Browser({ project, setProject, engine, status, onError }: {
         </ul>
       </>}
 
-      {category === 'plugins' && <p className="dim browser-hint">Scanned VST3 plug-ins appear here with the plug-in steps (FabFilter first, then Serum).</p>}
+      {category === 'plugins' && <PluginList onError={onError} />}
       {category === 'devices' && <p className="dim browser-hint">The built-in Utility and Limiter appear here with the plug-in steps.</p>}
 
       {category === 'project' && <ul className="browser-list">

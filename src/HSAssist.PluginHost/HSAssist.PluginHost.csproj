@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The plug-in host: loads VST3 plug-ins in its own process, so a plug-in that crashes takes only
+       this process down, never the app. The app talks to it over a named pipe (HSAssist.Plugins). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HSAssist.Plugins\HSAssist.Plugins.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Chosen in the V0 spike (docs/vst3-spike.md). Pinned exactly. MIT; notice in THIRD-PARTY-NOTICES.md. -->
+    <PackageReference Include="NAudio.Vst3" Version="[3.3.0]" />
+  </ItemGroup>
+
+</Project>

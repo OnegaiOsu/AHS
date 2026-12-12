@@ -1,0 +1,65 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace HSAssist.Plugins;
+
+/// <summary>
+/// The pipe protocol between the app and HSAssist.PluginHost: one JSON object per line each way.
+/// A request is <c>{"id":1,"op":"load","args":{...}}</c>; its answer is
+/// <c>{"id":1,"ok":true,"result":{...}}</c> or <c>{"id":1,"ok":false,"error":"..."}</c>.
+/// </summary>
+public static class Protocol
+{
+    /// <summary>Both sides must agree on this; the app checks it with hello.</summary>
+    public const int Version = 1;
+
+    public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public static string Request(int id, string op, object? args) =>
+        new JsonObject { ["id"] = id, ["op"] = op, ["args"] = args is null ? null : JsonSerializer.SerializeToNode(args, Json) }.ToJsonString();
+
+    public static string Answer(int id, object? result) =>
+        new JsonObject { ["id"] = id, ["ok"] = true, ["result"] = result is null ? null : JsonSerializer.SerializeToNode(result, Json) }.ToJsonString();
+
+    public static string Failure(int id, string error) =>
+        new JsonObject { ["id"] = id, ["ok"] = false, ["error"] = error }.ToJsonString();
+}
+
+/// <summary>Operation names.</summary>
+public static class Ops
+{
+    public const string Hello = "hello";
+    public const string Scan = "scan";
+    public const string Load = "load";
+    public const string Unload = "unload";
+    public const string Parameters = "parameters";
+    public const string SetParameter = "setParameter";
+    public const string GetState = "getState";
+    public const string SetState = "setState";
+    public const string Quit = "quit";
+}
+
+public sealed record HelloResult(int Version, int ProcessId, string Library);
+
+/// <summary>One class (plug-in) inside a VST3 module.</summary>
+public sealed record PluginClass(string ClassId, string Name, string Vendor, string Version, string Category,
+                                 string SubCategories, bool IsInstrument, bool IsEffect);
+
+public sealed record ScanArgs(string Path);
+
+public sealed record LoadArgs(string Path, string ClassId, int SampleRate, int BlockSize);
+
+/// <summary>A loaded plug-in instance in the host.</summary>
+public sealed record LoadResult(int Instance, string Name, string Vendor, bool IsInstrument, int LatencySamples, int TailSamples,
+                                int Inputs, int Outputs, int ParameterCount, bool HasEditor);
+
+public sealed record InstanceArgs(int Instance);
+
+public sealed record SetParameterArgs(int Instance, uint Id, double Value);
+
+/// <summary>A parameter the user can see and change (not hidden, read-only, bypass or program change).</summary>
+public sealed record ParameterInfo(uint Id, string Title, string Units, int StepCount, double Default, double Value,
+                                   bool Automatable, string Display);
+
+/// <summary>A plug-in's whole state (component and controller), base64 in JSON.</summary>
+public sealed record StateBlob(int Instance, string State);

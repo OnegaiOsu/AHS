@@ -155,6 +155,9 @@ export const api = {
   save: () => call<{ saved: string }>('POST', '/api/project/save'),
   /** Copies the open project to a new folder under that name and opens the copy (File > Save As). */
   saveAs: (name: string) => call<Job>('POST', '/api/projects/save-as', { name }),
+  plugins: () => call<PluginsView>('GET', '/api/plugins'),
+  /** Scans the VST3 folders in the background: new and changed plug-ins only, or all of them (full). */
+  scanPlugins: (full: boolean) => call<PluginsView>('POST', `/api/plugins/scan?full=${full}`),
   settings: () => call<SettingsView>('GET', '/api/settings'),
   setSettings: (settings: AppSettings) => call<SettingsView>('PUT', '/api/settings', settings),
 }
@@ -189,3 +192,12 @@ export function beatAtTime(beats: number[], time: number): number {
 
 export const barStart = (p: Project, bar: number) => timeAtBeat(p.grid.beatTimes, (bar - 1) * p.grid.beatsPerBar)
 export const barAt = (p: Project, time: number) => Math.floor(beatAtTime(p.grid.beatTimes, time) / p.grid.beatsPerBar) + 1
+
+export type PluginEntry = { path: string; classId: string; name: string; vendor: string; version: string; category: string
+  subCategories: string; isInstrument: boolean; isEffect: boolean }
+export type PluginsView = {
+  folders: string[]; cacheFile: string; hostFound: boolean; modules: number
+  failed: { path: string; error: string }[]
+  plugins: PluginEntry[]
+  scan: { running: boolean; progress: { done: number; total: number; current: string | null; reused: number; failed: number } | null; error: string | null }
+}

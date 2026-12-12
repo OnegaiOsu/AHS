@@ -1,0 +1,69 @@
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { api, fileName, type PluginsView } from '../api'
+import type { Notify } from '../toast'
+
+/**
+ * The browser's Plug-ins: the VST3 plug-ins found in the Settings folders, by vendor, with a search.
+ * The first visit scans the folders (in the plug-in host, so a plug-in that crashes is only listed
+ * as failed); later visits read the cache, and Rescan picks up new and changed plug-ins.
+ */
+export function PluginList({ onError }: { onError: Notify }) {
+  const [view, setView] = useState<PluginsView | null>(null)
+  const [query, setQuery] = useState('')
+  const [showFailed, setShowFailed] = useState(false)
+
+  useEffect(() => {
+    let live = true
+    api.plugins().then(v => {
+      if (!live) return
+      setView(v)
+      if (v.modules === 0 && !v.scan.running && v.hostFound) api.scanPlugins(false).then(next => { if (live) setView(next) }).catch(e => onError((e as Error).message))
+    }).catch(e => onError((e as Error).message))
+    return () => { live = false }
+  }, [onError])
+  // While a scan runs, follow its progress.
+  const running = view?.scan.running ?? false
+  useEffect(() => {
+    if (!running) return
+    const id = window.setInterval(() => void api.plugins().then(setView).catch(() => { /* next tick */ }), 500)
+    return () => window.clearInterval(id)
+  }, [running])
+
+  const groups = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    const shown = (view?.plugins ?? []).filter(p => !q || `${p.name} ${p.vendor} ${p.subCategories}`.toLowerCase().includes(q))
+    const byVendor = new Map<string, typeof shown>()
+    for (const p of shown) byVendor.set(p.vendor || 'Unknown vendor', [...(byVendor.get(p.vendor || 'Unknown vendor') ?? []), p])
+    return [...byVendor.entries()]
+  }, [view, query])
+
+  if (!view) return <p className="dim browser-hint">Loading plug-ins…</p>
+  const progress = view.scan.progress
+  return <>
+    <div className="browser-search">
+      <input placeholder="Search plug-ins" value={query} onChange={e => setQuery(e.target.value)} />
+    </div>
+    <div className="plugin-scan dim">
+      {running && progress
+        ? <span title={progress.current ?? ''}>Scanning {progress.done} of {progress.total}{progress.current ? `: ${fileName(progress.current)}` : ''}</span>
+        : <span title={view.folders.join('\n')}>{view.plugins.length} plug-ins in {view.modules} files</span>}
+      <button disabled={running || !view.hostFound} onClick={e => void api.scanPlugins(e.shiftKey).then(setView).catch(err => onError((err as Error).message))}
+              title="Look for new and changed plug-ins (Shift+click: load every plug-in again)">Rescan</button>
+    </div>
+    {!view.hostFound && <p className="warn-text browser-hint">The plug-in host is not built next to the server.</p>}
+    {view.scan.error && <p className="warn-text browser-hint">{view.scan.error}</p>}
+    <ul className="browser-list">
+      {groups.map(([vendor, plugins]) => <Fragment key={vendor}>
+        <li className="browser-heading">{vendor}</li>
+        {plugins.map(p => (
+          <li key={`${p.path}|${p.classId}`} title={`${p.name} ${p.version}\n${p.subCategories}\n${p.path}`}>
+            <span>{p.name}</span><span className="dim">{p.isInstrument ? 'instrument' : 'effect'}</span>
+          </li>))}
+      </Fragment>)}
+      {groups.length === 0 && <li className="dim">{view.plugins.length === 0 ? 'No VST3 plug-ins found yet.' : 'No plug-ins match.'}</li>}
+      {view.failed.length > 0 && <li className="browser-heading" onClick={() => setShowFailed(s => !s)} style={{ cursor: 'pointer' }}
+                                      title="Plug-ins that failed to load in the scan">{showFailed ? '▾' : '▸'} {view.failed.length} could not be loaded</li>}
+      {showFailed && view.failed.map(f => <li key={f.path} title={f.error}><span>{fileName(f.path)}</span><span className="dim">{f.error}</span></li>)}
+    </ul>
+  </>
+}

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The app's side of the plug-in host: the pipe protocol, the client that runs HSAssist.PluginHost,
+       and the plug-in scan with its cache. No plug-in code is loaded in this process. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HSAssist.Tests" />
+  </ItemGroup>
+
+</Project>

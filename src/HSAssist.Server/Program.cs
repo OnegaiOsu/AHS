@@ -19,6 +19,7 @@ var appSettings = AppSettings.Load();
 string library = appSettings.SampleFolders.Count > 0 ? string.Join(';', appSettings.SampleFolders)
     : builder.Configuration["library"] ?? @"D:\Users\Mao\Documents\Splice\Samples";
 builder.Services.AddSingleton(new AppState(repo, library.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
+builder.Services.AddSingleton<PluginService>();      // the plug-in host and scan (VST3 steps)
 
 var app = builder.Build();
 app.UseDefaultFiles();
@@ -37,6 +38,7 @@ api.MapAutomation();
 api.MapClips();
 api.MapProjectFiles();
 AppSettings.MapSettings(api);
+api.MapPlugins();
 
 api.MapGet("/status", (AppState s) => Results.Json(new
 {
