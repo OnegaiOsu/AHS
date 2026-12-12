@@ -3,18 +3,17 @@ import { api, type Job, type Project, type SavedProject, type Status } from './a
 import { AudioEngine, useEngine } from './audio'
 import { automation } from './automation'
 import { Editor } from './Editor'
-import { Hitsounds } from './Hitsounds'
 import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
 import { layout, regionShortcuts, useLayout } from './layout'
 import { OpenScreen } from './shell/OpenScreen'
 import { Processing } from './shell/Processing'
 import { StatusBar } from './shell/StatusBar'
-import { ControlBar } from './shell/ControlBar'
+import { ControlBar, type FileAction } from './shell/ControlBar'
+import { ExportDialog, KeysDialog, SaveAsDialog, SettingsDialog } from './shell/Dialogs'
 import { Regions } from './shell/Regions'
 import { useShortcuts } from './shortcuts'
 import { transport, useTransport } from './transport'
 import { Sounds } from './Sounds'
-import { Timing } from './Timing'
 import { Toasts, useToasts } from './toast'
 
 /**
@@ -32,6 +31,8 @@ export default function App() {
   const [zoom, setZoom] = useState(1)
   const [projects, setProjects] = useState<SavedProject[]>([])
   const [historyVersion, setHistoryVersion] = useState(0)     // remounts the Sounds view after an undo
+  const [dialog, setDialog] = useState<'export' | 'saveAs' | 'settings' | 'keys' | null>(null)
+  const closeDialog = useCallback(() => setDialog(null), [])
 
   useEffect(() => onUiZoom(setZoom), [])
 
@@ -107,8 +108,17 @@ export default function App() {
   const { metronome } = useTransport()
   useEffect(() => engine.setMetronome(metronome), [engine, metronome])
 
+  const ready = project !== null && !(job !== null && !job.finished)
+  const save = useCallback(async () => {
+    try { await api.save(); notify('Project saved.', { kind: 'done' }) } catch (e) { notify((e as Error).message) }
+  }, [notify])
+  const exportOsu = useCallback(() => { engine.stop(); setDialog('export') }, [engine])
+
   useShortcuts({
     ...regionShortcuts,
+    ...(ready ? { save: () => void save(), saveAs: () => setDialog('saveAs'), exportOsu } : {}),
+    openSettings: () => setDialog('settings'),
+    cheatSheet: () => setDialog(d => d === 'keys' ? null : 'keys'),
     goToStart: () => void engine.seek(0),
     metronome: () => transport.set(t => ({ metronome: !t.metronome })),
     undo: () => void step('undo'),
@@ -176,19 +186,27 @@ export default function App() {
   }
 
   const processing = job !== null && !job.finished
+  const file = (action: FileAction) => {
+    if (action === 'save') void save()
+    else if (action === 'saveAs') setDialog('saveAs')
+    else if (action === 'settings') setDialog('settings')
+    else if (action === 'keys') setDialog('keys')
+    else {
+      engine.stop()
+      if (action === 'new' && inDesktopApp) { void browse(); return }
+      setProject(null); setJob(null)
+    }
+  }
   return (
     <div className="app">
-      <ControlBar project={project} ready={project !== null && !processing} view={view} status={status}
+      <ControlBar project={project} ready={ready} view={view} status={status}
                   onView={v => layout.set({ view: v })} onStep={d => void step(d)}
-                  onProjects={() => { setProject(null); setJob(null) }} engine={engine} />
+                  onFile={file} onExport={exportOsu} engine={engine} />
 
       <div style={{ minHeight: 0, display: 'grid' }}>
-        {project && !processing ? <Regions project={project} setProject={setProject} engine={engine} status={status} onError={notify}>{
-          view === 'osu'
-            ? <Hitsounds onError={notify} />
-            : view === 'timing'
-            ? <Timing engine={engine} onError={notify} onApplied={() => void refreshProject()} />
-            : view === 'sounds'
+        {project && !processing ? <Regions project={project} setProject={setProject} engine={engine} status={status} onError={notify}
+                                           onTimingApplied={() => void refreshProject()}>{
+          view === 'sounds'
             ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={notify} />
             : <Editor project={project} setProject={setProject} engine={engine} onError={notify} />
         }</Regions> : processing ? (
@@ -199,7 +217,12 @@ export default function App() {
         )}
       </div>
 
-      <StatusBar status={status} zoom={zoom} />
+      <StatusBar status={status} zoom={zoom} onExport={exportOsu} />
+      {dialog === 'export' && ready && <ExportDialog onClose={closeDialog} onError={notify} />}
+      {dialog === 'saveAs' && project && <SaveAsDialog current={project.song.folder} onClose={closeDialog}
+        onSave={async name => { const next = await api.saveAs(name); setDialog(null); setJob(next); setProject(null) }} />}
+      {dialog === 'settings' && <SettingsDialog onClose={closeDialog} onError={notify} />}
+      {dialog === 'keys' && <KeysDialog onClose={closeDialog} />}
       <Toasts toasts={toasts} close={close} />
     </div>
   )

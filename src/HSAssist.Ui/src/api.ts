@@ -151,7 +151,17 @@ export const api = {
   setSoundSample: (id: number, path: string | null) => call<SoundsChange>('PUT', `/api/sounds/${id}/sample`, { path }),
   rankSamples: (id: number) => call<RankedSample[]>('GET', `/api/sounds/${id}/rank`),
   sampleUrl: (path: string) => `/api/sample?path=${encodeURIComponent(path)}`,
+  /** Writes the open project's files now (File > Save). */
+  save: () => call<{ saved: string }>('POST', '/api/project/save'),
+  /** Copies the open project to a new folder under that name and opens the copy (File > Save As). */
+  saveAs: (name: string) => call<Job>('POST', '/api/projects/save-as', { name }),
+  settings: () => call<SettingsView>('GET', '/api/settings'),
+  setSettings: (settings: AppSettings) => call<SettingsView>('PUT', '/api/settings', settings),
 }
+
+/** The app's own settings (Settings dialog), kept in the app data folder (HSAssist/settings.json). */
+export type AppSettings = { osuSongsFolder: string | null; sampleFolders: string[]; vst3Folders: string[]; tailCapSeconds: number }
+export type SettingsView = { settings: AppSettings; file: string; vst3Search: string[] }
 
 /** The file name of a Windows or POSIX path. */
 export const fileName = (path: string) => path.replace(/^.*[\\/]/, '')

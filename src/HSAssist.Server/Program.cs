@@ -14,7 +14,10 @@ builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.NumberHandlin
 string repo = FindRepositoryRoot();
 // The sample library: every WAV under these folders (read only). Set "library" on the command line
 // (--library "D:\a;E:\b"), as an environment variable, or in appsettings.json; ';' separates folders.
-string library = builder.Configuration["library"] ?? @"D:\Users\Mao\Documents\Splice\Samples";
+// Sample folders: the Settings dialog's (read at start), else the command line's, else the default library.
+var appSettings = AppSettings.Load();
+string library = appSettings.SampleFolders.Count > 0 ? string.Join(';', appSettings.SampleFolders)
+    : builder.Configuration["library"] ?? @"D:\Users\Mao\Documents\Splice\Samples";
 builder.Services.AddSingleton(new AppState(repo, library.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
 
 var app = builder.Build();
@@ -32,6 +35,8 @@ api.MapOsu();
 api.MapTiming();
 api.MapAutomation();
 api.MapClips();
+api.MapProjectFiles();
+AppSettings.MapSettings(api);
 
 api.MapGet("/status", (AppState s) => Results.Json(new
 {

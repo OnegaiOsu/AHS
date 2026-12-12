@@ -3,14 +3,18 @@ import { beatAtTime, type Project, type Status } from '../api'
 import { DEFAULT_LEVELS, useEngine, type AudioEngine } from '../audio'
 import { Fader } from '../Fader'
 import type { View } from '../layout'
-import { withKeys } from '../shortcuts'
+import { SHORTCUTS, withKeys, type ShortcutId } from '../shortcuts'
 import { transport, useTransport } from '../transport'
 
-const VIEWS: { view: View; label: string; stops?: boolean }[] = [
-  { view: 'editor', label: 'Editor' },
-  { view: 'sounds', label: 'Sounds', stops: true },
-  { view: 'timing', label: 'Timing' },
-  { view: 'osu', label: 'osu! export', stops: true },
+export type FileAction = 'new' | 'open' | 'save' | 'saveAs' | 'settings' | 'keys'
+
+const FILE_MENU: { action: FileAction; label: string; keys?: ShortcutId; needsProject?: boolean }[] = [
+  { action: 'new', label: 'New project…' },
+  { action: 'open', label: 'Open project…' },
+  { action: 'save', label: 'Save', keys: 'save', needsProject: true },
+  { action: 'saveAs', label: 'Save As…', keys: 'saveAs', needsProject: true },
+  { action: 'settings', label: 'Settings…', keys: 'openSettings' },
+  { action: 'keys', label: 'Keyboard shortcuts', keys: 'cheatSheet' },
 ]
 
 /** The playhead's song time, updated about 30 times a second while playing. */
@@ -49,17 +53,18 @@ function musical(project: Project, time: number): { position: string; bpm: numbe
 }
 
 /**
- * The control bar (Live's top strip): transport, position, tempo and meter from the project's
- * timing, loop, follow and metronome, undo and redo, the views (a temporary menu until the
- * arrangement takes them over), Export to osu!, GPU use, master volume and Projects.
+ * The control bar (Live's top strip): the File menu, transport, position, tempo and meter from the
+ * project's timing, loop, follow and metronome, undo and redo, Export to osu!, GPU use and master
+ * volume. In the sound-sorting mode a button leads back to the arrangement.
  */
-export function ControlBar({ project, ready, view, onView, onStep, onProjects, engine, status }: {
+export function ControlBar({ project, ready, view, onView, onStep, onFile, onExport, engine, status }: {
   project: Project | null
   ready: boolean
   view: View
   onView: (view: View) => void
   onStep: (direction: 'undo' | 'redo') => void
-  onProjects: () => void
+  onFile: (action: FileAction) => void
+  onExport: () => void
   engine: AudioEngine
   status: Status | null
 }) {
@@ -80,6 +85,15 @@ export function ControlBar({ project, ready, view, onView, onStep, onProjects, e
   return (
     <div className="topbar controlbar">
       <span className="title">HSAssist</span>
+      <span className="cb-menu">
+        <button className={menu ? 'on' : ''} onClick={() => setMenu(m => !m)}>File ▾</button>
+        {menu && <div className="cb-menu-list" onMouseLeave={() => setMenu(false)}>
+          {FILE_MENU.filter(f => !f.needsProject || (project && ready)).map(f => (
+            <button key={f.action} onClick={() => { setMenu(false); onFile(f.action) }}>
+              <span>{f.label}</span>{f.keys && <span className="dim mono">{SHORTCUTS.find(s => s.id === f.keys)?.keys}</span>}
+            </button>))}
+        </div>}
+      </span>
       {project && <span className="dim project-name">{project.song.folder}</span>}
       {project && ready && <>
         <span className="cb-group">
@@ -104,22 +118,14 @@ export function ControlBar({ project, ready, view, onView, onStep, onProjects, e
           <button disabled={!project.history.redo} onClick={() => onStep('redo')}
                   title={project.history.redo ? withKeys(`Redo: ${project.history.redo}`, 'redo') : 'Nothing to redo'}>Redo</button>
         </span>
-        <span className="cb-menu">
-          <button className={menu ? 'on' : ''} onClick={() => setMenu(m => !m)} title="The views from before the arrangement (temporary)">
-            View: {VIEWS.find(v => v.view === view)?.label} ▾</button>
-          {menu && <div className="cb-menu-list" onMouseLeave={() => setMenu(false)}>
-            {VIEWS.map(v => <button key={v.view} className={v.view === view ? 'on' : ''}
-                                    onClick={() => { if (v.stops) engine.stop(); onView(v.view); setMenu(false) }}>{v.label}</button>)}
-          </div>}
-        </span>
-        <button className="primary" onClick={() => { engine.stop(); onView('osu') }} title="Export the hitsounds to an osu! mapset">Export to osu!</button>
+        {view === 'sounds' && <button onClick={() => { engine.stop(); onView('editor') }} title="Back to the arrangement">← Arrangement</button>}
+        <button className="primary" onClick={() => { engine.stop(); onExport() }} title={withKeys('Export the hitsounds to an osu! mapset', 'exportOsu')}>Export to osu!</button>
       </>}
       <span style={{ flex: 1 }} />
       {status?.gpu && <span className="dim mono" title={`${status.gpu.name}: ${(status.gpu.usedMiB / 1024).toFixed(1)} of ${(status.gpu.totalMiB / 1024).toFixed(1)} GB`}>
         GPU {status.gpu.utilizationPercent}%</span>}
       <Fader label="Volume" value={levels.master} reset={DEFAULT_LEVELS.master}
              onChange={v => engine.setLevel('master', v)} title="Master volume for everything you hear" />
-      {project && <button onClick={() => { engine.stop(); onProjects() }}>Projects</button>}
     </div>
   )
 }

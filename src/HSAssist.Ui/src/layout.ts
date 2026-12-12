@@ -4,14 +4,16 @@ import { useSyncExternalStore } from 'react'
  * The window's layout in one store: which view is shown, which regions are open and how big they
  * are, and what is selected. Kept in localStorage so the window opens as it was left.
  */
-export type View = 'editor' | 'sounds' | 'timing' | 'osu'
+/** The arrangement, or the sound-sorting mode (reached from the browser's Project tab). Timing is a
+ * detail view and the osu! export a dialog (U6). */
+export type View = 'editor' | 'sounds'
 
 export type Layout = {
   view: View
   /** Regions of the arrangement window (U1): shown or hidden, and their sizes in CSS pixels. */
   regions: { browser: boolean; detail: boolean }
-  /** What the detail region shows: the selected clip, or the selected lane's device chain. */
-  detailView: 'clip' | 'device'
+  /** What the detail region shows: the selected clip, the selected lane's device chain, or the song's timing. */
+  detailView: 'clip' | 'device' | 'timing'
   sizes: { browser: number; detail: number }
   /** Height of a lane track in the arrangement (Alt+wheel), CSS pixels. */
   trackHeight: number
@@ -41,8 +43,10 @@ const DEFAULT: Layout = {
 function load(): Layout {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Layout> | null
-    // A view that no longer exists (the Automation tab became automation lanes) opens the arrangement.
-    if (saved && !['editor', 'sounds', 'timing', 'osu'].includes(saved.view as string)) saved.view = 'editor'
+    // A view that no longer exists opens the arrangement: the Automation tab became automation lanes,
+    // Timing the timing detail view, and osu! export the export dialog.
+    if (saved && (saved.view as string) === 'timing') { saved.view = 'editor'; saved.detailView = 'timing' }
+    if (saved && !['editor', 'sounds'].includes(saved.view as string)) saved.view = 'editor'
     return saved ? { ...DEFAULT, ...saved, regions: { ...DEFAULT.regions, ...saved.regions }, sizes: { ...DEFAULT.sizes, ...saved.sizes } } : DEFAULT
   } catch {
     return DEFAULT
@@ -80,6 +84,13 @@ export const regionShortcuts = {
   showDeviceView: () => layout.set(l => l.regions.detail && l.detailView === 'device'
     ? { regions: { ...l.regions, detail: false } }
     : { regions: { ...l.regions, detail: true }, detailView: 'device' }),
+}
+
+/** Opens the timing in the detail view, tall enough to edit it (or hides it when it is open). */
+export function toggleTiming() {
+  layout.set(l => l.regions.detail && l.detailView === 'timing'
+    ? { regions: { ...l.regions, detail: false } }
+    : { regions: { ...l.regions, detail: true }, detailView: 'timing', sizes: { ...l.sizes, detail: Math.max(l.sizes.detail, 360) } })
 }
 
 /** Ctrl+1 to Ctrl+4 on the grid, as in Live: narrower, wider, triplet, snap off and on. */

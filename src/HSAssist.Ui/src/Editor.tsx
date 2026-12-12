@@ -10,6 +10,7 @@ import { useClipSlot } from './slots'
 import { ClipView } from './Clip'
 import { createPortal } from 'react-dom'
 import { SAMPLE_DRAG } from './shell/Browser'
+import { TimingTrack } from './shell/TimingTrack'
 import { useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
 
@@ -436,6 +437,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         </div>
 
         <div className="pinned-tracks">
+          <TimingTrack project={project} />
           <AudioTrack name="song" label="Song" project={project} view={view} position={position} onWheel={onWheel} engine={engine}
                       level={levels.song} onLevel={v => engine.setLevel('song', v)} tall />
           <div className="track-group" onClick={() => setStemsOpen(o => !o)} title="The drum stem and each kit stem, separated from the song">

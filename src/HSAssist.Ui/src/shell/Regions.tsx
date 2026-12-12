@@ -6,6 +6,7 @@ import { Browser } from './Browser'
 import { layout, useLayout } from '../layout'
 import { withKeys } from '../shortcuts'
 import { slots } from '../slots'
+import { Timing } from '../Timing'
 import './shell.css'
 
 /** A bar between two regions that resizes the one it belongs to. */
@@ -25,8 +26,8 @@ function Splitter({ axis, size, min, max, invert, onSize }: {
   )
 }
 
-/** The detail region (bottom): the selected lane's clip or its device chain. */
-function Detail({ project }: { project: Project }) {
+/** The detail region (bottom): the selected lane's clip or its device chain, or the song's timing. */
+function Detail({ project, engine, onError, onTimingApplied }: { project: Project; engine: AudioEngine; onError: Notify; onTimingApplied: () => void }) {
   const { detailView, selectedLane } = useLayout()
   const lane = project.instruments.find(i => i.id === selectedLane) ?? project.instruments[0]
   const samples = lane ? project.laneSamples[lane.id]?.files ?? [] : []
@@ -37,11 +38,14 @@ function Detail({ project }: { project: Project }) {
                 title={withKeys('Clip view', 'showClipView')}>Clip</button>
         <button className={detailView === 'device' ? 'on' : ''} onClick={() => layout.set({ detailView: 'device' })}
                 title={withKeys('Device view', 'showDeviceView')}>Device</button>
-        <select value={lane?.id ?? ''} onChange={e => layout.set({ selectedLane: e.target.value })}>
+        <button className={detailView === 'timing' ? 'on' : ''} onClick={() => layout.set(l => ({ detailView: 'timing', sizes: { ...l.sizes, detail: Math.max(l.sizes.detail, 360) } }))}
+                title="The song's timing: red lines, offset, and where it came from">Timing</button>
+        {detailView !== 'timing' && <select value={lane?.id ?? ''} onChange={e => layout.set({ selectedLane: e.target.value })}>
           {project.instruments.map(i => <option key={i.id} value={i.id}>{i.name ?? i.id}</option>)}
-        </select>
+        </select>}
       </div>
-      {!lane ? <p className="dim">No lanes yet.</p>
+      {detailView === 'timing' ? <div className="timing-slot"><Timing engine={engine} onError={onError} onApplied={onTimingApplied} /></div>
+        : !lane ? <p className="dim">No lanes yet.</p>
         : detailView === 'clip'
           ? <div className="clip-slot" ref={slots.setClip}>
               {/* The arrangement draws the clip view here; this shows only while it has not. */}
@@ -63,8 +67,9 @@ function Detail({ project }: { project: Project }) {
  * The arrangement window's regions: browser on the left, the arrangement in the middle, the
  * detail view along the bottom, each resizable by its splitter and shown or hidden from the keys.
  */
-export function Regions({ project, setProject, engine, status, onError, children }: {
-  project: Project; setProject: (p: Project) => void; engine: AudioEngine; status: Status | null; onError: Notify; children: ReactNode
+export function Regions({ project, setProject, engine, status, onError, onTimingApplied, children }: {
+  project: Project; setProject: (p: Project) => void; engine: AudioEngine; status: Status | null; onError: Notify
+  onTimingApplied: () => void; children: ReactNode
 }) {
   const { regions, sizes } = useLayout()
   return (
@@ -80,7 +85,7 @@ export function Regions({ project, setProject, engine, status, onError, children
         {regions.detail && <>
           <Splitter axis="y" size={sizes.detail} min={100} max={Math.max(160, window.innerHeight - 260)} invert
                     onSize={detail => layout.set(l => ({ sizes: { ...l.sizes, detail } }))} />
-          <Detail project={project} />
+          <Detail project={project} engine={engine} onError={onError} onTimingApplied={onTimingApplied} />
         </>}
       </div>
     </div>

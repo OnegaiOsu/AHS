@@ -12,6 +12,7 @@ export type ShortcutId =
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
   | 'renameLane' | 'automationMode' | 'hotSwap' | 'gridNarrower' | 'gridWider' | 'gridTriplet' | 'gridSnap' | 'gridAdaptive' | 'drawMode' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
+  | 'save' | 'saveAs' | 'exportOsu' | 'openSettings' | 'cheatSheet'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -53,6 +54,16 @@ export const SHORTCUTS: Shortcut[] = [
     match: e => e.ctrlKey && e.altKey && e.key === '3' },
   { id: 'showDeviceView', keys: 'Ctrl+Alt+4', description: 'Show or hide the device view', scope: 'app', prevent: true,
     match: e => e.ctrlKey && e.altKey && e.key === '4' },
+  { id: 'save', keys: 'Ctrl+S', description: 'Save the project', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !e.altKey && key(e) === 's' },
+  { id: 'saveAs', keys: 'Ctrl+Shift+S', description: 'Save the project as a copy under a new name', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.shiftKey && !e.altKey && key(e) === 's' },
+  { id: 'exportOsu', keys: 'Ctrl+Shift+R', description: 'Export the hitsounds to an osu! mapset', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.shiftKey && key(e) === 'r' },
+  { id: 'openSettings', keys: 'Ctrl+,', description: 'Settings', scope: 'app', prevent: true,
+    match: e => e.ctrlKey && e.key === ',' },
+  { id: 'cheatSheet', keys: '?', description: 'All the keys (this list)', scope: 'app',
+    match: e => !typing(e) && e.key === '?' },
   { id: 'goToStart', keys: 'Home', description: 'Go to the start of the song', scope: 'app', prevent: true,
     match: e => !typing(e) && e.key === 'Home' },
   { id: 'metronome', keys: 'O', description: 'Metronome on or off', scope: 'app',
@@ -109,11 +120,15 @@ export function withKeys(text: string, id: ShortcutId): string {
 type Handlers = Partial<Record<ShortcutId, (e: KeyboardEvent) => void>>
 const registered = new Set<{ current: Handlers }>()
 
+// While a dialog is open only the UI size keys reach the app; the dialog handles its own (Esc closes it).
+const IN_DIALOG = new Set<ShortcutId>(['uiZoomIn', 'uiZoomOut', 'uiZoomReset'])
+
 function dispatch(e: KeyboardEvent) {
+  const dialog = document.querySelector('.dialog-backdrop') !== null
   for (const handlers of [...registered])
     for (const s of SHORTCUTS) {
       const handler = handlers.current[s.id]
-      if (!handler || !s.match(e)) continue
+      if (!handler || (dialog && !IN_DIALOG.has(s.id)) || !s.match(e)) continue
       if (s.prevent) e.preventDefault()
       handler(e)
     }

@@ -741,6 +741,12 @@ public sealed class ProjectSession
 
     // ---- Files ---------------------------------------------------------------------------
 
+    /// <summary>Writes every project file now (File > Save); edits are also saved as they happen.</summary>
+    public void Flush()
+    {
+        lock (_gate) SaveFiles();
+    }
+
     private void SaveFiles()
     {
         Refine.Save(RefinePath);

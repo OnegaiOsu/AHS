@@ -102,7 +102,7 @@ export function Browser({ project, setProject, engine, status, onError }: {
           )
         })}
         <li className="browser-heading">Sound groups</li>
-        <li onClick={() => layout.set({ view: 'sounds' })} title="Open the sound sorting view">
+        <li onClick={() => { engine.stop(); layout.set({ view: 'sounds' }) }} title="Open the sound sorting view">
           <span>Sort the drum stem's hits by sound</span><span className="dim">open</span>
         </li>
       </ul>}
