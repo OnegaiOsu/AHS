@@ -1,3 +1,5 @@
+import type { AudioEngine } from './audio'
+import { Playhead } from './Playhead'
 import { useRef, useState } from 'react'
 import type { Project } from './api'
 import { automation, evaluate, PARAMETERS, quantise, UNIT, useAutomation, type Curve, type Parameter } from './automation'
@@ -16,8 +18,8 @@ const HINT: Record<Parameter, string> = {
  * deletes, double-click switches a point between a step and a slide. The dots are the value each
  * hit takes, rounded to the step.
  */
-export function AutomationLane({ project, lane, view, position, snapTime, height }: {
-  project: Project; lane: LaneView; view: View; position: number; snapTime: (t: number) => number; height: number
+export function AutomationLane({ project, lane, view, engine, snapTime, height }: {
+  project: Project; lane: LaneView; view: View; engine: AudioEngine; snapTime: (t: number) => number; height: number
 }) {
   const state = useAutomation()
   const [parameter, setParameter] = useState<Parameter>('Volume')
@@ -62,9 +64,7 @@ export function AutomationLane({ project, lane, view, position, snapTime, height
       if (hx < -2 || hx > w + 2) continue
       ctx.fillRect(Math.round(hx) - 1, Math.round(toY(quantise(evaluate(curve, hit.output, range.default), curve.step, range), ch)) - 1, 3, 3)
     }
-    ctx.fillStyle = cssVar('--accent')
-    ctx.fillRect(Math.round(x(position)), 0, 2, ch)
-  })
+  }, [project, view, state, parameter, lane.id])
 
   const at = (e: React.MouseEvent) => {
     const rect = ref.current!.getBoundingClientRect()
@@ -133,6 +133,7 @@ export function AutomationLane({ project, lane, view, position, snapTime, height
             const hit = pointAt(x, y)
             if (hit >= 0) update({ ...curve, points: curve.points.map((p, i) => i === hit ? { ...p, hold: !p.hold } : p) })
           }} />
+        <Playhead engine={engine} view={view} />
       </div>
     </div>
   )

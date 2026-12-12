@@ -120,3 +120,7 @@
 .timing-slot { min-height: 0; overflow: auto; }
 .statusbar .linkish { cursor: pointer; text-decoration: underline dotted; }
 .error-text { color: var(--error); }
+
+/* The playhead over a track: moved by transform, so the track's canvas is not redrawn for it. */
+.playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); pointer-events: none; will-change: transform; }
+.statusbar .info-view { flex: 1 1 240px; color: var(--text); min-height: 1em; }

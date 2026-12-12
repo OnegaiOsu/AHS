@@ -65,7 +65,7 @@ function SampleBox({ path, auto, trim, onTrim, onSwap, onPlay }: {
     ctx.fillStyle = cssVar('--accent')
     ctx.fillRect(x(trim.startMs), 0, 2, h)
     ctx.fillRect(x(endMs) - 2, 0, 2, h)
-  })
+  }, [peaks, trim.startMs, trim.endMs, trim.gainDb])
   const msAt = (clientX: number) => Math.max(0, Math.min(durationMs, (clientX - ref.current!.getBoundingClientRect().left) / Math.max(1, width) * durationMs))
   const round = (ms: number) => Math.round(ms * 10) / 10
   return (
@@ -175,7 +175,7 @@ export function ClipView(props: ClipViewProps) {
     ctx.fillStyle = c
     for (const t of drawn) ctx.fillRect(x(t), 8, size, h - 16)
     ctx.globalAlpha = 1
-  })
+  }, [project, lane.id, colour, span.start, span.end, snapDiv, width, dragging, drawn])
   useEffect(() => { setWidth(w0) }, [w0])
 
   const timeAt = (clientX: number) => view.start + (clientX - ref.current!.getBoundingClientRect().left) / view.pxPerSec

@@ -11,6 +11,7 @@ import { ClipView } from './Clip'
 import { createPortal } from 'react-dom'
 import { SAMPLE_DRAG } from './shell/Browser'
 import { TimingTrack } from './shell/TimingTrack'
+import { Playhead } from './Playhead'
 import { useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
 
@@ -438,7 +439,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
 
         <div className="pinned-tracks">
           <TimingTrack project={project} />
-          <AudioTrack name="song" label="Song" project={project} view={view} position={position} onWheel={onWheel} engine={engine}
+          <AudioTrack name="song" label="Song" project={project} view={view} onWheel={onWheel} engine={engine}
                       level={levels.song} onLevel={v => engine.setLevel('song', v)} tall />
           <div className="track-group" onClick={() => setStemsOpen(o => !o)} title="The drum stem and each kit stem, separated from the song">
             <span>{stemsOpen ? '▾' : '▸'} Stems</span>
@@ -446,7 +447,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           </div>
           {stemsOpen && engine.stemChannels.map(stem => (
             <AudioTrack key={stem} name={stem} label={STEM_LABELS[stem] ?? stem.replace('kit_', '') + ' stem'} project={project} view={view}
-                        position={position} onWheel={onWheel} engine={engine}
+                        onWheel={onWheel} engine={engine}
                         level={engine.stemLevel(stem)} onLevel={v => engine.setStemLevel(stem, v)} />
           ))}
         </div>
@@ -468,7 +469,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
             </div>
           )}
           {laneViews(project).map(lane => (<Fragment key={lane.id}>
-            <LaneRow lane={lane} project={project} view={view} position={position} onWheel={onWheel}
+            <LaneRow lane={lane} project={project} view={view} engine={engine} onWheel={onWheel}
                      snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow} snapTime={snapTime}
                      onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
                      sectionIndex={selectedSection}
@@ -503,7 +504,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      windowOk={windowOk} busy={busy !== null}
                      onConfirmWindow={() => run(`Confirming ${lane.label} in the window`, () => api.confirmWindow(window_!.start, window_!.end, lane.id))}
                      onAutofill={() => void autofill(lane.id)} />
-            {showAutomation && <AutomationLane project={project} lane={lane} view={view} position={position} snapTime={snapTime}
+            {showAutomation && <AutomationLane project={project} lane={lane} view={view} engine={engine} snapTime={snapTime}
                                                height={Math.max(48, Math.round(trackHeight * 0.75))} />}
           </Fragment>
           ))}
@@ -582,7 +583,11 @@ function formatTime(t: number) {
  * the parent resizes or the density changes (UI zoom, Windows display scaling, or moving the window
  * to a monitor with other scaling).
  */
-export function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void) {
+/**
+ * A canvas sized to its parent at the device's pixel ratio. With `deps` it is drawn again only when
+ * they (or the size) change; without, on every render.
+ */
+export function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void, deps?: unknown[]) {
   const ref = useRef<HTMLCanvasElement>(null)
   const [size, setSize] = useState({ width: 800, height: 72 })
   const dpr = useDevicePixelRatio()
@@ -593,6 +598,9 @@ export function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, h
     return () => observer.disconnect()
   }, [])
   const { width, height } = size
+  const drawRef = useRef(draw)
+  useEffect(() => { drawRef.current = draw })
+  const key = deps ? [width, height, dpr, ...deps] : [{}]
   useEffect(() => {
     const canvas = ref.current!
     canvas.width = Math.round(width * dpr)
@@ -601,8 +609,8 @@ export function useCanvas(draw: (ctx: CanvasRenderingContext2D, width: number, h
     canvas.style.height = `${height}px`
     const ctx = canvas.getContext('2d')!
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    draw(ctx, width, height)
-  })
+    drawRef.current(ctx, width, height)
+  }, key)   // eslint-disable-line react-hooks/exhaustive-deps
   return { ref, width, height }
 }
 
@@ -948,8 +956,8 @@ const STEM_LABELS: Record<string, string> = {
  * A pinned audio track (the song, or a separated stem): its waveform on the timeline, with volume,
  * mute and solo in its header, on the same channels the mixer used. Stems start muted.
  */
-function AudioTrack({ name, label, project, view, position, onWheel, engine, level, onLevel, tall }: {
-  name: string; label: string; project: Project; view: View; position: number; onWheel: WheelHandler
+function AudioTrack({ name, label, project, view, onWheel, engine, level, onLevel, tall }: {
+  name: string; label: string; project: Project; view: View; onWheel: WheelHandler
   engine: AudioEngine; level: number; onLevel: (v: number) => void; tall?: boolean
 }) {
   useEngine(engine)
@@ -972,9 +980,7 @@ function AudioTrack({ name, label, project, view, position, onWheel, engine, lev
         ctx.fillRect(x, top, 1, Math.max(1, bottom - top))
       }
     }
-    ctx.fillStyle = cssVar('--accent')
-    ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
-  })
+  }, [project, view, peaks, heard])
   useNativeWheel(ref, true, onWheel)
   return (
     <div className={`lane audio-track ${tall ? 'tall' : ''}`}>
@@ -990,18 +996,18 @@ function AudioTrack({ name, label, project, view, position, onWheel, engine, lev
         </div>
         <div className="controls"><Fader compact value={level} onChange={onLevel} title={`${label} volume`} /></div>
       </div>
-      <div className="canvas-wrap"><canvas ref={ref} /></div>
+      <div className="canvas-wrap"><canvas ref={ref} /><Playhead engine={engine} view={view} /></div>
     </div>
   )
 }
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, onDropSample, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
+function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, onDropSample, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
   soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void; height: number
   onSelectSection: (index: number) => void; onMoveCut: (index: number, bar: number) => void
   onDropSample: (path: string) => void
-  lane: LaneView; project: Project; view: View; position: number; onWheel: WheelHandler
+  lane: LaneView; project: Project; view: View; engine: AudioEngine; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void
   windowOk: boolean; busy: boolean; onConfirmWindow: () => void; onAutofill: () => void
@@ -1078,9 +1084,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
       ctx.fillStyle = cssVar('--accent')
       ctx.fillRect((barStart(project, cutDraft.bar) - view.start) * view.pxPerSec - 1, 0, 3, h)
     }
-    ctx.fillStyle = cssVar('--accent')
-    ctx.fillRect(Math.round((position - view.start) * view.pxPerSec), 0, 2, h)
-  })
+  }, [project, view, lane.colour, sectionIndex, shown.join('|'), snapDiv, window_, hits, dragging, cutDraft])
   useNativeWheel(ref, false, onWheel)
 
   return (
@@ -1199,6 +1203,7 @@ function LaneRow({ lane, project, view, position, onWheel, snapDiv, window_, onB
           window.addEventListener('mousemove', move)
           window.addEventListener('mouseup', up)
         }} />
+        <Playhead engine={engine} view={view} />
       </div>
     </div>
   )
