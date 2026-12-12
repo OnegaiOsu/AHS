@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react'
  * The window's layout in one store: which view is shown, which regions are open and how big they
  * are, and what is selected. Kept in localStorage so the window opens as it was left.
  */
-export type View = 'editor' | 'sounds' | 'timing' | 'automation' | 'osu'
+export type View = 'editor' | 'sounds' | 'timing' | 'osu'
 
 export type Layout = {
   view: View
@@ -19,6 +19,8 @@ export type Layout = {
   snapDiv: number
   /** Ctrl+5: the grid follows the zoom (cells at least 12 px) instead of a fixed size. */
   adaptiveGrid: boolean
+  /** A: automation lanes under the tracks. */
+  showAutomation: boolean
   /** The selected lane (instrument id), shared by the views that work on one lane. */
   selectedLane: string | null
 }
@@ -32,12 +34,15 @@ const DEFAULT: Layout = {
   trackHeight: 76,
   snapDiv: (() => { try { const v = localStorage.getItem('hsassist.snap'); return v === null ? 4 : Number(v) } catch { return 4 } })(),
   adaptiveGrid: false,
+  showAutomation: false,
   selectedLane: null,
 }
 
 function load(): Layout {
   try {
     const saved = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Layout> | null
+    // A view that no longer exists (the Automation tab became automation lanes) opens the arrangement.
+    if (saved && !['editor', 'sounds', 'timing', 'osu'].includes(saved.view as string)) saved.view = 'editor'
     return saved ? { ...DEFAULT, ...saved, regions: { ...DEFAULT.regions, ...saved.regions }, sizes: { ...DEFAULT.sizes, ...saved.sizes } } : DEFAULT
   } catch {
     return DEFAULT

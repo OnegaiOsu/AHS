@@ -10,7 +10,6 @@ const VIEWS: { view: View; label: string; stops?: boolean }[] = [
   { view: 'editor', label: 'Editor' },
   { view: 'sounds', label: 'Sounds', stops: true },
   { view: 'timing', label: 'Timing' },
-  { view: 'automation', label: 'Automation' },
   { view: 'osu', label: 'osu! export', stops: true },
 ]
 

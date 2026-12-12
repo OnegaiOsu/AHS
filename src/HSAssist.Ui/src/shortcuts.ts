@@ -11,7 +11,7 @@ export type ShortcutId =
   | 'playStop' | 'loop' | 'follow' | 'zoomIn' | 'zoomOut' | 'zoomFit'
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
-  | 'renameLane' | 'hotSwap' | 'gridNarrower' | 'gridWider' | 'gridTriplet' | 'gridSnap' | 'gridAdaptive' | 'drawMode' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
+  | 'renameLane' | 'automationMode' | 'hotSwap' | 'gridNarrower' | 'gridWider' | 'gridTriplet' | 'gridSnap' | 'gridAdaptive' | 'drawMode' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -71,6 +71,8 @@ export const SHORTCUTS: Shortcut[] = [
     match: e => !typing(e) && !e.ctrlKey && key(e) === 'b' },
   { id: 'hotSwap', keys: 'Q', description: 'Use the sample picked in the browser on the selected lane', scope: 'app',
     match: e => !typing(e) && !e.ctrlKey && key(e) === 'q' },
+  { id: 'automationMode', keys: 'A', description: 'Show or hide the automation lanes', scope: 'editor',
+    match: e => !typing(e) && !e.ctrlKey && key(e) === 'a' },
   { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
     match: e => !typing(e) && e.code === 'Space' },
   { id: 'loop', keys: 'Ctrl+L', description: 'Loop on or off (the loop brace, else the selected section); L too', scope: 'editor', prevent: true,

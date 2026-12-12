@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api, type Job, type Project, type SavedProject, type Status } from './api'
 import { AudioEngine, useEngine } from './audio'
-import { Automation } from './Automation'
+import { automation } from './automation'
 import { Editor } from './Editor'
 import { Hitsounds } from './Hitsounds'
 import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
@@ -64,6 +64,19 @@ export default function App() {
     const id = window.setTimeout(() => void api.setLevels(engine.projectLevels()).catch(() => { /* saved next time */ }), 600)
     return () => window.clearTimeout(id)
   }, [engine, levels, projectSong])
+
+  // Automation for the open project: playback reads it, the status bar shows its budget.
+  useEffect(() => {
+    if (!projectSong) return
+    automation.bind(engine)
+    void automation.load(message => notify(message))
+  }, [engine, notify, projectSong])
+  // The budget follows the hits and samples (a second after the last change).
+  useEffect(() => {
+    if (!project) return
+    const id = window.setTimeout(() => void automation.refreshBudget(), 1000)
+    return () => window.clearTimeout(id)
+  }, [project])
 
   // After the timing changes the grid and the snapped hits are new.
   const refreshProject = useCallback(async () => {
@@ -173,8 +186,6 @@ export default function App() {
         {project && !processing ? <Regions project={project} setProject={setProject} engine={engine} status={status} onError={notify}>{
           view === 'osu'
             ? <Hitsounds onError={notify} />
-            : view === 'automation'
-            ? <Automation project={project} engine={engine} onError={notify} />
             : view === 'timing'
             ? <Timing engine={engine} onError={notify} onApplied={() => void refreshProject()} />
             : view === 'sounds'

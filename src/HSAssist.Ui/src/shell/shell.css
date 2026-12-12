@@ -82,3 +82,6 @@
 .browser-list li.browser-heading { color: var(--text-faint); cursor: default; padding-top: 8px; font-size: 11px; text-transform: uppercase; }
 .browser-list li.browser-heading:hover { background: none; }
 .lane.dropping .track-head, .lane.dropping .canvas-wrap { outline: 2px solid var(--accent); outline-offset: -2px; }
+.automation-lane .track-head { background: var(--sunken); }
+.automation-lane .track-head select { font-size: 11px; padding: 0 4px; max-width: 96px; }
+.automation-lane .track-head .controls input { font-size: 11px; padding: 0 4px; }

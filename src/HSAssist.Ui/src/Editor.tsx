@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AutomationLane } from './AutomationLane'
 import { api, barAt, barStart, beatAtTime, fileName, timeAtBeat, type ClipTrim, type Hit, type Project, type SectionEntry } from './api'
 import { gainOf, useEngine, type AudioEngine, type SourceMode } from './audio'
 import { Fader } from './Fader'
@@ -76,7 +77,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const [playing, setPlaying] = useState(false)
   const [mode, setMode] = useState<SourceMode>('layered')
   const setLoop = (l: boolean | ((l: boolean) => boolean)) => transport.set(t => ({ loop: typeof l === 'function' ? l(t.loop) : l }))
-  const { snapDiv: chosenDiv, adaptiveGrid } = useLayout()
+  const { snapDiv: chosenDiv, adaptiveGrid, showAutomation } = useLayout()
   const lastDiv = useRef(chosenDiv || 4)
   const [clips, setClips] = useState<Record<string, ClipTrim>>({})
   const [drawMode, setDrawMode] = useState(false)
@@ -228,6 +229,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     gridSnap: () => changeSnap(gridStep(chosenDiv, 'snap', lastDiv.current)),
     gridAdaptive: () => layout.set(l => ({ adaptiveGrid: !l.adaptiveGrid })),
     drawMode: () => setDrawMode(d => !d),
+    automationMode: () => layout.set(l => ({ showAutomation: !l.showAutomation })),
     modeOriginal: () => setMode('original'),
     modePattern: () => setMode('pattern'),
     modeLayered: () => setMode('layered'),
@@ -463,8 +465,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
               </div>
             </div>
           )}
-          {laneViews(project).map(lane => (
-            <LaneRow key={lane.id} lane={lane} project={project} view={view} position={position} onWheel={onWheel}
+          {laneViews(project).map(lane => (<Fragment key={lane.id}>
+            <LaneRow lane={lane} project={project} view={view} position={position} onWheel={onWheel}
                      snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow} snapTime={snapTime}
                      onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
                      sectionIndex={selectedSection}
@@ -499,6 +501,9 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      windowOk={windowOk} busy={busy !== null}
                      onConfirmWindow={() => run(`Confirming ${lane.label} in the window`, () => api.confirmWindow(window_!.start, window_!.end, lane.id))}
                      onAutofill={() => void autofill(lane.id)} />
+            {showAutomation && <AutomationLane project={project} lane={lane} view={view} position={position} snapTime={snapTime}
+                                               height={Math.max(48, Math.round(trackHeight * 0.75))} />}
+          </Fragment>
           ))}
           <div className="add-lanes">
             <span className="dim" title="A type you already have adds another lane of it, with its own sample and hits">Add instrument:</span>
