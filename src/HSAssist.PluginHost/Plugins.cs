@@ -24,6 +24,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.SetParameter => SetParameter(Parse<SetParameterArgs>(args)),
         Ops.GetState => GetState(Parse<InstanceArgs>(args).Instance),
         Ops.SetState => SetState(Parse<StateBlob>(args)),
+        Ops.Render => ChainRenderer.Render(Parse<RenderArgs>(args)),
         _ => throw new InvalidOperationException($"Unknown operation \"{op}\"."),
     };
 

@@ -1,0 +1,70 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace HSAssist.Plugins;
+
+/// <summary>
+/// One plug-in on a lane: which plug-in (module path and class), its saved state (base64, as the
+/// plug-in saves it) and whether it is bypassed. <see cref="Id"/> is the device's own, stable id.
+/// </summary>
+public sealed record ChainDevice(string Id, string Path, string ClassId, string Name, string Vendor, string State, bool Bypass = false);
+
+/// <summary>A lane's devices in order: the lane's sample goes through each one before it is exported.</summary>
+public sealed record LaneChain(List<ChainDevice> Devices)
+{
+    public IReadOnlyList<ChainDevice> Active => Devices.Where(d => !d.Bypass).ToList();
+
+    /// <summary>
+    /// What makes a rendered sound different: each active device's plug-in and state, and the
+    /// render rules. Null when nothing is active (the sound is the plain bounce).
+    /// </summary>
+    public string? Key(RenderRules rules)
+    {
+        var active = Active;
+        if (active.Count == 0) return null;
+        var text = new StringBuilder($"chain{ChainFile.Version}|{rules}");
+        foreach (var d in active) text.Append('|').Append(d.Path.ToLowerInvariant()).Append('|').Append(d.ClassId).Append('|').Append(d.State);
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..12].ToLowerInvariant();
+    }
+}
+
+/// <summary>
+/// How a render ends: once the output stays below <see cref="ThresholdDb"/> for
+/// <see cref="HoldMs"/> after the sample ends (cut where that quiet began), or at
+/// <see cref="CapSeconds"/> of tail.
+/// </summary>
+public sealed record RenderRules(double ThresholdDb = -80, double HoldMs = 250, double CapSeconds = 5)
+{
+    public override string ToString() => FormattableString.Invariant($"{ThresholdDb}/{HoldMs}/{CapSeconds}");
+}
+
+/// <summary>chains.json in the project folder: every lane's device chain.</summary>
+public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
+{
+    public const int Version = 1;
+    public const string DefaultName = "chains.json";
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+
+    public LaneChain Of(string lane) => Lanes.TryGetValue(lane, out var chain) ? chain : new([]);
+
+    public static ChainFile Empty() => new(new Dictionary<string, LaneChain>(StringComparer.OrdinalIgnoreCase));
+
+    public static ChainFile Load(string path)
+    {
+        try
+        {
+            if (!File.Exists(path)) return Empty();
+            var file = JsonSerializer.Deserialize<ChainFile>(File.ReadAllText(path), Json);
+            return new ChainFile(new Dictionary<string, LaneChain>(file?.Lanes ?? [], StringComparer.OrdinalIgnoreCase));
+        }
+        catch (JsonException) { return Empty(); }
+    }
+
+    public void Save(string path)
+    {
+        string temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
+        File.Move(temp, path, overwrite: true);
+    }
+}

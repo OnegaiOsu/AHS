@@ -87,13 +87,14 @@ public static class OsuEndpoints
         api.MapGet("/osu/difficulties", (string folder) =>
             Directory.Exists(folder) ? Results.Json(OsuFiles.ListDifficulties(folder), Json) : Results.BadRequest(new { error = $"No such folder: {folder}" }));
 
-        api.MapPost("/osu/dry-run", (AppState s) =>
+        api.MapPost("/osu/dry-run", (AppState s, PluginService plugins) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
             try
             {
                 var settings = Load(p);
-                var (layers, suggested) = Layers(p, settings);
+                var renderNotes = new List<ApplyWarning>();
+                var (layers, suggested) = Layers(p, settings, true, plugins, renderNotes);
                 if (layers.Count == 0) return Results.BadRequest(new { error = "No hits with a sample to export." });
                 if (settings.MapsetFolder is null) return Results.BadRequest(new { error = "Pick a mapset first." });
                 var plan = MapsetApply.Plan(layers, new ApplyOptions
@@ -107,6 +108,7 @@ public static class OsuEndpoints
                     PreviewDifficulty = settings.PreviewDifficulty,
                     SuggestedHits = suggested,
                 });
+                if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
                 lock (Gate) LastPlans[p.OutDir] = plan;
                 return Results.Json(PlanView(plan, layers), Json);
             }
@@ -204,8 +206,13 @@ public static class OsuEndpoints
     /// <paramref name="render"/>, else only named, for the budget meter); its volume is the lane's
     /// volume automation times the velocity step. Lane order is priority.
     /// </summary>
-    internal static (List<OsuLayer> Layers, int Suggested) Layers(ProjectSession p, OsuSettings settings, bool render = true)
+    internal static (List<OsuLayer> Layers, int Suggested) Layers(ProjectSession p, OsuSettings settings, bool render = true,
+                                                                  PluginService? plugins = null, List<ApplyWarning>? notes = null)
     {
+        // Each lane's plug-in chain, rendered once per distinct sound (named by the chain and its state).
+        var chains = ChainEndpoints.Load(p);
+        var rules = ChainEndpoints.Rules();
+        notes ??= [];
         var order = p.Instruments.ToList();
         var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
         var clips = ClipEndpoints.Load(p);
@@ -215,14 +222,20 @@ public static class OsuEndpoints
         var layers = new List<OsuLayer>();
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
-        var sounds = new Dictionary<(string, double, double, SampleTrim?), string>();
-        string SoundOf(string file, AutomationValues v, SampleTrim? trim)
+        var sounds = new Dictionary<(string, double, double, SampleTrim?, string?), string>();
+        string SoundOf(string lane, string file, AutomationValues v, SampleTrim? trim)
         {
-            if (v.NeutralSound && trim is null) return file;
-            if (sounds.TryGetValue((file, v.Pan, v.Pitch, trim), out var done)) return done;
-            return sounds[(file, v.Pan, v.Pitch, trim)] = render
-                ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim)
-                : SampleBouncer.PathFor(file, v.Pan, v.Pitch, bounces, trim);
+            var chain = chains.Of(lane);
+            string? key = chain.Key(rules);
+            if (v.NeutralSound && trim is null && key is null) return file;
+            if (sounds.TryGetValue((file, v.Pan, v.Pitch, trim, key), out var done)) return done;
+            if (!render || key is null)
+                return sounds[(file, v.Pan, v.Pitch, trim, key)] = render
+                    ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim)
+                    : SampleBouncer.PathFor(file, v.Pan, v.Pitch, bounces, trim, key);
+            if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to render this lane's chain.");
+            var renderer = ChainEndpoints.Renderer(plugins, lane, chain, rules, Path.Combine(bounces, "tmp"), notes);
+            return sounds[(file, v.Pan, v.Pitch, trim, key)] = SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim, key, renderer);
         }
         foreach (var lane in hits.GroupBy(h => h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
@@ -234,7 +247,7 @@ public static class OsuEndpoints
                     var values = automation.At(lane.Key, h.OutputTime);
                     double volume = Math.Round(Math.Clamp(values.Volume / 100 * Step(h.Velocity, settings.VelocitySteps), 0.05, 1), 4);
                     double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
-                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(file, values, trim), Volume: volume, Ms: ms));
+                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(lane.Key, file, values, trim), Volume: volume, Ms: ms));
                 })
                 .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))

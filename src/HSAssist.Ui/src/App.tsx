@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { api, type Job, type Project, type SavedProject, type Status } from './api'
 import { AudioEngine, useEngine } from './audio'
 import { automation } from './automation'
+import { chains } from './chains'
 import { Editor } from './Editor'
 import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
 import { layout, regionShortcuts, useLayout } from './layout'
@@ -71,6 +72,7 @@ export default function App() {
     if (!projectSong) return
     automation.bind(engine)
     void automation.load(message => notify(message))
+    chains.load().catch(e => notify((e as Error).message))
   }, [engine, notify, projectSong])
   // The budget follows the hits and samples (a second after the last change).
   useEffect(() => {

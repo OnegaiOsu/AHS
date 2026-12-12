@@ -21,29 +21,44 @@ public static class SampleBouncer
 {
     private const int Version = 1;
 
-    /// <summary>The file that plays <paramref name="source"/> at this pan and pitch (not rendered yet).</summary>
-    public static string PathFor(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim = null)
+    /// <summary>
+    /// The file that plays <paramref name="source"/> at this pan and pitch (not rendered yet).
+    /// <paramref name="chainKey"/> names the lane's plug-in chain and its state (null: no plug-ins).
+    /// </summary>
+    public static string PathFor(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim = null, string? chainKey = null)
     {
         trim ??= new SampleTrim();
-        if (Math.Abs(pan) < 1e-9 && Math.Abs(pitch) < 1e-9 && trim.Neutral) return source;
+        if (Math.Abs(pan) < 1e-9 && Math.Abs(pitch) < 1e-9 && trim.Neutral && chainKey is null) return source;
         var info = new FileInfo(source);
         string key = string.Join('|', Version, Path.GetFullPath(source).ToLowerInvariant(),
             info.Exists ? info.Length : -1, info.Exists ? info.LastWriteTimeUtc.Ticks : 0,
             pan.ToString("R", CultureInfo.InvariantCulture), pitch.ToString("R", CultureInfo.InvariantCulture),
             trim.StartMs.ToString("R", CultureInfo.InvariantCulture), trim.EndMs.ToString("R", CultureInfo.InvariantCulture),
-            trim.GainDb.ToString("R", CultureInfo.InvariantCulture));
+            trim.GainDb.ToString("R", CultureInfo.InvariantCulture)) + (chainKey is null ? "" : "|" + chainKey);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         string label = string.Concat(Path.GetFileNameWithoutExtension(source).Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(24));
-        return Path.Combine(cacheFolder, $"{label}-p{pan.ToString("0.##", CultureInfo.InvariantCulture)}-t{pitch.ToString("0.##", CultureInfo.InvariantCulture)}-{hash}.wav");
+        return Path.Combine(cacheFolder, $"{label}-p{pan.ToString("0.##", CultureInfo.InvariantCulture)}-t{pitch.ToString("0.##", CultureInfo.InvariantCulture)}{(chainKey is null ? "" : "-fx")}-{hash}.wav");
     }
 
     /// <summary>Renders the sound if its file is not in the cache yet, and returns the file.</summary>
-    public static string Bounce(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim = null)
+    public static string Bounce(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim = null) =>
+        Bounce(source, pan, pitch, cacheFolder, trim, null, null);
+
+    /// <summary>
+    /// Renders the sound if its file is not in the cache yet: the sample box, then pitch, then the
+    /// lane's plug-in chain (<paramref name="chain"/>, named by <paramref name="chainKey"/>), then pan,
+    /// as a sampler feeding the lane's devices and its panner would play it.
+    /// </summary>
+    public static string Bounce(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim,
+                                string? chainKey, Func<AudioBuffer, AudioBuffer>? chain)
     {
-        string path = PathFor(source, pan, pitch, cacheFolder, trim);
+        if (chain is null) chainKey = null;
+        string path = PathFor(source, pan, pitch, cacheFolder, trim, chainKey);
         if (path == source || File.Exists(path) || !File.Exists(source)) return path;
         Directory.CreateDirectory(cacheFolder);
-        var audio = Render(Trim(AudioFile.Read(source), trim ?? new SampleTrim()), pan, pitch);
+        var audio = Render(Trim(AudioFile.Read(source), trim ?? new SampleTrim()), 0, pitch);
+        if (chain is not null) audio = chain(audio);
+        audio = Render(audio, pan, 0);
         string temp = path + ".tmp";
         SampleWriter.WritePcm16(temp, audio);
         File.Move(temp, path, overwrite: true);

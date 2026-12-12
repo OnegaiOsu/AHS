@@ -43,6 +43,8 @@ export function Browser({ project, setProject, engine, status, onError }: {
   const shown = useMemo(() => (place ? results.filter(r => r.path.toLowerCase().startsWith(place.toLowerCase())) : results).slice(0, 300),
     [place, results])
   const lane = project.instruments.find(i => i.id === selectedLane) ?? project.instruments[0]
+  const laneId = lane?.id ?? null
+  const laneLabel = lane ? (lane.name ?? lane.id) : 'a lane'
 
   // Q / drop: the sample becomes the lane's sample for the whole song, and plays.
   const assign = async (laneId: string, path: string) => {
@@ -86,7 +88,7 @@ export function Browser({ project, setProject, engine, status, onError }: {
         </ul>
       </>}
 
-      {category === 'plugins' && <PluginList onError={onError} />}
+      {category === 'plugins' && <PluginList lane={laneId} laneLabel={laneLabel} onError={onError} />}
       {category === 'devices' && <p className="dim browser-hint">The built-in Utility and Limiter appear here with the plug-in steps.</p>}
 
       {category === 'project' && <ul className="browser-list">

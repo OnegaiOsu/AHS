@@ -125,3 +125,15 @@
 .playhead { position: absolute; top: 0; bottom: 0; left: 0; width: 2px; background: var(--accent); pointer-events: none; will-change: transform; }
 .statusbar .info-view { flex: 1 1 240px; color: var(--text); min-height: 1em; }
 .plugin-scan { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 0 8px 4px; font-size: 11px; }
+
+/* The device chain (detail region): fixed stages and the lane's plug-ins. */
+.detail-body.chain { overflow-x: auto; flex-wrap: nowrap; }
+.device.fixed { color: var(--text-dim); }
+.device.plugin { display: grid; gap: 4px; min-width: 120px; border-color: var(--line-strong); }
+.device.plugin.off { opacity: 0.55; border-style: dashed; }
+.device-name { font-weight: 600; white-space: nowrap; }
+.device-tools { display: flex; gap: 2px; }
+.device-tools button { padding: 0 6px; min-width: 22px; }
+.device-tools button.on { color: var(--accent); border-color: var(--accent); }
+.plugin-row .plugin-add { padding: 0 6px; visibility: hidden; }
+.plugin-row:hover .plugin-add { visibility: visible; }

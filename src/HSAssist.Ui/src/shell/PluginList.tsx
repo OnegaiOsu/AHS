@@ -1,5 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { api, fileName, type PluginsView } from '../api'
+import { api, fileName, type PluginEntry, type PluginsView } from '../api'
+import { chains } from '../chains'
+import { layout } from '../layout'
 import type { Notify } from '../toast'
 
 /**
@@ -7,10 +9,19 @@ import type { Notify } from '../toast'
  * The first visit scans the folders (in the plug-in host, so a plug-in that crashes is only listed
  * as failed); later visits read the cache, and Rescan picks up new and changed plug-ins.
  */
-export function PluginList({ onError }: { onError: Notify }) {
+export function PluginList({ lane, laneLabel, onError }: { lane: string | null; laneLabel: string; onError: Notify }) {
   const [view, setView] = useState<PluginsView | null>(null)
   const [query, setQuery] = useState('')
   const [showFailed, setShowFailed] = useState(false)
+  const [adding, setAdding] = useState<string | null>(null)
+  const add = (p: PluginEntry) => {
+    if (!lane) return
+    setAdding(p.path + p.classId)
+    chains.add(lane, p.path, p.classId)
+      .then(() => { onError(`${p.name} added to ${laneLabel}.`, { kind: 'done' }); layout.set(l => ({ regions: { ...l.regions, detail: true }, detailView: 'device' })) })
+      .catch(e => onError((e as Error).message))
+      .finally(() => setAdding(null))
+  }
 
   useEffect(() => {
     let live = true
@@ -56,8 +67,13 @@ export function PluginList({ onError }: { onError: Notify }) {
       {groups.map(([vendor, plugins]) => <Fragment key={vendor}>
         <li className="browser-heading">{vendor}</li>
         {plugins.map(p => (
-          <li key={`${p.path}|${p.classId}`} title={`${p.name} ${p.version}\n${p.subCategories}\n${p.path}`}>
-            <span>{p.name}</span><span className="dim">{p.isInstrument ? 'instrument' : 'effect'}</span>
+          <li key={`${p.path}|${p.classId}`} className="plugin-row" onDoubleClick={() => { if (!p.isInstrument) add(p) }}
+              title={`${p.name} ${p.version}\n${p.subCategories}\n${p.path}${p.isInstrument ? '' : `\nDouble-click or + to add it to ${laneLabel}`}`}>
+            <span>{p.name}</span>
+            {p.isInstrument
+              ? <span className="dim" title="Instruments come in a later step">instrument</span>
+              : adding === p.path + p.classId ? <span className="dim">adding…</span>
+              : <button className="plugin-add" disabled={!lane || adding !== null} onClick={() => add(p)} title={`Add to ${laneLabel}'s chain`}>+</button>}
           </li>))}
       </Fragment>)}
       {groups.length === 0 && <li className="dim">{view.plugins.length === 0 ? 'No VST3 plug-ins found yet.' : 'No plug-ins match.'}</li>}

@@ -7,6 +7,7 @@ import { layout, useLayout } from '../layout'
 import { withKeys } from '../shortcuts'
 import { slots } from '../slots'
 import { Timing } from '../Timing'
+import { DeviceChain } from './DeviceChain'
 import './shell.css'
 
 /** A bar between two regions that resizes the one it belongs to. */
@@ -54,11 +55,7 @@ function Detail({ project, engine, onError, onTimingApplied }: { project: Projec
                 <div><span className="dim">Sample</span> {samples.map(fileName).join(', ') || 'none'}</div>
               </div>
             </div>
-          : <div className="detail-body chain">
-              <span className="device">Pitch</span><span className="dim">→</span>
-              <span className="device empty">no devices</span><span className="dim">→</span>
-              <span className="device">Pan</span>
-            </div>}
+          : <DeviceChain lane={lane.id} laneLabel={lane.name ?? lane.id} onError={onError} />}
     </div>
   )
 }

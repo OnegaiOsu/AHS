@@ -39,6 +39,7 @@ api.MapClips();
 api.MapProjectFiles();
 AppSettings.MapSettings(api);
 api.MapPlugins();
+api.MapChains();
 
 api.MapGet("/status", (AppState s) => Results.Json(new
 {

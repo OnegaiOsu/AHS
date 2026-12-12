@@ -36,6 +36,7 @@ public static class Ops
     public const string SetParameter = "setParameter";
     public const string GetState = "getState";
     public const string SetState = "setState";
+    public const string Render = "render";
     public const string Quit = "quit";
 }
 
@@ -63,3 +64,14 @@ public sealed record ParameterInfo(uint Id, string Title, string Units, int Step
 
 /// <summary>A plug-in's whole state (component and controller), base64 in JSON.</summary>
 public sealed record StateBlob(int Instance, string State);
+
+/// <summary>One device of a chain to render: a fresh instance with this state.</summary>
+public sealed record RenderDevice(string Path, string ClassId, string State);
+
+/// <summary>
+/// Renders <see cref="Input"/> (a WAV file) through the devices in order and writes
+/// <see cref="Output"/> (32-bit float WAV), each device's latency removed and its tail kept by the rules.
+/// </summary>
+public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512);
+
+public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds);
