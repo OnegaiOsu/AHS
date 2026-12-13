@@ -14,12 +14,12 @@ public sealed class MidiTracksTests : IDisposable
     [Fact]
     public void A_track_written_as_mid_reads_back_the_same_notes()
     {
-        var track = new MidiTrack("m1", "Lead", [new(0.5, 0.25, 60, 0.8), new(1.0, 1.5, 67, 0.5), new(1.0, 0.125, 72, 1)]);
+        var track = new MidiTrack("m1", "Lead", [new("c1", 0, 4, [new(0.5, 0.25, 60, 0.8), new(1.0, 1.5, 67, 0.5), new(1.0, 0.125, 72, 1)])]);
         string file = Path.Combine(_folder, "lead.mid");
         MidiTracks.Write(file, track);
-        var back = MidiTracks.Clean(MidiTracks.Read(file));
+        var back = MidiTracks.Read(file).OrderBy(n => n.Time).ThenBy(n => n.Pitch).ToList();
         Assert.Equal(3, back.Count);
-        foreach (var (a, b) in track.Notes.OrderBy(n => n.Time).ThenBy(n => n.Pitch).Zip(back))
+        foreach (var (a, b) in MidiTracks.Played(track).Zip(back))
         {
             Assert.Equal(a.Pitch, b.Pitch);
             Assert.Equal(a.Time, b.Time, 3);
@@ -49,11 +49,12 @@ public sealed class MidiTracksTests : IDisposable
     }
 
     [Fact]
-    public void Clean_keeps_notes_in_range_and_in_order()
+    public void Clean_keeps_notes_in_range()
     {
-        var clean = MidiTracks.Clean([new(2, 0.5, 200, 3), new(-1, 0, -5, 0), new(double.NaN, 1, 60, 0.5)]);
+        // A time before 0 stays: a clip whose start was trimmed hides it, and brings it back when lengthened.
+        var clean = MidiTracks.Clean(new List<MidiNote> { new(2, 0.5, 200, 3), new(-1, 0, -5, 0), new(double.NaN, 1, 60, 0.5) });
         Assert.Equal(2, clean.Count);
-        Assert.Equal(new MidiNote(0, 0.01, 0, 0.01), clean[0]);
-        Assert.Equal(new MidiNote(2, 0.5, 127, 1), clean[1]);
+        Assert.Equal(new MidiNote(2, 0.5, 127, 1), clean[0]);
+        Assert.Equal(new MidiNote(-1, 0.01, 0, 0.01), clean[1]);
     }
 }

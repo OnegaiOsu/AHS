@@ -4,7 +4,7 @@ import { AudioEngine, useEngine } from './audio'
 import { automation } from './automation'
 import { chains } from './chains'
 import { live } from './live'
-import { midi } from './midi'
+import { midi, trackOfLane } from './midi'
 import { Editor } from './Editor'
 import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
 import { layout, regionShortcuts, useLayout } from './layout'
@@ -107,6 +107,11 @@ export default function App() {
   }, [engine, notify])
 
   const step = useCallback(async (direction: 'undo' | 'redo') => {
+    // With a MIDI track selected, undo and redo step through its clip edits.
+    if (trackOfLane(layout.get().selectedLane) && (direction === 'undo' ? midi.canUndo() : midi.canRedo())) {
+      if (direction === 'undo') midi.undo(); else midi.redo()
+      return
+    }
     if (!project || (direction === 'undo' ? !project.history.undo : !project.history.redo)) return
     try {
       const next = await (direction === 'undo' ? api.undo() : api.redo())

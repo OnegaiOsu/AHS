@@ -13,7 +13,7 @@ import { SAMPLE_DRAG } from './shell/Browser'
 import { TimingTrack } from './shell/TimingTrack'
 import { MidiTrackRows, PianoRoll } from './MidiTracks'
 import { NewLaneDialog, type LaneChoice } from './shell/NewLaneDialog'
-import { laneOf, midi, useMidi } from './midi'
+import { laneOf, midi, trackOfLane, useMidi } from './midi'
 import { Playhead } from './Playhead'
 import { focus, useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
@@ -249,7 +249,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   })
 
   // The editing keys act on the lanes when they were clicked last (else the clip view handles them).
-  const onLanes = (action: () => void) => () => { if (focus.area === 'lanes') action() }
+  // A MIDI track selected: its clips take the keys (MidiTrackRows).
+  const onLanes = (action: () => void) => () => { if (focus.area === 'lanes' && !trackOfLane(layout.get().selectedLane)) action() }
   useShortcuts({
     copy: onLanes(() => { copySelection() }),
     cut: onLanes(() => { if (copySelection()) deleteSelection('Cutting') }),
@@ -268,7 +269,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     zoomFit: () => zoomToFit(),
     zoomToSelection: () => zoomTo(window_ ?? loopRange ?? span),
     zoomBack: () => zoomBack(),
-    splitClip: () => splitAtPlayhead(),
+    splitClip: () => { if (!trackOfLane(layout.get().selectedLane)) splitAtPlayhead() },
     gridNarrower: () => changeSnap(gridStep(chosenDiv, 'narrower', lastDiv.current)),
     gridWider: () => changeSnap(gridStep(chosenDiv, 'wider', lastDiv.current)),
     gridTriplet: () => changeSnap(gridStep(chosenDiv, 'triplet', lastDiv.current)),
@@ -333,6 +334,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     const anchor = snapTime(anchorTime)
     const order = laneViews(project).map(l => l.id)
     setSelLanes(lane ? [lane] : null)
+    midi.select(null)
+    if (lane) layout.set({ selectedLane: lane })
     const follow = (m: MouseEvent) => {
       const t = snapTime(timeAt(m.clientX))
       setWindow(t >= anchor ? { start: anchor, end: t } : { start: t, end: anchor })
@@ -616,7 +619,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                                                height={Math.max(48, Math.round(trackHeight * 0.75))} />}
           </Fragment>
           ))}
-          <MidiTrackRows project={project} view={view} engine={engine} />
+          <MidiTrackRows project={project} view={view} engine={engine} snapTime={snapTime} />
           {project.instruments.length === 0 && midiTracks.length === 0 &&
             <div className="lanes-empty dim">No lanes yet. Press <kbd>Ctrl+T</kbd> for a new lane (pick its sound type) or <kbd>Ctrl+Shift+T</kbd> for a MIDI track.</div>}
         </div>
@@ -636,7 +639,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
       {newLane && <NewLaneDialog onClose={closeNewLane} onPick={pickLane} other={{ colour: PERC.colour, note: PERC.note }}
         types={LANES.map(l => ({ ...l, count: project.instruments.filter(i => i.type === l.id).length }))} />}
       {clipSlot && midiTrack && createPortal(
-        <PianoRoll project={project} track={midiTrack} engine={engine} snapDiv={snapDiv} onError={onError} />, clipSlot)}
+        <PianoRoll project={project} track={midiTrack} engine={engine} snapDiv={snapDiv} onError={onError} drawMode={drawMode} />, clipSlot)}
       {clipSlot && clipLane && !midiTrack && createPortal(
         <ClipView project={project} lane={clipLane} sectionName={section.name} span={span} snapDiv={snapDiv} engine={engine}
                   samples={clipSamples.files} auto={clipSamples.auto}

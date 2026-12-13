@@ -365,7 +365,7 @@ public sealed class NativeEngine : IDisposable
             lanes.Add(new LiveLane(track.Lane, devices, new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, instrument.Bypass)));
             if (track.Muted) continue;
             int index = lanes.Count - 1;
-            foreach (var n in track.Notes)
+            foreach (var n in MidiTracks.Played(track))
                 hits.Add(new(n.Time, index, null, 0, 0, 1, 1, 1, (float)n.Velocity, null, n.Pitch, n.Length));
         }
         Call(Ops.LiveLoad, new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds), Slow);
