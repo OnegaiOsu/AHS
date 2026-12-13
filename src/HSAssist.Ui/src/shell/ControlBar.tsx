@@ -122,7 +122,7 @@ export function ControlBar({ project, ready, view, onView, onStep, onFile, onExp
           {info && info.bpm.toFixed(2)} <span className="dim">BPM {project.grid.beatsPerBar}/4</span>
         </span>
         <span className="cb-group">
-          <button className={loop ? 'on' : ''} onClick={() => transport.set(t => ({ loop: !t.loop }))} title={withKeys('Loop the section', 'loop')}>Loop</button>
+          <button className={loop ? 'on' : ''} onClick={() => transport.set(t => ({ loop: !t.loop }))} title="Loop switch: loops the brace (the strip under the sections), else the selected section. Ctrl+L loops the time selection">Loop</button>
           <button className={follow ? 'on' : ''} onClick={() => transport.set(t => ({ follow: !t.follow }))} title={withKeys('Follow the playhead', 'follow')}>Follow</button>
           <button className={metronome ? 'on' : ''} onClick={() => { transport.set(t => ({ metronome: !t.metronome })) }}
                   title={withKeys('Metronome', 'metronome')}>Click</button>

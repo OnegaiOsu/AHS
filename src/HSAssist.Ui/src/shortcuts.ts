@@ -12,7 +12,7 @@ export type ShortcutId =
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
   | 'renameLane' | 'automationMode' | 'hotSwap' | 'gridNarrower' | 'gridWider' | 'gridTriplet' | 'gridSnap' | 'gridAdaptive' | 'drawMode' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
-  | 'copy' | 'cut' | 'paste' | 'duplicate' | 'deleteSelection' | 'selectAll'
+  | 'selectLoop' | 'copy' | 'cut' | 'paste' | 'duplicate' | 'deleteSelection' | 'selectAll'
   | 'save' | 'saveAs' | 'exportOsu' | 'openSettings' | 'cheatSheet' | 'newLane' | 'newMidiTrack'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
@@ -104,8 +104,10 @@ export const SHORTCUTS: Shortcut[] = [
     match: e => !typing(e) && !e.ctrlKey && key(e) === 'a' },
   { id: 'playStop', keys: 'Space', description: 'Play or stop', scope: 'editor', prevent: true,
     match: e => !typing(e) && e.code === 'Space' },
-  { id: 'loop', keys: 'Ctrl+L', description: 'Loop on or off (the loop brace, else the selected section); L too', scope: 'editor', prevent: true,
-    match: e => !typing(e) && key(e) === 'l' && !e.altKey },
+  { id: 'loop', keys: 'Ctrl+L', description: 'Loop the time selection (the brace moves onto it); with no new selection, loop on or off', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !typing(e) && key(e) === 'l' && !e.altKey },
+  { id: 'selectLoop', keys: 'Ctrl+Shift+L', description: 'Select what is inside the loop brace', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && e.shiftKey && !typing(e) && key(e) === 'l' && !e.altKey },
   { id: 'follow', keys: 'F', description: 'Follow the playhead', scope: 'editor', match: e => !typing(e) && e.key === 'f' },
   { id: 'zoomIn', keys: '+', description: 'Zoom in (= too)', scope: 'editor', match: e => !typing(e) && (e.key === '=' || e.key === '+') && !e.ctrlKey },
   { id: 'zoomOut', keys: '-', description: 'Zoom out', scope: 'editor', match: e => !typing(e) && e.key === '-' && !e.ctrlKey },
@@ -131,7 +133,7 @@ export const SHORTCUTS: Shortcut[] = [
  * Which area the editing keys act on, as in Live: the one last clicked, the lanes (arrangement) or
  * the clip view under them (detail).
  */
-export const focus = { area: 'lanes' as 'lanes' | 'detail' }
+export const focus = { area: 'lanes' as 'lanes' | 'detail' | 'brace' }
 if (typeof window !== 'undefined')
   window.addEventListener('mousedown', e => {
     const t = e.target as HTMLElement | null

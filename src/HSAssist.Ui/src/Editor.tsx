@@ -262,7 +262,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     newLane: () => setNewLane(true),
     newMidiTrack: () => void addMidiTrack(),
     playStop: () => void togglePlay(),
-    loop: () => setLoop(l => !l),
+    loop: () => loopSelection(),
+    selectLoop: () => { if (loopRange) { setWindow(loopRange); setSelLanes(null) } },
     follow: () => setFollow(f => !f),
     zoomIn: () => zoomBy(1.5),
     zoomOut: () => zoomBy(1 / 1.5),
@@ -370,6 +371,35 @@ export function Editor({ project, setProject, engine, onError }: Props) {
       setBusy(null)
     }
   }
+
+  // ---- Loop, as in Live ---------------------------------------------------------------
+  // Ctrl+L loops the time selection (the brace moves onto it and the loop switch goes on); with no
+  // selection, or the brace already on it, it switches looping. With no brace yet it takes the section.
+  const loopSelection = () => {
+    const same = (a: Span | null, b: Span | null) => !!a && !!b && Math.abs(a.start - b.start) < 0.002 && Math.abs(a.end - b.end) < 0.002
+    if (window_ && window_.end - window_.start > 0.01 && !same(window_, loopRange)) { transport.set({ loopRange: window_, loop: true }); return }
+    if (!loopRange) { transport.set({ loopRange: { start: span.start, end: span.end }, loop: true }); return }
+    setLoop(l => !l)
+  }
+  // After clicking the brace, the arrows move it: Left/Right by a grid cell, Up/Down by its own length;
+  // Ctrl+Up/Down doubles or halves it.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (focus.area !== 'brace' || !loopRange || (e.target as HTMLElement).tagName === 'INPUT' || document.querySelector('.dialog-backdrop, .picker')) return
+      const r = loopRange, length = r.end - r.start
+      let next: Span | null = null
+      const beats = project.grid.beatTimes, div = snapDiv || 4
+      const cell = (t: number, d: number) => timeAtBeat(beats, Math.round(beatAtTime(beats, t) * div + d) / div)
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { const d = e.key === 'ArrowLeft' ? -1 : 1; next = { start: cell(r.start, d), end: cell(r.end, d) } }
+      else if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.ctrlKey) next = { start: r.start, end: r.start + (e.key === 'ArrowUp' ? length * 2 : Math.max(0.05, length / 2)) }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { const d = e.key === 'ArrowUp' ? length : -length; next = { start: r.start + d, end: r.end + d } }
+      if (!next || next.start < 0 || next.end > duration + 0.01) return
+      e.preventDefault()
+      transport.set({ loopRange: next })
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  })
 
   // ---- Copy and paste, as in Live --------------------------------------------------------
   // The keys act on the time selection on its lanes; Ctrl+V pastes at the selection's start, else at
@@ -492,7 +522,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           <button className="primary" onClick={() => void togglePlay()}>{playing ? 'Pause' : 'Play'}</button>
           <button onClick={() => seek(0)}>To start</button>
           <button className={loop ? 'on' : ''} onClick={() => setLoop(!loop)}
-                  title={withKeys(loopRange ? 'Loop the brace (draw it in the ruler under the sections)' : 'Loop the selected section (or draw a loop brace in the ruler)', 'loop')}>Loop</button>
+                  title={withKeys('Loop switch: loops the brace (drag it in the strip under the sections; Ctrl+L loops the time selection)', 'loop')}>Loop</button>
           <span className="mono">{formatTime(position)} · bar {barAt(project, position)}</span>
           <select value={mode} onChange={e => setMode(e.target.value as SourceMode)} title="1 to 4">
             <option value="original">Original</option>
@@ -540,7 +570,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           </div>
           <Timeline project={project} view={view} position={position} onWheel={onWheel} onWidth={setTrackWidth}
                     loopRange={loopRange} loopOn={loop}
-                    onLoopRange={r => transport.set({ loopRange: r, loop: r !== null ? true : loop })}
+                    onLoopRange={(r, on) => transport.set({ loopRange: r, ...(on !== undefined ? { loop: on } : {}) })}
+                    onSelectLoop={() => { if (loopRange) { setWindow(loopRange); setSelLanes(null) } }} snapTime={snapTime}
                     snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow}
                     selectedSection={selectedSection} onSeek={seek} onSelectSection={setSelectedSection}
                     onMoveCut={moveCut} />
@@ -839,17 +870,18 @@ export function hitWidth(project: Project, view: View, div: number) {
 
 // ---- Timeline: waveform, bar ruler, sections ----------------------------------------------
 
-function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_, onBeginWindow, selectedSection, onSeek, onSelectSection, onMoveCut, loopRange, loopOn, onLoopRange }: {
+function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_, onBeginWindow, selectedSection, onSeek, onSelectSection, onMoveCut, loopRange, loopOn, onLoopRange, onSelectLoop, snapTime }: {
   project: Project; view: View; position: number; onWheel: WheelHandler; onWidth: (width: number) => void; selectedSection: number
-  loopRange: Span | null; loopOn: boolean; onLoopRange: (range: Span | null) => void
+  loopRange: Span | null; loopOn: boolean; onLoopRange: (range: Span | null, on?: boolean) => void; onSelectLoop: () => void
+  snapTime: (t: number) => number
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   onSeek: (t: number) => void; onSelectSection: (i: number) => void; onMoveCut: (index: number, bar: number) => void
 }) {
   const drag = useRef<{ index: number; bar: number } | null>(null)
   const [dragBar, setDragBar] = useState<{ index: number; bar: number } | null>(null)
-  // The loop brace (y 22-31): drag to draw it over whole bars, drag an end to move it, click it to
-  // switch looping, right-click to remove it.
-  const brace = useRef<{ anchor: number; moved: boolean } | null>(null)
+  // The loop brace (y 22-31), as in Live: drag its middle to move it, an end to resize it, an empty
+  // stretch to draw a new one (on the grid); click it to select what it holds; right-click removes it.
+  const brace = useRef<{ mode: 'move' | 'start' | 'end' | 'draw'; at: number; original: Span | null; moved: boolean } | null>(null)
   const [braceDraft, setBraceDraft] = useState<Span | null>(null)
 
   const { ref, width } = useCanvas((ctx, w, h) => {
@@ -928,10 +960,11 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
             const t = timeAt(e.clientX)
             const px = (x: number) => (x - view.start) * view.pxPerSec
             const x = e.clientX - ref.current!.getBoundingClientRect().left
-            // Grabbing an end keeps the other end as the anchor.
-            if (loopRange && Math.abs(px(loopRange.start) - x) < 6) brace.current = { anchor: loopRange.end - 0.001, moved: false }
-            else if (loopRange && Math.abs(px(loopRange.end) - x) < 6) brace.current = { anchor: loopRange.start + 0.001, moved: false }
-            else brace.current = { anchor: t, moved: false }
+            focus.area = 'brace'
+            const r = loopRange
+            const mode = r && Math.abs(px(r.start) - x) < 6 ? 'start' : r && Math.abs(px(r.end) - x) < 6 ? 'end'
+              : r && t > r.start && t < r.end ? 'move' : 'draw'
+            brace.current = { mode, at: t, original: r, moved: false }
             return
           }
           const index = e.nativeEvent.offsetY < 22 ? cutNear(e.clientX) : -1
@@ -956,9 +989,14 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
         }}
         onMouseMove={e => {
           if (brace.current && e.buttons === 1) {
-            const a = barAt(project, brace.current.anchor), b = barAt(project, timeAt(e.clientX))
-            brace.current.moved = true
-            setBraceDraft({ start: barStart(project, Math.min(a, b)), end: barStart(project, Math.max(a, b) + 1) })
+            const b = brace.current, t = timeAt(e.clientX), o = b.original
+            if (!b.moved && Math.abs(t - b.at) * view.pxPerSec < 3) return
+            b.moved = true
+            const snapped = snapTime(t)
+            if (b.mode === 'move' && o) { const d = snapTime(o.start + t - b.at) - o.start; setBraceDraft({ start: Math.max(0, o.start + d), end: o.end + d }) }
+            else if (b.mode === 'start' && o) setBraceDraft({ start: Math.min(snapped, o.end - 0.05), end: o.end })
+            else if (b.mode === 'end' && o) setBraceDraft({ start: o.start, end: Math.max(snapped, o.start + 0.05) })
+            else { const a = snapTime(b.at); setBraceDraft({ start: Math.min(a, snapped), end: Math.max(a, snapped) }) }
             return
           }
           if (!drag.current) return
@@ -971,8 +1009,9 @@ function Timeline({ project, view, position, onWheel, onWidth, snapDiv, window_,
           if (brace.current) {
             const b = brace.current
             brace.current = null
-            if (b.moved && braceDraft) onLoopRange(braceDraft)
-            else if (loopRange) transport.set(t => ({ loop: !t.loop }))
+            // A new brace turns looping on; moving or resizing one leaves the loop switch as it is.
+            if (b.moved && braceDraft && braceDraft.end - braceDraft.start > 0.02) onLoopRange(braceDraft, b.mode === 'draw' ? true : undefined)
+            else if (!b.moved && b.mode !== 'draw') onSelectLoop()
             setBraceDraft(null)
             return
           }
