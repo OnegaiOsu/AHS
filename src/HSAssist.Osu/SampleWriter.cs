@@ -18,7 +18,7 @@ internal static class SampleWriter
     public static IReadOnlyList<string> WriteSchema(SampleSchema schema, string folder,
         SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null)
     {
-        effects ??= [];
+        effects = [.. (effects ?? []).Where(e => !e.Neutral)];
         var written = new List<string>();
         foreach ((string key, var sources) in schema)
         {
@@ -43,6 +43,14 @@ internal static class SampleWriter
             var mix = Mix(valid);
             foreach (var effect in effects)
                 mix = effect.Process(mix);
+            // A file that sums several sounds is limited (at -0.3 dBFS) instead of clipping in osu!.
+            if (valid.Count > 1)
+            {
+                var limiter = new Effects.Limiter(new Effects.LimiterSettings());
+                mix = limiter.Process(mix);
+                if (limiter.LastReductionDb > 0.05)
+                    warnings.Add($"{key}.wav: {valid.Count} sounds summed peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
+            }
             int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
             if (clipped > 0)
                 warnings.Add($"{key}.wav: {clipped} samples clipped after mixing {valid.Count} sounds");

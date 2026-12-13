@@ -140,3 +140,7 @@
 .device-name { text-align: left; border-color: transparent; padding: 0 4px; } .device-name.on { color: var(--accent); }
 .output-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .output-row select { max-width: 260px; } .inline-number input { width: 64px; }
 .device.plugin.missing { border-color: var(--error); color: var(--error); }
+.native-controls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.native-param { display: inline-flex; gap: 3px; align-items: center; font-size: 11px; }
+.native-param input { width: 58px; }
+.device-name.native { font-weight: 600; padding: 0 4px; }

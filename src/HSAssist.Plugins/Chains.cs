@@ -23,7 +23,10 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
     /// <summary>Active by choice, but missing here (the project came from another computer, or the plug-in was removed).</summary>
     public IReadOnlyList<ChainDevice> Missing => Devices.Where(d => !d.Bypass && !Installed(d)).ToList();
 
-    public static bool Installed(ChainDevice d) => Directory.Exists(d.Path) || File.Exists(d.Path);
+    public static bool Installed(ChainDevice d) => IsNative(d) || Directory.Exists(d.Path) || File.Exists(d.Path);
+
+    /// <summary>A built-in device (Utility, Limiter): rendered in the app, its settings as JSON in the state.</summary>
+    public static bool IsNative(ChainDevice d) => d.Path.StartsWith("native:", StringComparison.Ordinal);
 
     /// <summary>
     /// What makes a rendered sound different: each active device's plug-in and state, and the

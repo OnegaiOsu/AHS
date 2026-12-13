@@ -1,5 +1,6 @@
 using HSAssist.Core.Audio;
 using HSAssist.Osu;
+using HSAssist.Osu.Effects;
 using HSAssist.Plugins;
 
 namespace HSAssist.Server;
@@ -17,41 +18,57 @@ public static class ChainEndpoints
     private static readonly TimeSpan RenderTimeout = TimeSpan.FromSeconds(120);
 
     /// <summary>
-    /// The chain as a function the bouncer calls once per distinct sound: the audio goes to the host
-    /// as a float WAV, comes back rendered, and what the render reports (clipping, a tail cut at the
-    /// cap) becomes an export warning.
+    /// The chain as a function the bouncer calls once per distinct sound. Built-in devices (Utility,
+    /// Limiter) run here; each run of plug-ins between them goes to the host as a float WAV and comes
+    /// back rendered. What a render reports (clipping, a tail cut at the cap) becomes an export warning.
     /// </summary>
     public static Func<AudioBuffer, AudioBuffer> Renderer(PluginService plugins, string lane, LaneChain chain, RenderRules rules,
                                                           string folder, List<ApplyWarning> notes)
     {
-        var devices = chain.Active.Select(d => new RenderDevice(d.Path, d.ClassId, d.State)).ToList();
-        string names = string.Join(" → ", chain.Active.Select(d => d.Name));
+        // Consecutive plug-ins render in one host call; a built-in device splits the run.
+        var steps = new List<(ISampleEffect? Native, List<ChainDevice> Plugins)>();
+        foreach (var d in chain.Active)
+        {
+            if (LaneChain.IsNative(d)) steps.Add((NativeDevices.Create(d.Path, d.State), []));
+            else if (steps.Count > 0 && steps[^1].Native is null) steps[^1].Plugins.Add(d);
+            else steps.Add((null, [d]));
+        }
         return audio =>
         {
-            Directory.CreateDirectory(folder);
-            string id = Guid.NewGuid().ToString("N")[..12];
-            string input = Path.Combine(folder, $"in-{id}.wav"), output = Path.Combine(folder, $"out-{id}.wav");
-            try
-            {
-                AudioFile.WriteWav(input, audio);
-                var result = plugins.Host.CallAsync<RenderResult>(Ops.Render, new RenderArgs(devices, input, output, rules), RenderTimeout)
-                    .GetAwaiter().GetResult();
-                if (result.PeakDb > 0)
-                    notes.Add(new("plugin-clip", $"{lane}: {names} peaks at +{result.PeakDb:0.0} dBFS; the exported file is clipped there. Turn its output down."));
-                if (result.TailCapped)
-                    notes.Add(new("plugin-tail", $"{lane}: {names} still rings after {rules.CapSeconds:0.##} s; the tail is cut at the cap (Settings)."));
-                return AudioFile.Read(output);
-            }
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
-            {
-                throw new InvalidOperationException($"{lane}: rendering through {names} failed: {e.Message}", e);
-            }
-            finally
-            {
-                File.Delete(input);
-                File.Delete(output);
-            }
+            foreach (var (native, run) in steps)
+                audio = native is not null ? native.Process(audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio);
+            return audio;
         };
+    }
+
+    private static AudioBuffer RenderInHost(PluginService plugins, string lane, List<ChainDevice> run, RenderRules rules,
+                                            string folder, List<ApplyWarning> notes, AudioBuffer audio)
+    {
+        var devices = run.Select(d => new RenderDevice(d.Path, d.ClassId, d.State)).ToList();
+        string names = string.Join(" → ", run.Select(d => d.Name));
+        Directory.CreateDirectory(folder);
+        string id = Guid.NewGuid().ToString("N")[..12];
+        string input = Path.Combine(folder, $"in-{id}.wav"), output = Path.Combine(folder, $"out-{id}.wav");
+        try
+        {
+            AudioFile.WriteWav(input, audio);
+            var result = plugins.Host.CallAsync<RenderResult>(Ops.Render, new RenderArgs(devices, input, output, rules), RenderTimeout)
+                .GetAwaiter().GetResult();
+            if (result.PeakDb > 0)
+                notes.Add(new("plugin-clip", $"{lane}: {names} peaks at +{result.PeakDb:0.0} dBFS; the exported file is clipped there. Turn its output down or add the Limiter."));
+            if (result.TailCapped)
+                notes.Add(new("plugin-tail", $"{lane}: {names} still rings after {rules.CapSeconds:0.##} s; the tail is cut at the cap (Settings)."));
+            return AudioFile.Read(output);
+        }
+        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
+        {
+            throw new InvalidOperationException($"{lane}: rendering through {names} failed: {e.Message}", e);
+        }
+        finally
+        {
+            File.Delete(input);
+            File.Delete(output);
+        }
     }
 
     private static PluginService? Plugins;
@@ -63,6 +80,7 @@ public static class ChainEndpoints
             d.Id, d.Path, d.ClassId, d.Name, d.Vendor, d.Bypass, stateBytes = (d.State.Length * 3) / 4,
             open = Plugins?.IsOpen(PluginService.EditorKey(outDir, kv.Key, d.Id)) == true,
             missing = !LaneChain.Installed(d),
+            state = LaneChain.IsNative(d) ? d.State : null,     // a built-in device's settings (JSON)
         })),
         rolls = chains.Lanes.ToDictionary(kv => kv.Key, kv => kv.Value.Roll),
         lostEditors = Plugins?.LostEditors,
@@ -160,13 +178,14 @@ public static class ChainEndpoints
             {
                 await plugins.SyncOpenEditors(p.OutDir);
                 var chain = Load(p).Of(lane);
-                var devices = chain.Active.Select(d => new RenderDevice(d.Path, d.ClassId, d.State)).ToList();
-                if (devices.Count == 0) return Results.BadRequest(new { error = "Every plug-in on this lane is off." });
+                if (chain.Active.Count == 0) return Results.BadRequest(new { error = "Every device on this lane is off." });
                 string input = AuditionSample(p, lane);
                 string output = Path.ChangeExtension(input, ".fx.wav");
-                var result = await plugins.Host.CallAsync<RenderResult>(Ops.Render, new RenderArgs(devices, input, output, Rules()), RenderTimeout);
+                var notes = new List<ApplyWarning>();
+                var rendered = await Task.Run(() => Renderer(plugins, lane, chain, Rules(), Path.Combine(OsuEndpoints.WorkFolder(p), "audition"), notes)(AudioFile.Read(input)));
+                AudioFile.WriteWav(output, rendered);
                 engine.Preview(output, 0, 0, 0, $"chain:{lane}");
-                return Results.Json(new { result, engine = engine.State() });
+                return Results.Json(new { notes = notes.Select(n => n.Text), engine = engine.State() });
             }
             catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException
                                        or System.Runtime.InteropServices.COMException)
@@ -179,6 +198,12 @@ public static class ChainEndpoints
         api.MapPost("/chains/{lane}/devices", async (AppState s, PluginService plugins, string lane, AddDevice request) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
+            if (NativeDevices.IsNative(request.Path))
+            {
+                var native = new ChainDevice(Guid.NewGuid().ToString("N")[..8], request.Path, "", NativeDevices.NameOf(request.Path), "HSAssist",
+                                             NativeDevices.DefaultState(request.Path));
+                return Change(p, lane, list => { list.Insert(Math.Clamp(request.Index ?? list.Count, 0, list.Count), native); return list; });
+            }
             try
             {
                 var host = plugins.Host;
@@ -208,7 +233,12 @@ public static class ChainEndpoints
             {
                 int at = list.FindIndex(d => d.Id == id);
                 if (at < 0) return list;
-                var device = list[at] with { Bypass = request.Bypass ?? list[at].Bypass };
+                var device = list[at] with
+                {
+                    Bypass = request.Bypass ?? list[at].Bypass,
+                    // A built-in device's settings (JSON); a plug-in's state comes from its window.
+                    State = request.State is { } state && LaneChain.IsNative(list[at]) ? state : list[at].State,
+                };
                 list.RemoveAt(at);
                 list.Insert(Math.Clamp(request.Index ?? at, 0, list.Count), device);
                 return list;
@@ -269,5 +299,5 @@ public static class ChainEndpoints
 
     public sealed record AddDevice(string Path, string ClassId, int? Index);
     public sealed record PresetFile(string? File);
-    public sealed record DeviceChange(bool? Bypass, int? Index);
+    public sealed record DeviceChange(bool? Bypass, int? Index, string? State);
 }

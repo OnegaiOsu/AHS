@@ -4,7 +4,7 @@ import { useSyncExternalStore } from 'react'
  * Each lane's plug-in chain (chains.json in the project), loaded once per project and replaced by
  * the server's answer after every change. The export renders the lane's sample through it.
  */
-export type ChainDevice = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; stateBytes: number; open: boolean; missing: boolean }
+export type ChainDevice = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; stateBytes: number; open: boolean; missing: boolean; state?: string }
 export type Chains = { lanes: Record<string, ChainDevice[]>; rolls?: Record<string, number>; lostEditors?: string | null }
 
 async function call<T = Chains>(method: string, url: string, body?: unknown): Promise<T> {
@@ -34,6 +34,8 @@ export const chains = {
   /** Adds a plug-in at the end of the lane's chain; it is loaded once to read its default state. */
   add: async (laneId: string, path: string, classId: string) => set(await call('POST', `/api/chains/${lane(laneId)}/devices`, { path, classId })),
   bypass: async (laneId: string, id: string, bypass: boolean) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { bypass })),
+  /** A built-in device's settings (JSON). */
+  setState: async (laneId: string, id: string, state: string) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { state })),
   move: async (laneId: string, id: string, index: number) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { index })),
   remove: async (laneId: string, id: string) => set(await call('DELETE', `/api/chains/${lane(laneId)}/devices/${id}`)),
   /** Opens the plug-in's own window (its state becomes the device's when the window closes). */
@@ -52,3 +54,10 @@ export const chains = {
 export function useChains(): Chains {
   return useSyncExternalStore(chains.subscribe, chains.get)
 }
+
+/** The built-in devices (rendered by the app, no plug-in needed). */
+export const NATIVE_DEVICES = [
+  { path: 'native:utility', name: 'Utility', description: 'Gain, stereo width, mono and polarity' },
+  { path: 'native:limiter', name: 'Limiter', description: 'A peak limiter with a ceiling, so a loud sound never clips in osu!' },
+]
+export const isNative = (d: { path: string }) => d.path.startsWith('native:')

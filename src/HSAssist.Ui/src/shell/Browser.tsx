@@ -6,6 +6,7 @@ import { osuApi } from '../osuApi'
 import { useShortcuts, withKeys } from '../shortcuts'
 import type { Notify } from '../toast'
 import { PluginList } from './PluginList'
+import { chains, NATIVE_DEVICES } from '../chains'
 
 /** The drag type a sample carries from the browser onto a lane. */
 export const SAMPLE_DRAG = 'application/x-hsassist-sample'
@@ -45,6 +46,13 @@ export function Browser({ project, setProject, engine, status, onError }: {
   const lane = project.instruments.find(i => i.id === selectedLane) ?? project.instruments[0]
   const laneId = lane?.id ?? null
   const laneLabel = lane ? (lane.name ?? lane.id) : 'a lane'
+  const addNative = async (laneId: string, path: string, name: string) => {
+    try {
+      await chains.add(laneId, path, '')
+      onError(`${name} added to ${laneLabel}.`, { kind: 'done' })
+      layout.set(l => ({ regions: { ...l.regions, detail: true }, detailView: 'device' }))
+    } catch (e) { onError((e as Error).message) }
+  }
 
   // Q / drop: the sample becomes the lane's sample for the whole song, and plays.
   const assign = async (laneId: string, path: string) => {
@@ -89,7 +97,15 @@ export function Browser({ project, setProject, engine, status, onError }: {
       </>}
 
       {category === 'plugins' && <PluginList lane={laneId} laneLabel={laneLabel} onError={onError} />}
-      {category === 'devices' && <p className="dim browser-hint">The built-in Utility and Limiter appear here with the plug-in steps.</p>}
+      {category === 'devices' && <ul className="browser-list">
+        <li className="browser-heading">Built-in</li>
+        {NATIVE_DEVICES.map(d => (
+          <li key={d.path} className="plugin-row" title={`${d.description}\nDouble-click or + to add it to ${laneLabel}`}
+              onDoubleClick={() => laneId && void addNative(laneId, d.path, d.name)}>
+            <span>{d.name}</span>
+            <button className="plugin-add" disabled={!laneId} onClick={() => laneId && void addNative(laneId, d.path, d.name)} title={`Add to ${laneLabel}'s chain`}>+</button>
+          </li>))}
+      </ul>}
 
       {category === 'project' && <ul className="browser-list">
         <li className="browser-heading">Song</li>
