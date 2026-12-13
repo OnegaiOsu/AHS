@@ -28,6 +28,6 @@ THE SOFTWARE.
 
 ## NAudio.Vst3 (with NAudio.Core and NAudio.Midi 3.3.0)
 
-Source: https://github.com/naudio/NAudio (NuGet package NAudio.Vst3 3.3.0), used only by the plug-in host (src/HSAssist.PluginHost). Copyright © Mark Heath 2026. MIT licence (https://licenses.nuget.org/MIT); the permission notice is the same text as the one above.
+Source: https://github.com/naudio/NAudio (NuGet package NAudio.Vst3 3.3.0), used only by the plug-in host (src/HSAssist.PluginHost). The host builds a patched copy of NAudio.Vst3 3.3.0 in third_party/NAudio.Vst3 (decompiled from the release, with a fix to the VST3 event size; see its README.md); NAudio.Core and NAudio.Midi 3.3.0 come from NuGet. Copyright © Mark Heath 2026. MIT licence (https://licenses.nuget.org/MIT); the permission notice is the same text as the one above.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.

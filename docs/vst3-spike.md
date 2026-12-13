@@ -106,3 +106,12 @@ Libraries: NAudio.Vst3 3.3.0, Vst3HostSharp 1.0.568-r. Signal: a 0.5 s stereo on
 - 4 parameters: FAIL. "Distortion - Drive" 0.459 -> 0.809, reads back 0.809, output max diff 0.0E+000 from the default render; a change at a sample offset inside a block: no offset in AddParameterData (block start only)
 - 5 state: pass. 5654 bytes; restored "Distortion - Drive" reads 0.809; fresh instance vs fresh process max diff 0.0E+000
 - Note: 5.2 s in all
+
+## Follow-up: the Serum 2 crash (2026-12-13)
+
+Found and fixed. NAudio.Vst3 3.3.0 declares `Vst::Event` as 72 bytes; the VST3 SDK's is 48 (a 24-byte
+header and a 24-byte union). `IEventList::getEvent` copies the whole struct into the plug-in's own
+`Event`, overwriting 24 bytes past it on every note, which crashed Serum 2 in `process()`. The host
+now builds a patched copy (third_party/NAudio.Vst3). Rechecked on this machine: 13 instruments play a
+note (Serum 2 among them), 82 effects render; Addictive Drums 2 and Splice Bridge play nothing
+without a kit or sound loaded; VB-DANDY still stops the host (0xC0000409), an issue on the plug-in's side.

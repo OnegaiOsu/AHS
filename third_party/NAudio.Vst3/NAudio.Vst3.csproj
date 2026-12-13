@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>NAudio.Vst3</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <TargetFramework>net9.0</TargetFramework><TreatWarningsAsErrors>false</TreatWarningsAsErrors><Nullable>disable</Nullable><NoWarn>$(NoWarn);CS0618;CS8500;CS8981;CS0649;CS0169;CS0414;CA1416</NoWarn><!-- Decompiled 3.3.0 + the Event size fix: see README.md. -->
+  </PropertyGroup>
+  <PropertyGroup>
+    <LangVersion>14.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <CheckForOverflowUnderflow>False</CheckForOverflowUnderflow>
+  </PropertyGroup>
+  <PropertyGroup />
+  <ItemGroup />
+  <ItemGroup>
+    <PackageReference Include="NAudio.Core" Version="3.3.0" />
+    <PackageReference Include="NAudio.Midi" Version="3.3.0" />
+  </ItemGroup>
+</Project>

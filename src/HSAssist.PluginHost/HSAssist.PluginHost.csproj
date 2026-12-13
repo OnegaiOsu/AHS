@@ -9,15 +9,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\HSAssist.Plugins\HSAssist.Plugins.csproj" />
+    <ProjectReference Include="..\..\third_party\NAudio.Vst3\NAudio.Vst3.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Chosen in the V0 spike (docs/vst3-spike.md). Pinned exactly. MIT; notice in THIRD-PARTY-NOTICES.md. -->
-    <PackageReference Include="NAudio.Vst3" Version="[3.3.0]" />
+    <!-- NAudio.Vst3 3.3.0, chosen in the V0 spike (docs/vst3-spike.md), built from third_party with a
+         fix for the VST3 Event size (third_party/NAudio.Vst3/README.md). MIT; notice in THIRD-PARTY-NOTICES.md. -->
   </ItemGroup>
 
 </Project>
