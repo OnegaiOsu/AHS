@@ -4,10 +4,10 @@ import { useSyncExternalStore } from 'react'
  * Each lane's plug-in chain (chains.json in the project), loaded once per project and replaced by
  * the server's answer after every change. The export renders the lane's sample through it.
  */
-export type ChainDevice = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; stateBytes: number }
-export type Chains = { lanes: Record<string, ChainDevice[]> }
+export type ChainDevice = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; stateBytes: number; open: boolean }
+export type Chains = { lanes: Record<string, ChainDevice[]>; lostEditors?: string | null }
 
-async function call(method: string, url: string, body?: unknown): Promise<Chains> {
+async function call<T = Chains>(method: string, url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, {
     method,
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
@@ -19,7 +19,7 @@ async function call(method: string, url: string, body?: unknown): Promise<Chains
     try { message = JSON.parse(text).error ?? text } catch { /* plain text */ }
     throw new Error(message || `${response.status} ${response.statusText}`)
   }
-  return (await response.json()) as Chains
+  return (await response.json()) as T
 }
 
 let state: Chains = { lanes: {} }
@@ -36,6 +36,12 @@ export const chains = {
   bypass: async (laneId: string, id: string, bypass: boolean) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { bypass })),
   move: async (laneId: string, id: string, index: number) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { index })),
   remove: async (laneId: string, id: string) => set(await call('DELETE', `/api/chains/${lane(laneId)}/devices/${id}`)),
+  /** Opens the plug-in's own window (its state becomes the device's when the window closes). */
+  openEditor: async (laneId: string, id: string) =>
+    set((await call<{ chains: Chains }>('POST', `/api/chains/${lane(laneId)}/devices/${id}/editor`)).chains),
+  closeEditor: async (laneId: string, id: string) => set(await call('DELETE', `/api/chains/${lane(laneId)}/devices/${id}/editor`)),
+  /** Plays the lane's sample through the open window's plug-in, on the output chosen in Settings. */
+  audition: async (laneId: string, id: string) => { await call<unknown>('POST', `/api/chains/${lane(laneId)}/devices/${id}/audition`) },
 }
 
 export function useChains(): Chains {

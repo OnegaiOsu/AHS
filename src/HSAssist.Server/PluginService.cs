@@ -1,10 +1,13 @@
+using System.Collections.Concurrent;
+using System.Text.Json.Nodes;
 using HSAssist.Plugins;
 
 namespace HSAssist.Server;
 
 /// <summary>
-/// The app's plug-ins: the scan cache, a scan running in the background, and the host process the
-/// plug-ins run in (started on first use, restarted after a crash).
+/// The app's plug-ins: the scan cache, a scan running in the background, the host process the
+/// plug-ins run in (started on first use, restarted after a crash), and the editor windows open in
+/// it. When an editor closes, its plug-in's state becomes the device's state in the project.
 /// </summary>
 public sealed class PluginService : IDisposable
 {
@@ -13,17 +16,67 @@ public sealed class PluginService : IDisposable
     private Task? _scan;
     private ScanProgress? _progress;
     private string? _scanError;
+    /// <summary>Open editors by key: which project, lane and device each one edits.</summary>
+    private readonly ConcurrentDictionary<string, (string OutDir, string Lane, string Device)> _editors = new();
+
+    public PluginService(IConfiguration configuration)
+    {
+        if (long.TryParse(configuration["owner"], out long owner)) Owner = owner;
+    }
 
     public string CachePath { get; } = PluginScanner.DefaultCachePath;
     public string? HostExe { get; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
+    /// <summary>The desktop app's main window (--owner), so plug-in windows float over it.</summary>
+    public long Owner { get; }
+    /// <summary>Set when the host stopped with editors open (their unsaved edits are gone).</summary>
+    public string? LostEditors { get; private set; }
 
     public PluginHostClient Host
     {
         get
         {
             lock (_lock)
-                return _host ??= new PluginHostClient(HostExe ?? throw new InvalidOperationException(
+            {
+                if (_host is not null) return _host;
+                _host = new PluginHostClient(HostExe ?? throw new InvalidOperationException(
                     "The plug-in host is not built next to the server (pluginhost\\HSAssist.PluginHost.exe). Build src\\HSAssist.Server again."));
+                _host.HostEvent += OnHostEvent;
+                _host.HostStopped += () =>
+                {
+                    if (!_editors.IsEmpty) LostEditors = $"The plug-in host stopped with {_editors.Count} window(s) open; changes since they opened were lost.";
+                    _editors.Clear();
+                };
+                return _host;
+            }
+        }
+    }
+
+    public static string EditorKey(string outDir, string lane, string device) => $"{outDir}|{lane}|{device}";
+
+    public void EditorOpened(string key, string outDir, string lane, string device) => _editors[key] = (outDir, lane, device);
+
+    public bool IsOpen(string key) => _editors.ContainsKey(key);
+
+    private void OnHostEvent(string name, JsonObject message)
+    {
+        if (name != Ops.EditorClosed) return;
+        string key = (string?)message["key"] ?? "";
+        string state = (string?)message["state"] ?? "";
+        if (_editors.TryRemove(key, out var editor) && state.Length > 0)
+            ChainEndpoints.SetState(editor.OutDir, editor.Lane, editor.Device, state);
+    }
+
+    /// <summary>Copies the state of every editor open on this project into its device (before an export).</summary>
+    public async Task SyncOpenEditors(string outDir)
+    {
+        foreach (var (key, editor) in _editors.Where(e => e.Value.OutDir == outDir).ToList())
+        {
+            try
+            {
+                var state = await Host.CallAsync<StateBlob>(Ops.EditorState, new EditorKey(key), TimeSpan.FromSeconds(10));
+                ChainEndpoints.SetState(editor.OutDir, editor.Lane, editor.Device, state.State);
+            }
+            catch (PluginHostException) { _editors.TryRemove(key, out _); }
         }
     }
 
@@ -81,6 +134,15 @@ public static class PluginEndpoints
         {
             plugins.StartScan(full == true);
             return Results.Json(plugins.View());
+        });
+        // Output devices for the Settings dialog: WASAPI endpoints and ASIO drivers.
+        api.MapGet("/audio-devices", async (PluginService plugins) =>
+        {
+            try { return Results.Json(await plugins.Host.CallAsync<AudioDevicesResult>(Ops.AudioDevices, null, TimeSpan.FromSeconds(10))); }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or FileNotFoundException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = e.Message });
+            }
         });
         // Loads a plug-in, reads what it reports, and unloads it: the first check that it runs in the host.
         api.MapPost("/plugins/probe", async (PluginService plugins, ProbeRequest request) =>

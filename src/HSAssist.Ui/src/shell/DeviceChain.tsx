@@ -1,4 +1,4 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { chains, useChains } from '../chains'
 import type { Notify } from '../toast'
 
@@ -11,18 +11,29 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
   const devices = useChains().lanes?.[lane] ?? []
   const [busy, setBusy] = useState(false)
   const run = (work: () => Promise<void>) => { setBusy(true); work().catch(e => onError((e as Error).message)).finally(() => setBusy(false)) }
+  // A plug-in window is closed in the window itself: follow it while one is open.
+  const anyOpen = devices.some(d => d.open)
+  useEffect(() => {
+    if (!anyOpen) return
+    const id = window.setInterval(() => void chains.load().catch(() => { /* next tick */ }), 1500)
+    return () => window.clearInterval(id)
+  }, [anyOpen])
   return (
     <div className="detail-body chain">
       <span className="device fixed" title="The sample box and pitch (clip view and automation)">Sample · Pitch</span>
       {devices.map((d, i) => <Fragment key={d.id}>
         <span className="dim">→</span>
         <span className={`device plugin${d.bypass ? ' off' : ''}`} title={`${d.name}${d.vendor ? ` by ${d.vendor}` : ''}\n${d.path}\nState: ${d.stateBytes} bytes`}>
-          <span className="device-name">{d.name}</span>
+          <button className={`device-name${d.open ? ' on' : ''}`} disabled={busy}
+                  onClick={() => run(() => chains.openEditor(lane, d.id))}
+                  title={d.open ? 'Its window is open: click to bring it to the front' : 'Open the plug-in\'s window. Its settings are kept when you close it'}>{d.name}</button>
           <span className="device-tools">
             <button disabled={busy} className={d.bypass ? '' : 'on'} onClick={() => run(() => chains.bypass(lane, d.id, !d.bypass))}
                     title={d.bypass ? 'Off: the export skips it. Click to turn it on' : 'On. Click to switch it off'}>{d.bypass ? '○' : '●'}</button>
             <button disabled={busy || i === 0} onClick={() => run(() => chains.move(lane, d.id, i - 1))} title="Move earlier in the chain">◀</button>
             <button disabled={busy || i === devices.length - 1} onClick={() => run(() => chains.move(lane, d.id, i + 1))} title="Move later in the chain">▶</button>
+            {d.open && <button disabled={busy} onClick={() => run(() => chains.audition(lane, d.id))}
+                               title="Play the lane's sample through this plug-in as its window has it now">▶</button>}
             <button disabled={busy} onClick={() => run(() => chains.remove(lane, d.id))} title="Remove it from the chain">✕</button>
           </span>
         </span>

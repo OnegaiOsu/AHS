@@ -21,6 +21,13 @@ public static class Protocol
     public static string Answer(int id, object? result) =>
         new JsonObject { ["id"] = id, ["ok"] = true, ["result"] = result is null ? null : JsonSerializer.SerializeToNode(result, Json) }.ToJsonString();
 
+    public static string Event(string name, object payload)
+    {
+        var node = JsonSerializer.SerializeToNode(payload, Json)!.AsObject();
+        node["event"] = name;
+        return node.ToJsonString();
+    }
+
     public static string Failure(int id, string error) =>
         new JsonObject { ["id"] = id, ["ok"] = false, ["error"] = error }.ToJsonString();
 }
@@ -37,6 +44,14 @@ public static class Ops
     public const string GetState = "getState";
     public const string SetState = "setState";
     public const string Render = "render";
+    public const string OpenEditor = "openEditor";
+    public const string EditorState = "editorState";
+    public const string CloseEditor = "closeEditor";
+    public const string Audition = "audition";
+    public const string StopAudition = "stopAudition";
+    public const string AudioDevices = "audioDevices";
+    /// <summary>Event: an editor window closed; carries "key" and "state" (base64).</summary>
+    public const string EditorClosed = "editorClosed";
     public const string Quit = "quit";
 }
 
@@ -75,3 +90,21 @@ public sealed record RenderDevice(string Path, string ClassId, string State);
 public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512);
 
 public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds);
+
+/// <summary>
+/// Opens (or brings to the front) the editor of a chain device: a live instance with this state, in
+/// a window owned by <see cref="Owner"/> (the app's main window handle, 0 for none).
+/// </summary>
+public sealed record OpenEditorArgs(string Key, string Path, string ClassId, string State, string Title, long Owner);
+
+public sealed record EditorKey(string Key);
+
+public sealed record EditorInfo(string Key, int Width, int Height, bool Reused);
+
+/// <summary>The audio output: "wasapi" (shared), "wasapi-exclusive" or "asio", and the device or driver name (empty: default).</summary>
+public sealed record AudioOutputChoice(string Driver = "wasapi", string Device = "", int LatencyMs = 30);
+
+/// <summary>Plays <see cref="Sample"/> (a WAV) through the open editor's live instance.</summary>
+public sealed record AuditionArgs(string Key, string Sample, AudioOutputChoice Output);
+
+public sealed record AudioDevicesResult(List<string> Wasapi, List<string> Asio, string DefaultWasapi);

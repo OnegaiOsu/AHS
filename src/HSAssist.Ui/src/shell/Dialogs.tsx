@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api, type AppSettings, type SettingsView } from '../api'
+import { api, type AppSettings, type AudioDevices, type SettingsView } from '../api'
 import { Hitsounds } from '../Hitsounds'
 import { SHORTCUTS, type Shortcut } from '../shortcuts'
 import type { Notify } from '../toast'
@@ -77,6 +77,9 @@ export function SettingsDialog({ onClose, onError }: { onClose: () => void; onEr
   const [samples, setSamples] = useState('')
   const [vst3, setVst3] = useState('')
   const [tail, setTail] = useState(5)
+  const [output, setOutput] = useState<Pick<AppSettings, 'audioDriver' | 'audioDevice' | 'audioLatencyMs'>>({ audioDriver: 'wasapi', audioDevice: '', audioLatencyMs: 30 })
+  const [devices, setDevices] = useState<AudioDevices | null>(null)
+  const [devicesError, setDevicesError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   useEffect(() => {
@@ -86,11 +89,14 @@ export function SettingsDialog({ onClose, onError }: { onClose: () => void; onEr
       setSamples(v.settings.sampleFolders.join('\n'))
       setVst3(v.settings.vst3Folders.join('\n'))
       setTail(v.settings.tailCapSeconds)
+      setOutput({ audioDriver: v.settings.audioDriver ?? 'wasapi', audioDevice: v.settings.audioDevice ?? '', audioLatencyMs: v.settings.audioLatencyMs ?? 30 })
     }).catch(e => onError((e as Error).message))
+    api.audioDevices().then(setDevices).catch(e => setDevicesError((e as Error).message))
   }, [onError])
+  const names = output.audioDriver === 'asio' ? devices?.asio ?? [] : devices?.wasapi ?? []
   const before = view?.settings.sampleFolders.join('\n') ?? ''
   const save = async () => {
-    const settings: AppSettings = { osuSongsFolder: songs.trim().replace(/^"|"$/g, '') || null, sampleFolders: lines(samples), vst3Folders: lines(vst3), tailCapSeconds: tail }
+    const settings: AppSettings = { osuSongsFolder: songs.trim().replace(/^"|"$/g, '') || null, sampleFolders: lines(samples), vst3Folders: lines(vst3), tailCapSeconds: tail, ...output }
     setError(null)
     try { setView(await api.setSettings(settings)); setSaved(true) } catch (e) { setError((e as Error).message) }
   }
@@ -122,6 +128,25 @@ export function SettingsDialog({ onClose, onError }: { onClose: () => void; onEr
           <input type="number" min={0.25} max={30} step={0.25} value={tail} onChange={e => { setTail(Number(e.target.value)); setSaved(false) }} />
           <span className="dim">seconds a rendered sample may ring on after it ends (reverb and delay tails)</span>
         </label>
+        <div className="field">
+          <span>Plug-in audition output</span>
+          <div className="output-row">
+            <select value={output.audioDriver} onChange={e => { setOutput({ ...output, audioDriver: e.target.value as AppSettings['audioDriver'], audioDevice: '' }); setSaved(false) }}>
+              <option value="wasapi">WASAPI (shared)</option>
+              <option value="wasapi-exclusive">WASAPI (exclusive)</option>
+              <option value="asio" disabled={devices !== null && devices.asio.length === 0}>ASIO{devices && devices.asio.length === 0 ? ' (no driver installed)' : ''}</option>
+            </select>
+            <select value={output.audioDevice} onChange={e => { setOutput({ ...output, audioDevice: e.target.value }); setSaved(false) }}>
+              <option value="">{output.audioDriver === 'asio' ? 'First ASIO driver' : `Default${devices?.defaultWasapi ? ` (${devices.defaultWasapi})` : ''}`}</option>
+              {names.map(n => <option key={n} value={n}>{n}</option>)}
+            </select>
+            {output.audioDriver !== 'asio' && <label className="inline-number" title="Output buffer: lower is quicker to respond, higher is safer from dropouts">
+              <input type="number" min={3} max={200} value={output.audioLatencyMs} onChange={e => { setOutput({ ...output, audioLatencyMs: Number(e.target.value) }); setSaved(false) }} /> ms
+            </label>}
+          </div>
+          <small className="dim">{devicesError ? `Could not list the devices: ${devicesError}`
+            : 'Where a plug-in window\'s ▶ plays. ASIO uses the buffer size set in its own control panel. The arrangement still plays through the system output for now.'}</small>
+        </div>
         <small className="dim mono">{view.file}</small>
       </div>}
       {error && <p className="error-text">{error}</p>}

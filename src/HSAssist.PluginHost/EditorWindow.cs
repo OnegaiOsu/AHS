@@ -1,0 +1,124 @@
+using System.Runtime.InteropServices;
+using HSAssist.Plugins;
+using NAudio.Vst3;
+
+namespace HSAssist.PluginHost;
+
+/// <summary>
+/// A chain device's editor: a live instance of the plug-in with the device's state, its own view in
+/// a small window that floats over the app (owned by the app's main window, so it stays in front of
+/// it and minimises with it). Closing it reports the plug-in's state, which becomes the device's.
+/// </summary>
+internal sealed class EditorWindow : Form
+{
+    private readonly Vst3Module _module;
+    private readonly Panel _host = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private Vst3PluginView? _view;
+    private readonly long _owner;
+    private bool _resizing;
+
+    public string Key { get; }
+    public Vst3Plugin Plugin { get; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Audition? Audition { get; set; }
+    /// <summary>Set when the window closes, with the state at that moment.</summary>
+    public event Action<EditorWindow, string>? ClosedWithState;
+
+    public EditorWindow(OpenEditorArgs args)
+    {
+        Key = args.Key;
+        _owner = args.Owner;
+        _module = Vst3Module.Load(PluginScanner.Binary(args.Path));
+        try
+        {
+            var cls = _module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
+                      ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
+            Plugin = _module.CreatePlugin(cls, 44100, 512);
+            if (args.State.Length > 0) Plugin.LoadState(Convert.FromBase64String(args.State));
+        }
+        catch
+        {
+            _module.Dispose();
+            throw;
+        }
+        Text = args.Title;
+        ShowInTaskbar = false;
+        MaximizeBox = false;
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedSingle;
+        Controls.Add(_host);
+    }
+
+    /// <summary>Shows the window with the plug-in's view attached at its own size; false if it has no editor.</summary>
+    public bool Open()
+    {
+        _view = Plugin.CreateView();
+        if (_view is null) return false;
+        CreateControl();
+        if (_owner != 0) SetWindowLongPtr(Handle, GwlpHwndParent, (IntPtr)_owner);
+        _view.AttachTo(_host.Handle, DeviceDpi / 96f);
+        if (_view.CanResize()) { FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = true; }
+        FitToView();
+        Show();
+        Activate();
+        return true;
+    }
+
+    public (int Width, int Height) ViewSize => _view?.GetSize() is { } s ? (s.Width, s.Height) : (ClientSize.Width, ClientSize.Height);
+
+    private void FitToView()
+    {
+        if (_view is null) return;
+        var size = _view.GetSize();
+        _resizing = true;
+        ClientSize = new Size(Math.Max(120, size.Width), Math.Max(60, size.Height));
+        _resizing = false;
+    }
+
+    protected override void OnClientSizeChanged(EventArgs e)
+    {
+        base.OnClientSizeChanged(e);
+        if (_resizing || _view is null || !IsHandleCreated || !_view.CanResize()) return;
+        _view.SetSize(_host.ClientSize.Width, _host.ClientSize.Height);
+    }
+
+    /// <summary>
+    /// The plug-in's state now. Edits reach the processor with a process call; while it is not
+    /// auditioning, one short block of silence goes through first so the state has them.
+    /// </summary>
+    public string StateNow()
+    {
+        if (Audition is not { Playing: true })
+        {
+            const int frames = 32;
+            Plugin.Process(new float[frames * Math.Max(1, Plugin.InputChannelCount)], new float[frames * Math.Max(1, Plugin.OutputChannelCount)], frames);
+        }
+        return Convert.ToBase64String(Plugin.SaveState());
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        Audition?.Dispose();
+        Audition = null;
+        string state;
+        try { state = StateNow(); }
+        catch (Exception) { state = ""; }
+        base.OnFormClosing(e);
+        ClosedWithState?.Invoke(this, state);
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        base.OnFormClosed(e);
+        _view?.Detach();
+        _view?.Dispose();
+        _view = null;
+        Plugin.Dispose();
+        _module.Dispose();
+    }
+
+    private const int GwlpHwndParent = -8;
+
+    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+}

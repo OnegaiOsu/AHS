@@ -88,7 +88,7 @@ internal static class ChainRenderer
         return (audio, latency, capped);
     }
 
-    private static (int Rate, float[][] Audio) Read(string path)
+    internal static (int Rate, float[][] Audio) Read(string path)
     {
         using var file = new WaveFileReader(path);
         var reader = file.ToSampleProvider();

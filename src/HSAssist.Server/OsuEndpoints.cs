@@ -93,6 +93,7 @@ public static class OsuEndpoints
             try
             {
                 var settings = Load(p);
+                plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
                 var renderNotes = new List<ApplyWarning>();
                 var (layers, suggested) = Layers(p, settings, true, plugins, renderNotes);
                 if (layers.Count == 0) return Results.BadRequest(new { error = "No hits with a sample to export." });
@@ -156,7 +157,7 @@ public static class OsuEndpoints
 
     public sealed record RestoreRequest(string Folder);
 
-    private static string WorkFolder(ProjectSession p) => Path.Combine(p.OutDir, "osu");
+    internal static string WorkFolder(ProjectSession p) => Path.Combine(p.OutDir, "osu");
 
     private static string SettingsPath(ProjectSession p) => Path.Combine(WorkFolder(p), "settings.json");
 

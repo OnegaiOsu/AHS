@@ -10,9 +10,12 @@ internal sealed class Plugins(Control ui) : IDisposable
 {
     private sealed record Loaded(Vst3Module Module, Vst3Plugin Plugin, string Path);
     private readonly Dictionary<int, Loaded> _loaded = [];
+    private readonly Dictionary<string, EditorWindow> _editors = [];
     private int _next;
 
     public Control Ui { get; } = ui;
+    /// <summary>Sends a line to the app (an event); set by the pipe.</summary>
+    public Action<string> Send { get; set; } = _ => { };
 
     public object? Handle(string op, JsonNode? args) => op switch
     {
@@ -25,6 +28,12 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.GetState => GetState(Parse<InstanceArgs>(args).Instance),
         Ops.SetState => SetState(Parse<StateBlob>(args)),
         Ops.Render => ChainRenderer.Render(Parse<RenderArgs>(args)),
+        Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
+        Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
+        Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),
+        Ops.Audition => Audition(Parse<AuditionArgs>(args)),
+        Ops.StopAudition => StopAudition(Parse<EditorKey>(args).Key),
+        Ops.AudioDevices => HSAssist.PluginHost.Audition.Devices(),
         _ => throw new InvalidOperationException($"Unknown operation \"{op}\"."),
     };
 
@@ -124,8 +133,59 @@ internal sealed class Plugins(Control ui) : IDisposable
         return null;
     }
 
+    private EditorWindow Editor(string key) =>
+        _editors.TryGetValue(key, out var editor) ? editor : throw new InvalidOperationException("That plug-in's window is not open.");
+
+    /// <summary>Opens a device's editor, or brings the open one to the front.</summary>
+    private EditorInfo OpenEditor(OpenEditorArgs args)
+    {
+        if (_editors.TryGetValue(args.Key, out var open))
+        {
+            if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
+            open.Activate();
+            var (w0, h0) = open.ViewSize;
+            return new(args.Key, w0, h0, true);
+        }
+        var editor = new EditorWindow(args);
+        editor.ClosedWithState += (window, state) =>
+        {
+            _editors.Remove(window.Key);
+            Send(Protocol.Event(Ops.EditorClosed, new { key = window.Key, state }));
+        };
+        if (!editor.Open())
+        {
+            editor.Dispose();
+            throw new InvalidOperationException($"{args.Title} has no editor window.");
+        }
+        _editors[args.Key] = editor;
+        var (w, h) = editor.ViewSize;
+        return new(args.Key, w, h, false);
+    }
+
+    private object? CloseEditor(string key)
+    {
+        if (_editors.TryGetValue(key, out var editor)) editor.Close();
+        return null;
+    }
+
+    private object? Audition(AuditionArgs args)
+    {
+        var editor = Editor(args.Key);
+        editor.Audition?.Dispose();
+        editor.Audition = null;
+        editor.Audition = new Audition(editor.Plugin, args.Sample, args.Output);
+        return null;
+    }
+
+    private object? StopAudition(string key)
+    {
+        if (_editors.TryGetValue(key, out var editor)) { editor.Audition?.Dispose(); editor.Audition = null; }
+        return null;
+    }
+
     public void Dispose()
     {
+        foreach (var editor in _editors.Values.ToList()) editor.Close();
         foreach (int instance in _loaded.Keys.ToList()) Unload(instance);
     }
 }

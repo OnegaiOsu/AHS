@@ -54,15 +54,49 @@ public static class ChainEndpoints
         };
     }
 
-    private static object View(ChainFile chains) => new
+    private static PluginService? Plugins;
+
+    private static object View(ChainFile chains, string outDir) => new
     {
         lanes = chains.Lanes.ToDictionary(kv => kv.Key, kv => kv.Value.Devices.Select(d => new
         {
             d.Id, d.Path, d.ClassId, d.Name, d.Vendor, d.Bypass, stateBytes = (d.State.Length * 3) / 4,
+            open = Plugins?.IsOpen(PluginService.EditorKey(outDir, kv.Key, d.Id)) == true,
         })),
+        lostEditors = Plugins?.LostEditors,
     };
 
     private static readonly object Gate = new();
+
+    /// <summary>A device's state from its editor (when the window closes, or before an export).</summary>
+    public static void SetState(string outDir, string lane, string id, string state)
+    {
+        lock (Gate)
+        {
+            string path = Path.Combine(outDir, ChainFile.DefaultName);
+            var chains = ChainFile.Load(path);
+            var list = chains.Of(lane).Devices;
+            int at = list.FindIndex(d => d.Id == id);
+            if (at < 0 || list[at].State == state) return;
+            list[at] = list[at] with { State = state };
+            chains.Lanes[lane] = new LaneChain(list);
+            chains.Save(path);
+        }
+    }
+
+    /// <summary>The lane's first sample as the audition plays it into the plug-in: its sample box, at 44.1 kHz, as float WAV.</summary>
+    private static string AuditionSample(ProjectSession p, string lane)
+    {
+        string source = p.LaneSamples(lane).Files.FirstOrDefault() ?? throw new InvalidOperationException("This lane has no sample to play.");
+        var trim = ClipEndpoints.Load(p).GetValueOrDefault(lane) ?? new SampleTrim();
+        var audio = SampleBouncer.Trim(AudioFile.Read(source), trim);
+        if (audio.SampleRate != 44100) audio = Resampler.Resample(audio, 44100);
+        string folder = Path.Combine(OsuEndpoints.WorkFolder(p), "audition");
+        Directory.CreateDirectory(folder);
+        string path = Path.Combine(folder, $"{string.Concat(lane.Where(char.IsLetterOrDigit))}.wav");
+        AudioFile.WriteWav(path, audio);
+        return path;
+    }
 
     private static IResult Change(ProjectSession p, string lane, Func<List<ChainDevice>, List<ChainDevice>> change)
     {
@@ -73,13 +107,65 @@ public static class ChainEndpoints
             if (next.Count == 0) chains.Lanes.Remove(lane);
             else chains.Lanes[lane] = new LaneChain(next);
             chains.Save(PathOf(p));
-            return Results.Json(View(chains));
+            return Results.Json(View(chains, p.OutDir));
         }
     }
 
     public static void MapChains(this RouteGroupBuilder api)
     {
-        api.MapGet("/chains", (AppState s) => s.Session is { } p ? Results.Json(View(Load(p))) : Results.NotFound());
+        api.MapGet("/chains", (AppState s, PluginService plugins) =>
+        {
+            Plugins = plugins;
+            return s.Session is { } p ? Results.Json(View(Load(p), p.OutDir)) : Results.NotFound();
+        });
+
+        // Opens the device's editor window (a live instance with its state), or brings it to the front.
+        api.MapPost("/chains/{lane}/devices/{id}/editor", async (AppState s, PluginService plugins, string lane, string id) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            Plugins = plugins;
+            var device = Load(p).Of(lane).Devices.FirstOrDefault(d => d.Id == id);
+            if (device is null) return Results.NotFound(new { error = "No such device." });
+            string key = PluginService.EditorKey(p.OutDir, lane, id);
+            try
+            {
+                var info = await plugins.Host.CallAsync<EditorInfo>(Ops.OpenEditor,
+                    new OpenEditorArgs(key, device.Path, device.ClassId, device.State, $"{device.Name} · {lane}", plugins.Owner), TimeSpan.FromSeconds(30));
+                plugins.EditorOpened(key, p.OutDir, lane, id);
+                return Results.Json(new { info, chains = View(Load(p), p.OutDir) });
+            }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or FileNotFoundException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = e.Message });
+            }
+        });
+
+        api.MapDelete("/chains/{lane}/devices/{id}/editor", async (AppState s, PluginService plugins, string lane, string id) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            try { await plugins.Host.CallAsync(Ops.CloseEditor, new EditorKey(PluginService.EditorKey(p.OutDir, lane, id)), TimeSpan.FromSeconds(10)); }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { return Results.BadRequest(new { error = e.Message }); }
+            return Results.Json(View(Load(p), p.OutDir));
+        });
+
+        // Plays the lane's sample through the open editor's instance, on the output chosen in Settings.
+        api.MapPost("/chains/{lane}/devices/{id}/audition", async (AppState s, PluginService plugins, string lane, string id) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            string key = PluginService.EditorKey(p.OutDir, lane, id);
+            if (!plugins.IsOpen(key)) return Results.BadRequest(new { error = "Open the plug-in's window first." });
+            try
+            {
+                var settings = AppSettings.Load();
+                await plugins.Host.CallAsync(Ops.Audition, new AuditionArgs(key, AuditionSample(p, lane),
+                    new AudioOutputChoice(settings.AudioDriver, settings.AudioDevice, settings.AudioLatencyMs)), TimeSpan.FromSeconds(15));
+                return Results.Json(new { playing = true });
+            }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException)
+            {
+                return Results.BadRequest(new { error = e.Message });
+            }
+        });
 
         // Adds a plug-in at the end of the lane's chain (or at index), with its default state.
         api.MapPost("/chains/{lane}/devices", async (AppState s, PluginService plugins, string lane, AddDevice request) =>

@@ -24,6 +24,8 @@ internal static class Program
         using var ui = new Control();
         ui.CreateControl();                 // a window handle, so work can be posted to this thread
         var plugins = new Plugins(ui);
+        var serve = new Serve(pipe, ui, plugins);
+        plugins.Send = serve.Send;
 
         if (int.TryParse(Arg(args, "--parent"), out int parent))
             _ = Task.Run(async () =>
@@ -33,7 +35,7 @@ internal static class Program
                 Environment.Exit(0);
             });
 
-        var reader = new Thread(() => Serve(pipe, ui, plugins)) { IsBackground = true, Name = "pipe" };
+        var reader = new Thread(serve.Run) { IsBackground = true, Name = "pipe" };
         reader.Start();
         Application.Run();
         plugins.Dispose();
@@ -46,13 +48,30 @@ internal static class Program
         return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
     }
 
-    private static void Serve(string name, Control ui, Plugins plugins)
+}
+
+/// <summary>The pipe: requests in, answers and events out (one line each; writes from either thread).</summary>
+internal sealed class Serve(string name, Control ui, Plugins plugins)
+{
+    private readonly object _gate = new();
+    private StreamWriter? _writer;
+
+    public void Send(string line)
+    {
+        lock (_gate)
+        {
+            try { _writer?.WriteLine(line); }
+            catch (IOException) { /* the app went */ }
+        }
+    }
+
+    public void Run()
     {
         using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut);
         pipe.Connect(10_000);
         var utf8 = new UTF8Encoding(false);
         using var reader = new StreamReader(pipe, utf8);
-        using var writer = new StreamWriter(pipe, utf8) { NewLine = "\n", AutoFlush = true };
+        lock (_gate) _writer = new StreamWriter(pipe, utf8) { NewLine = "\n", AutoFlush = true };
         while (reader.ReadLine() is { } line)
         {
             int id = 0;
@@ -62,7 +81,7 @@ internal static class Program
                 var request = JsonNode.Parse(line)!.AsObject();
                 id = (int?)request["id"] ?? 0;
                 string op = (string?)request["op"] ?? "";
-                if (op == Ops.Quit) { writer.WriteLine(Protocol.Answer(id, null)); break; }
+                if (op == Ops.Quit) { Send(Protocol.Answer(id, null)); break; }
                 var args = request["args"];
                 object? result = ui.Invoke(() => plugins.Handle(op, args));
                 answer = Protocol.Answer(id, result);
@@ -72,8 +91,9 @@ internal static class Program
                 var inner = e is System.Reflection.TargetInvocationException { InnerException: { } i } ? i : e;
                 answer = Protocol.Failure(id, inner.Message);
             }
-            writer.WriteLine(answer);
+            Send(answer);
         }
+        lock (_gate) { _writer?.Dispose(); _writer = null; }
         ui.BeginInvoke(Application.Exit);
     }
 }

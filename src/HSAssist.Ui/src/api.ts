@@ -159,11 +159,14 @@ export const api = {
   /** Scans the VST3 folders in the background: new and changed plug-ins only, or all of them (full). */
   scanPlugins: (full: boolean) => call<PluginsView>('POST', `/api/plugins/scan?full=${full}`),
   settings: () => call<SettingsView>('GET', '/api/settings'),
+  audioDevices: () => call<AudioDevices>('GET', '/api/audio-devices'),
   setSettings: (settings: AppSettings) => call<SettingsView>('PUT', '/api/settings', settings),
 }
 
 /** The app's own settings (Settings dialog), kept in the app data folder (HSAssist/settings.json). */
-export type AppSettings = { osuSongsFolder: string | null; sampleFolders: string[]; vst3Folders: string[]; tailCapSeconds: number }
+export type AppSettings = { osuSongsFolder: string | null; sampleFolders: string[]; vst3Folders: string[]; tailCapSeconds: number
+  audioDriver: 'wasapi' | 'wasapi-exclusive' | 'asio'; audioDevice: string; audioLatencyMs: number }
+export type AudioDevices = { wasapi: string[]; asio: string[]; defaultWasapi: string }
 export type SettingsView = { settings: AppSettings; file: string; vst3Search: string[] }
 
 /** The file name of a Windows or POSIX path. */

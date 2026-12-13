@@ -14,6 +14,11 @@ public sealed record AppSettings
     public List<string> Vst3Folders { get; init; } = [];
     /// <summary>Longest a plug-in render may ring on after the sample ends, in seconds.</summary>
     public double TailCapSeconds { get; init; } = 5;
+    /// <summary>Plug-in audition output: "wasapi" (shared), "wasapi-exclusive" or "asio".</summary>
+    public string AudioDriver { get; init; } = "wasapi";
+    /// <summary>The output device (WASAPI) or driver (ASIO) by name; empty for the default.</summary>
+    public string AudioDevice { get; init; } = "";
+    public int AudioLatencyMs { get; init; } = 30;
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist");
     public static string FilePath => Path.Combine(Folder, "settings.json");
@@ -42,6 +47,8 @@ public sealed record AppSettings
         api.MapPut("/settings", (AppSettings settings) =>
         {
             if (settings.TailCapSeconds is < 0.25 or > 30) return Results.BadRequest(new { error = "The tail cap is 0.25 to 30 seconds." });
+            if (settings.AudioDriver is not ("wasapi" or "wasapi-exclusive" or "asio")) return Results.BadRequest(new { error = "The driver is wasapi, wasapi-exclusive or asio." });
+            if (settings.AudioLatencyMs is < 3 or > 200) return Results.BadRequest(new { error = "The output latency is 3 to 200 ms." });
             var missing = settings.SampleFolders.Concat(settings.Vst3Folders).Append(settings.OsuSongsFolder ?? "")
                 .Where(f => f.Length > 0 && !Directory.Exists(f)).ToList();
             if (missing.Count > 0) return Results.BadRequest(new { error = $"No such folder: {string.Join(", ", missing)}" });

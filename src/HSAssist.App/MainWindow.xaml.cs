@@ -45,7 +45,9 @@ public partial class MainWindow : Window
 
             int port = FreePort();
             string url = $"http://127.0.0.1:{port}";
-            _server = Process.Start(new ProcessStartInfo(exe, $"--urls {url}")
+            // --owner: plug-in windows the server opens float over this window.
+            long owner = new System.Windows.Interop.WindowInteropHelper(this).Handle.ToInt64();
+            _server = Process.Start(new ProcessStartInfo(exe, $"--urls {url} --owner {owner}")
             {
                 WorkingDirectory = serverDir,     // the server serves its UI from wwwroot here
                 UseShellExecute = false,
