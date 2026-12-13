@@ -94,7 +94,7 @@ public static class LiveCompare
                         liveHits.Add(new(h.OutputTime, 0, decoded, s0, e0, g * left, g * right, step, (float)h.Velocity, parameters));
                     }
             }
-            var devices = chain.Devices.Where(d => !LaneChain.IsNative(d) && LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
+            var devices = chain.Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
             var instrument = chain.Instrument is { } inst && LaneChain.Installed(inst) ? new LiveDevice(inst.Id, inst.Path, inst.ClassId, inst.State, inst.Bypass) : null;
             var arrangement = new LiveArrangement(null, [], [new LiveLane(lane, devices, instrument, chain.Note, chain.LengthSeconds)], liveHits, [], 4, start + seconds + 1);
             string liveFile = Path.Combine(folder, $"live-{string.Concat(lane.Where(char.IsLetterOrDigit))}.wav");

@@ -34,6 +34,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.Benchmark => ChainRenderer.Benchmark(Parse<BenchmarkArgs>(args)),
         Ops.LiveOpen => Live.Open(Parse<LiveOutput>(args)),
         Ops.LiveClose => CloseLive(),
+        Ops.LiveRelease => Live.ReleaseOutput(),
         Ops.LiveLoad => Live.Load(Parse<LiveArrangement>(args)),
         Ops.LivePlay => Live.Play(Parse<LivePlayArgs>(args)),
         Ops.LiveStop => Live.Stop(),

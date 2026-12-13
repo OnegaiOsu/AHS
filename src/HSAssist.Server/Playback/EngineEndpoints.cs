@@ -9,6 +9,7 @@ public static class EngineEndpoints
     public sealed record PlayRequest(double From, MixState Mix);
     public sealed record PreviewRequest(string Path, double StartMs = 0, double EndMs = 0, double GainDb = 0);
     public sealed record ClipsRequest(double[] Times, double Length, double Gap, string Tag);
+    public sealed record BounceRequest(double From, double Seconds, string Output);
 
     private static IResult Run(Action action, NativeEngine engine)
     {
@@ -30,6 +31,12 @@ public static class EngineEndpoints
         api.MapPost("/engine/play", (AppState s, NativeEngine engine, PlayRequest request) =>
             s.Session is { } p ? Run(() => engine.Play(p, request.From, request.Mix), engine) : Results.NotFound());
         api.MapPost("/engine/stop", (NativeEngine engine) => Run(engine.Stop, engine));
+        // Live playback: gets the project ready to play (output open, audio decoded, plug-ins loaded),
+        // so the first Play after opening a project starts at once.
+        api.MapPost("/engine/prepare", (AppState s, NativeEngine engine) =>
+            s.Session is { } p ? Run(() => engine.Prepare(p), engine) : Results.NotFound());
+        // Checks: when the live engine runs offline (Settings audio driver "offline"), plays from a time into a file.
+        api.MapPost("/engine/bounce", (NativeEngine engine, BounceRequest request) => Run(() => engine.Bounce(request.From, request.Seconds, request.Output), engine));
         api.MapPut("/engine/mix", (AppState s, NativeEngine engine, MixState mix) => Run(() => engine.SetMix(s.Session, mix), engine));
         api.MapPost("/engine/preview", (NativeEngine engine, PreviewRequest request) =>
             File.Exists(request.Path) ? Run(() => engine.Preview(request.Path, request.StartMs, request.EndMs, request.GainDb, request.Path), engine)

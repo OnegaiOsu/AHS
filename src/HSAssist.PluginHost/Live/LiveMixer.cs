@@ -4,15 +4,17 @@ using NAudio.Wave;
 
 namespace HSAssist.PluginHost.Live;
 
-/// <summary>One plug-in of a lane's live chain, with its own buffers (made off the audio thread).</summary>
+/// <summary>One device of a lane's live chain (a plug-in, or a built-in), with its own buffers (made off the audio thread).</summary>
 internal sealed class LiveChainDevice
 {
     public required string Id { get; init; }
-    public required Vst3Plugin Plugin { get; init; }
+    public Vst3Plugin? Plugin { get; init; }
+    /// <summary>A built-in device (Utility, Limiter) instead of a plug-in.</summary>
+    public NativeProcessor? Native { get; init; }
     public required bool Bypass { get; init; }
-    public int Latency => Bypass ? 0 : (int)Math.Max(0, Plugin.LatencySamples);
-    public int InChannels => Math.Max(1, Plugin.InputChannelCount);
-    public int OutChannels => Math.Max(1, Plugin.OutputChannelCount);
+    public int Latency => Bypass ? 0 : Native?.Latency ?? (int)Math.Max(0, Plugin!.LatencySamples);
+    public int InChannels => Plugin is null ? 2 : Math.Max(1, Plugin.InputChannelCount);
+    public int OutChannels => Plugin is null ? 2 : Math.Max(1, Plugin.OutputChannelCount);
     public float[] In = [];
     public float[] Out = [];
     /// <summary>Stopwatch ticks spent in this device's process() since the last read.</summary>
@@ -36,6 +38,8 @@ internal sealed class LiveLaneState
     public int Note { get; init; }
     public int NoteFrames { get; init; }
     public float[] L = [], R = [];
+    /// <summary>The level after the chain: the latest hit's (osu! volume), glided to over 2 ms.</summary>
+    public float PostGain = 1, PostTarget = 1;
     /// <summary>For the instrument: the clock at which each pitch's latest note ends (so Stop can end it).</summary>
     public readonly long[] NoteEnds = new long[128];
     /// <summary>Delay line (stereo, interleaved) of <see cref="Delay"/> frames.</summary>
@@ -48,7 +52,7 @@ internal sealed class LiveLaneState
 
 /// <summary>A hit ready for the audio thread: frame, lane, data and how it plays, and the automated parameters it sets.</summary>
 internal sealed record LiveHitState(long Frame, int Lane, float[][]? Data, int Start, int End, float Left, float Right, double Step, float Velocity,
-                                    (Vst3Plugin Plugin, uint Id, double Value)[] Parameters, int Note = -1, int NoteFrames = 0);
+                                    (Vst3Plugin Plugin, uint Id, double Value)[] Parameters, int Note = -1, int NoteFrames = 0, float PostGain = 1);
 
 /// <summary>Everything one play needs, prepared on the UI thread and handed to the audio thread whole.</summary>
 internal sealed class LivePrepared
@@ -216,7 +220,7 @@ internal sealed class LiveMixer : ISampleProvider
                 foreach (var lane in p.Lanes)
                     if (lane.Instrument is { } instrument)
                         for (int note = 0; note < 128; note++)
-                            if (lane.NoteEnds[note] > instrument.Clock) { instrument.Plugin.ScheduleNoteOff(instrument.Clock, note, 0f, 0); lane.NoteEnds[note] = 0; }
+                            if (lane.NoteEnds[note] > instrument.Clock) { instrument.Plugin!.ScheduleNoteOff(instrument.Clock, note, 0f, 0); lane.NoteEnds[note] = 0; }
         }
         if (_pendingPreview is { } preview) { _pendingPreview = null; foreach (var v in preview) Take()?.CopyFrom(v); }
         if (p is null) { Finish(output, n, g); return; }
@@ -285,9 +289,11 @@ internal sealed class LiveMixer : ISampleProvider
             foreach (var device in lane.Devices)
                 if (!device.Bypass) RunDevice(device, lane, n, instrumentOnly: false);
             float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * g.Pattern;
+            float glide = 1f / (0.002f * Rate);
             for (int i = 0; i < n; i++)
             {
-                float left = lane.L[i] * gain, right = lane.R[i] * gain;
+                lane.PostGain += Math.Clamp(lane.PostTarget - lane.PostGain, -glide, glide);
+                float left = lane.L[i] * gain * lane.PostGain, right = lane.R[i] * gain * lane.PostGain;
                 if (lane.Delay > 0)
                 {
                     int at = lane.DelayAt * 2;
@@ -320,11 +326,12 @@ internal sealed class LiveMixer : ISampleProvider
     {
         foreach (var (plugin, id, value) in h.Parameters) plugin.QueueProcessorParameter(id, value);
         var lane = p.Lanes[h.Lane];
+        lane.PostTarget = h.PostGain;
         if (lane.Instrument is { Bypass: false } instrument)
         {
             int note = h.Note >= 0 ? h.Note : lane.Note, frames = h.NoteFrames > 0 ? h.NoteFrames : lane.NoteFrames;
             long on = instrument.Clock + offset, off = on + frames;
-            instrument.Plugin.ScheduleNoteOn(on, note, Math.Clamp(h.Velocity, 0.01f, 1f), 0);
+            instrument.Plugin!.ScheduleNoteOn(on, note, Math.Clamp(h.Velocity, 0.01f, 1f), 0);
             instrument.Plugin.ScheduleNoteOff(off, note, 0f, 0);
             lane.NoteEnds[note] = Math.Max(lane.NoteEnds[note], off);
             return;
@@ -360,6 +367,12 @@ internal sealed class LiveMixer : ISampleProvider
     private static void RunDevice(LiveChainDevice d, LiveLaneState lane, int n, bool instrumentOnly)
     {
         long started = Stopwatch.GetTimestamp();
+        if (d.Native is { } native)
+        {
+            native.Process(lane.L, lane.R, n);
+            d.Ticks += Stopwatch.GetTimestamp() - started;
+            return;
+        }
         int inCh = d.InChannels, outCh = d.OutChannels;
         if (instrumentOnly) Array.Clear(d.In, 0, n * inCh);
         else
@@ -370,7 +383,7 @@ internal sealed class LiveMixer : ISampleProvider
             }
         try
         {
-            d.Plugin.Process(d.In.AsSpan(0, n * inCh), d.Out.AsSpan(0, n * outCh), n);
+            d.Plugin!.Process(d.In.AsSpan(0, n * inCh), d.Out.AsSpan(0, n * outCh), n);
         }
         catch (InvalidOperationException)
         {

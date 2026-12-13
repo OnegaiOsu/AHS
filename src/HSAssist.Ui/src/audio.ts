@@ -87,6 +87,8 @@ export class AudioEngine {
   private nativeAt = 0
   private nativePoll: number | null = null
   private nativeMixTimer: number | null = null
+  /** Waiting for the engine to start: the playhead holds still until it does (no run-ahead, no jump back). */
+  private nativeStarting = false
   /** Where native playback reports a failure (set by the app). */
   private onError: (message: string) => void = () => {}
   setOnError(report: (message: string) => void) { this.onError = report }
@@ -96,6 +98,12 @@ export class AudioEngine {
     this.stopAll()
     this.native = backend === 'native'
     this.update({})          // the control bar shows which one plays
+    if (this.native) this.prepareNative()
+  }
+
+  /** Live playback: gets the open project ready in the engine (audio decoded, plug-ins loaded) before the first Play. */
+  prepareNative() {
+    if (this.native && this.project) void this.nativeCall('POST', '/api/engine/prepare')
   }
 
   private nativeMix() {
@@ -195,6 +203,7 @@ export class AudioEngine {
   get position(): number {
     if (!this.playing) return this.offset
     if (this.native) {
+      if (this.nativeStarting) return this.nativePosition
       const t = this.nativePosition + (performance.now() - this.nativeAt) / 1000
       return this.loop && t >= this.loop.end ? this.loop.start + ((t - this.loop.start) % (this.loop.end - this.loop.start)) : t
     }
@@ -425,8 +434,9 @@ export class AudioEngine {
     this.update({ now: { kind: 'song' } })
     if (this.native) {
       this.nativePosition = from
-      this.nativeAt = performance.now()
+      this.nativeStarting = true
       const state = await this.nativeCall('POST', '/api/engine/play', { from, mix: this.nativeMix() })
+      this.nativeStarting = false
       if (generation !== this.generation) return
       if (!state) { this.update({ now: null }); return }
       this.nativePosition = state.position

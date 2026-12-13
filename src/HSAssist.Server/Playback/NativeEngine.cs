@@ -44,12 +44,23 @@ public sealed class NativeEngine : IDisposable
     private double _lastPosition;
     private string? _now, _nowTag;
     private string? _error;
+    private DateTime _errorAt;
+    /// <summary>A message for the status bar, shown for a while (a recovered crash is not an error forever).</summary>
+    private string? Error
+    {
+        get => _error is not null && DateTime.UtcNow - _errorAt < TimeSpan.FromSeconds(15) ? _error : null;
+        set { _error = value; _errorAt = DateTime.UtcNow; }
+    }
     private LiveState? _last;
+    /// <summary>When the last sound stopped: the device is let go after a while (other programs can use it).</summary>
+    private DateTime _idleSince = DateTime.MaxValue;
+    public static readonly TimeSpan ReleaseAfter = TimeSpan.FromSeconds(20);
+    private bool _released;
 
     public NativeEngine(PluginService plugins)
     {
         _plugins = plugins;
-        _plugins.Host.HostStopped += () => { if (_playing) _error = "The plug-in host stopped (a plug-in crashed?); playback restarts where it was."; };
+        _plugins.Host.HostStopped += () => { if (_playing) Error = "The plug-in host stopped (a plug-in crashed?); playback restarts where it was."; };
         _watch = new Timer(_ => Watch(), null, 250, 250);
     }
 
@@ -65,6 +76,8 @@ public sealed class NativeEngine : IDisposable
     /// <summary>Opens the host's output (again after a host restart or a Settings change).</summary>
     private void Open()
     {
+        _released = false;
+        _idleSince = DateTime.MaxValue;
         var s = AppSettings.Load();
         var opened = Call<LiveOpenResult>(Ops.LiveOpen, new LiveOutput(s.AudioDriver, s.AudioDevice, s.AudioLatencyMs), TimeSpan.FromSeconds(30));
         if (opened.SampleRate != _rate || _generation != Host.Generation) _fingerprint = "";
@@ -96,7 +109,7 @@ public sealed class NativeEngine : IDisposable
             cpu = s?.CpuPercent ?? 0,
             cpuPeak = s?.PeakCpuPercent ?? 0,
             deviceCpu = s?.DeviceCpu ?? [],
-            error = _error ?? s?.Error,
+            error = Error ?? s?.Error,
         };
     }
 
@@ -104,11 +117,17 @@ public sealed class NativeEngine : IDisposable
     {
         lock (_gate)
         {
-            _error = null;
+            Error = null;
+            var before = _mix;
+            bool sameProject = ReferenceEquals(_project, p);
             _project = p;
             _mix = mix;
             Open();
-            Load(p, mix);
+            // The arrangement is already in the host unless the project, its files, or what the mix
+            // plays (mode, stems, trial sample) changed: a seek, a loop or a replay starts at once.
+            if (!sameProject || _fingerprint != Fingerprint(p) || before is null || before.Mode != mix.Mode
+                || before.Trial != mix.Trial || !SameKeys(before.Stems, mix.Stems))
+                Load(p, mix);
             Call(Ops.LiveMix, LiveMixOf(p, mix));
             Call(Ops.LivePlay, new LivePlayArgs(from));
             _playing = true;
@@ -134,6 +153,7 @@ public sealed class NativeEngine : IDisposable
             Open();
             Load(p, _mix);
             Call(Ops.LiveMix, LiveMixOf(p, _mix));
+            _idleSince = DateTime.UtcNow;
         }
     }
 
@@ -159,8 +179,15 @@ public sealed class NativeEngine : IDisposable
         {
             _playing = false;
             _now = null;
+            _idleSince = DateTime.UtcNow;
             if (Host.Running) Call(Ops.LiveStop, null);
         }
+    }
+
+    /// <summary>Plays the loaded arrangement into a file (the engine must be the offline one: checks and tests).</summary>
+    public void Bounce(double from, double seconds, string output)
+    {
+        lock (_gate) Call(Ops.LiveBounce, new LiveBounceArgs(from, seconds, output), TimeSpan.FromSeconds(600));
     }
 
     /// <summary>One sample once (a preview), through its sample box when given.</summary>
@@ -173,6 +200,7 @@ public sealed class NativeEngine : IDisposable
             string file = Decoded(path, 1);
             int start = (int)(startMs / 1000 * _rate), end = endMs > 0 ? (int)(endMs / 1000 * _rate) : 0;
             Call(Ops.LivePreview, new LivePreviewArgs(file, start, end, (float)Math.Pow(10, gainDb / 20)));
+            _idleSince = DateTime.UtcNow;
             _now = "sample";
             _nowTag = tag;
         }
@@ -213,7 +241,17 @@ public sealed class NativeEngine : IDisposable
         if (!Monitor.TryEnter(_gate)) return;
         try
         {
-            if (!_playing || _project is not { } p || _mix is not { } mix) return;
+            if (!_playing)
+            {
+                // Idle for a while: let the device go; the next Play opens it again (the plug-ins stay loaded).
+                if (!_released && _now is null && DateTime.UtcNow - _idleSince > ReleaseAfter && Host.Running && AppSettings.Load().AudioDriver != "offline")
+                {
+                    Call(Ops.LiveRelease, null);
+                    _released = true;
+                }
+                return;
+            }
+            if (_project is not { } p || _mix is not { } mix) return;
             if (!Host.Running || Host.Generation != _generation)
             {
                 double from = _lastPosition;
@@ -227,7 +265,7 @@ public sealed class NativeEngine : IDisposable
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException)
         {
-            _error = e.Message;
+            Error = e.Message;
         }
         finally { Monitor.Exit(_gate); }
     }
@@ -258,7 +296,7 @@ public sealed class NativeEngine : IDisposable
         var lanes = laneIds.Select(id =>
         {
             var chain = chains.Of(id);
-            var devices = chain.Devices.Where(d => !LaneChain.IsNative(d) && LaneChain.Installed(d))
+            var devices = chain.Devices.Where(d => LaneChain.Installed(d))
                 .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
             var instrument = chain.Instrument is { } i && LaneChain.Installed(i) ? new LiveDevice(i.Id, i.Path, i.ClassId, i.State, i.Bypass) : null;
             return new LiveLane(id, devices, instrument, chain.Note, chain.LengthSeconds);
@@ -285,7 +323,12 @@ public sealed class NativeEngine : IDisposable
                 if (index < 0) continue;
                 var chain = chains.Of(lane);
                 var values = automation.At(lane, hit.OutputTime);
-                float gain = (float)(0.25 + 0.75 * hit.Velocity) * (float)(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005);
+                // osu! applies a hit's volume to the finished file: on a lane with plug-ins it goes after
+                // the chain (a limiter or compressor must not undo it); velocity stays before, as playing.
+                float volume = (float)(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005);
+                bool chained = chain.Active.Count > 0 || chain.Instrument is { Bypass: false };
+                float gain = (float)(0.25 + 0.75 * hit.Velocity) * (chained ? 1 : volume);
+                float post = chained ? volume : 1;
                 float left = (float)Math.Min(1, 1 - values.Pan), right = (float)Math.Min(1, 1 + values.Pan);
                 double step = Math.Pow(2, values.Pitch / 12);
                 var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
@@ -293,7 +336,7 @@ public sealed class NativeEngine : IDisposable
                     .ToDictionary(kv => kv.Key, kv => kv.Value);
                 if (chain.Instrument is { Bypass: false } && LaneChain.Installed(chain.Instrument))
                 {
-                    hits.Add(new(hit.OutputTime, index, null, 0, 0, gain * left, gain * right, step, (float)chain.Velocity, parameters));
+                    hits.Add(new(hit.OutputTime, index, null, 0, 0, gain * left, gain * right, step, (float)chain.Velocity, parameters, PostGain: post));
                     continue;
                 }
                 bool trial = mix.Trial?.Lane == lane;
@@ -308,7 +351,7 @@ public sealed class NativeEngine : IDisposable
                     int start = box is null ? 0 : (int)(Math.Max(0, box.StartMs) / 1000 * rate);
                     int end = box is null || box.EndMs <= 0 ? 0 : (int)(box.EndMs / 1000 * rate);
                     float g = gain * (box is null ? 1 : (float)Math.Pow(10, box.GainDb / 20));
-                    hits.Add(new(hit.OutputTime, index, decoded, start, end, g * left, g * right, step, (float)hit.Velocity, parameters));
+                    hits.Add(new(hit.OutputTime, index, decoded, start, end, g * left, g * right, step, (float)hit.Velocity, parameters, PostGain: post));
                 }
             }
         }
@@ -317,7 +360,7 @@ public sealed class NativeEngine : IDisposable
         {
             var chain = chains.Of(track.Lane);
             if (chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
-            var devices = chain.Devices.Where(d => !LaneChain.IsNative(d) && LaneChain.Installed(d))
+            var devices = chain.Devices.Where(d => LaneChain.Installed(d))
                 .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
             lanes.Add(new LiveLane(track.Lane, devices, new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, instrument.Bypass)));
             if (track.Muted) continue;

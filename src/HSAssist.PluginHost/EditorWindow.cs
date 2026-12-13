@@ -68,7 +68,10 @@ internal sealed class EditorWindow : Form
         _view = Plugin.CreateView();
         if (_view is null) return false;
         CreateControl();
-        if (_owner != 0) SetWindowLongPtr(Handle, GwlpHwndParent, (IntPtr)_owner);
+        // Not owned by the app's window: an owner in another process ties the two windows' input
+        // together, so the plug-in's window stuttered whenever the app's (a busy web view) was busy.
+        // Instead it stays on top while the app or one of the plug-in windows is in front.
+        if (_owner != 0) StartFloating();
         _view.AttachTo(_host.Handle, DeviceDpi / 96f);
         if (_view.CanResize()) { FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = true; }
         FitToView();
@@ -128,8 +131,30 @@ internal sealed class EditorWindow : Form
         _module?.Dispose();
     }
 
-    private const int GwlpHwndParent = -8;
+    private System.Windows.Forms.Timer? _float;
 
-    [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
-    private static extern IntPtr SetWindowLongPtr(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+    private void StartFloating()
+    {
+        _float = new System.Windows.Forms.Timer { Interval = 200 };
+        _float.Tick += (_, _) =>
+        {
+            IntPtr front = GetForegroundWindow();
+            GetWindowThreadProcessId(front, out uint pid);
+            bool ours = front == (IntPtr)_owner || pid == (uint)Environment.ProcessId;
+            if (TopMost != ours) TopMost = ours;
+        };
+        _float.Start();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _float?.Dispose();
+        base.Dispose(disposing);
+    }
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 }

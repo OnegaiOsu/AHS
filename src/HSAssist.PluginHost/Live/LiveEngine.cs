@@ -18,7 +18,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 {
     private sealed class Instance
     {
-        public required Vst3Module Module;
+        public Vst3Module? Module;
         public required LiveChainDevice Device;
         public required string Plugin;       // path|classId
         public required string AppliedState;
@@ -38,6 +38,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     public Vst3Plugin? InstanceOf(string lane, string device) =>
         _instances.TryGetValue(Key(lane, device), out var i) ? i.Device.Plugin : null;
 
+    private static void Release(Instance i) { i.Device.Plugin?.Dispose(); i.Module?.Dispose(); }
+
     /// <summary>Marks a live instance's state as current (its window changed it), so a reload does not overwrite it.</summary>
     public void Adopt(string lane, string device, string state)
     {
@@ -48,21 +50,23 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 
     public LiveOpenResult Open(LiveOutput choice)
     {
-        if (_output is not null && _mixer is not null && choice == _outputChoice && _output.PlaybackState == PlaybackState.Playing)
+        if (_mixer is not null && choice == _outputChoice && (choice.Driver == "offline" || _output?.PlaybackState == PlaybackState.Playing))
             return new(_mixer.Rate, _outputLatency, _outputName);
-        Close();
         // The audio callback allocates nothing in its steady state; the collector stays out of its way.
         GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
         _error = null;
-        int rate;
         if (choice.Driver == "offline")
         {
+            Close();
             _mixer = new LiveMixer(48000);
             _outputLatency = 0;
             _outputName = "offline";
             _outputChoice = choice;
             return new(48000, 0, _outputName);
         }
+        ReleaseOutput();
+        int rate;
+        IWavePlayer player;
         if (choice.Driver == "asio")
         {
             var names = AsioOut.GetDriverNames();
@@ -70,11 +74,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             string name = names.FirstOrDefault(n => n == choice.Device) ?? names[0];
             var asio = new AsioOut(name);
             rate = asio.IsSampleRateSupported(48000) ? 48000 : 44100;
-            _mixer = new LiveMixer(rate);
-            asio.Init(_mixer);
-            _outputLatency = asio.PlaybackLatency;
+            player = asio;
             _outputName = $"ASIO: {name}";
-            _output = asio;
         }
         else
         {
@@ -87,27 +88,45 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             var builder = new WasapiPlayerBuilder().WithDevice(device).WithEventSync().WithLatency(Math.Clamp(choice.LatencyMs, 3, 200))
                 .WithMmcssThreadPriority("Pro Audio");
             builder = exclusive ? builder.WithExclusiveMode() : builder.WithSharedMode().WithLowLatency(true);
-            var player = builder.Build();
-            _mixer = new LiveMixer(rate);
-            player.Init(_mixer);
-            _outputLatency = (int)(Math.Clamp(choice.LatencyMs, 3, 200) / 1000.0 * rate);
+            player = builder.Build();
             _outputName = $"WASAPI{(exclusive ? " exclusive" : "")}: {device.FriendlyName}";
-            _output = player;
         }
+        // The loaded arrangement and its plug-ins carry over when the rate is the same (the device was
+        // only let go while idle); at another rate everything is made again.
+        if (_mixer is null || _mixer.Rate != rate)
+        {
+            Close();
+            _mixer = new LiveMixer(rate);
+        }
+        player.Init(_mixer);
+        _outputLatency = player is AsioOut a ? a.PlaybackLatency : (int)(Math.Clamp(choice.LatencyMs, 3, 200) / 1000.0 * rate);
+        _output = player;
         _output.PlaybackStopped += (_, e) => { if (e.Exception is not null) _error = e.Exception.Message; };
         _output.Play();
         _outputChoice = choice;
         return new(rate, _outputLatency, _outputName);
     }
 
+    /// <summary>Lets the audio device go (other programs can use it), keeping the arrangement and its plug-ins for the next Play.</summary>
+    public object? ReleaseOutput()
+    {
+        if (_output is null) return null;
+        _mixer?.Stop();
+        try { _output.Stop(); } catch (Exception) { /* already stopped */ }
+        _output.Dispose();
+        _output = null;
+        _outputChoice = null;
+        return null;
+    }
+
+    public bool DeviceOpen => _output is not null;
+
     public void Close()
     {
-        try { _output?.Stop(); } catch (Exception) { /* already stopped */ }
-        _output?.Dispose();
-        _output = null;
+        ReleaseOutput();
         _mixer = null;
         _outputChoice = null;
-        foreach (var i in _instances.Values) { i.Device.Plugin.Dispose(); i.Module.Dispose(); }
+        foreach (var i in _instances.Values) Release(i);
         _instances.Clear();
         _audio.Clear();
     }
@@ -127,7 +146,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         var lanes = new List<LiveLaneState>();
         foreach (var lane in a.Lanes)
         {
-            var devices = lane.Devices.Where(d => LaneChainInstalled(d.Path)).Select(d => Live(lane.Id, d, rate, used)).ToArray();
+            var devices = lane.Devices.Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path))
+                .Select(d => Live(lane.Id, d, rate, used)).ToArray();
             var instrument = lane.Instrument is { } i && LaneChainInstalled(i.Path) ? Live(lane.Id, i, rate, used) : null;
             lanes.Add(new LiveLaneState
             {
@@ -149,12 +169,13 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             {
                 var parts = kv.Key.Split(':');
                 var device = lane?.Devices.FirstOrDefault(d => d.Id == parts[0]) ?? (lane?.Instrument?.Id == parts[0] ? lane.Instrument : null);
-                return device is not null && parts.Length == 2 && uint.TryParse(parts[1], out uint id) ? (device.Plugin, id, kv.Value) : default;
-            }).Where(x => x.Plugin is not null).ToArray();
+                return device?.Plugin is { } plugin && parts.Length == 2 && uint.TryParse(parts[1], out uint id) ? (plugin, id, kv.Value) : default;
+            }).Where(x => x.Item1 is not null).ToArray();
             float[][]? data = h.Sample is { } path && File.Exists(path) ? Audio(path) : null;
             return new LiveHitState((long)Math.Round(h.Time * rate), h.Lane, data, h.Start, h.End > 0 ? h.End : data?[0].Length ?? 0,
                                     h.Left, h.Right, h.Step, h.Velocity, parameters,
-                                    h.Note is { } note ? Math.Clamp(note, 0, 127) : -1, h.NoteSeconds is { } length ? Math.Max(1, (int)(length * rate)) : 0);
+                                    h.Note is { } note ? Math.Clamp(note, 0, 127) : -1, h.NoteSeconds is { } length ? Math.Max(1, (int)(length * rate)) : 0,
+                                    h.PostGain);
         }).OrderBy(h => h.Frame).ToArray();
         int perBar = Math.Max(1, a.BeatsPerBar);
         var prepared = new LivePrepared
@@ -176,7 +197,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             timer.Tick += (_, _) =>
             {
                 timer.Dispose();
-                foreach (var (_, i) in gone) { i.Device.Plugin.Dispose(); i.Module.Dispose(); }
+                foreach (var (_, i) in gone) Release(i);
             };
             timer.Start();
         }
@@ -189,11 +210,19 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     {
         string key = Key(lane, d.Id), plugin = $"{d.Path}|{d.ClassId}";
         used.Add(key);
-        if (_instances.TryGetValue(key, out var known) && known.Plugin == plugin)
+        if (NativeProcessor.Create(d.Path, d.State, rate) is { } native)
+        {
+            // A built-in: made anew from its settings each load (it holds no state worth keeping).
+            if (_instances.Remove(key, out var stale)) Release(stale);
+            var built = new LiveChainDevice { Id = d.Id, Native = native, Bypass = d.Bypass };
+            _instances[key] = new Instance { Device = built, Plugin = plugin, AppliedState = d.State };
+            return built;
+        }
+        if (_instances.TryGetValue(key, out var known) && known.Plugin == plugin && known.Device.Plugin is not null)
         {
             if (known.AppliedState != d.State && d.State.Length > 0)
             {
-                known.Device.Plugin.LoadState(Convert.FromBase64String(d.State));
+                known.Device.Plugin!.LoadState(Convert.FromBase64String(d.State));
                 known.AppliedState = d.State;
             }
             if (known.Device.Bypass == d.Bypass) return known.Device;
@@ -203,7 +232,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             known.Device = rewrapped;
             return rewrapped;
         }
-        if (known is not null) { _instances.Remove(key); var old = known; ui.BeginInvoke(() => { old.Device.Plugin.Dispose(); old.Module.Dispose(); }); }
+        if (known is not null) { _instances.Remove(key); var old = known; ui.BeginInvoke(() => Release(old)); }
         var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
         if (cls is null) { module.Dispose(); throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}."); }

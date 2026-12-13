@@ -22,7 +22,9 @@ public sealed record AppSettings
     /// <summary>Who plays the arrangement: "browser" (Web Audio, the system output) or "native" (this output: WASAPI or ASIO).</summary>
     public string Playback { get; init; } = "browser";
 
-    public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist");
+    /// <summary>%LocalAppData%\HSAssist, or HSASSIST_SETTINGS_DIR (a test instance's own settings and caches).</summary>
+    public static string Folder => Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own
+        ? own : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist");
     public static string FilePath => Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 

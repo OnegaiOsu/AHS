@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { api, fileName, type PluginEntry, type PluginsView } from '../api'
-import { chains } from '../chains'
+import { chains, NATIVE_DEVICES } from '../chains'
 import { DEVICE_DRAG } from './DeviceChain'
 import { layout } from '../layout'
 import type { Notify } from '../toast'
@@ -15,6 +15,12 @@ export function PluginList({ lane, laneLabel, onError }: { lane: string | null; 
   const [query, setQuery] = useState('')
   const [showFailed, setShowFailed] = useState(false)
   const [adding, setAdding] = useState<string | null>(null)
+  const addBuiltIn = (d: { path: string; name: string }) => {
+    if (!lane) return
+    chains.add(lane, d.path, '')
+      .then(() => { onError(`${d.name} added to ${laneLabel}.`, { kind: 'done' }); layout.set(l => ({ regions: { ...l.regions, detail: true }, detailView: 'device' })) })
+      .catch(e => onError((e as Error).message))
+  }
   const add = (p: PluginEntry) => {
     if (!lane) return
     setAdding(p.path + p.classId)
@@ -68,6 +74,14 @@ export function PluginList({ lane, laneLabel, onError }: { lane: string | null; 
     {!view.hostFound && <p className="warn-text browser-hint">The plug-in host is not built next to the server.</p>}
     {view.scan.error && <p className="warn-text browser-hint">{view.scan.error}</p>}
     <ul className="browser-list">
+      {/* The built-in devices are plug-ins too, as far as a lane is concerned (Devices lists them as well). */}
+      {NATIVE_DEVICES.filter(d => !query.trim() || d.name.toLowerCase().includes(query.trim().toLowerCase())).length > 0 && <li className="browser-heading">Built-in (HSAssist)</li>}
+      {NATIVE_DEVICES.filter(d => !query.trim() || d.name.toLowerCase().includes(query.trim().toLowerCase())).map(d => (
+        <li key={d.path} className="plugin-row" onDoubleClick={() => addBuiltIn(d)} title={`${d.description}\nDouble-click or + to add it to ${laneLabel}, or drag it onto the device view`}
+            draggable onDragStart={e => e.dataTransfer.setData(DEVICE_DRAG, JSON.stringify({ path: d.path, classId: '', name: d.name }))}>
+          <span>{d.name}</span><span className="dim">effect</span>
+          <button className="plugin-add" disabled={!lane} onClick={() => addBuiltIn(d)} title={`Add to ${laneLabel}'s chain`}>+</button>
+        </li>))}
       {groups.map(([vendor, plugins]) => <Fragment key={vendor}>
         <li className="browser-heading">{vendor}</li>
         {plugins.map(p => (

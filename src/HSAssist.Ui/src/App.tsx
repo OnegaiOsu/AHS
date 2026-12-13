@@ -76,6 +76,9 @@ export default function App() {
     return () => window.clearTimeout(id)
   }, [engine, levels, projectSong])
 
+  // Live playback: the engine gets the project ready as soon as it opens, so the first Play is instant.
+  useEffect(() => { if (projectSong) engine.prepareNative() }, [engine, projectSong])
+
   // Automation for the open project: playback reads it, the status bar shows its budget.
   useEffect(() => {
     if (!projectSong) return

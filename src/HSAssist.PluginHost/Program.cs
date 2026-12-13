@@ -95,11 +95,18 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
         var writing = new Thread(() =>
         {
             try { foreach (string line in _out.GetConsumingEnumerable()) writer.WriteLine(line); }
-            catch (IOException) { /* the app went */ }
-            catch (ObjectDisposedException) { /* same */ }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException) { /* the app went */ }
         }) { IsBackground = true, Name = "pipe writer" };
         writing.Start();
         using var reader = new StreamReader(pipe, utf8);
+        try { Loop(reader, handle); }
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException) { /* the app went */ }
+        _out.CompleteAdding();
+        writing.Join(2000);
+    }
+
+    private void Loop(StreamReader reader, Func<(string Op, JsonNode? Args), object?> handle)
+    {
         while (reader.ReadLine() is { } line)
         {
             int id = 0;
@@ -119,7 +126,5 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
             }
             Send(answer);
         }
-        _out.CompleteAdding();
-        writing.Join(2000);
     }
 }
