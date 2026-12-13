@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>NAudio.Vst3</AssemblyName>
     <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
-    <TargetFramework>net9.0</TargetFramework><TreatWarningsAsErrors>false</TreatWarningsAsErrors><Nullable>disable</Nullable><NoWarn>$(NoWarn);CS0618;CS8500;CS8981;CS0649;CS0169;CS0414;CA1416</NoWarn><!-- Decompiled 3.3.0 + the Event size fix: see README.md. -->
+    <TargetFramework>net9.0</TargetFramework><TreatWarningsAsErrors>false</TreatWarningsAsErrors><Nullable>annotations</Nullable><NoWarn>$(NoWarn);CS0618;CS8500;CS8981;CS0649;CS0169;CS0414;CA1416</NoWarn><!-- Decompiled 3.3.0 + the Event size fix: see README.md. -->
   </PropertyGroup>
   <PropertyGroup>
     <LangVersion>14.0</LangVersion>
