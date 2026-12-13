@@ -245,6 +245,13 @@ public static class ChainEndpoints
             });
         });
 
+        // A plug-in device's parameters (from its open window when there is one).
+        api.MapGet("/chains/{lane}/devices/{id}/parameters", async (AppState s, PluginService plugins, string lane, string id) =>
+            await Parameters(s, plugins, lane, id, null));
+        // Sets parameters (normalised 0..1); the device's state becomes the plug-in's after the change.
+        api.MapPut("/chains/{lane}/devices/{id}/parameters", async (AppState s, PluginService plugins, string lane, string id, Dictionary<uint, double> values) =>
+            await Parameters(s, plugins, lane, id, values));
+
         // Re-roll: every sound of the lane renders anew on the next export.
         api.MapPost("/chains/{lane}/reroll", (AppState s, string lane) =>
         {
@@ -295,6 +302,28 @@ public static class ChainEndpoints
 
         api.MapDelete("/chains/{lane}/devices/{id}", (AppState s, string lane, string id) =>
             s.Session is { } p ? Change(p, lane, list => { list.RemoveAll(d => d.Id == id); return list; }) : Results.NotFound());
+    }
+
+    private static async Task<IResult> Parameters(AppState s, PluginService plugins, string lane, string id, Dictionary<uint, double>? values)
+    {
+        if (s.Session is not { } p) return Results.NotFound();
+        var device = Load(p).Of(lane).Devices.FirstOrDefault(d => d.Id == id);
+        if (device is null) return Results.NotFound(new { error = "No such device." });
+        if (LaneChain.IsNative(device)) return Results.BadRequest(new { error = "A built-in device has no plug-in parameters." });
+        if (!LaneChain.Installed(device)) return Results.BadRequest(new { error = $"{device.Name} is not installed on this computer." });
+        string key = PluginService.EditorKey(p.OutDir, lane, id);
+        try
+        {
+            var result = await plugins.Host.CallAsync<DeviceParametersResult>(values is null ? Ops.DeviceParameters : Ops.SetDeviceParameters,
+                new DeviceParametersArgs(device.Path, device.ClassId, device.State, plugins.IsOpen(key) ? key : null, values), TimeSpan.FromSeconds(30));
+            if (values is { Count: > 0 }) SetState(p.OutDir, lane, id, result.State);
+            return Results.Json(new
+            {
+                result.Parameters, result.LatencySamples, result.TailSamples, result.Inputs, result.Outputs, result.Live,
+                stateBytes = (result.State.Length * 3) / 4,
+            });
+        }
+        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { return Results.BadRequest(new { error = e.Message }); }
     }
 
     public sealed record AddDevice(string Path, string ClassId, int? Index);

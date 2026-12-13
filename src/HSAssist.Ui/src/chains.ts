@@ -32,7 +32,8 @@ export const chains = {
   subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } },
   load: async () => set(await call('GET', '/api/chains')),
   /** Adds a plug-in at the end of the lane's chain; it is loaded once to read its default state. */
-  add: async (laneId: string, path: string, classId: string) => set(await call('POST', `/api/chains/${lane(laneId)}/devices`, { path, classId })),
+  add: async (laneId: string, path: string, classId: string, index?: number) =>
+    set(await call('POST', `/api/chains/${lane(laneId)}/devices`, { path, classId, index })),
   bypass: async (laneId: string, id: string, bypass: boolean) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { bypass })),
   /** A built-in device's settings (JSON). */
   setState: async (laneId: string, id: string, state: string) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { state })),

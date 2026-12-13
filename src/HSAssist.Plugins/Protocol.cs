@@ -48,6 +48,8 @@ public static class Ops
     public const string EditorState = "editorState";
     public const string CloseEditor = "closeEditor";
     public const string SavePreset = "savePreset";
+    public const string DeviceParameters = "deviceParameters";
+    public const string SetDeviceParameters = "setDeviceParameters";
     public const string LoadPreset = "loadPreset";
     /// <summary>Event: an editor window closed; carries "key" and "state" (base64).</summary>
     public const string EditorClosed = "editorClosed";
@@ -103,3 +105,14 @@ public sealed record EditorInfo(string Key, int Width, int Height, bool Reused);
 
 /// <summary>A plug-in with a state, and a .vstpreset file to write it to or read a state from.</summary>
 public sealed record PresetArgs(string Path, string ClassId, string State, string File);
+
+/// <summary>
+/// A chain device's parameters: from its open window's live instance when <see cref="Key"/> names an
+/// open one, else from a short-lived instance at <see cref="State"/>. <see cref="Values"/> (parameter
+/// id to normalised value) are set first when given.
+/// </summary>
+public sealed record DeviceParametersArgs(string Path, string ClassId, string State, string? Key, Dictionary<uint, double>? Values = null);
+
+/// <summary>The device's parameters, its state after any change, and what it reports about itself.</summary>
+public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, string State, int LatencySamples, int TailSamples,
+                                            int Inputs, int Outputs, bool Live);

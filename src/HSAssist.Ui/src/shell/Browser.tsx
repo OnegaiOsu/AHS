@@ -6,6 +6,7 @@ import { osuApi } from '../osuApi'
 import { useShortcuts, withKeys } from '../shortcuts'
 import type { Notify } from '../toast'
 import { PluginList } from './PluginList'
+import { DEVICE_DRAG } from './DeviceChain'
 import { chains, NATIVE_DEVICES } from '../chains'
 
 /** The drag type a sample carries from the browser onto a lane. */
@@ -100,7 +101,8 @@ export function Browser({ project, setProject, engine, status, onError }: {
       {category === 'devices' && <ul className="browser-list">
         <li className="browser-heading">Built-in</li>
         {NATIVE_DEVICES.map(d => (
-          <li key={d.path} className="plugin-row" title={`${d.description}\nDouble-click or + to add it to ${laneLabel}`}
+          <li key={d.path} className="plugin-row" title={`${d.description}\nDouble-click or + to add it to ${laneLabel}, or drag it onto the device view`}
+              draggable onDragStart={e => e.dataTransfer.setData(DEVICE_DRAG, JSON.stringify({ path: d.path, classId: '', name: d.name }))}
               onDoubleClick={() => laneId && void addNative(laneId, d.path, d.name)}>
             <span>{d.name}</span>
             <button className="plugin-add" disabled={!laneId} onClick={() => laneId && void addNative(laneId, d.path, d.name)} title={`Add to ${laneLabel}'s chain`}>+</button>

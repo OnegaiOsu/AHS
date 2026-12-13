@@ -32,6 +32,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
         Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),
         Ops.SavePreset => Preset(Parse<PresetArgs>(args), save: true),
+        Ops.DeviceParameters or Ops.SetDeviceParameters => DeviceParameters(Parse<DeviceParametersArgs>(args)),
         Ops.LoadPreset => Preset(Parse<PresetArgs>(args), save: false),
         _ => throw new InvalidOperationException($"Unknown operation \"{op}\"."),
     };
@@ -159,6 +160,37 @@ internal sealed class Plugins(Control ui) : IDisposable
         _editors[args.Key] = editor;
         var (w, h) = editor.ViewSize;
         return new(args.Key, w, h, false);
+    }
+
+    /// <summary>
+    /// A chain device's parameters (and any changes to them): on its open window's instance, so the
+    /// window shows the change at once, or on a short-lived instance at the device's state.
+    /// </summary>
+    private DeviceParametersResult DeviceParameters(DeviceParametersArgs args)
+    {
+        if (args.Key is { } key && _editors.TryGetValue(key, out var editor))
+            return Parameters(editor.Plugin, args.Values, live: true, editor.StateNow);
+        using var module = Vst3Module.Load(PluginScanner.Binary(args.Path));
+        var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
+                  ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
+        using var plugin = module.CreatePlugin(cls, 44100, 512);
+        if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
+        return Parameters(plugin, args.Values, live: false, () =>
+        {
+            const int frames = 32;
+            plugin.Process(new float[frames * Math.Max(1, plugin.InputChannelCount)], new float[frames * Math.Max(1, plugin.OutputChannelCount)], frames);
+            return Convert.ToBase64String(plugin.SaveState());
+        });
+    }
+
+    private static DeviceParametersResult Parameters(Vst3Plugin plugin, Dictionary<uint, double>? values, bool live, Func<string> state)
+    {
+        foreach (var (id, value) in values ?? [])
+            if (plugin.Parameters.TryGetById(id, out var p) && p is not null) p.NormalizedValue = Math.Clamp(value, 0, 1);
+        var list = Visible(plugin).Select(p => new ParameterInfo(p.Id, p.Title ?? "", p.Units ?? "", p.StepCount, p.DefaultNormalizedValue,
+                                                                 p.NormalizedValue, p.CanAutomate, p.DisplayValue ?? "")).ToList();
+        return new(list, state(), (int)plugin.LatencySamples, (int)Math.Min(int.MaxValue, plugin.TailSamples),
+                   plugin.InputChannelCount, plugin.OutputChannelCount, live);
     }
 
     /// <summary>

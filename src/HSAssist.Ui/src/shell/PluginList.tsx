@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { api, fileName, type PluginEntry, type PluginsView } from '../api'
 import { chains } from '../chains'
+import { DEVICE_DRAG } from './DeviceChain'
 import { layout } from '../layout'
 import type { Notify } from '../toast'
 
@@ -68,7 +69,8 @@ export function PluginList({ lane, laneLabel, onError }: { lane: string | null; 
         <li className="browser-heading">{vendor}</li>
         {plugins.map(p => (
           <li key={`${p.path}|${p.classId}`} className="plugin-row" onDoubleClick={() => { if (!p.isInstrument) add(p) }}
-              title={`${p.name} ${p.version}\n${p.subCategories}\n${p.path}${p.isInstrument ? '' : `\nDouble-click or + to add it to ${laneLabel}`}`}>
+              draggable={!p.isInstrument} onDragStart={e => e.dataTransfer.setData(DEVICE_DRAG, JSON.stringify({ path: p.path, classId: p.classId, name: p.name }))}
+              title={`${p.name} ${p.version}\n${p.subCategories}\n${p.path}${p.isInstrument ? '' : `\nDouble-click or + to add it to ${laneLabel}, or drag it onto the device view`}`}>
             <span>{p.name}</span>
             {p.isInstrument
               ? <span className="dim" title="Instruments come in a later step">instrument</span>
