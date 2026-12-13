@@ -1,0 +1,88 @@
+using HSAssist.Plugins;
+using HSAssist.PluginHost.Live;
+
+namespace HSAssist.PluginHost.Tests;
+
+/// <summary>The live engine's mixer, read like an output device would, with no device and no plug-ins.</summary>
+public sealed class LiveMixerTests
+{
+    private const int Rate = 48000;
+
+    private static LiveMix Mix(double[]? loop = null) => new(1, 1, 1, [], new() { ["kick"] = 1 }, [], loop, false);
+
+    private static LiveLaneState Lane() => new()
+    {
+        Id = "kick", Devices = [], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2],
+    };
+
+    private static float[][] Impulse(int length, float value = 0.5f)
+    {
+        var data = new float[length];
+        data[0] = value;
+        return [data, (float[])data.Clone()];
+    }
+
+    private static LiveHitState Hit(long frame, float[][] data, float left = 1, float right = 1) =>
+        new(frame, 0, data, 0, data[0].Length, left, right, 1, 1, []);
+
+    private static float[] Read(LiveMixer mixer, int frames)
+    {
+        var buffer = new float[frames * 2];
+        for (int at = 0; at < frames; at += 480) mixer.Read(buffer.AsSpan(at * 2, Math.Min(480, frames - at) * 2));
+        return buffer;
+    }
+
+    private static LiveMixer Start(LivePrepared prepared, LiveMix mix)
+    {
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(prepared);
+        mixer.SetMix(mix);
+        mixer.Play(0);
+        return mixer;
+    }
+
+    [Fact]
+    public void A_hit_sounds_on_its_own_frame_with_its_pan()
+    {
+        var mixer = Start(new LivePrepared { Rate = Rate, Lanes = [Lane()], Hits = [Hit(1000, Impulse(100), 1f, 0.5f)], SongSeconds = 10 }, Mix());
+        var output = Read(mixer, 4800);
+        Assert.Equal(2000, Array.FindIndex(output, v => v != 0));      // frame 1000, left channel
+        Assert.Equal(0.5f, output[2000], 3);
+        Assert.Equal(0.25f, output[2001], 3);
+        Assert.Equal(4800 / (double)Rate, mixer.Position(0), 6);
+    }
+
+    [Fact]
+    public void The_loop_wraps_and_plays_its_hits_again()
+    {
+        var sample = Impulse(10);
+        var mixer = Start(new LivePrepared { Rate = Rate, Lanes = [Lane()], Hits = [Hit(100, sample), Hit(5000, sample)], SongSeconds = 10 },
+                          Mix(loop: [0, 0.02]));
+        var output = Read(mixer, 960 * 3);
+        var onsets = Enumerable.Range(0, 960 * 3).Where(i => output[2 * i] > 0.1f).ToList();
+        Assert.Equal([100, 1060, 2020], onsets);
+    }
+
+    [Fact]
+    public void Stacked_hits_are_limited_below_full_scale()
+    {
+        var loud = new[] { Enumerable.Repeat(0.9f, 400).ToArray(), Enumerable.Repeat(0.9f, 400).ToArray() };
+        var mixer = Start(new LivePrepared { Rate = Rate, Lanes = [Lane()], Hits = [.. Enumerable.Range(0, 4).Select(_ => Hit(0, loud))], SongSeconds = 10 }, Mix());
+        var output = Read(mixer, 400);
+        Assert.True(output.Max(Math.Abs) <= 0.8913f, $"peak {output.Max(Math.Abs)}");
+        Assert.True(output.Max(Math.Abs) > 0.88f);
+    }
+
+    [Fact]
+    public void A_muted_lane_starts_no_hits_and_stop_silences_everything()
+    {
+        var song = new[] { Enumerable.Repeat(0.3f, Rate).ToArray(), Enumerable.Repeat(0.3f, Rate).ToArray() };
+        var mixer = Start(new LivePrepared { Rate = Rate, Song = song, Lanes = [Lane()], Hits = [Hit(10, Impulse(10, 0.9f))], SongSeconds = 1 },
+                          new LiveMix(1, 0, 1, [], new() { ["kick"] = 1 }, ["kick"], null, false));
+        Assert.All(Read(mixer, 480), v => Assert.Equal(0f, v));        // song at 0, the lane muted
+        mixer.SetMix(Mix());
+        mixer.Stop();
+        Assert.All(Read(mixer, 480), v => Assert.Equal(0f, v));
+        Assert.False(mixer.Playing);
+    }
+}

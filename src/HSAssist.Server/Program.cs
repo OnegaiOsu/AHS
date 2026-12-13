@@ -42,6 +42,7 @@ AppSettings.MapSettings(api);
 api.MapPlugins();
 api.MapChains();
 HSAssist.Server.Playback.EngineEndpoints.MapEngine(api);
+HSAssist.Server.Playback.LiveCompare.MapCompare(api);
 
 api.MapGet("/status", (AppState s) => Results.Json(new
 {

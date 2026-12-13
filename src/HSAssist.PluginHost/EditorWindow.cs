@@ -11,7 +11,9 @@ namespace HSAssist.PluginHost;
 /// </summary>
 internal sealed class EditorWindow : Form
 {
-    private readonly Vst3Module _module;
+    private readonly Vst3Module? _module;
+    /// <summary>The window edits the live engine's instance (heard at once); it is not the window's to dispose.</summary>
+    public bool Shared { get; }
     private readonly Panel _host = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
     private Vst3PluginView? _view;
     private readonly long _owner;
@@ -22,10 +24,22 @@ internal sealed class EditorWindow : Form
     /// <summary>Set when the window closes, with the state at that moment.</summary>
     public event Action<EditorWindow, string>? ClosedWithState;
 
-    public EditorWindow(OpenEditorArgs args)
+    public EditorWindow(OpenEditorArgs args, Vst3Plugin? live = null)
     {
         Key = args.Key;
         _owner = args.Owner;
+        if (live is not null)
+        {
+            Plugin = live;
+            Shared = true;
+            Text = args.Title;
+            ShowInTaskbar = false;
+            MaximizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen;
+            FormBorderStyle = FormBorderStyle.FixedSingle;
+            Controls.Add(_host);
+            return;
+        }
         _module = Vst3Module.Load(PluginScanner.Binary(args.Path));
         try
         {
@@ -87,6 +101,8 @@ internal sealed class EditorWindow : Form
     /// </summary>
     public string StateNow()
     {
+        // A live instance is processed by the audio thread all the time (never from here too).
+        if (Shared) return Convert.ToBase64String(Plugin.SaveState());
         const int frames = 32;
         Plugin.Process(new float[frames * Math.Max(1, Plugin.InputChannelCount)], new float[frames * Math.Max(1, Plugin.OutputChannelCount)], frames);
         return Convert.ToBase64String(Plugin.SaveState());
@@ -107,8 +123,9 @@ internal sealed class EditorWindow : Form
         _view?.Detach();
         _view?.Dispose();
         _view = null;
+        if (Shared) return;
         Plugin.Dispose();
-        _module.Dispose();
+        _module?.Dispose();
     }
 
     private const int GwlpHwndParent = -8;

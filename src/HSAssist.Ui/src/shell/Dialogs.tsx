@@ -151,9 +151,9 @@ export function SettingsDialog({ onClose, onError, onSaved }: { onClose: () => v
           <span>Arrangement playback</span>
           <select value={output.playback} onChange={e => { setOutput({ ...output, playback: e.target.value as AppSettings['playback'] }); setSaved(false) }}>
             <option value="browser">Browser audio (the system's default output)</option>
-            <option value="native">The audio output above (WASAPI or ASIO)</option>
+            <option value="native">Live, on the audio output above (plug-ins heard as you play)</option>
           </select>
-          <small className="dim">The audio output above plays the song, stems, hits and click from the app itself, so an interface's ASIO driver can be used.</small>
+          <small className="dim">Live plays the song, stems, hits and click from the app on that output (an interface's ASIO driver too), every lane through its plug-ins: a knob turned, a parameter, a chain or an automation change is heard while it plays. The export still renders each hit on its own, as osu! plays it.</small>
         </label>
         <small className="dim mono">{view.file}</small>
       </div>}

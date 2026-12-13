@@ -15,6 +15,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="HSAssist.PluginHost.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\HSAssist.Plugins\HSAssist.Plugins.csproj" />
     <ProjectReference Include="..\..\third_party\NAudio.Vst3\NAudio.Vst3.csproj" />
   </ItemGroup>

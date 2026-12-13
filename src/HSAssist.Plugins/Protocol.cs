@@ -55,6 +55,7 @@ public static class Ops
     public const string LiveState = "liveState";
     public const string LivePreview = "livePreview";
     public const string LiveBounce = "liveBounce";
+    public const string LiveRender = "liveRender";
     public const string OpenEditor = "openEditor";
     public const string EditorState = "editorState";
     public const string CloseEditor = "closeEditor";
@@ -105,9 +106,11 @@ public sealed record RenderResult(int Frames, int SampleRate, int Channels, int 
 
 /// <summary>
 /// Opens (or brings to the front) the editor of a chain device: a live instance with this state, in
-/// a window owned by <see cref="Owner"/> (the app's main window handle, 0 for none).
+/// a window owned by <see cref="Owner"/> (the app's main window handle, 0 for none). When live playback
+/// holds an instance of that lane device (<see cref="Lane"/>, <see cref="Device"/>), the window edits it.
 /// </summary>
-public sealed record OpenEditorArgs(string Key, string Path, string ClassId, string State, string Title, long Owner);
+public sealed record OpenEditorArgs(string Key, string Path, string ClassId, string State, string Title, long Owner,
+                                   string? Lane = null, string? Device = null);
 
 public sealed record EditorKey(string Key);
 
@@ -122,7 +125,8 @@ public sealed record PresetArgs(string Path, string ClassId, string State, strin
 /// open one, else from a short-lived instance at <see cref="State"/>. <see cref="Values"/> (parameter
 /// id to normalised value) are set first when given.
 /// </summary>
-public sealed record DeviceParametersArgs(string Path, string ClassId, string State, string? Key, Dictionary<uint, double>? Values = null);
+public sealed record DeviceParametersArgs(string Path, string ClassId, string State, string? Key, Dictionary<uint, double>? Values = null,
+                                         string? Lane = null, string? Device = null);
 
 /// <summary>The device's parameters, its state after any change, and what it reports about itself.</summary>
 public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, string State, int LatencySamples, int TailSamples,
@@ -192,3 +196,6 @@ public sealed record LiveState(bool Open, bool Playing, double Position, double 
 
 /// <summary>Plays the loaded arrangement from <see cref="From"/> for <see cref="Seconds"/> into a float WAV, as the output would hear it, in callbacks of <see cref="BlockFrames"/>.</summary>
 public sealed record LiveBounceArgs(double From, double Seconds, string Output, int BlockFrames = 256);
+
+/// <summary>Plays an arrangement on a separate, offline live engine (its own instances) into a float WAV: the live side of the live versus export check.</summary>
+public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output);

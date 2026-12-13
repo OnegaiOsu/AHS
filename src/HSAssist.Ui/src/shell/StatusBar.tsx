@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { Status } from '../api'
 import { useAutomation } from '../automation'
+import { useLive } from '../live'
 import { inDesktopApp, setUiZoom, stepZoom } from '../host'
 
 /**
@@ -24,6 +25,7 @@ function useHoverInfo(): string {
 export function StatusBar({ status, zoom, onExport }: { status: Status | null; zoom: number; onExport: () => void }) {
   const budget = useAutomation()?.budget
   const info = useHoverInfo()
+  const liveInfo = useLive()
   return (
     <div className="statusbar">
       <span className="info-view" title="What the control under the pointer does">{info}</span>
@@ -31,6 +33,9 @@ export function StatusBar({ status, zoom, onExport }: { status: Status | null; z
                        title={['What the osu! export needs, counted as it counts them. Click to open the export.', ...budget.warnings].join('\n')}>
         Export: {budget.indices} custom indices, {budget.sampleFiles} hitsound files, {budget.moments} moments
         {budget.warnings.length > 0 && ` · ${budget.warnings.length} warning${budget.warnings.length === 1 ? '' : 's'}`}</span>}
+      {liveInfo && <span className={liveInfo.cpuPeak > 80 ? 'warn-text' : ''}
+            title={`Live playback on ${liveInfo.output.name} at ${liveInfo.output.rate} Hz: the audio callback's share of its time (peak since start ${liveInfo.cpuPeak}%), output latency ${liveInfo.output.latencyMs.toFixed(1)} ms, plug-in latency ${liveInfo.pluginLatencyMs.toFixed(1)} ms (compensated)${liveInfo.error ? `\n${liveInfo.error}` : ''}`}>
+        Live CPU {Math.round(liveInfo.cpu)}% · {liveInfo.output.name.split(':')[0]} {(liveInfo.output.latencyMs + liveInfo.pluginLatencyMs).toFixed(0)} ms{liveInfo.error ? ' · !' : ''}</span>}
       {status?.gpu
         ? <span>{status.gpu.name}, {(status.gpu.usedMiB / 1024).toFixed(1)} / {(status.gpu.totalMiB / 1024).toFixed(1)} GB</span>
         : <span>GPU not detected</span>}

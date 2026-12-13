@@ -55,7 +55,7 @@ function Detail({ project, engine, onError, onTimingApplied }: { project: Projec
                 <div><span className="dim">Sample</span> {samples.map(fileName).join(', ') || 'none'}</div>
               </div>
             </div>
-          : <DeviceChain lane={lane.id} laneLabel={lane.name ?? lane.id} onError={onError} />}
+          : <DeviceChain lane={lane.id} laneLabel={lane.name ?? lane.id} onError={onError} position={() => engine.position} />}
     </div>
   )
 }

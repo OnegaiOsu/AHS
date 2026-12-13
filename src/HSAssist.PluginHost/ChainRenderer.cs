@@ -121,6 +121,10 @@ internal static class ChainRenderer
         var output = Enumerable.Range(0, keep).Select(_ => new List<float>(length + latency + rate)).ToArray();
         var inBlock = new float[block * inCh];
         var outBlock = new float[block * outCh];
+        // Silence first (about 0.2 s): many plug-ins glide their settings in from the start of
+        // processing (smoothing), so a hit at frame 0 of a fresh instance would come out quieter than
+        // the same hit in a running one. The pre-roll is discarded.
+        for (int warm = 0; warm < Math.Max(1, (int)(0.2 * rate / block)); warm++) plugin.Process(inBlock, outBlock, block);
         int quiet = 0, position = 0;
         bool capped = false;
         while (true)

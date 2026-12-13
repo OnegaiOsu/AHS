@@ -214,7 +214,7 @@ public static class ChainEndpoints
             try
             {
                 var info = await plugins.Host.CallAsync<EditorInfo>(Ops.OpenEditor,
-                    new OpenEditorArgs(key, device.Path, device.ClassId, device.State, $"{device.Name} · {lane}", plugins.Owner), TimeSpan.FromSeconds(30));
+                    new OpenEditorArgs(key, device.Path, device.ClassId, device.State, $"{device.Name} · {lane}", plugins.Owner, lane, id), TimeSpan.FromSeconds(30));
                 plugins.EditorOpened(key, p.OutDir, lane, id);
                 return Results.Json(new { info, chains = View(Load(p), p.OutDir) });
             }
@@ -443,7 +443,7 @@ public static class ChainEndpoints
         try
         {
             var result = await plugins.Host.CallAsync<DeviceParametersResult>(values is null ? Ops.DeviceParameters : Ops.SetDeviceParameters,
-                new DeviceParametersArgs(device.Path, device.ClassId, device.State, plugins.IsOpen(key) ? key : null, values), TimeSpan.FromSeconds(30));
+                new DeviceParametersArgs(device.Path, device.ClassId, device.State, plugins.IsOpen(key) ? key : null, values, lane, id), TimeSpan.FromSeconds(30));
             if (values is { Count: > 0 }) SetState(p.OutDir, lane, id, result.State);
             return Results.Json(new
             {

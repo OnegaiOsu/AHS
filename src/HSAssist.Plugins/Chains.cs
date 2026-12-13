@@ -75,7 +75,7 @@ public sealed record RenderRules(double ThresholdDb = -80, double HoldMs = 250, 
 /// <summary>chains.json in the project folder: every lane's device chain.</summary>
 public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
 {
-    public const int Version = 1;
+    public const int Version = 2;     // 2: renders pre-roll 0.2 s of silence (plug-ins that glide their settings in)
     public const string DefaultName = "chains.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 

@@ -3,6 +3,7 @@ import { chains, isNative, useChains, type ChainDevice, type LaneInstrument } fr
 import { browseForPreset } from '../host'
 import { automation, DEVICE_STEP, useAutomation } from '../automation'
 import { layout } from '../layout'
+import { useLive } from '../live'
 import type { Notify } from '../toast'
 
 /** The drag type a plug-in or built-in device carries from the browser onto the device view. */
@@ -27,7 +28,7 @@ async function parameterCall(method: string, lane: string, id: string, values?: 
  * to move it. A plug-in panel opens its window, lists its parameters with a search (a change is
  * kept in the device, and shows in its open window at once), and saves or loads .vstpresets.
  */
-export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLabel: string; onError: Notify }) {
+export function DeviceChain({ lane, laneLabel, onError, position }: { lane: string; laneLabel: string; onError: Notify; position: () => number }) {
   const all = useChains()
   const devices = all.lanes?.[lane] ?? []
   const roll = all.rolls?.[lane] ?? 0
@@ -87,6 +88,17 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
       <div className="device-actions">
         {devices.some(d => !d.bypass) && <button disabled={busy} onClick={() => run(() => chains.audition(lane, devices[0].id))}
                 title="Hear the lane's sample through its devices as they are set now (open windows included), on the audio output in Settings">▶ Hear</button>}
+        {(devices.length > 0 || instrument) && <button disabled={busy} onClick={() => run(async () => {
+          // Live (one shared chain) against export (each hit rendered alone), 8 s from the playhead.
+          const response = await fetch('/api/engine/compare', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ start: Math.max(0, position() - 1), seconds: 8 }) })
+          const result = await response.json()
+          if (!response.ok) throw new Error(result.error ?? 'The comparison failed.')
+          const row = (result.lanes as { lane: string; hits: number; liveDb: number; exportDb: number; levelDifferenceDb: number; residualDb: number }[])
+            .find(r => r.lane === lane)
+          onError(row ? `Live vs export on ${laneLabel} (${row.hits} hits, 8 s): level ${row.levelDifferenceDb >= 0 ? '+' : ''}${row.levelDifferenceDb} dB, difference ${row.residualDb} dB under the export${row.residualDb > -20 ? ' (audibly different)' : row.residualDb > -40 ? ' (slightly)' : ' (the same)'}.`
+            : `${laneLabel} has no hits there.`, { kind: 'info' })
+        })} title="Play 8 s from the playhead both ways, live (one chain for all hits) and as the export renders it (each hit alone), and compare">Live vs export</button>}
         {devices.length > 0 && <button disabled={busy} onClick={() => run(() => chains.reroll(lane))}
                 title={`Render every sound of this lane anew on the next export, for plug-ins that sound a little different each time${roll ? ` (re-rolled ${roll}×)` : ''}`}>Re-roll</button>}
       </div>
@@ -143,6 +155,7 @@ function DevicePanel({ lane, device: d, busy, run, onError }: {
   lane: string; device: ChainDevice; busy: boolean; run: (work: () => Promise<void>) => void; onError: Notify
 }) {
   const [params, setParams] = useState<DeviceParameters | null>(null)
+  const cpu = useLive()?.deviceCpu?.[`${lane}/${d.id}`]
   const [showParams, setShowParams] = useState(false)
   const [query, setQuery] = useState('')
   const loadParams = () => run(async () => { setParams(await parameterCall('GET', lane, d.id)); setShowParams(true) })
@@ -171,6 +184,7 @@ function DevicePanel({ lane, device: d, busy, run, onError }: {
                 title={d.bypass ? 'Off: the export skips it. Click to turn it on' : 'On. Click to switch it off'}>{d.bypass ? '○' : '●'}</button>
         <span className="device-name">{d.name}</span>
         {d.missing && <span className="missing-badge">missing</span>}
+        {cpu !== undefined && <span className="dim device-cpu" title="Share of one core this plug-in takes in live playback">{cpu.toFixed(1)}%</span>}
         <span style={{ flex: 1 }} />
         <button disabled={busy} onClick={() => run(() => chains.remove(lane, d.id))} title="Remove it from the chain">✕</button>
       </div>

@@ -211,16 +211,10 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (d.State.Length > 0) instance.LoadState(Convert.FromBase64String(d.State));
         var device = new LiveChainDevice { Id = d.Id, Plugin = instance, Bypass = d.Bypass };
         device.Allocate(LiveMixer.Chunk);
-        // A plug-in's first process calls (and its first signal) often set things up: allocate, build
-        // tables. They happen here, off the audio thread, so its first block in the callback is an
-        // ordinary one.
-        var noise = new Random(7);
-        for (int i = 0; i < 16; i++)
-        {
-            for (int k = 0; k < device.In.Length; k++) device.In[k] = i < 12 ? (float)(noise.NextDouble() - 0.5) * 0.5f : 0;
-            instance.Process(device.In, device.Out, LiveMixer.Chunk);
-        }
-        Array.Clear(device.In);
+        // A plug-in's first process calls often set things up (allocate, build tables): they happen
+        // here, off the audio thread, so its first block in the callback is an ordinary one.
+        // Silence only: a signal would leave a tail (a reverb's) that is heard when the device is added.
+        for (int i = 0; i < 16; i++) instance.Process(device.In, device.Out, LiveMixer.Chunk);
         if (instance.IsInstrument) instance.ResetEventSchedule();
         _instances[key] = new Instance { Module = module, Device = device, Plugin = plugin, AppliedState = d.State };
         return device;
@@ -256,6 +250,10 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         mixer.Play(args.From);
         int total = (int)(args.Seconds * mixer.Rate), block = Math.Clamp(args.BlockFrames, 16, 8192);
         var buffer = new float[block * 2];
+        // Everything comes out late by the slowest chain's latency: run past it first, so the file
+        // starts at the transport's time, as the position the app shows does.
+        for (int late = mixer.Prepared?.MaxLatency ?? 0; late > 0; late -= block)
+            mixer.Read(buffer.AsSpan(0, Math.Min(block, late) * 2));
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args.Output))!);
         var watch = Stopwatch.StartNew();
         double worst = 0;
