@@ -59,9 +59,6 @@ public sealed class ProjectSession
     /// <summary>SHA-256 of the song's file: the key of its stems in the shared cache.</summary>
     public string Hash { get; }
 
-    /// <summary>Projects from before the shared cache keep their stems as WAV in their own folder.</summary>
-    private bool LegacyStems => File.Exists(Path.Combine(OutDir, "drums.wav"));
-
     public string AudioPath { get; }
     public string OutDir { get; }
     public AudioBuffer Mix { get; }
@@ -93,15 +90,13 @@ public sealed class ProjectSession
         var mix = AudioFile.Read(audioPath);
         string refinePath = Path.Combine(outDir, RefineFile.DefaultName);
         var refine = File.Exists(refinePath) ? RefineFile.Load(refinePath) : new RefineFile();
-        MoveSectionSamplesToLanes(refine);
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
-        bool legacy = File.Exists(Path.Combine(outDir, "drums.wav"));
-        var stems = legacy ? LoadStems(outDir) : cache.TryLoad(hash);
+        var stems = cache.TryLoad(hash);
         var result = pipeline.Run(mix, progress, stems, ct);
         if (stems is null) cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits);
         else if (stems.TranscribedHits is null)
-            TranscribedHitsFile.Write(Path.Combine(legacy ? outDir : cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
+            TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
         session.SaveFiles();
         return session;
@@ -115,7 +110,7 @@ public sealed class ProjectSession
 
     /// <summary>
     /// A file the player streams (song, nodrums, drums, kit_*) and the factor that restores its level:
-    /// FLAC in the shared cache, or WAV in the project folder for projects from before it.
+    /// FLAC in the shared stem cache.
     /// </summary>
     public (string Path, double Gain)? PlaybackAudio(string name)
     {
@@ -128,12 +123,7 @@ public sealed class ProjectSession
             _ => null,
         };
         if (make is null) return null;
-        if (!LegacyStems) return _cache.Playback(Hash, name, make);
-        string file = Path.Combine(OutDir, name switch { "song" => "song_decoded.wav", "nodrums" => "song_without_drums.wav", _ => name + ".wav" });
-        lock (_gate)
-            if (!File.Exists(file) || File.GetLastWriteTimeUtc(file) < File.GetLastWriteTimeUtc(AudioPath))
-                AudioFile.WriteWav(file, make());
-        return (file, 1.0);
+        return _cache.Playback(Hash, name, make);
     }
 
     private static AudioBuffer Subtract(AudioBuffer mix, AudioBuffer drums)
@@ -142,23 +132,6 @@ public sealed class ProjectSession
         var d = drums.ToStereo();
         return new AudioBuffer(stereo.SampleRate, stereo.Channels.Select((ch, c) =>
             ch.Select((v, i) => i < d.Length ? v - d.Channels[c][i] : v).ToArray()).ToArray());
-    }
-
-    /// <summary>
-    /// Projects from before samples were chosen per lane kept them per section: the first section's
-    /// pick for a lane becomes the lane's pick for the whole song, and sections keep only their names.
-    /// </summary>
-    private static void MoveSectionSamplesToLanes(RefineFile refine)
-    {
-        var old = (refine.Sections ?? []).SelectMany(s => s.Samples).Concat(refine.Samples ?? []);
-        foreach (var (lane, files) in old)
-            if (files.Count > 0 && !refine.LaneSamples.ContainsKey(lane)) refine.LaneSamples[lane] = files.ToList();
-        foreach (var section in refine.Sections ?? [])
-        {
-            section.Samples.Clear();
-            section.Thresholds.Clear();
-        }
-        refine.Samples = null;
     }
 
     // ---- Edits (each one is an undo step) ----------------------------------------------------
@@ -639,17 +612,6 @@ public sealed class ProjectSession
             Mp3Writer.Write(path, render.Audio);
             return (path, render.LimitedDb);
         }
-    }
-
-    private static PrecomputedStems? LoadStems(string outDir)
-    {
-        string drums = Path.Combine(outDir, "drums.wav");
-        var kitFiles = Directory.GetFiles(outDir, "kit_*.wav");
-        if (!File.Exists(drums) || kitFiles.Length < 4) return null;
-        var kit = kitFiles.ToDictionary(f => Path.GetFileNameWithoutExtension(f)["kit_".Length..], AudioFile.Read);
-        string transcribed = Path.Combine(outDir, TranscribedHitsFile.Name);
-        return new PrecomputedStems(AudioFile.Read(drums), new StemSet(kit),
-            File.Exists(transcribed) ? TranscribedHitsFile.Read(transcribed) : null);
     }
 
     private static AudioBuffer PadStart(AudioBuffer audio, double seconds)

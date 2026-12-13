@@ -88,10 +88,9 @@ public sealed class AppState
         Directory.CreateDirectory(folder);
         string song = Path.Combine(folder, Path.GetFileName(sourcePath));
         File.Copy(sourcePath, song);
-        CopyStemsOfSameSong(hash, sourcePath, folder);
         new HSAssist.Core.Refinement.RefineFile
         {
-            SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, Instruments = [], AutoDetect = null,
+            SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, InstrumentLanes = [], PlacedOnly = true,
         }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
         return StartOpen(song, folder);
     }
@@ -129,36 +128,9 @@ public sealed class AppState
         return StartOpen(song, folder);
     }
 
-    /// <summary>
-    /// When the stem cache does not have this song yet but an older project of it kept WAV stems in its
-    /// own folder, those are put in the cache (as FLAC), so the new project skips separation.
-    /// </summary>
-    private void CopyStemsOfSameSong(string hash, string sourcePath, string folder)
-    {
-        if (Stems.Has(hash)) return;
-        foreach (string other in ProjectFolders())
-        {
-            if (Path.GetFullPath(other) == Path.GetFullPath(folder) || !File.Exists(Path.Combine(other, "drums.wav"))) continue;
-            try
-            {
-                var project = HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(Path.Combine(other, HSAssist.Core.Refinement.RefineFile.DefaultName)));
-                bool same = project.AudioHash == hash
-                            || (project.AudioHash is null && project.SongPath is { } p && Path.GetFullPath(p).Equals(Path.GetFullPath(sourcePath), StringComparison.OrdinalIgnoreCase));
-                string transcribed = Path.Combine(other, ProjectSession.TranscribedName);
-                var kit = Directory.GetFiles(other, "kit_*.wav");
-                if (!same || kit.Length < 4 || !File.Exists(transcribed)) continue;
-                Stems.Save(hash, AudioFile.Read(Path.Combine(other, "drums.wav")),
-                    new HSAssist.Core.Separation.StemSet(kit.ToDictionary(f => Path.GetFileNameWithoutExtension(f)["kit_".Length..], AudioFile.Read)),
-                    TranscribedHitsFile.Read(transcribed));
-                return;
-            }
-            catch (Exception e) when (e is IOException or System.Text.Json.JsonException or InvalidDataException) { }
-        }
-    }
-
-    /// <summary>Every folder holding a project: new ones under projects\, and older per-song folders.</summary>
+    /// <summary>Every folder holding a project (under projects\).</summary>
     public IEnumerable<string> ProjectFolders() =>
-        new[] { ProjectsRoot, OutputRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
+        new[] { ProjectsRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
             .Where(d => File.Exists(Path.Combine(d, HSAssist.Core.Refinement.RefineFile.DefaultName)));
 
     /// <summary>

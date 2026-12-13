@@ -27,8 +27,5 @@ public sealed class SongCorrections : Dictionary<string, LaneCorrections>
         JsonSerializer.Deserialize<SongCorrections>(File.ReadAllText(path)) ?? new SongCorrections();
 }
 
-/// <summary>One section's span in seconds and the samples (and optional fixed thresholds) its lanes use.</summary>
-public sealed record SectionPlan(string Name, double Start, double End,
-                                 IReadOnlyDictionary<string, IReadOnlyList<string>> Samples,
-                                 IReadOnlyDictionary<string, double>? Thresholds = null);
-
+/// <summary>One section's span in seconds.</summary>
+public sealed record SectionPlan(string Name, double Start, double End);
