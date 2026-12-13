@@ -204,9 +204,12 @@ public static class ChainEndpoints
         });
 
         // Opens the device's editor window (a live instance with its state), or brings it to the front.
-        api.MapPost("/chains/{lane}/devices/{id}/editor", async (AppState s, PluginService plugins, string lane, string id) =>
+        api.MapPost("/chains/{lane}/devices/{id}/editor", async (AppState s, PluginService plugins, Playback.NativeEngine engine, string lane, string id) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
+            // Live playback: the window must open on the instance that plays, even before Play.
+            try { engine.Prepare(p); }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException) { /* the window still opens */ }
             Plugins = plugins;
             var device = Find(Load(p).Of(lane), id);
             if (device is null) return Results.NotFound(new { error = "No such device." });
@@ -309,8 +312,11 @@ public static class ChainEndpoints
         });
 
         // A plug-in device's parameters (from its open window when there is one).
-        api.MapGet("/chains/{lane}/devices/{id}/parameters", async (AppState s, PluginService plugins, string lane, string id) =>
-            await Parameters(s, plugins, lane, id, null));
+        api.MapGet("/chains/{lane}/devices/{id}/parameters", async (AppState s, PluginService plugins, Playback.NativeEngine engine, string lane, string id) =>
+        {
+            if (s.Session is { } p) try { engine.Prepare(p); } catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException) { /* a short-lived instance then */ }
+            return await Parameters(s, plugins, lane, id, null);
+        });
         // Sets parameters (normalised 0..1); the device's state becomes the plug-in's after the change.
         api.MapPut("/chains/{lane}/devices/{id}/parameters", async (AppState s, PluginService plugins, string lane, string id, Dictionary<uint, double> values) =>
             await Parameters(s, plugins, lane, id, values));

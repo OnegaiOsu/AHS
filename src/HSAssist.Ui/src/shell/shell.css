@@ -173,3 +173,4 @@
 .param-auto { padding: 0 4px; font-size: 10px; } .param-auto.on { color: var(--accent); border-color: var(--accent); }
 .device-panel.instrument { width: 250px; border-color: var(--accent); }
 .device-cpu { font-size: 10px; }
+.controlbar .live-on { color: var(--positive); border-color: var(--positive); }

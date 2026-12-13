@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { beatAtTime, type Project, type Status } from '../api'
+import { api, beatAtTime, type Project, type Status } from '../api'
+import { live, useLive } from '../live'
 import { DEFAULT_LEVELS, useEngine, type AudioEngine } from '../audio'
 import { Fader } from '../Fader'
 import type { View } from '../layout'
@@ -70,6 +71,18 @@ export function ControlBar({ project, ready, view, onView, onStep, onFile, onExp
 }) {
   const { levels } = useEngine(engine)
   const { loop, follow, metronome } = useTransport()
+  const backend = engine.backend
+  const liveInfo = useLive()
+  // Live (plug-ins in the audio) or browser audio: kept in Settings, switched here in one click.
+  const toggleLive = async () => {
+    try {
+      const view = await api.settings()
+      const playback = engine.backend === 'native' ? 'browser' : 'native'
+      await api.setSettings({ ...view.settings, playback })
+      engine.setBackend(playback)
+      live.follow(playback === 'native')
+    } catch { /* Settings shows why */ }
+  }
   const position = usePosition(engine)
   const [menu, setMenu] = useState(false)
   const playing = engine.playing
@@ -111,6 +124,11 @@ export function ControlBar({ project, ready, view, onView, onStep, onFile, onExp
           <button className={follow ? 'on' : ''} onClick={() => transport.set(t => ({ follow: !t.follow }))} title={withKeys('Follow the playhead', 'follow')}>Follow</button>
           <button className={metronome ? 'on' : ''} onClick={() => { transport.set(t => ({ metronome: !t.metronome })) }}
                   title={withKeys('Metronome', 'metronome')}>Click</button>
+          <button className={backend === 'native' ? 'on live-on' : ''} onClick={() => void toggleLive()}
+                  title={backend === 'native'
+                    ? `Live: the app plays on ${liveInfo?.output.name || 'the output in Settings'}, every lane through its plug-ins (heard as you change them). Click for browser audio`
+                    : 'Browser audio: the system output, plug-ins NOT heard (only in Hear and the export). Click to play live, with plug-ins, on the output in Settings'}>
+            {backend === 'native' ? 'Live' : 'Live off'}</button>
         </span>
         <span className="cb-group">
           <button disabled={!project.history.undo} onClick={() => onStep('undo')}

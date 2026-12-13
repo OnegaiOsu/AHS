@@ -20,6 +20,10 @@ internal static class Program
         string? pipe = Arg(args, "--pipe");
         if (pipe is null) { Console.Error.WriteLine("Usage: HSAssist.PluginHost --pipe NAME [--parent PID]"); return 2; }
         ApplicationConfiguration.Initialize();
+        // An exception in a window event (a plug-in's editor) is reported to the app, never shown as
+        // WinForms' own error dialog, which would sit in front of the plug-in window and block it.
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Console.Error.WriteLine($"UI thread: {e.Exception}");
 
         using var ui = new Control();
         ui.CreateControl();                 // a window handle, so work can be posted to this thread
@@ -50,28 +54,52 @@ internal static class Program
 
 }
 
-/// <summary>The pipe: requests in, answers and events out (one line each; writes from either thread).</summary>
+/// <summary>
+/// The pipe: requests in, answers and events out, one line each. The pipe is opened overlapped
+/// (asynchronous): on a synchronous handle Windows runs one I/O at a time, so a write (a window's
+/// closed event, from the UI thread) waited behind the reader's pending read until the app sent
+/// its next request, freezing the plug-in window. Lines go out through a queue on their own
+/// thread, so neither the UI thread nor the audio thread ever waits on the pipe.
+/// </summary>
 internal sealed class Serve(string name, Control ui, Plugins plugins)
 {
-    private readonly object _gate = new();
-    private StreamWriter? _writer;
+    private readonly System.Collections.Concurrent.BlockingCollection<string> _out = new();
 
+    /// <summary>Queues a line for the app; returns at once.</summary>
     public void Send(string line)
     {
-        lock (_gate)
-        {
-            try { _writer?.WriteLine(line); }
-            catch (IOException) { /* the app went */ }
-        }
+        try { _out.Add(line); }
+        catch (InvalidOperationException) { /* the pipe closed */ }
+    }
+
+    /// <summary>The host's end of the app's pipe, overlapped so a write never waits behind a pending read.</summary>
+    internal static NamedPipeClientStream Connect(string pipeName, int timeoutMs = 10_000)
+    {
+        var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        pipe.Connect(timeoutMs);
+        return pipe;
     }
 
     public void Run()
     {
-        using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut);
-        pipe.Connect(10_000);
+        using var pipe = Connect(name);
+        Run(pipe, request => ui.Invoke(() => plugins.Handle(request.Op, request.Args)));
+        ui.BeginInvoke(Application.Exit);
+    }
+
+    /// <summary>Serves one connected pipe: reads requests, runs each with <paramref name="handle"/>, writes answers and queued events.</summary>
+    internal void Run(Stream pipe, Func<(string Op, JsonNode? Args), object?> handle)
+    {
         var utf8 = new UTF8Encoding(false);
+        var writer = new StreamWriter(pipe, utf8) { NewLine = "\n", AutoFlush = true };
+        var writing = new Thread(() =>
+        {
+            try { foreach (string line in _out.GetConsumingEnumerable()) writer.WriteLine(line); }
+            catch (IOException) { /* the app went */ }
+            catch (ObjectDisposedException) { /* same */ }
+        }) { IsBackground = true, Name = "pipe writer" };
+        writing.Start();
         using var reader = new StreamReader(pipe, utf8);
-        lock (_gate) _writer = new StreamWriter(pipe, utf8) { NewLine = "\n", AutoFlush = true };
         while (reader.ReadLine() is { } line)
         {
             int id = 0;
@@ -82,9 +110,7 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
                 id = (int?)request["id"] ?? 0;
                 string op = (string?)request["op"] ?? "";
                 if (op == Ops.Quit) { Send(Protocol.Answer(id, null)); break; }
-                var args = request["args"];
-                object? result = ui.Invoke(() => plugins.Handle(op, args));
-                answer = Protocol.Answer(id, result);
+                answer = Protocol.Answer(id, handle((op, request["args"])));
             }
             catch (Exception e)
             {
@@ -93,7 +119,7 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
             }
             Send(answer);
         }
-        lock (_gate) { _writer?.Dispose(); _writer = null; }
-        ui.BeginInvoke(Application.Exit);
+        _out.CompleteAdding();
+        writing.Join(2000);
     }
 }

@@ -95,6 +95,7 @@ export class AudioEngine {
     if ((backend === 'native') === this.native) return
     this.stopAll()
     this.native = backend === 'native'
+    this.update({})          // the control bar shows which one plays
   }
 
   private nativeMix() {

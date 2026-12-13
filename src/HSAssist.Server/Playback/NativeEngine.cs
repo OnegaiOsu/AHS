@@ -118,6 +118,25 @@ public sealed class NativeEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Live playback is the choice in Settings: makes sure the host holds the project's live instances
+    /// (output open, arrangement loaded, nothing playing), so a plug-in window or parameter list opened
+    /// before Play edits the instance that will be heard, not a copy.
+    /// </summary>
+    public void Prepare(ProjectSession p)
+    {
+        if (AppSettings.Load().Playback != "native") return;
+        lock (_gate)
+        {
+            _project = p;
+            _mix ??= new MixState("layered", null, false, 0.72, 1, 0.9, [], [], [], null);
+            if (Host.Running && Host.Generation == _generation && _fingerprint == Fingerprint(p)) return;
+            Open();
+            Load(p, _mix);
+            Call(Ops.LiveMix, LiveMixOf(p, _mix));
+        }
+    }
+
     /// <summary>Levels, mutes, loop and click while playing; a changed trial sample sends new hits.</summary>
     public void SetMix(ProjectSession? p, MixState mix)
     {
