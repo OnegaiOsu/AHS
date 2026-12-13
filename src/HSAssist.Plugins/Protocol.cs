@@ -44,6 +44,7 @@ public static class Ops
     public const string GetState = "getState";
     public const string SetState = "setState";
     public const string Render = "render";
+    public const string RenderNote = "renderNote";
     public const string OpenEditor = "openEditor";
     public const string EditorState = "editorState";
     public const string CloseEditor = "closeEditor";
@@ -116,3 +117,14 @@ public sealed record DeviceParametersArgs(string Path, string ClassId, string St
 /// <summary>The device's parameters, its state after any change, and what it reports about itself.</summary>
 public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, string State, int LatencySamples, int TailSamples,
                                             int Inputs, int Outputs, bool Live);
+
+/// <summary>
+/// Plays one note on an instrument (a fresh instance with this state) and writes what it sounds:
+/// the note held for <see cref="LengthSeconds"/>, then its release until the tail rules end it.
+/// <see cref="Musical"/> gives the instrument a playing transport at <see cref="Bpm"/> (some synths
+/// need one). <see cref="WarmupMs"/> keeps feeding silence that long first, for instruments that
+/// load their samples in the background (Addictive Drums). The result is a one-shot sample of the note.
+/// </summary>
+public sealed record RenderNoteArgs(RenderDevice Instrument, int Note, double Velocity, double LengthSeconds, string Output,
+                                    RenderRules Rules, int SampleRate = 44100, int BlockSize = 512, bool Musical = true, double Bpm = 120,
+                                    int WarmupBlocks = 2, int WarmupMs = 0);

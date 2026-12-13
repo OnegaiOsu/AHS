@@ -28,6 +28,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.GetState => GetState(Parse<InstanceArgs>(args).Instance),
         Ops.SetState => SetState(Parse<StateBlob>(args)),
         Ops.Render => ChainRenderer.Render(Parse<RenderArgs>(args)),
+        Ops.RenderNote => ChainRenderer.RenderNote(Parse<RenderNoteArgs>(args)),
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
         Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
         Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),

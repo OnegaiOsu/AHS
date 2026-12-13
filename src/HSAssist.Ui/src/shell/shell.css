@@ -171,3 +171,4 @@
 .param-value { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
 .device-info { font-size: 11px; }
 .param-auto { padding: 0 4px; font-size: 10px; } .param-auto.on { color: var(--accent); border-color: var(--accent); }
+.device-panel.instrument { width: 250px; border-color: var(--accent); }

@@ -34,6 +34,71 @@ internal static class ChainRenderer
                    peak > 0 ? 20 * Math.Log10(peak) : -200, watch.Elapsed.TotalMilliseconds);
     }
 
+    /// <summary>
+    /// One note on an instrument, as a one-shot: a few silent blocks first (some synths set up on
+    /// their first process calls), then the note from frame 0 of the result, held, released, and
+    /// kept until the tail rules end it. The instrument's latency is removed.
+    /// </summary>
+    public static RenderResult RenderNote(RenderNoteArgs args)
+    {
+        var watch = Stopwatch.StartNew();
+        var d = args.Instrument;
+        using var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
+        var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId)
+                  ?? throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}.");
+        using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize);
+        if (!plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is not an instrument.");
+        if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
+        foreach (var (id, value) in d.Parameters ?? [])
+            if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null) parameter.NormalizedValue = Math.Clamp(value, 0, 1);
+        if (args.Musical)
+        {
+            var context = new Vst3MusicalContext(true, 0, 0, 0, args.Bpm, 4, 4);
+            plugin.SetMusicalContext(in context);
+        }
+        int block = args.BlockSize, inCh = Math.Max(1, plugin.InputChannelCount), outCh = Math.Max(1, plugin.OutputChannelCount);
+        int keep = Math.Min(2, outCh), latency = (int)Math.Max(0, plugin.LatencySamples);
+        var inBlock = new float[block * inCh];
+        var outBlock = new float[block * outCh];
+        plugin.ResetEventSchedule();
+        var warm = Stopwatch.StartNew();
+        for (int i = 0; i < args.WarmupBlocks || warm.ElapsedMilliseconds < args.WarmupMs; i++)
+        {
+            plugin.Process(inBlock, outBlock, block);
+            if (i >= args.WarmupBlocks) Thread.Sleep(5);      // real time passes for background loading
+        }
+        plugin.ResetEventSchedule();
+        int length = Math.Max(1, (int)(args.LengthSeconds * args.SampleRate));
+        plugin.ScheduleNoteOn(0, Math.Clamp(args.Note, 0, 127), (float)Math.Clamp(args.Velocity, 0.01, 1), 0);
+        plugin.ScheduleNoteOff(length, Math.Clamp(args.Note, 0, 127), 0f, 0);
+        float threshold = (float)Math.Pow(10, args.Rules.ThresholdDb / 20);
+        int hold = (int)(args.Rules.HoldMs / 1000 * args.SampleRate), cap = (int)(args.Rules.CapSeconds * args.SampleRate);
+        var output = Enumerable.Range(0, keep).Select(_ => new List<float>(length + args.SampleRate)).ToArray();
+        int position = 0, quiet = 0;
+        bool capped = false;
+        while (true)
+        {
+            int pastEnd = position - (length + latency);
+            if (pastEnd >= 0 && quiet >= hold) break;
+            if (pastEnd >= cap) { capped = true; break; }
+            plugin.Process(inBlock, outBlock, block);
+            for (int i = 0; i < block; i++)
+            {
+                float loudest = 0;
+                for (int c = 0; c < keep; c++) { float v = outBlock[i * outCh + c]; output[c].Add(v); loudest = Math.Max(loudest, Math.Abs(v)); }
+                bool after = position + i >= length + latency;
+                quiet = after ? (loudest < threshold ? quiet + 1 : 0) : 0;
+            }
+            position += block;
+        }
+        int end = Math.Max(Math.Min(output[0].Count, length + latency), output[0].Count - quiet);
+        var audio = output.Select(c => c.Skip(latency).Take(Math.Max(1, end - latency)).ToArray()).ToArray();
+        float peak = audio.Max(c => c.Length == 0 ? 0 : c.Max(Math.Abs));
+        Write(args.Output, args.SampleRate, audio);
+        return new(audio[0].Length, args.SampleRate, audio.Length, latency, Math.Max(0, (audio[0].Length - length) / (double)args.SampleRate), capped,
+                   peak > 0 ? 20 * Math.Log10(peak) : -200, watch.Elapsed.TotalMilliseconds);
+    }
+
     private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules)
     {
         using var module = Vst3Module.Load(PluginScanner.Binary(device.Path));

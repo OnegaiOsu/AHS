@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState } from 'react'
-import { chains, isNative, useChains, type ChainDevice } from '../chains'
+import { chains, isNative, useChains, type ChainDevice, type LaneInstrument } from '../chains'
 import { browseForPreset } from '../host'
 import { automation, DEVICE_STEP, useAutomation } from '../automation'
 import { layout } from '../layout'
@@ -31,11 +31,12 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
   const all = useChains()
   const devices = all.lanes?.[lane] ?? []
   const roll = all.rolls?.[lane] ?? 0
+  const instrument = all.instruments?.[lane]
   const [busy, setBusy] = useState(false)
   const [dropAt, setDropAt] = useState<number | null>(null)
   const run = (work: () => Promise<void>) => { setBusy(true); work().catch(e => onError((e as Error).message)).finally(() => setBusy(false)) }
   // A plug-in window is closed in the window itself: follow it while one is open.
-  const anyOpen = devices.some(d => d.open)
+  const anyOpen = devices.some(d => d.open) || instrument?.open === true
   useEffect(() => {
     if (!anyOpen) return
     const id = window.setInterval(() => void chains.load().catch(() => { /* next tick */ }), 1500)
@@ -60,8 +61,11 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
     }
     const data = e.dataTransfer.getData(DEVICE_DRAG)
     if (!data) return
-    const { path, classId, name } = JSON.parse(data) as { path: string; classId: string; name: string }
-    run(async () => { await chains.add(lane, path, classId, at); onError(`${name} added to ${laneLabel}.`, { kind: 'done' }) })
+    const { path, classId, name, isInstrument } = JSON.parse(data) as { path: string; classId: string; name: string; isInstrument?: boolean }
+    run(async () => {
+      if (isInstrument) { await chains.setInstrument(lane, path, classId); onError(`${name} now plays ${laneLabel}.`, { kind: 'done' }) }
+      else { await chains.add(lane, path, classId, at); onError(`${name} added to ${laneLabel}.`, { kind: 'done' }) }
+    })
   }
   const accepts = (e: React.DragEvent) => e.dataTransfer.types.includes(DEVICE_DRAG) || e.dataTransfer.types.includes(MOVE_DRAG)
 
@@ -70,7 +74,9 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
          onDragOver={e => { if (accepts(e)) { e.preventDefault(); setDropAt(indexAt(e)) } }}
          onDragLeave={e => { if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setDropAt(null) }}
          onDrop={onDrop}>
-      <div className="device-fixed" title="The sample box and pitch automation (clip view and automation lanes)">Sample<br /><span className="dim">box · pitch</span></div>
+      {instrument
+        ? <InstrumentPanel lane={lane} instrument={instrument} busy={busy} run={run} />
+        : <div className="device-fixed" title="The sample box and pitch automation (clip view and automation lanes). Drop an instrument here to play a note instead">Sample<br /><span className="dim">box · pitch</span></div>}
       {devices.map((d, i) => <Fragment key={d.id}>
         {dropAt === i && <div className="drop-marker" />}
         <DevicePanel lane={lane} device={d} busy={busy} run={run} onError={onError} />
@@ -89,6 +95,48 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
 }
 
 const MOVE_DRAG = 'application/x-hsassist-device-move'
+
+/**
+ * The lane's instrument: it plays the lane's note on every hit instead of the sample (rendered once
+ * as a one-shot, then through the chain). Note, velocity, how long the note is held, and how long
+ * the instrument gets to load before it plays.
+ */
+function InstrumentPanel({ lane, instrument: i, busy, run }: {
+  lane: string; instrument: LaneInstrument; busy: boolean; run: (work: () => Promise<void>) => void
+}) {
+  const field = (label: string, value: number, min: number, max: number, step: number, unit: string, title: string, change: (v: number) => object) => (
+    <label className="native-param" title={title}>
+      <span className="dim">{label}</span>
+      <input type="number" disabled={busy} min={min} max={max} step={step} defaultValue={value} key={`${label}-${value}`}
+             onBlur={e => { const v = Math.min(max, Math.max(min, Number(e.target.value))); if (v !== value) run(() => chains.instrumentSettings(lane, change(v))) }}
+             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} />
+      <span className="dim">{unit}</span>
+    </label>)
+  return (
+    <div className={`device-panel instrument${i.bypass ? ' off' : ''}${i.missing ? ' missing' : ''}`}>
+      <div className="device-title" title={`${i.name}${i.vendor ? ` by ${i.vendor}` : ''}\n${i.path}`}>
+        <button disabled={busy} className={`power${i.bypass ? '' : ' on'}`} onClick={() => run(() => chains.instrumentSettings(lane, { bypass: !i.bypass }))}
+                title={i.bypass ? 'Off: the lane plays its sample. Click to play the instrument' : 'On: the lane plays this instrument. Click to play the sample'}>{i.bypass ? '○' : '●'}</button>
+        <span className="device-name">{i.name}</span>
+        {i.missing && <span className="missing-badge">missing</span>}
+        <span style={{ flex: 1 }} />
+        <button disabled={busy} onClick={() => run(() => chains.removeInstrument(lane))} title="Back to the sample">✕</button>
+      </div>
+      <div className="device-body">
+        <div className="device-buttons">
+          <button className={i.open ? 'on' : ''} disabled={busy || i.missing} onClick={() => run(() => chains.openEditor(lane, i.id))}
+                  title="Open the instrument's window to choose its sound; it is kept when you close it">{i.open ? 'Window open' : 'Open window'}</button>
+        </div>
+        <span className="native-controls">
+          {field('Note', i.note, 0, 127, 1, '', 'MIDI note it plays (60 is middle C)', v => ({ note: v }))}
+          {field('Vel', Math.round(i.velocity * 127), 1, 127, 1, '', 'Velocity it plays at (hit volume still comes from osu!\'s volume)', v => ({ velocity: v / 127 }))}
+          {field('Hold', Math.round(i.lengthSeconds * 1000), 10, 10000, 10, 'ms', 'How long the note is held before its release', v => ({ lengthSeconds: v / 1000 }))}
+          {field('Load', i.warmupMs, 0, 30000, 250, 'ms', 'Time the instrument gets to load its samples before the note (sample-based instruments need some)', v => ({ warmupMs: v }))}
+        </span>
+      </div>
+    </div>
+  )
+}
 
 /** One device: title bar (on/off, name, remove; drag it to move), its settings, and its info. */
 function DevicePanel({ lane, device: d, busy, run, onError }: {

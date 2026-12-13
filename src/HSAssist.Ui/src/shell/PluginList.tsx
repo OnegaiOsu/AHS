@@ -18,8 +18,11 @@ export function PluginList({ lane, laneLabel, onError }: { lane: string | null; 
   const add = (p: PluginEntry) => {
     if (!lane) return
     setAdding(p.path + p.classId)
-    chains.add(lane, p.path, p.classId)
-      .then(() => { onError(`${p.name} added to ${laneLabel}.`, { kind: 'done' }); layout.set(l => ({ regions: { ...l.regions, detail: true }, detailView: 'device' })) })
+    ;(p.isInstrument ? chains.setInstrument(lane, p.path, p.classId) : chains.add(lane, p.path, p.classId))
+      .then(() => {
+        onError(p.isInstrument ? `${p.name} now plays ${laneLabel}.` : `${p.name} added to ${laneLabel}.`, { kind: 'done' })
+        layout.set(l => ({ regions: { ...l.regions, detail: true }, detailView: 'device' }))
+      })
       .catch(e => onError((e as Error).message))
       .finally(() => setAdding(null))
   }
@@ -68,14 +71,14 @@ export function PluginList({ lane, laneLabel, onError }: { lane: string | null; 
       {groups.map(([vendor, plugins]) => <Fragment key={vendor}>
         <li className="browser-heading">{vendor}</li>
         {plugins.map(p => (
-          <li key={`${p.path}|${p.classId}`} className="plugin-row" onDoubleClick={() => { if (!p.isInstrument) add(p) }}
-              draggable={!p.isInstrument} onDragStart={e => e.dataTransfer.setData(DEVICE_DRAG, JSON.stringify({ path: p.path, classId: p.classId, name: p.name }))}
-              title={`${p.name} ${p.version}\n${p.subCategories}\n${p.path}${p.isInstrument ? '' : `\nDouble-click or + to add it to ${laneLabel}, or drag it onto the device view`}`}>
+          <li key={`${p.path}|${p.classId}`} className="plugin-row" onDoubleClick={() => add(p)}
+              draggable onDragStart={e => e.dataTransfer.setData(DEVICE_DRAG, JSON.stringify({ path: p.path, classId: p.classId, name: p.name, isInstrument: p.isInstrument }))}
+              title={`${p.name} ${p.version}\n${p.subCategories}\n${p.path}${p.isInstrument ? `\nDouble-click or + to let it play ${laneLabel}` : `\nDouble-click or + to add it to ${laneLabel}, or drag it onto the device view`}`}>
             <span>{p.name}</span>
-            {p.isInstrument
-              ? <span className="dim" title="Instruments come in a later step">instrument</span>
-              : adding === p.path + p.classId ? <span className="dim">adding…</span>
-              : <button className="plugin-add" disabled={!lane || adding !== null} onClick={() => add(p)} title={`Add to ${laneLabel}'s chain`}>+</button>}
+            {p.isInstrument && <span className="dim">instrument</span>}
+            {adding === p.path + p.classId ? <span className="dim">adding…</span>
+              : <button className="plugin-add" disabled={!lane || adding !== null} onClick={() => add(p)}
+                        title={p.isInstrument ? `Let it play ${laneLabel} (its note instead of the sample)` : `Add to ${laneLabel}'s chain`}>+</button>}
           </li>))}
       </Fragment>)}
       {groups.length === 0 && <li className="dim">{view.plugins.length === 0 ? 'No VST3 plug-ins found yet.' : 'No plug-ins match.'}</li>}

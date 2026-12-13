@@ -37,7 +37,7 @@ internal sealed class Arrangement
 /// voices with the lane's volume, pan and pitch automation and sample box, a peak limiter on the
 /// mix, the master level after it. Positions are counted in output frames, so they are exact.
 /// </summary>
-public sealed class NativeEngine : IDisposable
+public sealed class NativeEngine(PluginService plugins) : IDisposable
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, float[][]> _cache = [];
@@ -226,6 +226,9 @@ public sealed class NativeEngine : IDisposable
             var clips = ClipEndpoints.Load(p);
             var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
             IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
+            // Instrument lanes play their rendered note (rendered now if it is not yet).
+            var noteFiles = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            string? NoteOf(string id) => noteFiles.TryGetValue(id, out var n) ? n : noteFiles[id] = ChainEndpoints.NoteFile(p, plugins, id, render: true);
             List<HSAssist.Core.Drums.DrumHit> all;
             try { all = [.. p.Hits]; }
             catch (InvalidOperationException) { all = [.. p.Hits]; }     // changed while copying: once more
@@ -237,7 +240,7 @@ public sealed class NativeEngine : IDisposable
                 int laneIndex = lanes.IndexOf(lane);
                 if (laneIndex < 0) { lanes.Add(lane); laneIndex = lanes.Count - 1; }
                 bool trial = mix.Trial?.Lane == lane;
-                var files = trial ? [mix.Trial!.Path] : HSAssist.Core.Refinement.MixRenderer.SamplesFor(hit, lane, FilesOf);
+                var files = trial ? [mix.Trial!.Path] : NoteOf(lane) is { } note ? [note] : HSAssist.Core.Refinement.MixRenderer.SamplesFor(hit, lane, FilesOf);
                 var values = automation.At(lane, hit.OutputTime);
                 float velocity = (float)(0.25 + 0.75 * hit.Velocity) * (float)(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005);
                 float left = (float)Math.Min(1, 1 - values.Pan), right = (float)Math.Min(1, 1 + values.Pan);

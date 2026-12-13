@@ -251,13 +251,15 @@ public static class OsuEndpoints
         {
             var slot = SlotOf(p, settings, lane.Key);
             var trim = clips.GetValueOrDefault(lane.Key);
+            // An instrument lane plays its note (one rendered one-shot) on every hit, whatever the hit's own sample.
+            string? noteFile = ChainEndpoints.NoteFile(p, plugins, lane.Key, render, notes);
             int priority = order.FindIndex(id => id.Equals(lane.Key, StringComparison.OrdinalIgnoreCase));
             var placed = lane.SelectMany(h =>
                 {
                     var values = automation.At(lane.Key, h.OutputTime);
                     double volume = Math.Round(Math.Clamp(values.Volume / 100 * Step(h.Velocity, settings.VelocitySteps), 0.05, 1), 4);
                     double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
-                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(lane.Key, file, values, trim, h.OutputTime), Volume: volume, Ms: ms));
+                    return (noteFile is not null ? [noteFile] : MixRenderer.SamplesFor(h, lane.Key, FilesOf)).Select(file => (File: SoundOf(lane.Key, file, values, trim, h.OutputTime), Volume: volume, Ms: ms));
                 })
                 .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))

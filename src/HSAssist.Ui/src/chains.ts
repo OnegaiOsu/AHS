@@ -5,7 +5,10 @@ import { useSyncExternalStore } from 'react'
  * the server's answer after every change. The export renders the lane's sample through it.
  */
 export type ChainDevice = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; stateBytes: number; open: boolean; missing: boolean; state?: string }
-export type Chains = { lanes: Record<string, ChainDevice[]>; rolls?: Record<string, number>; lostEditors?: string | null }
+/** A lane's instrument: it plays the lane's note (one rendered one-shot) instead of the sample. */
+export type LaneInstrument = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; missing: boolean; open: boolean
+  note: number; velocity: number; lengthSeconds: number; warmupMs: number }
+export type Chains = { lanes: Record<string, ChainDevice[]>; rolls?: Record<string, number>; instruments?: Record<string, LaneInstrument>; lostEditors?: string | null }
 
 async function call<T = Chains>(method: string, url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -35,6 +38,11 @@ export const chains = {
   add: async (laneId: string, path: string, classId: string, index?: number) =>
     set(await call('POST', `/api/chains/${lane(laneId)}/devices`, { path, classId, index })),
   bypass: async (laneId: string, id: string, bypass: boolean) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { bypass })),
+  /** Makes a plug-in instrument play the lane (its note instead of the sample). */
+  setInstrument: async (laneId: string, path: string, classId: string) => set(await call('PUT', `/api/chains/${lane(laneId)}/instrument`, { path, classId })),
+  instrumentSettings: async (laneId: string, change: Partial<Pick<LaneInstrument, 'note' | 'velocity' | 'lengthSeconds' | 'warmupMs' | 'bypass'>>) =>
+    set(await call('PUT', `/api/chains/${lane(laneId)}/instrument/settings`, change)),
+  removeInstrument: async (laneId: string) => set(await call('DELETE', `/api/chains/${lane(laneId)}/instrument`)),
   /** A built-in device's settings (JSON). */
   setState: async (laneId: string, id: string, state: string) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { state })),
   move: async (laneId: string, id: string, index: number) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}`, { index })),

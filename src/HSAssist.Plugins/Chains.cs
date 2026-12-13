@@ -17,6 +17,26 @@ public sealed record ChainDevice(string Id, string Path, string ClassId, string 
 /// </summary>
 public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
 {
+    /// <summary>
+    /// An instrument that plays the lane instead of its sample: each hit sounds <see cref="Note"/>
+    /// at <see cref="Velocity"/> for <see cref="LengthSeconds"/>, rendered once as a one-shot that
+    /// then goes through the chain like a sample. Null: the lane plays its sample.
+    /// </summary>
+    public ChainDevice? Instrument { get; init; }
+    public int Note { get; init; } = 60;
+    public double Velocity { get; init; } = 0.8;
+    public double LengthSeconds { get; init; } = 0.25;
+    /// <summary>Silence fed before the note, for instruments that load their samples in the background.</summary>
+    public int WarmupMs { get; init; } = 1500;
+
+    /// <summary>What makes the instrument's note sound different (null without an instrument, or when it is not installed).</summary>
+    public string? NoteKey(RenderRules rules)
+    {
+        if (Instrument is not { } i || i.Bypass || !Installed(i)) return null;
+        string text = FormattableString.Invariant($"note{ChainFile.Version}|{rules}|{i.Path.ToLowerInvariant()}|{i.ClassId}|{i.State}|{Note}|{Velocity}|{LengthSeconds}|{WarmupMs}|roll{Roll}");
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
+    }
+
     /// <summary>The devices that render: switched on, and installed on this computer.</summary>
     public IReadOnlyList<ChainDevice> Active => Devices.Where(d => !d.Bypass && Installed(d)).ToList();
 

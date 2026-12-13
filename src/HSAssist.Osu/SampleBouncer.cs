@@ -65,6 +65,15 @@ public static class SampleBouncer
         return path;
     }
 
+    /// <summary>Writes a sound as 16-bit PCM WAV (what osu! plays everywhere), through a temporary file.</summary>
+    public static void Save(string path, AudioBuffer audio)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        string temp = path + ".tmp";
+        SampleWriter.WritePcm16(temp, audio);
+        File.Move(temp, path, overwrite: true);
+    }
+
     /// <summary>The sample box: cut to start and end (a 2 ms fade where the end cuts the sound) and the gain applied.</summary>
     public static AudioBuffer Trim(AudioBuffer audio, SampleTrim trim)
     {
