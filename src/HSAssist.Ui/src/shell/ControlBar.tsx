@@ -7,13 +7,15 @@ import type { View } from '../layout'
 import { SHORTCUTS, withKeys, type ShortcutId } from '../shortcuts'
 import { transport, useTransport } from '../transport'
 
-export type FileAction = 'new' | 'open' | 'save' | 'saveAs' | 'settings' | 'keys'
+export type FileAction = 'new' | 'open' | 'save' | 'saveAs' | 'settings' | 'keys' | 'newLane' | 'newMidiTrack'
 
 const FILE_MENU: { action: FileAction; label: string; keys?: ShortcutId; needsProject?: boolean }[] = [
   { action: 'new', label: 'New project…' },
   { action: 'open', label: 'Open project…' },
   { action: 'save', label: 'Save', keys: 'save', needsProject: true },
   { action: 'saveAs', label: 'Save As…', keys: 'saveAs', needsProject: true },
+  { action: 'newLane', label: 'New lane…', keys: 'newLane', needsProject: true },
+  { action: 'newMidiTrack', label: 'New MIDI track', keys: 'newMidiTrack', needsProject: true },
   { action: 'settings', label: 'Settings…', keys: 'openSettings' },
   { action: 'keys', label: 'Keyboard shortcuts', keys: 'cheatSheet' },
 ]

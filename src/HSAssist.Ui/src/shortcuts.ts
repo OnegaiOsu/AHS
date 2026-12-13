@@ -12,7 +12,7 @@ export type ShortcutId =
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
   | 'renameLane' | 'automationMode' | 'hotSwap' | 'gridNarrower' | 'gridWider' | 'gridTriplet' | 'gridSnap' | 'gridAdaptive' | 'drawMode' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
-  | 'save' | 'saveAs' | 'exportOsu' | 'openSettings' | 'cheatSheet'
+  | 'save' | 'saveAs' | 'exportOsu' | 'openSettings' | 'cheatSheet' | 'newLane' | 'newMidiTrack'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
 export type Shortcut = {
@@ -69,6 +69,10 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'metronome', keys: 'O', description: 'Metronome on or off', scope: 'app',
     match: e => !typing(e) && !e.ctrlKey && key(e) === 'o' },
 
+  { id: 'newLane', keys: 'Ctrl+T', description: 'New lane: pick its sound type (or a MIDI track)', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !e.altKey && key(e) === 't' },
+  { id: 'newMidiTrack', keys: 'Ctrl+Shift+T', description: 'New MIDI track (notes for an instrument such as Serum)', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && e.shiftKey && !e.altKey && key(e) === 't' },
   { id: 'renameLane', keys: 'Ctrl+R', description: 'Rename the selected lane', scope: 'editor', prevent: true,
     match: e => e.ctrlKey && !e.shiftKey && !typing(e) && key(e) === 'r' },
   { id: 'splitClip', keys: 'Ctrl+E', description: 'Split the section at the playhead', scope: 'editor', prevent: true,

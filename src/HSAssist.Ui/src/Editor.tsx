@@ -12,6 +12,7 @@ import { createPortal } from 'react-dom'
 import { SAMPLE_DRAG } from './shell/Browser'
 import { TimingTrack } from './shell/TimingTrack'
 import { MidiTrackRows, PianoRoll } from './MidiTracks'
+import { NewLaneDialog, type LaneChoice } from './shell/NewLaneDialog'
 import { laneOf, midi, useMidi } from './midi'
 import { Playhead } from './Playhead'
 import { useShortcuts, withKeys } from './shortcuts'
@@ -217,7 +218,30 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     void engine.refresh()
   }, [engine, mode, loop, silenced, loopSpan])
 
+  const [newLane, setNewLane] = useState(false)
+  const closeNewLane = useCallback(() => setNewLane(false), [])
+  const addMidiTrack = async () => {
+    try {
+      const track = await midi.add()
+      if (track) layout.set(l => ({ selectedLane: laneOf(track), regions: { ...l.regions, detail: true }, detailView: 'clip' }))
+    } catch (e) { onError((e as Error).message) }
+  }
+  const pickLane = (choice: LaneChoice) => {
+    setNewLane(false)
+    if (choice.kind === 'midi') void addMidiTrack()
+    else if (choice.kind === 'other') void run(`Adding ${choice.name}`, () => api.addCustomInstrument(choice.name, choice.note))
+    else void run(`Adding ${LANES.find(l => l.id === choice.type)?.label ?? choice.type}`, () => api.addInstrument(choice.type))
+  }
+  // The File menu asks for these too.
+  useEffect(() => {
+    const open = (e: Event) => { if ((e as CustomEvent).detail === 'midi') void addMidiTrack(); else setNewLane(true) }
+    window.addEventListener('hsassist:new-lane', open)
+    return () => window.removeEventListener('hsassist:new-lane', open)
+  })
+
   useShortcuts({
+    newLane: () => setNewLane(true),
+    newMidiTrack: () => void addMidiTrack(),
     playStop: () => void togglePlay(),
     loop: () => setLoop(l => !l),
     follow: () => setFollow(f => !f),
@@ -513,36 +537,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           </Fragment>
           ))}
           <MidiTrackRows project={project} view={view} engine={engine} />
-          <div className="add-lanes">
-            <span className="dim" title="A type you already have adds another lane of it, with its own sample and hits">Add instrument:</span>
-            {LANES.map(l => {
-              const count = project.instruments.filter(i => i.type === l.id).length
-              return (
-                <button key={l.id} onClick={() => void run(`Adding ${l.label}`, () => api.addInstrument(l.id))}
-                        title={count > 0 ? `Another ${l.label} lane (${count} already): its own sample, hits and note` : `Add a ${l.label} lane`}>
-                  <span className="swatch" style={{ background: l.colour }} /> {l.label}{count > 0 ? ' +' : ''}
-                </button>
-              )
-            })}
-            <button onClick={() => {
-              const name = window.prompt('Name of the sound (shaker, cowbell, FX, ...)')
-              if (!name) return
-              const text = window.prompt(`MIDI note for ${name} (0-127; empty: ${PERC.note})`, '')
-              const note = text && text.trim() !== '' ? Number(text) : null
-              if (note !== null && !(Number.isInteger(note) && note >= 0 && note <= 127)) { onError('A MIDI note is a whole number from 0 to 127.'); return }
-              void run(`Adding ${name}`, () => api.addCustomInstrument(name, note))
-            }} title="Any other sound: its own lane name and MIDI note">
-              <span className="swatch" style={{ background: PERC.colour }} /> Other…
-            </button>
-            <button onClick={async () => {
-              try {
-                const track = await midi.add()
-                if (track) layout.set(l => ({ selectedLane: laneOf(track), regions: { ...l.regions, detail: true }, detailView: 'clip' }))
-              } catch (e) { onError((e as Error).message) }
-            }} title="A MIDI track: notes you draw (or import from a .mid) played live by a plug-in instrument such as Serum, with the song">
-              <span className="swatch" style={{ background: 'var(--accent)' }} /> MIDI track
-            </button>
-          </div>
+          {project.instruments.length === 0 && midiTracks.length === 0 &&
+            <div className="lanes-empty dim">No lanes yet. Press <kbd>Ctrl+T</kbd> for a new lane (pick its sound type) or <kbd>Ctrl+Shift+T</kbd> for a MIDI track.</div>}
         </div>
 
         <div className="hscroll-row">
@@ -557,6 +553,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         </div>
       </div>
 
+      {newLane && <NewLaneDialog onClose={closeNewLane} onPick={pickLane} other={{ colour: PERC.colour, note: PERC.note }}
+        types={LANES.map(l => ({ ...l, count: project.instruments.filter(i => i.type === l.id).length }))} />}
       {clipSlot && midiTrack && createPortal(
         <PianoRoll project={project} track={midiTrack} engine={engine} snapDiv={snapDiv} onError={onError} />, clipSlot)}
       {clipSlot && clipLane && !midiTrack && createPortal(

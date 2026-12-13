@@ -203,6 +203,8 @@ export default function App() {
     else if (action === 'saveAs') setDialog('saveAs')
     else if (action === 'settings') setDialog('settings')
     else if (action === 'keys') setDialog('keys')
+    else if (action === 'newLane' || action === 'newMidiTrack')
+      window.dispatchEvent(new CustomEvent('hsassist:new-lane', { detail: action === 'newMidiTrack' ? 'midi' : 'sample' }))
     else {
       engine.stop()
       if (action === 'new' && inDesktopApp) { void browse(); return }

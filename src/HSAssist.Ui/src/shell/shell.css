@@ -180,3 +180,12 @@
 .piano-roll { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; }
 .piano-scroll { overflow-y: auto; min-height: 0; position: relative; }
 .piano-scroll canvas { position: absolute; inset: 0; display: block; }
+
+/* New lane (Ctrl+T). */
+.new-lane { display: grid; gap: 2px; outline: none; }
+.new-lane-item { display: grid; grid-template-columns: 16px 12px 1fr auto; gap: 8px; align-items: center; text-align: left; border-color: transparent; }
+.new-lane-item.on { background: var(--accent-soft); border-color: var(--accent); }
+.new-lane-item .swatch { width: 10px; height: 10px; border-radius: 2px; }
+.new-lane-other { display: flex; gap: 6px; padding: 6px 0 0 24px; }
+.lanes-empty { padding: 16px; }
+.lanes-empty kbd { font-family: var(--mono, monospace); color: var(--accent); }
