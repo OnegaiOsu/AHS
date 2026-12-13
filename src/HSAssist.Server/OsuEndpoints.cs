@@ -1,3 +1,4 @@
+using HSAssist.Core.Drums;
 using System.Text.Json;
 using HSAssist.Core.Automation;
 using HSAssist.Core.Refinement;
@@ -26,8 +27,6 @@ public static class OsuEndpoints
         public CopyMode Mode { get; init; } = CopyMode.Smart;
         public bool HitsOnNoObject { get; init; }
         public bool PreviewDifficulty { get; init; } = true;
-        /// <summary>Export only hits you placed or confirmed; detections stay out.</summary>
-        public bool ConfirmedOnly { get; init; }
         /// <summary>Volume levels per lane from hit velocity (0: every hit at full volume, which costs the fewest files).</summary>
         public int VelocitySteps { get; init; }
         public Dictionary<string, SlotEntry> Slots { get; init; } = [];
@@ -96,7 +95,7 @@ public static class OsuEndpoints
                 var settings = Load(p);
                 plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
                 var renderNotes = new List<ApplyWarning>();
-                var (layers, suggested) = Layers(p, settings, true, plugins, renderNotes);
+                var layers = Layers(p, settings, true, plugins, renderNotes);
                 if (layers.Count == 0) return Results.BadRequest(new { error = "No hits with a sample to export." });
                 if (settings.MapsetFolder is null) return Results.BadRequest(new { error = "Pick a mapset first." });
                 var plan = MapsetApply.Plan(layers, new ApplyOptions
@@ -108,7 +107,6 @@ public static class OsuEndpoints
                     Mode = settings.Mode,
                     HitsOnNoObject = settings.HitsOnNoObject,
                     PreviewDifficulty = settings.PreviewDifficulty,
-                    SuggestedHits = suggested,
                 });
                 if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
                 lock (Gate) LastPlans[p.OutDir] = plan;
@@ -208,7 +206,7 @@ public static class OsuEndpoints
     /// <paramref name="render"/>, else only named, for the budget meter); its volume is the lane's
     /// volume automation times the velocity step. Lane order is priority.
     /// </summary>
-    internal static (List<OsuLayer> Layers, int Suggested) Layers(ProjectSession p, OsuSettings settings, bool render = true,
+    internal static List<OsuLayer> Layers(ProjectSession p, OsuSettings settings, bool render = true,
                                                                   PluginService? plugins = null, List<ApplyWarning>? notes = null)
     {
         notes ??= [];
@@ -217,14 +215,13 @@ public static class OsuEndpoints
         var order = p.Instruments.ToList();
         var automation = sounds.Automation;
         var clips = sounds.Clips;
-        var hits = p.Hits.Where(h => !h.Silent && (!settings.ConfirmedOnly || h.Confirmed)).ToList();
-        int suggested = hits.Count(h => !h.Confirmed);
+        var hits = p.Hits.Where(h => !h.Silent).ToList();
         var layers = new List<OsuLayer>();
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
         string SoundOf(string lane, string file, AutomationValues v, SampleTrim? trim, double time) =>
             render ? sounds.Render(lane, file, v, trim, time) : sounds.Resolve(lane, file, v, trim, time).Path;
-        foreach (var lane in hits.GroupBy(h => h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
+        foreach (var lane in hits.GroupBy(h => h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
             var slot = SlotOf(p, settings, lane.Key);
             var trim = clips.GetValueOrDefault(lane.Key);
@@ -247,7 +244,7 @@ public static class OsuEndpoints
                     Volume = group.Key.Volume,
                 });
         }
-        return (layers, suggested);
+        return layers;
     }
 
     /// <summary>The project's saved osu! export settings.</summary>
@@ -263,12 +260,11 @@ public static class OsuEndpoints
         suggestedMapset = SuggestedMapset(p),
         lanes = p.Lanes.Select(l =>
         {
-            var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+            var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
             return new
             {
                 l.Id, l.Type, l.Name,
                 hits = hits.Count,
-                confirmed = hits.Count(h => h.Confirmed),
                 samples = p.LaneSamples(l.Id).Files,
                 slot = SlotOf(p, settings, l.Id),
                 customSlot = settings.Slots.ContainsKey(l.Id),

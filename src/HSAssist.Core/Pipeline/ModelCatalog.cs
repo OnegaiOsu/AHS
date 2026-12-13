@@ -17,9 +17,6 @@ public sealed class ModelCatalog
     public const string BsRoformerSw = "bs_roformer_sw";
     public const string DrumSep4 = "drumsep";
     public const string DrumSep6 = "drumsep6";
-    public const string Adtof = "adtof";
-    public const string KitOnsetsTranscriber = "kit_onsets";
-    public const string AdtofKitTranscriber = "adtof_kit";
 
     private readonly string _root;
     private readonly OnnxSessionFactory _sessions;
@@ -59,14 +56,6 @@ public sealed class ModelCatalog
             new ChunkingOptions(Math.Max(overlap, 0.75), shifts)),
 
         _ => throw new ArgumentException($"Unknown separator '{id}'.", nameof(id)),
-    };
-
-    /// <summary>Drum transcribers: "adtof_kit" (ADTOF confirmed by kit onsets) or "kit_onsets" (rules only).</summary>
-    public IDrumTranscriber CreateTranscriber(string id) => id switch
-    {
-        AdtofKitTranscriber => new Drums.AdtofKitTranscriber(new AdtofModel(_sessions, File(Adtof, "adtof_frame_rnn.onnx"))),
-        KitOnsetsTranscriber => new KitOnsetTranscriber(),
-        _ => throw new ArgumentException($"Unknown transcriber '{id}'.", nameof(id)),
     };
 
     /// <summary>The drum-stem ensemble: each member's drums, averaged with the given weights.</summary>

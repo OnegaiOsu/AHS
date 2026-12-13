@@ -7,7 +7,7 @@ import { live } from './live'
 import { midi, trackOfLane } from './midi'
 import { Editor } from './Editor'
 import { browseForSong, inDesktopApp, onUiZoom, pathsOf, setUiZoom, stepZoom } from './host'
-import { layout, regionShortcuts, useLayout } from './layout'
+import { layout, regionShortcuts } from './layout'
 import { OpenScreen } from './shell/OpenScreen'
 import { Processing } from './shell/Processing'
 import { StatusBar } from './shell/StatusBar'
@@ -16,7 +16,6 @@ import { ExportDialog, KeysDialog, SaveAsDialog, SettingsDialog } from './shell/
 import { Regions } from './shell/Regions'
 import { useShortcuts } from './shortcuts'
 import { transport, useTransport } from './transport'
-import { Sounds } from './Sounds'
 import { Toasts, useToasts } from './toast'
 
 /**
@@ -28,12 +27,10 @@ export default function App() {
   const [job, setJob] = useState<Job | null>(null)
   const [project, setProject] = useState<Project | null>(null)
   const { toasts, notify, close } = useToasts()
-  const { view } = useLayout()
   const [engine] = useState(() => new AudioEngine())
   const { levels } = useEngine(engine)
   const [zoom, setZoom] = useState(1)
   const [projects, setProjects] = useState<SavedProject[]>([])
-  const [historyVersion, setHistoryVersion] = useState(0)     // remounts the Sounds view after an undo
   const [dialog, setDialog] = useState<'export' | 'saveAs' | 'settings' | 'keys' | null>(null)
   const closeDialog = useCallback(() => setDialog(null), [])
 
@@ -118,7 +115,6 @@ export default function App() {
       setProject(next)
       engine.setProject(next)
       await engine.refresh()
-      setHistoryVersion(v => v + 1)
     } catch (e) {
       notify((e as Error).message)
     }
@@ -221,16 +217,14 @@ export default function App() {
   }
   return (
     <div className="app">
-      <ControlBar project={project} ready={ready} view={view} status={status}
-                  onView={v => layout.set({ view: v })} onStep={d => void step(d)}
+      <ControlBar project={project} ready={ready} status={status}
+                  onStep={d => void step(d)}
                   onFile={file} onExport={exportOsu} engine={engine} />
 
       <div style={{ minHeight: 0, display: 'grid' }}>
         {project && !processing ? <Regions project={project} setProject={setProject} engine={engine} status={status} onError={notify}
                                            onTimingApplied={() => void refreshProject()}>{
-          view === 'sounds'
-            ? <Sounds key={historyVersion} project={project} setProject={setProject} engine={engine} onError={notify} />
-            : <Editor project={project} setProject={setProject} engine={engine} onError={notify} />
+          <Editor project={project} setProject={setProject} engine={engine} onError={notify} />
         }</Regions> : processing ? (
           <Processing job={job} />
         ) : (

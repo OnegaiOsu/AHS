@@ -3,7 +3,6 @@ import { api, beatAtTime, type Project, type Status } from '../api'
 import { live, useLive } from '../live'
 import { DEFAULT_LEVELS, useEngine, type AudioEngine } from '../audio'
 import { Fader } from '../Fader'
-import type { View } from '../layout'
 import { SHORTCUTS, withKeys, type ShortcutId } from '../shortcuts'
 import { transport, useTransport } from '../transport'
 
@@ -58,13 +57,11 @@ function musical(project: Project, time: number): { position: string; bpm: numbe
 /**
  * The control bar (Live's top strip): the File menu, transport, position, tempo and meter from the
  * project's timing, loop, follow and metronome, undo and redo, Export to osu!, GPU use and master
- * volume. In the sound-sorting mode a button leads back to the arrangement.
+ * volume.
  */
-export function ControlBar({ project, ready, view, onView, onStep, onFile, onExport, engine, status }: {
+export function ControlBar({ project, ready, onStep, onFile, onExport, engine, status }: {
   project: Project | null
   ready: boolean
-  view: View
-  onView: (view: View) => void
   onStep: (direction: 'undo' | 'redo') => void
   onFile: (action: FileAction) => void
   onExport: () => void
@@ -138,7 +135,6 @@ export function ControlBar({ project, ready, view, onView, onStep, onFile, onExp
           <button disabled={!project.history.redo} onClick={() => onStep('redo')}
                   title={project.history.redo ? withKeys(`Redo: ${project.history.redo}`, 'redo') : 'Nothing to redo'}>Redo</button>
         </span>
-        {view === 'sounds' && <button onClick={() => { engine.stop(); onView('editor') }} title="Back to the arrangement">← Arrangement</button>}
         <button className="primary" onClick={() => { engine.stop(); onExport() }} title={withKeys('Export the hitsounds to an osu! mapset', 'exportOsu')}>Export to osu!</button>
       </>}
       <span style={{ flex: 1 }} />

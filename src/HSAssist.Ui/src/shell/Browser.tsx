@@ -61,8 +61,7 @@ export function Browser({ project, setProject, engine, status, onError }: {
   // Q / drop: the sample becomes the lane's sample for the whole song, and plays.
   const assign = async (laneId: string, path: string) => {
     try {
-      const groups = project.soundLanes[laneId]?.length ?? 0
-      const next = groups > 0 ? (await api.setLaneGroupSample(laneId, path)).project : await api.setLaneSamples(laneId, [path])
+      const next = await api.setLaneSamples(laneId, [path])
       setProject(next)
       engine.setProject(next)
       await engine.refresh()
@@ -125,10 +124,6 @@ export function Browser({ project, setProject, engine, status, onError }: {
             </li>
           )
         })}
-        <li className="browser-heading">Sound groups</li>
-        <li onClick={() => { engine.stop(); layout.set({ view: 'sounds' }) }} title="Open the sound sorting view">
-          <span>Sort the drum stem's hits by sound</span><span className="dim">open</span>
-        </li>
       </ul>}
 
       {category === 'places' && <ul className="browser-list">

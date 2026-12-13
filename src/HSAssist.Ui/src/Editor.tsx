@@ -56,7 +56,6 @@ const SNAPS = [
   { label: 'Off', div: 0 }, { label: '1/4', div: 1 }, { label: '1/8', div: 2 }, { label: '1/16', div: 4 },
   { label: '1/32', div: 8 }, { label: '1/8T', div: 3 }, { label: '1/16T', div: 6 },
 ]
-const MIN_WINDOW = 20, MAX_WINDOW = 60
 
 
 const MIN_PX_PER_SEC = 2, MAX_PX_PER_SEC = 800
@@ -351,27 +350,6 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
   }, [duration, project, snapTime, view])
-  const windowLength = window_ ? window_.end - window_.start : 0
-  const windowOk = windowLength >= MIN_WINDOW - 0.01 && windowLength <= MAX_WINDOW + 0.01
-  const autofill = async (lane: string) => {
-    if (!window_ || !windowOk) return
-    setBusy(`Autofilling ${lane}`)
-    onError(null)
-    try {
-      const { project: next, report } = await api.autofill(window_.start, window_.end, lane)
-      setProject(next)
-      engine.setProject(next)
-      await engine.refresh()
-      onError(`Autofilled ${report.lanes.join(', ')} from ${report.examples} examples: ` +
-        Object.entries(report.perLane).map(([l, n]) => `${n} ${l}`).join(', ') +
-        `; ${report.unknown} attacks unlike the window kept their old hits. Undo with Ctrl+Z.`, { kind: 'done' })
-    } catch (e) {
-      onError((e as Error).message)
-    } finally {
-      setBusy(null)
-    }
-  }
-
   // ---- Loop, as in Live ---------------------------------------------------------------
   // Ctrl+L loops the time selection (the brace moves onto it and the loop switch goes on); with no
   // selection, or the brace already on it, it switches looping. With no brace yet it takes the section.
@@ -510,8 +488,6 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const midiTrack = midiTracks.find(t => laneOf(t) === selectedLane)
   const clipSamples = (() => {
     if (!clipLane) return { files: [] as string[], auto: true }
-    const groups = project.soundLanes[clipLane.id] ?? []
-    if (groups.length > 0) return { files: [...new Set(groups.map(g => g.sample).filter((x): x is string => !!x))], auto: groups.every(g => g.sampleAuto) }
     return project.laneSamples[clipLane.id] ?? { files: [], auto: true }
   })()
 
@@ -541,15 +517,6 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           <button onClick={splitAtPlayhead} title={withKeys('Split the section (every lane\'s clip) at the playhead', 'splitClip')}>Split at playhead</button>
           <button onClick={mergeWithNext} disabled={selectedSection + 1 >= project.sections.length}>Merge with next</button>
           <button onClick={rename}>Rename</button>
-          <span className={`autofill-bar ${window_ && !windowOk ? 'bad' : ''}`}
-                title="Drag across the timeline or an empty part of a lane to pick a 20-60 s window. Then, per lane: check its hits there, Confirm, and Autofill fills the rest of the song for that lane. Each step is undoable.">
-            {window_
-              ? <>Window <span className="mono">{clock(window_.start)}–{clock(window_.end)}</span> · <b>{windowLength.toFixed(0)} s</b>
-                  {!windowOk && <span className="warn-text"> needs 20–60 s</span>}</>
-              : <span className="dim">Drag across the song to pick a 20–60 s window</span>}
-            <button onClick={() => setWindow({ start: snapTime(position), end: Math.min(duration, snapTime(position + 30)) })}>30 s here</button>
-            {window_ && <button onClick={() => setWindow(null)} title="Clear the window">×</button>}
-          </span>
           <button onClick={() => api.exportMidi().then(r => onError(`MIDI written: ${fileName(r.path)}`, { kind: 'done', reveal: r.path })).catch(e => onError(e.message))}>Export MIDI</button>
           <button onClick={() => void exportMp3()} disabled={busy !== null}
                   title="Renders what you hear in the current mode (Original, Pattern only, Layered or Drums replaced) with the song, drums and lane volumes and mutes, as a 320 kbps MP3">
@@ -595,14 +562,12 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         <div className="lanes">
           {project.instruments.length === 0 && (
             <div className="empty-lanes">
-              <p>An empty grid. Add instruments one by one: each gets the closest drum one-shot from your library, and
-                you choose per lane whether to use the hits detected in the song.</p>
+              <p>An empty grid. Add lanes one by one (Ctrl+T), pick each one's sample, and place its hits.</p>
               <div className="big-adds">
                 {LANES.filter(l => ['kick', 'snare', 'hat'].includes(l.id)).map(l => (
                   <button key={l.id} className="big-add" onClick={() => void run(`Adding ${l.label}`, () => api.addInstrument(l.id))}>
                     <span className="swatch" style={{ background: l.colour }} />
                     <b>{l.label}</b>
-                    <span className="dim">{project.detectedByType[l.id] ?? 0} detected</span>
                   </button>
                 ))}
               </div>
@@ -618,7 +583,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      muted={muted.has(lane.id)} soloed={soloed.has(lane.id)} selected={selectedLane === lane.id} height={trackHeight}
                      onSelectSection={setSelectedSection} onMoveCut={moveCut}
                      onDropSample={path => void run(`Setting ${lane.label}'s sample`, async () => {
-                       const next = (project.soundLanes[lane.id]?.length ?? 0) > 0 ? (await api.setLaneGroupSample(lane.id, path)).project : await api.setLaneSamples(lane.id, [path])
+                       const next = await api.setLaneSamples(lane.id, [path])
                        void engine.preview(path, false)
                        return next
                      })}
@@ -628,7 +593,6 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                      onMute={() => setMuted(m => { const n = new Set(m); if (n.has(lane.id)) n.delete(lane.id); else n.add(lane.id); return n })}
                      onPick={() => setPickerLane(lane.id)}
                      onPreview={path => void engine.preview(path)}
-                     onUseClosest={() => run(`Using the closest ${lane.label}`, () => api.setLaneSamples(lane.id, []))}
                      onAdd={t => run(`Adding a ${lane.label} hit`, () => api.addHit(lane.id, snapTime(t)))}
                      onReject={t => run(`Removing a ${lane.label} hit`, () => api.rejectHit(lane.id, t))}
                      onRemoveLane={() => run(`Removing ${lane.label}`, () => api.removeInstrument(lane.id))}
@@ -641,11 +605,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                        if (note !== null && !(Number.isInteger(note) && note >= 0 && note <= 127)) { onError('A MIDI note is a whole number from 0 to 127.'); return }
                        void run(`Setting ${lane.label}'s note`, () => api.setInstrument(lane.id, lane.named ? lane.label : null, note))
                      }}
-                     onConfirm={t => run(`Confirming a ${lane.label} hit`, () => api.confirmHit(lane.id, t))}
-                     onDetect={on => run(on ? `Using detected ${lane.label} hits` : `Clearing detected ${lane.label} hits`, () => api.setLaneDetect(lane.id, on))}
-                     windowOk={windowOk} busy={busy !== null}
-                     onConfirmWindow={() => run(`Confirming ${lane.label} in the window`, () => api.confirmWindow(window_!.start, window_!.end, lane.id))}
-                     onAutofill={() => void autofill(lane.id)} />
+                     />
             {showAutomation && <AutomationLane project={project} lane={lane} view={view} engine={engine} snapTime={snapTime}
                                                height={Math.max(48, Math.round(trackHeight * 0.75))} />}
           </Fragment>
@@ -679,19 +639,13 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                   onAdd={t => run(`Adding a ${clipLane.label} hit`, () => api.addHit(clipLane.id, t))}
                   onAddMany={times => run(`Drawing ${times.length} ${clipLane.label} hits`, () => api.addHits(clipLane.id, times))}
                   onReject={t => run(`Removing a ${clipLane.label} hit`, () => api.rejectHit(clipLane.id, t))}
-                  onConfirm={t => run(`Confirming a ${clipLane.label} hit`, () => api.confirmHit(clipLane.id, t))}
                   onMove={(from, to) => run(`Moving a ${clipLane.label} hit`, () => api.moveHit(clipLane.id, from, to))}
                   onQuantise={() => run(`Quantising ${clipLane.label}`, () => api.quantise(clipLane.id, span.start, span.end, snapDiv || 4))}
-                  window_={window_} windowOk={windowOk} busy={busy !== null}
-                  onConfirmWindow={() => run(`Confirming ${clipLane.label} in the window`, () => api.confirmWindow(window_!.start, window_!.end, clipLane.id))}
-                  onAutofill={() => void autofill(clipLane.id)}
-                  onDetect={on => run(on ? `Using detected ${clipLane.label} hits` : `Clearing detected ${clipLane.label} hits`, () => api.setLaneDetect(clipLane.id, on))} />,
+                  busy={busy !== null} />,
         clipSlot)}
       {pickerLane && (
         <SamplePicker lane={pickerLane} type={project.instruments.find(i => i.id === pickerLane)?.type ?? pickerLane} project={project} engine={engine}
-                      onAssign={files => (project.soundLanes[pickerLane]?.length ?? 0) > 0
-                        ? run(`Setting ${pickerLane}`, async () => (await api.setLaneGroupSample(pickerLane, files[0])).project)
-                        : run(`Setting ${pickerLane}`, () => api.setLaneSamples(pickerLane, files))}
+                      onAssign={files => run(`Setting ${pickerLane}`, () => api.setLaneSamples(pickerLane, files))}
                       onClose={() => setPickerLane(null)} />
       )}
     </div>
@@ -833,7 +787,6 @@ export function drawGrid(ctx: CanvasRenderingContext2D, project: Project, view: 
 function drawWindows(ctx: CanvasRenderingContext2D, project: Project, view: View, height: number, current: Span | null, label = false) {
   const x = (t: number) => (t - view.start) * view.pxPerSec
   ctx.strokeStyle = 'rgba(101,211,167,0.35)'
-  for (const run of project.autofills ?? []) ctx.strokeRect(x(run.start) + 0.5, 0.5, x(run.end) - x(run.start), height - 1)
   if (current) {
     const length = current.end - current.start
     const colour = cssVar('--accent')
@@ -1138,7 +1091,7 @@ function AudioTrack({ name, label, project, view, onWheel, engine, level, onLeve
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, onCopyHit, selDrag, onSelDrag, onDropSelection, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, onDropSample, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
+function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, onCopyHit, selDrag, onSelDrag, onDropSelection, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, onDropSample, level, onLevel, onMute, onPick, onPreview, onAdd, onReject, onRemoveLane, onDuplicate, onRename, onNote }: {
   soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void; height: number
   onSelectSection: (index: number) => void; onMoveCut: (index: number, bar: number) => void
   onDropSample: (path: string) => void
@@ -1146,12 +1099,10 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
   snapTime: (t: number) => number; onMove: (from: number, to: number) => void; onCopyHit: (to: number) => void
   selDrag: number | null; onSelDrag: (offset: number | null) => void; onDropSelection: (offset: number, copy: boolean) => void
-  windowOk: boolean; busy: boolean; onConfirmWindow: () => void; onAutofill: () => void
   onDuplicate: () => void; onRename: () => void; onNote: () => void
   sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
-  onMute: () => void; onPick: () => void; onPreview: (path: string) => void; onUseClosest: () => void
+  onMute: () => void; onPick: () => void; onPreview: (path: string) => void
   onAdd: (t: number) => void; onReject: (t: number) => void; onRemoveLane: () => void
-  onConfirm: (t: number) => void; onDetect: (on: boolean) => void
 }) {
   const hits = useMemo(() => project.hits.filter(h => h.sampleLane === lane.id), [project, lane.id])
   const span = project.plan[sectionIndex]
@@ -1161,13 +1112,7 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)     // the header menu, where it opens
   const [cutDraft, setCutDraft] = useState<{ index: number; bar: number } | null>(null)
   const [dropping, setDropping] = useState(false)       // a sample from the browser is over this lane
-  const groups = project.soundLanes[lane.id] ?? []
-  const own = project.laneSamples[lane.id] ?? { files: [], auto: true }
-  // A lane named by sound groups plays the groups' samples; otherwise its own pick or the closest one-shot.
-  const shown = groups.length > 0
-    ? [...new Set(groups.map(g => g.sample).filter((x): x is string => !!x))]
-    : own.files
-  const auto = groups.length > 0 ? groups.every(g => g.sampleAuto) : own.auto
+  const shown = (project.laneSamples[lane.id] ?? { files: [] }).files
 
   const { ref } = useCanvas((ctx, w, h) => {
     ctx.fillStyle = cssVar('--bg')
@@ -1251,9 +1196,7 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
                   title="More (or right-click the header)">⋮</button>
         </div>
         <div className="slot" title={shown.join('\n')} onDoubleClick={onPick}>
-          {groups.length > 0 && <span className="dim">Groups: </span>}
-          {shown.length > 0 ? shown.map(fileName).join(' + ') : 'No drum one-shot found'}
-          {shown.length > 0 && auto && <span className="dim"> (closest)</span>}
+          {shown.length > 0 ? shown.map(fileName).join(' + ') : 'No sample: drag one here, or Q'}
         </div>
         <div className="controls">
           <Fader compact value={level} onChange={onLevel} title={`${lane.label} volume`} />
@@ -1262,8 +1205,6 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
           <div className="lane-menu" style={{ left: menu.x, top: menu.y }} onMouseLeave={() => setMenu(null)} onClick={() => setMenu(null)}>
             <button onClick={onPick}>Change sample…</button>
             {shown.length > 0 && <button onClick={() => onPreview(shown[0])}>Play the sample</button>}
-            {!auto && groups.length === 0 && <button onClick={onUseClosest}>Back to the closest one-shot</button>}
-            {auto && groups.length === 0 && shown.length > 0 && <button onClick={onUseClosest}>Re-pick the closest one-shot</button>}
             <button onClick={onRename}>{withKeys('Rename…', 'renameLane')}</button>
             <button onClick={onNote}>MIDI note…</button>
             <button onClick={onDuplicate}>Duplicate the lane</button>
@@ -1358,8 +1299,8 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
             window.removeEventListener('mousemove', move)
             window.removeEventListener('mouseup', up)
             setDragging(null)
-            // A click checks a detected hit (it becomes confirmed); a click on a confirmed one removes it.
-            if (!moved) { if (near.confirmed) onReject(near.time); else onConfirm(near.time); return }
+            // A click on a hit removes it.
+            if (!moved) { onReject(near.time); return }
             const to = snapTime(near.output + (m.clientX - startX) / view.pxPerSec)
             // Ctrl+drag copies the hit, as in Live.
             if (Math.abs(to - near.output) > 0.002) { if (m.ctrlKey) onCopyHit(to); else onMove(near.time, to) }
@@ -1375,37 +1316,12 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
 
 /**
  * A hit, in the design system's vocabulary: lane by colour, velocity by fill height (40 % to full).
- * Confirmed hits (placed, checked, or from a named sound group) are solid, with a dot when placed and a
- * tick when checked; detected suggestions are a hollow outline with a faint fill, so what still needs a
- * listen stands out. Flagged hits get a flag cap and a dashed outline.
+ * Flagged hits get a flag cap and a dashed outline.
  */
 export function drawHit(ctx: CanvasRenderingContext2D, hit: Hit, x: number, h: number, colour: string, width = 5) {
-  const alpha = ctx.globalAlpha
   const full = h - 8, height = Math.max(4, full * (0.4 + 0.6 * hit.velocity)), top = 4 + full - height
-  if (hit.confirmed) {
-    ctx.fillStyle = colour
-    ctx.fillRect(x, top, width, height)
-    ctx.fillStyle = cssVar('--on-lane')
-    if (hit.flag === 'user-added') {
-      if (width >= 6) ctx.fillRect(x + width / 2 - 1.5, top + 3, 3, 3)       // dot: placed by you
-    } else if (hit.flag !== 'sound-group' && width >= 8) {
-      ctx.strokeStyle = cssVar('--on-lane')                                   // tick: checked by you
-      ctx.lineWidth = 1.5
-      ctx.beginPath()
-      ctx.moveTo(x + width / 2 - 3, top + 5)
-      ctx.lineTo(x + width / 2 - 1, top + 7)
-      ctx.lineTo(x + width / 2 + 3, top + 3)
-      ctx.stroke()
-      ctx.lineWidth = 1
-    }
-  } else {
-    ctx.globalAlpha = alpha * 0.28
-    ctx.fillStyle = colour
-    ctx.fillRect(x, top, width, height)
-    ctx.globalAlpha = alpha
-    ctx.strokeStyle = colour
-    ctx.strokeRect(x + 0.5, top + 0.5, Math.max(1, width - 1), height - 1)
-  }
+  ctx.fillStyle = colour
+  ctx.fillRect(x, top, width, height)
   if (hit.flag && !['user-added', 'sound-group', 'autofill'].includes(hit.flag)) {
     ctx.fillStyle = cssVar('--warn')
     ctx.fillRect(x, top, width, 3)

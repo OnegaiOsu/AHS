@@ -115,7 +115,6 @@ public sealed class MapsetApplyTests : IDisposable
         Difficulties = [Normal, Old],
         WorkFolder = _work,
         Mode = mode,
-        SuggestedHits = 2,
     };
 
     private Dictionary<string, byte[]> Snapshot() =>
@@ -146,7 +145,6 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.Contains(plan.Files, f => f is { Name: "drum-hitnormal.wav", Action: "new" });
         Assert.Contains(plan.Files, f => f is { Name: "drum-hitnormal.ogg", Action: "remove" });
         Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "new", Kind: "preview" });
-        Assert.Contains(plan.Warnings, w => w.Code == "H1");
         Assert.Contains(plan.Warnings, w => w.Code == "E7");
         Assert.False(File.Exists(Path.Combine(_work, "sample-schema.json")));   // saved only by a write
     }

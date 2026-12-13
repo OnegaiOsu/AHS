@@ -122,32 +122,21 @@ export type ClipViewProps = {
   onAdd: (time: number) => void
   onAddMany: (times: number[]) => void
   onReject: (time: number) => void
-  onConfirm: (time: number) => void
   onMove: (from: number, to: number) => void
   onQuantise: () => void
-  window_: Span | null
-  windowOk: boolean
   busy: boolean
-  onConfirmWindow: () => void
-  onAutofill: () => void
-  onDetect: (on: boolean) => void
 }
 
 /**
  * The clip view (Live's Clip view): the selected lane's clip in the selected section, with the
  * lane's sample box on the left and a hit editor on the right. The hit editor works like the
- * lane (click adds, a click on a detected hit confirms it, on a confirmed one removes it, drag
- * moves), plus draw mode (B: drag to place a hit on every grid cell) and Quantise. The per-lane
- * window Confirm and Autofill, and the detected-hits choice, live here.
+ * lane (click adds, a click on a hit removes it, drag
+ * moves), plus draw mode (B: drag to place a hit on every grid cell) and Quantise.
  */
 export function ClipView(props: ClipViewProps) {
-  const { project, lane, span, snapDiv, window_ } = props
+  const { project, lane, span, snapDiv } = props
   const hits = project.hits.filter(h => h.sampleLane === lane.id)
   const inSection = hits.filter(h => h.output >= span.start && h.output < span.end)
-  const inWindow = window_ ? hits.filter(h => !h.silent && h.time >= window_.start && h.time <= window_.end) : []
-  const confirmedInWindow = inWindow.filter(h => h.confirmed).length
-  const detect = project.detect[lane.id] ?? null
-  const detected = project.detectedCounts[lane.id] ?? 0
   const [dragging, setDragging] = useState<{ hit: Hit; to: number } | null>(null)
   const [drawn, setDrawn] = useState<number[]>([])
   const pad = (span.end - span.start) * 0.02
@@ -198,19 +187,6 @@ export function ClipView(props: ClipViewProps) {
           <button disabled={props.busy || snapDiv === 0} onClick={props.onQuantise}
                   title="Move this clip's hits onto the grid (one undo step)">Quantise</button>
           <span style={{ flex: 1 }} />
-          {window_ && <span className="lane-window" title="This lane in the window: Confirm marks its hits there as checked; Autofill learns from the confirmed ones and fills the rest of the song for this lane">
-            <span className="dim mono">{confirmedInWindow}/{inWindow.length} ✓</span>
-            <button disabled={!props.windowOk || props.busy || confirmedInWindow === inWindow.length} onClick={props.onConfirmWindow}>Confirm</button>
-            <button className="primary" disabled={!props.windowOk || props.busy || inWindow.length < 2} onClick={props.onAutofill}>Autofill</button>
-          </span>}
-          {detected > 0 && (detect === null
-            ? <span className="chip ask-chip">Detected {detected}:
-                <button className="primary" onClick={() => props.onDetect(true)}>Use</button>
-                <button onClick={() => props.onDetect(false)}>Clear</button>
-              </span>
-            : <span className="chip">{detect ? `${detected} detected in use` : `${detected} detected not used`}
-                <button onClick={() => props.onDetect(!detect)}>{detect ? 'Clear' : 'Use'}</button>
-              </span>)}
         </div>
         <div className="canvas-wrap hit-canvas">
           <canvas ref={ref} style={{ cursor: props.drawMode ? 'crosshair' : dragging ? 'grabbing' : 'pointer' }}
@@ -251,7 +227,7 @@ export function ClipView(props: ClipViewProps) {
                 window.removeEventListener('mousemove', move)
                 window.removeEventListener('mouseup', up)
                 setDragging(null)
-                if (!moved) { if (near.confirmed) props.onReject(near.time); else props.onConfirm(near.time); return }
+                if (!moved) { props.onReject(near.time); return }
                 const to = snap(near.output + (m.clientX - startX) / view.pxPerSec)
                 if (Math.abs(to - near.output) > 0.002) props.onMove(near.time, to)
               }

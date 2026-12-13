@@ -1,3 +1,4 @@
+using HSAssist.Core.Drums;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Automation;
 using HSAssist.Core.Refinement;
@@ -49,7 +50,7 @@ public static class LiveCompare
         foreach (string lane in p.Instruments)
         {
             // Hits that start in the window, plus a second before (their tails reach into it).
-            var hits = p.Hits.Where(h => !h.Silent && (h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane)).Equals(lane, StringComparison.OrdinalIgnoreCase)
+            var hits = p.Hits.Where(h => !h.Silent && (h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane)).Equals(lane, StringComparison.OrdinalIgnoreCase)
                                          && h.OutputTime >= start - 1 && h.OutputTime < start + seconds).ToList();
             if (hits.Count == 0) continue;
             var chain = chains.Of(lane);

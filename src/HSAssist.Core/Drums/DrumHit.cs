@@ -57,12 +57,6 @@ public sealed record DrumHit(DrumLane Lane, double Time, double Velocity, double
     /// </summary>
     public bool Silent { get; init; }
 
-    /// <summary>
-    /// The user stands behind this hit: they placed it, confirmed a detected one, or named its sound
-    /// group. Autofill learns only from confirmed hits; detected ones are suggestions.
-    /// </summary>
-    public bool Confirmed { get; init; }
-
     /// <summary>The project lane this hit belongs to (kick, or a second kick lane "kick-2"); null outside the editor.</summary>
     public string? Instrument { get; init; }
 

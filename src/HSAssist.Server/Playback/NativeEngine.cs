@@ -1,3 +1,4 @@
+using HSAssist.Core.Drums;
 using System.Security.Cryptography;
 using System.Text;
 using HSAssist.Core.Audio;
@@ -318,7 +319,7 @@ public sealed class NativeEngine : IDisposable
             foreach (var hit in all)
             {
                 if (hit.Silent) continue;
-                string lane = hit.Instrument ?? SampleRefinement.SampleLaneOf(hit.Lane);
+                string lane = hit.Instrument ?? LaneTypes.SampleLaneOf(hit.Lane);
                 int index = laneIds.FindIndex(id => id.Equals(lane, StringComparison.OrdinalIgnoreCase));
                 if (index < 0) continue;
                 var chain = chains.Of(lane);

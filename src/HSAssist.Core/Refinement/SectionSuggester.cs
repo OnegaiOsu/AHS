@@ -84,10 +84,19 @@ public static class SectionSuggester
                 rows[bar].Add(energy > 0 ? weighted / energy : 0);
             }
         }
-        foreach (var group in Enum.GetValues<Evaluation.DrumGroup>())
+        // Onsets per kit group (kick, snare and clap, toms, hats, cymbals) per bar.
+        static int GroupOf(DrumLane lane) => lane switch
+        {
+            DrumLane.Kick => 0,
+            DrumLane.Snare or DrumLane.Clap => 1,
+            DrumLane.LowTom or DrumLane.MidTom or DrumLane.HighTom => 2,
+            DrumLane.ClosedHat or DrumLane.OpenHat => 3,
+            _ => 4,
+        };
+        for (int group = 0; group < 5; group++)
         {
             var counts = new double[bars];
-            foreach (var hit in hits.Where(h => Evaluation.DrumScore.GroupOf(h.Lane) == group))
+            foreach (var hit in hits.Where(h => GroupOf(h.Lane) == group))
             {
                 int bar = (int)Math.Floor(grid.BeatPosition(hit.Time) / grid.BeatsPerBar);
                 if (bar >= 0 && bar < bars) counts[bar]++;

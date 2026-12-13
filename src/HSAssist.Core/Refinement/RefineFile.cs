@@ -78,6 +78,8 @@ public sealed class RefineFile
     [JsonPropertyName("samples")] public Dictionary<string, List<string>>? Samples { get; set; }
     [JsonPropertyName("kickPitchBank")] public List<double>? KickPitchBank { get; set; }
     [JsonPropertyName("corrections")] public SongCorrections Corrections { get; set; } = new();
+    /// <summary>Set once the project's hits are all placed hits (projects from before kept detected hits too).</summary>
+    [JsonPropertyName("placedOnly")] public bool PlacedOnly { get; set; }
     /// <summary>The song this project belongs to (listed on the open screen): the project's own copy.</summary>
     [JsonPropertyName("songPath")] public string? SongPath { get; set; }
     /// <summary>Where the song was imported from (never moved or changed); its folder is searched for hitsounds.</summary>
@@ -108,8 +110,8 @@ public sealed class RefineFile
         var allSamples = (file.Sections?.SelectMany(s => s.Samples) ?? []).Concat(file.Samples ?? []);
         foreach (var (lane, paths) in allSamples)
         {
-            if (!SampleRefinement.LaneNames.Contains(lane, StringComparer.OrdinalIgnoreCase))
-                throw new InvalidDataException($"{path}: unknown lane '{lane}'. Lanes: {string.Join(", ", SampleRefinement.LaneNames)}.");
+            if (!LaneTypes.LaneNames.Contains(lane, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException($"{path}: unknown lane '{lane}'. Lanes: {string.Join(", ", LaneTypes.LaneNames)}.");
             foreach (string sample in paths)
                 if (!File.Exists(sample))
                     throw new FileNotFoundException($"{path}: sample for '{lane}' not found.", sample);

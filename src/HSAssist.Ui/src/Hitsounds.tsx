@@ -98,7 +98,6 @@ export function Hitsounds({ onError }: { onError: Notify }) {
     difficulties: ticked.has(name) ? s.difficulties.filter(d => d !== name) : [...s.difficulties, name],
   })
   const totalHits = view.lanes.reduce((n, l) => n + l.hits, 0)
-  const confirmedHits = view.lanes.reduce((n, l) => n + l.confirmed, 0)
 
   return (
     <div className="hs">
@@ -145,14 +144,14 @@ export function Hitsounds({ onError }: { onError: Notify }) {
 
       <section>
         <h3>Lanes</h3>
-        <p className="dim">{totalHits} hits, {confirmedHits} placed or confirmed by you. Lanes higher up win when two pick a sample set at the same moment.</p>
+        <p className="dim">{totalHits} hits. Lanes higher up win when two pick a sample set at the same moment.</p>
         <table className="hs-table">
           <thead><tr><th>Lane</th><th>Hits</th><th>Sample set</th><th>Slot</th><th>Sample</th></tr></thead>
           <tbody>
             {view.lanes.map(l => (
               <tr key={l.id}>
                 <td><span className="swatch" style={{ background: `var(--lane-${l.type}, var(--lane-perc))` }} /> {l.name ?? l.id}</td>
-                <td className="mono">{l.hits}<span className="dim"> ({l.confirmed} yours)</span></td>
+                <td className="mono">{l.hits}</td>
                 <td><select value={l.slot.set} onChange={e => void update({ slots: { ...s.slots, [l.id]: { ...l.slot, set: e.target.value as OsuSampleSet } } })}>
                   {SETS.map(x => <option key={x} value={x}>{x.toLowerCase()}</option>)}
                 </select></td>
@@ -181,10 +180,6 @@ export function Hitsounds({ onError }: { onError: Notify }) {
         <label className="hs-option">
           <input type="checkbox" checked={s.previewDifficulty} onChange={e => void update({ previewDifficulty: e.target.checked })} />
           Write the preview difficulty ("HSAssist preview": one object per sound, to hear every sound in the osu! editor)
-        </label>
-        <label className="hs-option">
-          <input type="checkbox" checked={s.confirmedOnly} onChange={e => void update({ confirmedOnly: e.target.checked })} />
-          Only hits I placed or confirmed
         </label>
         <label className="hs-option">
           Volume from hit velocity

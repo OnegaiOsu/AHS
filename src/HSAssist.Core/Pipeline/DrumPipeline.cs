@@ -20,7 +20,7 @@ public sealed record DrumPipelineOptions(
 public sealed record StageTiming(string Stage, double Seconds);
 
 /// <summary>Drum and kit stems from an earlier run of the same song, to skip separation.</summary>
-/// <param name="TranscribedHits">The transcriber's hits from that run too, if saved; then transcription is skipped as well.</param>
+/// <param name="TranscribedHits">The kit stems' onsets from that run too, if saved; then that stage is skipped as well.</param>
 public sealed record PrecomputedStems(AudioBuffer Drums, StemSet Kit, IReadOnlyList<DrumHit>? TranscribedHits = null);
 
 /// <summary>How far a pipeline stage is, from 0 to 1, with an optional detail line.</summary>
@@ -37,21 +37,22 @@ public sealed class DrumPipelineResult
     /// <summary>The beat grid after it was cross-checked against the drum attacks; the MIDI uses this one.</summary>
     public required GridAlignment Alignment { get; init; }
 
-    /// <summary>What sample refinement did per section and lane (empty when no samples were given).</summary>
-    public required IReadOnlyList<LaneRefinementReport> Refinement { get; init; }
-
     /// <summary>Where the drum sounds seem to change: a starting point for the user's sections.</summary>
     public required SongSections SuggestedSections { get; init; }
-    public required IReadOnlyList<DrumHit> Hits { get; init; }
 
-    /// <summary>The transcriber's hits before sample refinement and snapping (what refinement starts from).</summary>
+    /// <summary>
+    /// The kit stems' onsets, as hits per drum lane. Not shown as hits: they check the beat grid and
+    /// suggest sections. (For projects from before placed-only hits, the saved file holds the old
+    /// transcription, which their one-time upgrade reads.)
+    /// </summary>
     public required IReadOnlyList<DrumHit> TranscribedHits { get; init; }
     public required IReadOnlyList<StageTiming> Timings { get; init; }
 }
 
 /// <summary>
-/// The M0 pipeline, in order: beat grid on the full mix, drum stem (ensemble), kit split,
-/// transcription, grid snapping. Models are created on first use and kept for the next song.
+/// What opening a song runs, in order: beat grid on the full mix, drum stem (ensemble), kit split,
+/// the kit stems' onsets, and the grid check against them. Hits are placed by the user, not
+/// transcribed. Models are created on first use and kept for the next song.
 /// </summary>
 public sealed class DrumPipeline : IDisposable
 {
@@ -71,14 +72,13 @@ public sealed class DrumPipeline : IDisposable
 
     /// <summary>The stages <see cref="Run"/> reports, in order.</summary>
     public static readonly IReadOnlyList<string> Stages =
-        ["Beat grid", "Drum stem", "Kit split", "Transcription", "Sample refinement", "Grid check and snapping"];
+        ["Beat grid", "Drum stem", "Kit split", "Kit onsets", "Grid check"];
 
     /// <param name="progress">Receives each stage's progress from 0 to 1, with a detail line
     /// (such as which ensemble member is running or a finished stage's outcome).</param>
-    /// <param name="refinement">The song's sections, samples and fixes (refine.json); null keeps v1's hits.</param>
     /// <param name="stems">Stems saved by an earlier run of this song; when given, both separation stages are skipped.</param>
     public DrumPipelineResult Run(AudioBuffer mix, IProgress<PipelineProgress>? progress = null,
-                                  RefineFile? refinement = null, PrecomputedStems? stems = null,
+                                  PrecomputedStems? stems = null,
                                   CancellationToken cancellationToken = default)
     {
         var timings = new List<StageTiming>();
@@ -126,28 +126,11 @@ public sealed class DrumPipeline : IDisposable
         if (stems?.TranscribedHits is not null)
             progress?.Report(new PipelineProgress(Stages[3], 1, "reused from the last run"));
 
-        var refinementReport = new List<LaneRefinementReport>();
-        SongSections? suggested = null;
-        var hits = Stage(Stages[4], _ =>
-        {
-            suggested = SectionSuggester.Suggest(beats.Grid, kit, v1Hits, mix.DurationSeconds);
-            if (refinement is not { HasSamples: true }) return v1Hits;
-            var (refined, report) = SampleRefinement.Refine(transcriptionInput, v1Hits,
-                refinement.ToPlan(beats.Grid, mix.DurationSeconds), refinement.Corrections,
-                refinement.KickPitchBank, cancellationToken: cancellationToken);
-            refinementReport = report;
-            return refined;
-        });
-        progress?.Report(new PipelineProgress(Stages[4], 1, refinementReport.Count == 0 ? "no samples given: v1 hits kept"
-            : string.Join(", ", refinementReport.Select(r => $"{r.Lane} {r.V1Hits}->{r.RefinedHits}"))));
+        var suggested = SectionSuggester.Suggest(beats.Grid, kit, v1Hits, mix.DurationSeconds);
 
-        var (alignment, snapped) = Stage(Stages[5], _ =>
-        {
-            // The grid check uses v1's hits: their attacks were found by the same onset rules on every song.
-            var aligned = GridAligner.AlignToHits(beats.Grid, v1Hits);
-            return (aligned, GridQuantizer.Snap(hits, aligned.Grid, _options.Quantize));
-        });
-        progress?.Report(new PipelineProgress(Stages[5], 1, alignment.Note));
+        // The grid check uses the onsets: their attacks were found by the same rules on every song.
+        var alignment = Stage(Stages[4], _ => GridAligner.AlignToHits(beats.Grid, v1Hits));
+        progress?.Report(new PipelineProgress(Stages[4], 1, alignment.Note));
 
         return new DrumPipelineResult
         {
@@ -157,9 +140,7 @@ public sealed class DrumPipeline : IDisposable
             DrumStem = drums,
             Kit = kit,
             Alignment = alignment,
-            Refinement = refinementReport,
-            SuggestedSections = suggested!,
-            Hits = snapped,
+            SuggestedSections = suggested,
             TranscribedHits = v1Hits,
             Timings = timings,
         };

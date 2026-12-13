@@ -6,7 +6,7 @@ import { useSyncExternalStore } from 'react'
  */
 /** The arrangement, or the sound-sorting mode (reached from the browser's Project tab). Timing is a
  * detail view and the osu! export a dialog (U6). */
-export type View = 'editor' | 'sounds'
+export type View = 'editor'
 
 export type Layout = {
   view: View
@@ -46,7 +46,7 @@ function load(): Layout {
     // A view that no longer exists opens the arrangement: the Automation tab became automation lanes,
     // Timing the timing detail view, and osu! export the export dialog.
     if (saved && (saved.view as string) === 'timing') { saved.view = 'editor'; saved.detailView = 'timing' }
-    if (saved && !['editor', 'sounds'].includes(saved.view as string)) saved.view = 'editor'
+    if (saved && saved.view !== 'editor') saved.view = 'editor'
     return saved ? { ...DEFAULT, ...saved, regions: { ...DEFAULT.regions, ...saved.regions }, sizes: { ...DEFAULT.sizes, ...saved.sizes } } : DEFAULT
   } catch {
     return DEFAULT

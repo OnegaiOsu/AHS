@@ -1,3 +1,4 @@
+using HSAssist.Core.Drums;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using HSAssist.Core.Automation;
@@ -76,7 +77,7 @@ public static class AutomationEndpoints
         var settings = OsuEndpoints.SettingsOf(p);
         var lanes = p.Lanes.Select(l =>
         {
-            var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
+            var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
             var values = hits.Select(h => automation.At(l.Id, h.OutputTime)).ToList();
             var deviceValues = hits.Select(h => string.Join(';', automation.DeviceValuesAt(l.Id, h.OutputTime).Select(kv => $"{kv.Key}={kv.Value}"))).ToList();
             int files = Math.Max(1, p.LaneSamples(l.Id).Files.Count);
@@ -89,7 +90,7 @@ public static class AutomationEndpoints
             };
         }).ToList();
 
-        var (layers, _) = OsuEndpoints.Layers(p, settings, render: false);
+        var layers = OsuEndpoints.Layers(p, settings, render: false);
         var (moments, indices, sampleFiles) = StandardExport.Estimate(layers);
         var warnings = new List<string>();
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");

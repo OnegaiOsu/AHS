@@ -1,7 +1,7 @@
+using HSAssist.Core.Drums;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Refinement;
-using HSAssist.Core.Sounds;
 using HSAssist.Server;
 
 // HSAssist's local API and UI host. Listens on localhost only; the desktop shell (or a browser
@@ -81,10 +81,6 @@ api.MapPost("/instruments", (AppState s, InstrumentRequest request) => Mutate(s,
 api.MapPost("/instruments/{id}/duplicate", (AppState s, string id) => Mutate(s, p => p.DuplicateInstrument(id)));
 api.MapPut("/instruments/{id}", (AppState s, string id, InstrumentRequest request) => Mutate(s, p => p.SetInstrument(id, request.Name, request.Note)));
 api.MapDelete("/instruments/{lane}", (AppState s, string lane) => Mutate(s, p => p.RemoveInstrument(lane)));
-api.MapPut("/autodetect", (AppState s, AutoDetectRequest request) => Mutate(s, p => p.SetAutoDetect(request.On)));
-api.MapPut("/lanes/{lane}/detect", (AppState s, string lane, AutoDetectRequest request) => Mutate(s, p => p.SetLaneDetect(lane, request.On)));
-api.MapPost("/hits/confirm", (AppState s, HitRequest request) => Mutate(s, p => p.ConfirmHit(request.Lane, request.Time)));
-api.MapPost("/hits/confirm-window", (AppState s, AutofillRequest request) => Mutate(s, p => p.ConfirmWindow(request.Start, request.End, request.Lane)));
 // Shows an exported file in File Explorer (only files inside the app's output folder).
 api.MapPost("/reveal", (AppState s, OpenRequest request) =>
 {
@@ -100,26 +96,6 @@ api.MapGet("/project", (AppState s) => s.Session is null ? Results.NotFound() : 
 
 api.MapPut("/sections", (AppState s, List<SectionEntry> sections) => Mutate(s, p => p.SetSections(sections)));
 api.MapPut("/lanes/{lane}/samples", (AppState s, string lane, SamplesRequest request) => Mutate(s, p => p.SetLaneSamples(lane, request.Files)));
-api.MapGet("/lanes/{lane}/rank", (AppState s, string lane) => s.Session is null ? Results.NotFound() :
-    Results.Json(s.Session.RankForLane(lane, 40).Select(r => new
-    {
-        path = r.Sample.Path, name = Path.GetFileNameWithoutExtension(r.Sample.Path), seconds = Math.Round(r.Sample.Seconds, 3),
-        distance = Math.Round(r.Distance, 3),
-    })));
-api.MapPost("/autofill", (AppState s, AutofillRequest request) =>
-{
-    if (s.Session is null) return Results.NotFound();
-    try
-    {
-        var result = s.Session.AutofillFrom(request.Start, request.End, request.Lane);
-        return Results.Json(new
-        {
-            project = ProjectView(s.Session),
-            report = new { result.Lanes, result.Examples, result.Attacks, result.Unknown, perLane = result.PerLane },
-        });
-    }
-    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
-});
 api.MapPost("/undo", (AppState s) => Mutate(s, p => p.Undo()));
 api.MapPost("/redo", (AppState s) => Mutate(s, p => p.Redo()));
 api.MapPut("/levels", (AppState s, Dictionary<string, double> levels) =>
@@ -166,28 +142,6 @@ api.MapPost("/export/mp3", (AppState s, Mp3Request request) =>
                                (request.Muted ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase));
     var (path, limited) = s.Session.ExportMp3(mode, levels);
     return Results.Json(new { path, limitedDb = Math.Round(limited, 1) });
-});
-
-// ---- Sound groups ------------------------------------------------------------------------
-
-api.MapGet("/sounds", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(SoundsView(s.Session, s.Session.EnsureSounds())));
-api.MapPost("/sounds/{id:int}/split", (AppState s, int id) => ChangeSounds(s, "Split a sound group", b => b.Split(id)));
-api.MapPost("/sounds/{id:int}/merge", (AppState s, int id, MergeRequest request) => ChangeSounds(s, "Merge sound groups", b => b.Merge(id, request.Other)));
-api.MapPut("/sounds/{id:int}/lanes", (AppState s, int id, LanesRequest request) => ChangeSounds(s, "Name a sound group", b => b.SetLanes(id, request.Lanes)));
-api.MapPut("/sounds/{id:int}/sample", (AppState s, int id, SampleRequest request) => ChangeSounds(s, "Pick a sound group's sample", b => b.SetSample(id, request.Path)));
-// The editor's pick for a lane whose hits come from sound groups: every group named for it plays it.
-api.MapPut("/lanes/{lane}/group-samples", (AppState s, string lane, SampleRequest request) =>
-    ChangeSounds(s, $"Pick {lane} sample", b =>
-    {
-        foreach (var group in s.Session!.GroupsFor(lane).ToList()) b.SetSample(group.Id, request.Path);
-    }));
-api.MapGet("/sounds/{id:int}/rank", (AppState s, int id) =>
-{
-    if (s.Session?.Sounds is not { } board) return Results.NotFound();
-    var group = board.Group(id);
-    var target = board.Shapes[board.Medoid(group)];
-    return Results.Json(SampleShapes.Rank(target, s.Candidates(group.Lanes), 40)
-        .Select(r => new { path = r.Sample.Path, name = Path.GetFileNameWithoutExtension(r.Sample.Path), seconds = Math.Round(r.Sample.Seconds, 3), distance = Math.Round(r.Distance, 3) }));
 });
 
 api.MapGet("/audio/{name}", (AppState s, string name, HttpResponse response) =>
@@ -252,34 +206,6 @@ static IResult Mutate(AppState state, Action<ProjectSession> change)
     }
 }
 
-static IResult ChangeSounds(AppState state, string label, Action<SoundBoard> change)
-{
-    if (state.Session is null) return Results.NotFound();
-    try
-    {
-        state.Session.ChangeSounds(label, change);
-        return Results.Json(new { sounds = SoundsView(state.Session, state.Session.Sounds!), project = ProjectView(state.Session) });
-    }
-    catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
-}
-
-static object SoundsView(ProjectSession p, SoundBoard board) => new
-{
-    clipTimes = board.File.ClipTimes,
-    clipLevels = board.File.ClipLevels,
-    lanes = SampleRefinement.LaneNames.Append(SoundBoard.Ignore),
-    groups = board.File.Groups.Select(g => new
-    {
-        g.Id, clips = g.Clips, g.Lanes, g.Sample, g.SampleAuto, g.Unsorted,
-        medoid = g.Clips.Count > 0 ? board.Medoid(g) : -1,
-        // Which of v1's lanes sit on this group's clips, as a hint for naming it.
-        hint = g.Clips.SelectMany(c => p.V1Hits.Where(h => Math.Abs(h.Time - board.File.ClipTimes[c]) <= 0.03)
-                                               .Select(h => SampleRefinement.SampleLaneOf(h.Lane)).Distinct())
-            .GroupBy(l => l).OrderByDescending(x => x.Count())
-            .Select(x => new { lane = x.Key, share = Math.Round((double)x.Count() / g.Clips.Count, 2) }).Take(3),
-    }),
-};
-
 static object JobView(OpenJob job) => new { job.AudioPath, stages = job.Stages, job.Finished, job.Error, job.Seconds };
 
 static object ProjectView(ProjectSession p) => new
@@ -288,37 +214,27 @@ static object ProjectView(ProjectSession p) => new
     grid = new { beatsPerBar = p.Grid.BeatsPerBar, beatTimes = p.Grid.BeatTimes },
     sections = p.Refine.Sections,
     plan = p.Plan().Select(x => new { x.Name, start = Math.Max(0, x.Start), end = Math.Min(p.Mix.DurationSeconds, x.End) }),
-    corrections = p.Refine.Corrections,
-    lanes = SampleRefinement.LaneNames,
+    lanes = LaneTypes.LaneNames,
     laneSamples = p.Instruments.ToDictionary(lane => lane, lane =>
     {
         var (files, auto) = p.LaneSamples(lane);
         return new { files, auto };
     }),
-    // Lanes whose hits come from sound groups, and those groups: their samples are picked per group.
-    soundLanes = p.Instruments.ToDictionary(lane => lane, lane => p.GroupsFor(lane).Select(g => new { g.Id, g.Sample, g.SampleAuto }).ToList()),
     history = new { undo = p.UndoLabel, redo = p.RedoLabel },
     instruments = p.Lanes.Select(l => new { l.Id, l.Type, l.Name, l.Note }),
-    autoDetect = p.Refine.Instruments is null ? true : p.Refine.AutoDetect,
-    detect = p.Instruments.ToDictionary(lane => lane, lane => p.LaneDetect(lane)),
-    detectedCounts = p.Instruments.ToDictionary(lane => lane, p.DetectedCount),
-    detectedByType = SampleRefinement.LaneNames.ToDictionary(lane => lane, lane => p.V1Hits.Count(h => SampleRefinement.SampleLaneOf(h.Lane) == lane)),
     stems = p.Kit.Names,
     source = p.Refine.SourcePath,
-    autofills = p.Refine.Autofills.Select(a => new { a.Start, a.End, a.Lanes, hits = a.Hits.Count }),
     levels = p.Refine.Levels,
     hits = p.Hits.Select(h => new
     {
         lane = h.Lane.ToString(),
-        sampleLane = h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane),
+        sampleLane = h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane),
         time = h.Time,
         output = h.OutputTime,
         velocity = h.Velocity,
-        confidence = h.Confidence,
         flag = h.Flag,
         sample = h.Sample,
         silent = h.Silent,
-        confirmed = h.Confirmed,
     }),
 };
 
@@ -332,16 +248,11 @@ static string FindRepositoryRoot()
 record OpenRequest(string Path);
 record SamplesRequest(List<string> Files);
 record HitRequest(string Lane, double Time);
-record MergeRequest(int Other);
-record LanesRequest(List<string> Lanes);
-record SampleRequest(string? Path);
-record AutofillRequest(double Start, double End, string? Lane = null);
 record MoveRequest(string Lane, double From, double To);
 record QuantiseRequest(string Lane, double Start, double End, int Division);
 record PasteRequest(Dictionary<string, List<double>> Lanes, double Start, double End, double? FromStart = null, double? FromEnd = null);
 record RangeRequest(List<string> Lanes, double Start, double End);
 record AddHitsRequest(string Lane, List<double> Times);
 record ProjectRequest(string Folder);
-record AutoDetectRequest(bool On);
 record InstrumentRequest(string? Type, string? Name, int? Note);
 record Mp3Request(string Mode, double Song = 1, double Drums = 1, Dictionary<string, double>? Lanes = null, List<string>? Muted = null);

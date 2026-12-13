@@ -14,7 +14,6 @@ export type OsuSettings = {
   /** Hits that land on no object sound through slider ticks and bodies (smart mode only). */
   hitsOnNoObject: boolean
   previewDifficulty: boolean
-  confirmedOnly: boolean
   /** 0: every hit at full volume. 2 or 4: volume steps from hit velocity (more files). */
   velocitySteps: number
   slots: Record<string, Slot>
@@ -22,7 +21,7 @@ export type OsuSettings = {
 
 export type OsuLane = {
   id: string; type: string; name: string | null
-  hits: number; confirmed: number; samples: string[]
+  hits: number; samples: string[]
   slot: Slot; customSlot: boolean
 }
 

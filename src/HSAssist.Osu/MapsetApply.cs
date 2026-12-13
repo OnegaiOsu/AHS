@@ -42,9 +42,6 @@ public sealed record ApplyOptions
 
     /// <summary>How far a hit may be from an object and still land on it.</summary>
     public double LeniencyMs { get; init; } = 5;
-
-    /// <summary>Of the exported hits, how many are detections the user has not placed or confirmed.</summary>
-    public int SuggestedHits { get; init; }
 }
 
 /// <summary>What applying does to one difficulty.</summary>
@@ -324,10 +321,6 @@ public static class MapsetApply
         List<string> tickWarnings, string hitsoundFolder, string tickFolder, string previewFolder)
     {
         var warnings = new List<ApplyWarning>();
-        int hits = layers.Sum(l => l.TimesMs.Count);
-        if (options.SuggestedHits > 0)
-            warnings.Add(new("H1", $"{options.SuggestedHits} of {hits} hits are detections you have not placed or confirmed. " +
-                                   "The ranking criteria require hitsounds to be \"created exclusively by direct human input\"."));
 
         foreach (string w in export.Warnings.Concat(tickWarnings))
             warnings.Add(new("H2", w));
