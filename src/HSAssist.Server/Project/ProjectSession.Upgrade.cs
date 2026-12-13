@@ -1,0 +1,77 @@
+using System.Text.Json;
+using HSAssist.Core.Audio;
+using HSAssist.Core.Beats;
+using HSAssist.Core.Drums;
+using HSAssist.Core.Midi;
+using HSAssist.Core.Pipeline;
+using HSAssist.Core.Refinement;
+using HSAssist.Core.Separation;
+using HSAssist.Osu;
+
+namespace HSAssist.Server;
+
+/// <summary>Projects from before placed-only hits: their one-time upgrade.</summary>
+public sealed partial class ProjectSession
+{
+    // ---- Projects from before placed-only hits -----------------------------------------------
+
+    /// <summary>
+    /// Once per project: a project whose hits came partly from the transcription, autofill or
+    /// confirmations gets every hit it showed as a placed hit (time and velocity), so it plays and
+    /// exports as before. Its old undo history is dropped: it describes the old model.
+    /// </summary>
+    private void UpgradeToPlacedHits()
+    {
+        if (Refine.PlacedOnly) return;
+        var shown = LegacyHits();
+        var lanes = Lanes.ToList();
+        var placed = new SongCorrections();
+        foreach (var entry in lanes) placed[entry.Id] = new LaneCorrections();
+        foreach (var hit in shown)
+            if (placed.TryGetValue(hit.Instrument!, out var lane)) lane.Hits.Add(new PlacedHit(hit.Time, hit.Velocity));
+        foreach (var lane in placed.Values) lane.Hits.Sort((a, b) => a.Time.CompareTo(b.Time));
+        Refine.InstrumentLanes = lanes;
+        Refine.Instruments = null;
+        Refine.Corrections = placed;
+        Refine.Detect.Clear();
+        Refine.AutoDetect = null;
+        Refine.Autofills.Clear();
+        Refine.PlacedOnly = true;
+        if (shown.Count > 0) { _undo.Clear(); _redo.Clear(); }
+        SaveFiles();
+    }
+
+    /// <summary>The hits the project showed under the old model (transcription, autofills, then the user's adds and removes).</summary>
+    private List<DrumHit> LegacyHits()
+    {
+        var hits = new List<DrumHit>();
+        foreach (var hit in V1Hits)
+            if (LaneForDetected(hit.Lane) is { } id && LaneDetect(id) == true) hits.Add(hit with { Instrument = id });
+        var kept = new List<(double Start, double End)>();
+        foreach (var run in Refine.Autofills)
+        {
+            kept.Add((run.Start, run.End));
+            bool Fillable(double t) => !kept.Any(w => t >= w.Start - 0.035 && t <= w.End + 0.035);
+            var lanes = run.Lanes.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            hits = hits.Where(h => !(h.Instrument is { } id && lanes.Contains(id) && Fillable(h.Time)))
+                .Concat(run.Hits.Where(h => Fillable(h.Time)).Select(h => new DrumHit(h.Lane, h.Time, h.Velocity, h.Confidence)
+                    { Instrument = h.Instrument ?? LaneForDetected(h.Lane) }))
+                .Where(h => h.Instrument is not null).ToList();
+        }
+        foreach (var (id, fixes) in Refine.Corrections)
+        {
+            var entry = Lanes.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
+            if (entry is null) continue;
+            foreach (double t in fixes.Reject ?? [])
+                hits.RemoveAll(h => string.Equals(h.Instrument, entry.Id, StringComparison.OrdinalIgnoreCase) && Math.Abs(h.Time - t) <= 0.035);
+            foreach (double t in fixes.Add ?? [])
+                if (!hits.Any(h => string.Equals(h.Instrument, entry.Id, StringComparison.OrdinalIgnoreCase) && Math.Abs(h.Time - t) <= 0.035))
+                    hits.Add(new DrumHit(DrumLaneOfType(entry.Type), t, 0.8, 1) { Instrument = entry.Id });
+            foreach (var placed in fixes.Hits)
+                hits.Add(new DrumHit(DrumLaneOfType(entry.Type), placed.Time, placed.Velocity, 1) { Instrument = entry.Id });
+        }
+        return hits;
+    }
+
+    public List<SectionPlan> Plan() => Refine.ToPlan(Grid, Mix.DurationSeconds);
+}

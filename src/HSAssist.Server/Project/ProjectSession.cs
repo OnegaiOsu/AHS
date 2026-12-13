@@ -1,0 +1,270 @@
+using System.Text.Json;
+using HSAssist.Core.Audio;
+using HSAssist.Core.Beats;
+using HSAssist.Core.Drums;
+using HSAssist.Core.Midi;
+using HSAssist.Core.Pipeline;
+using HSAssist.Core.Refinement;
+using HSAssist.Core.Separation;
+using HSAssist.Osu;
+
+namespace HSAssist.Server;
+
+/// <summary>
+/// One open song and its project: the audio, stems and beat grid, plus everything the user decides
+/// (saved in the song's output folder as refine.json, with the undo history in history.json). Every
+/// hit is placed by the user; the hits are worked out from the saved state every time, so undoing a
+/// step is restoring the saved state before it.
+/// </summary>
+public sealed partial class ProjectSession
+{
+    private const int MaxHistory = 100;
+    public const string TranscribedName = TranscribedHitsFile.Name;
+
+    private readonly object _gate = new();
+    private readonly StemCache _cache;
+    private List<HistoryEntry> _undo = [];
+    private List<HistoryEntry> _redo = [];
+
+    /// <summary>One undo step: what it did, and the saved state from before it.</summary>
+    /// <param name="Sounds">Only in histories from before the Sounds view was removed; ignored.</param>
+    public sealed record HistoryEntry(string Label, string Refine, string? Sounds = null);
+
+    private sealed record HistoryFile(List<HistoryEntry> Undo, List<HistoryEntry> Redo);
+
+    private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine, StemCache cache, string hash)
+    {
+        _cache = cache;
+        Hash = hash;
+        AudioPath = audioPath;
+        OutDir = outDir;
+        Mix = result.Mix;
+        DetectedGrid = result.Alignment.Grid;
+        Drums = result.DrumStem;
+        Kit = result.Kit;
+        V1Hits = result.TranscribedHits;
+        Refine = refine;
+        Refine.SongPath = audioPath;
+        Timing = LoadTiming() ?? LiftOsuTiming();
+        Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
+        if (Timing is not null) SaveTiming();
+        if (Refine.Sections is not { Count: > 0 })
+            Refine.Sections = result.SuggestedSections.Items
+                .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
+        LoadHistory();
+        UpgradeToPlacedHits();
+        Recompute();
+    }
+
+    /// <summary>SHA-256 of the song's file: the key of its stems in the shared cache.</summary>
+    public string Hash { get; }
+
+    public string AudioPath { get; }
+    public string OutDir { get; }
+    public AudioBuffer Mix { get; }
+    /// <summary>The grid the editor shows and hits snap to: the project's timing, else the detected beats.</summary>
+    public BeatGrid Grid { get; private set; }
+    /// <summary>The beat grid detected in the song (checked against the drum attacks).</summary>
+    public BeatGrid DetectedGrid { get; }
+    /// <summary>The project's timing in osu!'s terms, or null while it follows the detected beats.</summary>
+    public TimingMap? Timing { get; private set; }
+    public string TimingPath => Path.Combine(OutDir, "timing.json");
+    public AudioBuffer Drums { get; }
+    public StemSet Kit { get; }
+    /// <summary>The kit stems' onsets (for projects from before placed-only hits: the old transcription, read by their upgrade).</summary>
+    public IReadOnlyList<DrumHit> V1Hits { get; }
+    public RefineFile Refine { get; private set; }
+    /// <summary>The song's hits: every lane's placed hits, snapped to the grid, each with its lane and note.</summary>
+    public List<DrumHit> Hits { get; private set; } = [];
+    public string RefinePath => Path.Combine(OutDir, RefineFile.DefaultName);
+    public string HistoryPath => Path.Combine(OutDir, "history.json");
+
+    public string? UndoLabel { get { lock (_gate) return _undo.Count > 0 ? _undo[^1].Label : null; } }
+    public string? RedoLabel { get { lock (_gate) return _redo.Count > 0 ? _redo[^1].Label : null; } }
+
+    /// <summary>Runs the pipeline (reusing saved stems when they exist) and opens the result.</summary>
+    public static ProjectSession Open(string audioPath, string outDir, DrumPipeline pipeline, IProgress<PipelineProgress> progress,
+                                      StemCache cache, CancellationToken ct)
+    {
+        Directory.CreateDirectory(outDir);
+        var mix = AudioFile.Read(audioPath);
+        string refinePath = Path.Combine(outDir, RefineFile.DefaultName);
+        var refine = File.Exists(refinePath) ? RefineFile.Load(refinePath) : new RefineFile();
+        refine.AudioHash ??= HashOf(audioPath);
+        string hash = refine.AudioHash;
+        var stems = cache.TryLoad(hash);
+        var result = pipeline.Run(mix, progress, stems, ct);
+        if (stems is null) cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits);
+        else if (stems.TranscribedHits is null)
+            TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
+        var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
+        session.SaveFiles();
+        return session;
+    }
+
+    /// <summary>A session over a result already worked out, with no models run (tests).</summary>
+    internal static ProjectSession FromResult(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine, StemCache cache) =>
+        new(audioPath, outDir, result, refine, cache, refine.AudioHash ?? "test");
+
+    public static string HashOf(string file)
+    {
+        using var stream = File.OpenRead(file);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+    }
+
+    /// <summary>
+    /// A file the player streams (song, nodrums, drums, kit_*) and the factor that restores its level:
+    /// FLAC in the shared stem cache.
+    /// </summary>
+    public (string Path, double Gain)? PlaybackAudio(string name)
+    {
+        Func<AudioBuffer>? make = name switch
+        {
+            "song" => () => Mix,
+            "nodrums" => () => Subtract(Mix, Drums),
+            "drums" => () => Drums,
+            _ when name.StartsWith("kit_") && Kit.Names.Contains(name[4..], StringComparer.OrdinalIgnoreCase) => () => Kit[name[4..]],
+            _ => null,
+        };
+        if (make is null) return null;
+        return _cache.Playback(Hash, name, make);
+    }
+
+    private static AudioBuffer Subtract(AudioBuffer mix, AudioBuffer drums)
+    {
+        var stereo = mix.ToStereo();
+        var d = drums.ToStereo();
+        return new AudioBuffer(stereo.SampleRate, stereo.Channels.Select((ch, c) =>
+            ch.Select((v, i) => i < d.Length ? v - d.Channels[c][i] : v).ToArray()).ToArray());
+    }
+
+    // ---- Undo ----------------------------------------------------------------------------
+
+    public bool Undo() => Step(_undo, _redo);
+
+    public bool Redo() => Step(_redo, _undo);
+
+    private bool Step(List<HistoryEntry> from, List<HistoryEntry> to)
+    {
+        lock (_gate)
+        {
+            if (from.Count == 0) return false;
+            var entry = from[^1];
+            from.RemoveAt(from.Count - 1);
+            to.Add(Capture(entry.Label));
+            Restore(entry);
+            Recompute();
+            SaveFiles();
+            return true;
+        }
+    }
+
+    private HistoryEntry Capture(string label) => new(label, Refine.ToJson());
+
+    private void Restore(HistoryEntry entry)
+    {
+        var levels = Refine.Levels;           // levels are not part of the history
+        Refine = RefineFile.Parse(entry.Refine);
+        Refine.Levels = levels;
+        Refine.SongPath = AudioPath;
+    }
+
+    private void LoadHistory()
+    {
+        try
+        {
+            if (!File.Exists(HistoryPath)) return;
+            var file = JsonSerializer.Deserialize<HistoryFile>(File.ReadAllText(HistoryPath));
+            _undo = file?.Undo ?? [];
+            _redo = file?.Redo ?? [];
+        }
+        catch (JsonException) { _undo = []; _redo = []; }     // a damaged history only loses the undo steps
+    }
+
+    // ---- Files ---------------------------------------------------------------------------
+
+    /// <summary>Writes every project file now (File > Save); edits are also saved as they happen.</summary>
+    public void Flush()
+    {
+        lock (_gate) SaveFiles();
+    }
+
+    private void SaveFiles()
+    {
+        Refine.Save(RefinePath);
+        HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);
+        File.WriteAllText(HistoryPath, JsonSerializer.Serialize(new HistoryFile(_undo, _redo)));
+    }
+
+    public string ExportMidi()
+    {
+        lock (_gate)
+        {
+            string path = Path.Combine(OutDir, "drums.mid");
+            DrumMidiWriter.Write(path, Hits, Grid);
+            AudioFile.WriteWav(Path.Combine(OutDir, "song_aligned_to_midi.wav"), PadStart(Mix, DrumMidiWriter.AudioOffsetSeconds(Grid)));
+            return path;
+        }
+    }
+
+    /// <summary>
+    /// Renders what the editor plays in <paramref name="mode"/> at the given levels and writes it as
+    /// MP3 in the song's output folder. Returns the file and the most its peaks were limited.
+    /// </summary>
+    public (string Path, double LimitedDb) ExportMp3(MixMode mode, MixLevels levels)
+    {
+        lock (_gate)
+        {
+            var render = MixRenderer.Render(mode, Mix, Drums, Hits, lane => LaneSamples(lane).Files, levels);
+            string name = string.Concat(Path.GetFileNameWithoutExtension(AudioPath).Split(Path.GetInvalidFileNameChars()));
+            string path = Path.Combine(OutDir, $"{name} - {mode.ToString().ToLowerInvariant()}.mp3");
+            Mp3Writer.Write(path, render.Audio);
+            return (path, render.LimitedDb);
+        }
+    }
+
+    private static AudioBuffer PadStart(AudioBuffer audio, double seconds)
+    {
+        int pad = (int)Math.Round(seconds * audio.SampleRate);
+        return new AudioBuffer(audio.SampleRate, audio.Channels.Select(ch =>
+        {
+            var padded = new float[pad + ch.Length];
+            Array.Copy(ch, 0, padded, pad, ch.Length);
+            return padded;
+        }).ToArray());
+    }
+}
+
+
+/// <summary>
+/// The transcriber's hits (before refinement) saved with the stems, so reopening a song skips
+/// ADTOF too. Deleted with the stems to force a fresh run.
+/// </summary>
+public static class TranscribedHitsFile
+{
+    public const string Name = "v1_hits.json";
+
+    private sealed record Entry(DrumLane Lane, double Time, double Velocity, double Confidence, string? Flag);
+
+    public static void Write(string path, IEnumerable<DrumHit> hits) =>
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new Entry(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag))));
+
+    public static List<DrumHit> Read(string path) =>
+        (System.Text.Json.JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? [])
+            .Select(e => new DrumHit(e.Lane, e.Time, e.Velocity, e.Confidence) { Flag = e.Flag }).ToList();
+}
+
+/// <summary>hits.json, as the CLI writes it.</summary>
+public static class HitsFile
+{
+    public static void Write(string path, IEnumerable<DrumHit> hits) =>
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new
+        {
+            lane = h.Lane.ToString(),
+            time = Math.Round(h.Time, 4),
+            snapped = h.SnappedTime is null ? (double?)null : Math.Round(h.SnappedTime.Value, 4),
+            velocity = Math.Round(h.Velocity, 3),
+            confidence = Math.Round(h.Confidence, 3),
+            h.Flag,
+        }), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+}
