@@ -165,7 +165,9 @@ export const api = {
 
 /** The app's own settings (Settings dialog), kept in the app data folder (HSAssist/settings.json). */
 export type AppSettings = { osuSongsFolder: string | null; sampleFolders: string[]; vst3Folders: string[]; tailCapSeconds: number
-  audioDriver: 'wasapi' | 'wasapi-exclusive' | 'asio'; audioDevice: string; audioLatencyMs: number }
+  audioDriver: 'wasapi' | 'wasapi-exclusive' | 'asio'; audioDevice: string; audioLatencyMs: number
+  /** Who plays the arrangement: the browser (system output) or the app's own output above. */
+  playback: 'browser' | 'native' }
 export type AudioDevices = { wasapi: string[]; asio: string[]; defaultWasapi: string }
 export type SettingsView = { settings: AppSettings; file: string; vst3Search: string[] }
 

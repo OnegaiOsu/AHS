@@ -40,7 +40,7 @@ export const chains = {
   openEditor: async (laneId: string, id: string) =>
     set((await call<{ chains: Chains }>('POST', `/api/chains/${lane(laneId)}/devices/${id}/editor`)).chains),
   closeEditor: async (laneId: string, id: string) => set(await call('DELETE', `/api/chains/${lane(laneId)}/devices/${id}/editor`)),
-  /** Plays the lane's sample through the open window's plug-in, on the output chosen in Settings. */
+  /** Plays the lane's sample through its chain as set now (open windows included), on the output chosen in Settings. */
   audition: async (laneId: string, id: string) => { await call<unknown>('POST', `/api/chains/${lane(laneId)}/devices/${id}/audition`) },
 }
 

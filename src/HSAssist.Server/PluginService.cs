@@ -136,14 +136,7 @@ public static class PluginEndpoints
             return Results.Json(plugins.View());
         });
         // Output devices for the Settings dialog: WASAPI endpoints and ASIO drivers.
-        api.MapGet("/audio-devices", async (PluginService plugins) =>
-        {
-            try { return Results.Json(await plugins.Host.CallAsync<AudioDevicesResult>(Ops.AudioDevices, null, TimeSpan.FromSeconds(10))); }
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or FileNotFoundException or InvalidOperationException)
-            {
-                return Results.BadRequest(new { error = e.Message });
-            }
-        });
+        api.MapGet("/audio-devices", () => Results.Json(HSAssist.Server.Playback.NativeEngine.Devices()));
         // Loads a plug-in, reads what it reports, and unloads it: the first check that it runs in the host.
         api.MapPost("/plugins/probe", async (PluginService plugins, ProbeRequest request) =>
         {

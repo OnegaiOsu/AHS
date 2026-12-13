@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -23,6 +23,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\HSAssist.Core\HSAssist.Core.csproj" />
     <ProjectReference Include="..\..\src\HSAssist.Osu\HSAssist.Osu.csproj" />
+    <ProjectReference Include="..\..\src\HSAssist.Server\HSAssist.Server.csproj" />
   </ItemGroup>
 
 </Project>

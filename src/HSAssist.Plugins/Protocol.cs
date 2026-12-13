@@ -47,9 +47,6 @@ public static class Ops
     public const string OpenEditor = "openEditor";
     public const string EditorState = "editorState";
     public const string CloseEditor = "closeEditor";
-    public const string Audition = "audition";
-    public const string StopAudition = "stopAudition";
-    public const string AudioDevices = "audioDevices";
     /// <summary>Event: an editor window closed; carries "key" and "state" (base64).</summary>
     public const string EditorClosed = "editorClosed";
     public const string Quit = "quit";
@@ -101,10 +98,3 @@ public sealed record EditorKey(string Key);
 
 public sealed record EditorInfo(string Key, int Width, int Height, bool Reused);
 
-/// <summary>The audio output: "wasapi" (shared), "wasapi-exclusive" or "asio", and the device or driver name (empty: default).</summary>
-public sealed record AudioOutputChoice(string Driver = "wasapi", string Device = "", int LatencyMs = 30);
-
-/// <summary>Plays <see cref="Sample"/> (a WAV) through the open editor's live instance.</summary>
-public sealed record AuditionArgs(string Key, string Sample, AudioOutputChoice Output);
-
-public sealed record AudioDevicesResult(List<string> Wasapi, List<string> Asio, string DefaultWasapi);

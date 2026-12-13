@@ -31,9 +31,6 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
         Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
         Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),
-        Ops.Audition => Audition(Parse<AuditionArgs>(args)),
-        Ops.StopAudition => StopAudition(Parse<EditorKey>(args).Key),
-        Ops.AudioDevices => HSAssist.PluginHost.Audition.Devices(),
         _ => throw new InvalidOperationException($"Unknown operation \"{op}\"."),
     };
 
@@ -165,21 +162,6 @@ internal sealed class Plugins(Control ui) : IDisposable
     private object? CloseEditor(string key)
     {
         if (_editors.TryGetValue(key, out var editor)) editor.Close();
-        return null;
-    }
-
-    private object? Audition(AuditionArgs args)
-    {
-        var editor = Editor(args.Key);
-        editor.Audition?.Dispose();
-        editor.Audition = null;
-        editor.Audition = new Audition(editor.Plugin, args.Sample, args.Output);
-        return null;
-    }
-
-    private object? StopAudition(string key)
-    {
-        if (_editors.TryGetValue(key, out var editor)) { editor.Audition?.Dispose(); editor.Audition = null; }
         return null;
     }
 

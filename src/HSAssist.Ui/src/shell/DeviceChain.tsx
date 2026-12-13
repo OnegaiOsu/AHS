@@ -32,8 +32,6 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
                     title={d.bypass ? 'Off: the export skips it. Click to turn it on' : 'On. Click to switch it off'}>{d.bypass ? '○' : '●'}</button>
             <button disabled={busy || i === 0} onClick={() => run(() => chains.move(lane, d.id, i - 1))} title="Move earlier in the chain">◀</button>
             <button disabled={busy || i === devices.length - 1} onClick={() => run(() => chains.move(lane, d.id, i + 1))} title="Move later in the chain">▶</button>
-            {d.open && <button disabled={busy} onClick={() => run(() => chains.audition(lane, d.id))}
-                               title="Play the lane's sample through this plug-in as its window has it now">▶</button>}
             <button disabled={busy} onClick={() => run(() => chains.remove(lane, d.id))} title="Remove it from the chain">✕</button>
           </span>
         </span>
@@ -42,6 +40,8 @@ export function DeviceChain({ lane, laneLabel, onError }: { lane: string; laneLa
         <span className="device empty" title="Add plug-ins from the browser's Plug-ins list">No plug-ins on {laneLabel}: add one from Plug-ins</span></>}
       <span className="dim">→</span>
       <span className="device fixed" title="Pan automation, baked into the sample last">Pan</span>
+      {devices.some(d => !d.bypass) && <button disabled={busy} onClick={() => run(() => chains.audition(lane, devices[0].id))}
+              title="Hear the lane's sample through its plug-ins as they are set now (open windows included), on the audio output in Settings">▶ Hear</button>}
     </div>
   )
 }

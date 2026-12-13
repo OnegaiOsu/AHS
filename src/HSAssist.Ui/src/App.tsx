@@ -37,6 +37,12 @@ export default function App() {
 
   useEffect(() => onUiZoom(setZoom), [])
 
+  // Who plays the arrangement (Settings): the browser, or the app's own output (WASAPI or ASIO).
+  useEffect(() => {
+    engine.setOnError(message => notify(message))
+    api.settings().then(v => engine.setBackend(v.settings.playback ?? 'browser')).catch(() => { /* browser playback */ })
+  }, [engine, notify])
+
   // No browser menu ("Save image as", "Back", ...) on the app: right-click is the app's own (it removes a
   // hit on a lane). Text fields and selected text keep it, for copy and paste.
   useEffect(() => {
@@ -223,7 +229,7 @@ export default function App() {
       {dialog === 'export' && ready && <ExportDialog onClose={closeDialog} onError={notify} />}
       {dialog === 'saveAs' && project && <SaveAsDialog current={project.song.folder} onClose={closeDialog}
         onSave={async name => { const next = await api.saveAs(name); setDialog(null); setJob(next); setProject(null) }} />}
-      {dialog === 'settings' && <SettingsDialog onClose={closeDialog} onError={notify} />}
+      {dialog === 'settings' && <SettingsDialog onClose={closeDialog} onError={notify} onSaved={s => engine.setBackend(s.playback)} />}
       {dialog === 'keys' && <KeysDialog onClose={closeDialog} />}
       <Toasts toasts={toasts} close={close} />
     </div>

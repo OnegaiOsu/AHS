@@ -19,7 +19,8 @@ var appSettings = AppSettings.Load();
 string library = appSettings.SampleFolders.Count > 0 ? string.Join(';', appSettings.SampleFolders)
     : builder.Configuration["library"] ?? @"D:\Users\Mao\Documents\Splice\Samples";
 builder.Services.AddSingleton(new AppState(repo, library.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
-builder.Services.AddSingleton<PluginService>();      // the plug-in host and scan (VST3 steps)
+builder.Services.AddSingleton<PluginService>();
+builder.Services.AddSingleton<HSAssist.Server.Playback.NativeEngine>();   // arrangement playback on WASAPI or ASIO      // the plug-in host and scan (VST3 steps)
 
 var app = builder.Build();
 app.UseDefaultFiles();
@@ -40,6 +41,7 @@ api.MapProjectFiles();
 AppSettings.MapSettings(api);
 api.MapPlugins();
 api.MapChains();
+HSAssist.Server.Playback.EngineEndpoints.MapEngine(api);
 
 api.MapGet("/status", (AppState s) => Results.Json(new
 {

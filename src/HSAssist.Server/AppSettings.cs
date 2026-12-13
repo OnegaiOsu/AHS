@@ -19,6 +19,8 @@ public sealed record AppSettings
     /// <summary>The output device (WASAPI) or driver (ASIO) by name; empty for the default.</summary>
     public string AudioDevice { get; init; } = "";
     public int AudioLatencyMs { get; init; } = 30;
+    /// <summary>Who plays the arrangement: "browser" (Web Audio, the system output) or "native" (this output: WASAPI or ASIO).</summary>
+    public string Playback { get; init; } = "browser";
 
     public static string Folder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist");
     public static string FilePath => Path.Combine(Folder, "settings.json");
@@ -48,6 +50,7 @@ public sealed record AppSettings
         {
             if (settings.TailCapSeconds is < 0.25 or > 30) return Results.BadRequest(new { error = "The tail cap is 0.25 to 30 seconds." });
             if (settings.AudioDriver is not ("wasapi" or "wasapi-exclusive" or "asio")) return Results.BadRequest(new { error = "The driver is wasapi, wasapi-exclusive or asio." });
+            if (settings.Playback is not ("browser" or "native")) return Results.BadRequest(new { error = "Playback is browser or native." });
             if (settings.AudioLatencyMs is < 3 or > 200) return Results.BadRequest(new { error = "The output latency is 3 to 200 ms." });
             var missing = settings.SampleFolders.Concat(settings.Vst3Folders).Append(settings.OsuSongsFolder ?? "")
                 .Where(f => f.Length > 0 && !Directory.Exists(f)).ToList();

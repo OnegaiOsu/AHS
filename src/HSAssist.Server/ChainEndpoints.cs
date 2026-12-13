@@ -148,67 +148,29 @@ public static class ChainEndpoints
             return Results.Json(View(Load(p), p.OutDir));
         });
 
-        // Plays the lane's sample through the open editor's instance, on the output chosen in Settings.
-        api.MapPost("/chains/{lane}/devices/{id}/audition", async (AppState s, PluginService plugins, string lane, string id) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            string key = PluginService.EditorKey(p.OutDir, lane, id);
-            if (!plugins.IsOpen(key)) return Results.BadRequest(new { error = "Open the plug-in's window first." });
-            try
-            {
-                var settings = AppSettings.Load();
-                await plugins.Host.CallAsync(Ops.Audition, new AuditionArgs(key, AuditionSample(p, lane),
-                    new AudioOutputChoice(settings.AudioDriver, settings.AudioDevice, settings.AudioLatencyMs)), TimeSpan.FromSeconds(15));
-                return Results.Json(new { playing = true });
-            }
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException)
-            {
-                return Results.BadRequest(new { error = e.Message });
-            }
-        });
-
-        // Adds a plug-in at the end of the lane's chain (or at index), with its default state.
-        api.MapPost("/chains/{lane}/devices", async (AppState s, PluginService plugins, string lane, AddDevice request) =>
+        // Plays the lane's sample through the lane's chain as the open windows have it now: rendered
+        // offline in the host (about 0.2 s), then played on the app's output (Settings).
+        api.MapPost("/chains/{lane}/devices/{id}/audition", async (AppState s, PluginService plugins, Playback.NativeEngine engine, string lane, string id) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
             try
             {
-                var host = plugins.Host;
-                var loaded = await host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(request.Path, request.ClassId, 44100, 512), TimeSpan.FromSeconds(30));
-                try
-                {
-                    if (loaded.IsInstrument) return Results.BadRequest(new { error = $"{loaded.Name} is an instrument; a lane's chain takes effects for now." });
-                    var state = await host.CallAsync<StateBlob>(Ops.GetState, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10));
-                    var device = new ChainDevice(Guid.NewGuid().ToString("N")[..8], request.Path, request.ClassId, loaded.Name, loaded.Vendor, state.State);
-                    return Change(p, lane, list => { list.Insert(Math.Clamp(request.Index ?? list.Count, 0, list.Count), device); return list; });
-                }
-                finally
-                {
-                    await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10));
-                }
+                await plugins.SyncOpenEditors(p.OutDir);
+                var chain = Load(p).Of(lane);
+                var devices = chain.Active.Select(d => new RenderDevice(d.Path, d.ClassId, d.State)).ToList();
+                if (devices.Count == 0) return Results.BadRequest(new { error = "Every plug-in on this lane is off." });
+                string input = AuditionSample(p, lane);
+                string output = Path.ChangeExtension(input, ".fx.wav");
+                var result = await plugins.Host.CallAsync<RenderResult>(Ops.Render, new RenderArgs(devices, input, output, Rules()), RenderTimeout);
+                engine.Preview(output, 0, 0, 0, $"chain:{lane}");
+                return Results.Json(new { result, engine = engine.State() });
             }
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or FileNotFoundException or InvalidOperationException)
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException
+                                       or System.Runtime.InteropServices.COMException)
             {
                 return Results.BadRequest(new { error = e.Message });
             }
         });
-
-        api.MapPut("/chains/{lane}/devices/{id}", (AppState s, string lane, string id, DeviceChange request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            return Change(p, lane, list =>
-            {
-                int at = list.FindIndex(d => d.Id == id);
-                if (at < 0) return list;
-                var device = list[at] with { Bypass = request.Bypass ?? list[at].Bypass };
-                list.RemoveAt(at);
-                list.Insert(Math.Clamp(request.Index ?? at, 0, list.Count), device);
-                return list;
-            });
-        });
-
-        api.MapDelete("/chains/{lane}/devices/{id}", (AppState s, string lane, string id) =>
-            s.Session is { } p ? Change(p, lane, list => { list.RemoveAll(d => d.Id == id); return list; }) : Results.NotFound());
     }
 
     public sealed record AddDevice(string Path, string ClassId, int? Index);

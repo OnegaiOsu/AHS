@@ -19,8 +19,6 @@ internal sealed class EditorWindow : Form
 
     public string Key { get; }
     public Vst3Plugin Plugin { get; }
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public Audition? Audition { get; set; }
     /// <summary>Set when the window closes, with the state at that moment.</summary>
     public event Action<EditorWindow, string>? ClosedWithState;
 
@@ -83,23 +81,18 @@ internal sealed class EditorWindow : Form
     }
 
     /// <summary>
-    /// The plug-in's state now. Edits reach the processor with a process call; while it is not
-    /// auditioning, one short block of silence goes through first so the state has them.
+    /// The plug-in's state now. Edits reach the processor with a process call, so one short block
+    /// of silence goes through first and the state has them.
     /// </summary>
     public string StateNow()
     {
-        if (Audition is not { Playing: true })
-        {
-            const int frames = 32;
-            Plugin.Process(new float[frames * Math.Max(1, Plugin.InputChannelCount)], new float[frames * Math.Max(1, Plugin.OutputChannelCount)], frames);
-        }
+        const int frames = 32;
+        Plugin.Process(new float[frames * Math.Max(1, Plugin.InputChannelCount)], new float[frames * Math.Max(1, Plugin.OutputChannelCount)], frames);
         return Convert.ToBase64String(Plugin.SaveState());
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        Audition?.Dispose();
-        Audition = null;
         string state;
         try { state = StateNow(); }
         catch (Exception) { state = ""; }

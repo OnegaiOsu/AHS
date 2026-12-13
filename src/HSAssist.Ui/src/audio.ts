@@ -73,10 +73,75 @@ export class AudioEngine {
   setMetronome(on: boolean) {
     if (this.metronome === on) return
     this.metronome = on
-    void this.refresh()
+    if (this.native) this.sendNativeMix()
+    else void this.refresh()
   }
   loop: { start: number; end: number } | null = null
   muted = new Set<string>()
+
+  // ---- Native playback (Settings > Arrangement playback: the app's own output, WASAPI or ASIO) ----
+  // The server mixes and plays; this side sends the mixer state with each command and follows the
+  // server's position (polled, and run on between polls).
+  private native = false
+  private nativePosition = 0
+  private nativeAt = 0
+  private nativePoll: number | null = null
+  private nativeMixTimer: number | null = null
+  /** Where native playback reports a failure (set by the app). */
+  private onError: (message: string) => void = () => {}
+  setOnError(report: (message: string) => void) { this.onError = report }
+  get backend(): 'browser' | 'native' { return this.native ? 'native' : 'browser' }
+  setBackend(backend: 'browser' | 'native') {
+    if ((backend === 'native') === this.native) return
+    this.stopAll()
+    this.native = backend === 'native'
+  }
+
+  private nativeMix() {
+    const { master, song, drums } = this.levels
+    return {
+      mode: this.mode, loop: this.loop ? [this.loop.start, this.loop.end] : null, metronome: this.metronome,
+      master: gainOf(master), song: this.audible('song') ? gainOf(song) : 0, pattern: this.audible('pattern') ? gainOf(drums) : 0,
+      stems: Object.fromEntries(STEM_NAMES_PLAYING(this).map(s => [s, this.audible(s) ? gainOf(this.stemLevel(s)) : 0])),
+      lanes: Object.fromEntries((this.project?.instruments ?? []).map(i => [i.id, gainOf(this.laneLevel(i.id))])),
+      mutedLanes: [...this.muted], trial: this.trial,
+    }
+  }
+
+  private async nativeCall(method: string, url: string, body?: unknown): Promise<{ playing: boolean; position: number; now: string | null; nowTag: string | null; error: string | null } | null> {
+    try {
+      const response = await fetch(url, { method, headers: body === undefined ? undefined : { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) })
+      const result = await response.json()
+      if (!response.ok) { this.onError(result.error ?? `${response.status} ${response.statusText}`); return null }
+      if (result.error) this.onError(`Native playback: ${result.error}`)
+      return result
+    } catch (e) {
+      this.onError((e as Error).message)
+      return null
+    }
+  }
+
+  /** Follows the server while something plays: its position, and when it stops by itself. */
+  private followNative(generation: number) {
+    if (this.nativePoll !== null) window.clearInterval(this.nativePoll)
+    this.nativePoll = window.setInterval(async () => {
+      const state = await this.nativeCall('GET', '/api/engine')
+      if (!state || generation !== this.generation) return
+      if (state.playing) { this.nativePosition = state.position; this.nativeAt = performance.now() }
+      else if (!state.now && this.now) {
+        if (this.now.kind === 'song') this.offset = state.position
+        if (this.nativePoll !== null) window.clearInterval(this.nativePoll)
+        this.nativePoll = null
+        this.update({ now: null })
+      }
+    }, 120)
+  }
+
+  private sendNativeMix() {
+    if (!this.native || !this.now) return
+    if (this.nativeMixTimer !== null) window.clearTimeout(this.nativeMixTimer)
+    this.nativeMixTimer = window.setTimeout(() => void this.nativeCall('PUT', '/api/engine/mix', this.nativeMix()), 30)
+  }
 
   constructor() {
     // Song and pattern meet in a peak limiter (like the MP3 export's), so stacked samples never
@@ -116,17 +181,22 @@ export class AudioEngine {
    * next hit on, without stopping anything. Cleared by using a sample or going back.
    */
   setTrial(lane: string, path: string) {
+    if (this.native) { this.update({ trial: { lane, path } }); this.sendNativeMix(); return }
     void this.load(api.sampleUrl(path))      // fetched now, so the next hit already has it
     this.update({ trial: { lane, path } })
   }
 
-  clearTrial() { if (this.trial) this.update({ trial: null }) }
+  clearTrial() { if (this.trial) { this.update({ trial: null }); this.sendNativeMix() } }
   get levels(): Levels { return this.snapshot.levels }
   get playing() { return this.snapshot.now?.kind === 'song' }
 
   /** Current song position in seconds. */
   get position(): number {
     if (!this.playing) return this.offset
+    if (this.native) {
+      const t = this.nativePosition + (performance.now() - this.nativeAt) / 1000
+      return this.loop && t >= this.loop.end ? this.loop.start + ((t - this.loop.start) % (this.loop.end - this.loop.start)) : t
+    }
     const t = this.offset + (this.context.currentTime - this.startedAt)
     return this.loop && t >= this.loop.end ? this.loop.start + ((t - this.loop.start) % (this.loop.end - this.loop.start)) : t
   }
@@ -171,6 +241,7 @@ export class AudioEngine {
   }
 
   private applyLevels() {
+    this.sendNativeMix()
     const { master, song, drums } = this.levels
     const now = this.context.currentTime
     // Short ramps, so dragging a slider never clicks.
@@ -246,6 +317,11 @@ export class AudioEngine {
   stopAll() {
     if (this.playing) this.offset = this.position
     this.generation++
+    if (this.native) {
+      if (this.nativePoll !== null) window.clearInterval(this.nativePoll)
+      this.nativePoll = null
+      if (this.now) void this.nativeCall('POST', '/api/engine/stop')
+    }
     if (this.timer !== null) window.clearInterval(this.timer)
     this.timer = null
     for (const s of this.sources) { try { s.stop() } catch { /* never started or already ended */ } }
@@ -276,6 +352,12 @@ export class AudioEngine {
   async previewClip(path: string, trim: ClipTrim) {
     this.stopAll()
     const generation = this.generation
+    if (this.native) {
+      this.update({ now: { kind: 'sample', tag: path } })
+      if (await this.nativeCall('POST', '/api/engine/preview', { path, startMs: trim.startMs, endMs: trim.endMs, gainDb: trim.gainDb })) this.followNative(generation)
+      else this.update({ now: null })
+      return
+    }
     const buffer = await this.load(api.sampleUrl(path))
     await this.context.resume()
     if (generation !== this.generation) return
@@ -293,6 +375,12 @@ export class AudioEngine {
     if (toggle && this.now?.kind === 'sample' && this.now.tag === path) { this.stopAll(); return }
     this.stopAll()
     const generation = this.generation
+    if (this.native) {
+      this.update({ now: { kind: 'sample', tag: path } })
+      if (await this.nativeCall('POST', '/api/engine/preview', { path })) this.followNative(generation)
+      else this.update({ now: null })
+      return
+    }
     const buffer = await this.load(api.sampleUrl(path))
     await this.context.resume()
     if (generation !== this.generation) return
@@ -306,6 +394,11 @@ export class AudioEngine {
     this.stopAll()
     const generation = this.generation
     this.update({ now: { kind: 'clips', tag } })
+    if (this.native) {
+      if (await this.nativeCall('POST', '/api/engine/clips', { times, length, gap, tag })) this.followNative(generation)
+      else this.update({ now: null })
+      return
+    }
     const drums = await this.load('/api/audio/drums')
     await this.context.resume()
     if (generation !== this.generation) return
@@ -329,6 +422,17 @@ export class AudioEngine {
     this.offset = from
     this.startedAt = this.context.currentTime
     this.update({ now: { kind: 'song' } })
+    if (this.native) {
+      this.nativePosition = from
+      this.nativeAt = performance.now()
+      const state = await this.nativeCall('POST', '/api/engine/play', { from, mix: this.nativeMix() })
+      if (generation !== this.generation) return
+      if (!state) { this.update({ now: null }); return }
+      this.nativePosition = state.position
+      this.nativeAt = performance.now()
+      this.followNative(generation)
+      return
+    }
     await this.context.resume()
     const songUrl = this.mode === 'replaced' ? '/api/audio/nodrums' : '/api/audio/song'
     const song = this.mode === 'pattern' ? null : await this.load(songUrl)

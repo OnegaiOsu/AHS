@@ -18,9 +18,6 @@
   <ItemGroup>
     <!-- Chosen in the V0 spike (docs/vst3-spike.md). Pinned exactly. MIT; notice in THIRD-PARTY-NOTICES.md. -->
     <PackageReference Include="NAudio.Vst3" Version="[3.3.0]" />
-    <!-- Live audition through an open editor: WASAPI (shared or exclusive) and ASIO, same NAudio line. -->
-    <PackageReference Include="NAudio.Wasapi" Version="[3.3.0]" />
-    <PackageReference Include="NAudio.Asio" Version="[3.3.0]" />
   </ItemGroup>
 
 </Project>

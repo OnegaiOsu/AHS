@@ -71,13 +71,13 @@ export function SaveAsDialog({ current, onClose, onSave }: {
 const lines = (text: string) => text.split(/\r?\n/).map(l => l.trim().replace(/^"|"$/g, '')).filter(l => l.length > 0)
 
 /** Settings (Ctrl+,): the app's folders and the plug-in render's tail cap, saved for every project. */
-export function SettingsDialog({ onClose, onError }: { onClose: () => void; onError: Notify }) {
+export function SettingsDialog({ onClose, onError, onSaved }: { onClose: () => void; onError: Notify; onSaved: (settings: AppSettings) => void }) {
   const [view, setView] = useState<SettingsView | null>(null)
   const [songs, setSongs] = useState('')
   const [samples, setSamples] = useState('')
   const [vst3, setVst3] = useState('')
   const [tail, setTail] = useState(5)
-  const [output, setOutput] = useState<Pick<AppSettings, 'audioDriver' | 'audioDevice' | 'audioLatencyMs'>>({ audioDriver: 'wasapi', audioDevice: '', audioLatencyMs: 30 })
+  const [output, setOutput] = useState<Pick<AppSettings, 'audioDriver' | 'audioDevice' | 'audioLatencyMs' | 'playback'>>({ audioDriver: 'wasapi', audioDevice: '', audioLatencyMs: 30, playback: 'browser' })
   const [devices, setDevices] = useState<AudioDevices | null>(null)
   const [devicesError, setDevicesError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -89,7 +89,7 @@ export function SettingsDialog({ onClose, onError }: { onClose: () => void; onEr
       setSamples(v.settings.sampleFolders.join('\n'))
       setVst3(v.settings.vst3Folders.join('\n'))
       setTail(v.settings.tailCapSeconds)
-      setOutput({ audioDriver: v.settings.audioDriver ?? 'wasapi', audioDevice: v.settings.audioDevice ?? '', audioLatencyMs: v.settings.audioLatencyMs ?? 30 })
+      setOutput({ audioDriver: v.settings.audioDriver ?? 'wasapi', audioDevice: v.settings.audioDevice ?? '', audioLatencyMs: v.settings.audioLatencyMs ?? 30, playback: v.settings.playback ?? 'browser' })
     }).catch(e => onError((e as Error).message))
     api.audioDevices().then(setDevices).catch(e => setDevicesError((e as Error).message))
   }, [onError])
@@ -98,7 +98,7 @@ export function SettingsDialog({ onClose, onError }: { onClose: () => void; onEr
   const save = async () => {
     const settings: AppSettings = { osuSongsFolder: songs.trim().replace(/^"|"$/g, '') || null, sampleFolders: lines(samples), vst3Folders: lines(vst3), tailCapSeconds: tail, ...output }
     setError(null)
-    try { setView(await api.setSettings(settings)); setSaved(true) } catch (e) { setError((e as Error).message) }
+    try { const next = await api.setSettings(settings); setView(next); setSaved(true); onSaved(next.settings) } catch (e) { setError((e as Error).message) }
   }
   return (
     <Dialog title="Settings" onClose={onClose} actions={<>
@@ -129,7 +129,7 @@ export function SettingsDialog({ onClose, onError }: { onClose: () => void; onEr
           <span className="dim">seconds a rendered sample may ring on after it ends (reverb and delay tails)</span>
         </label>
         <div className="field">
-          <span>Plug-in audition output</span>
+          <span>Audio output</span>
           <div className="output-row">
             <select value={output.audioDriver} onChange={e => { setOutput({ ...output, audioDriver: e.target.value as AppSettings['audioDriver'], audioDevice: '' }); setSaved(false) }}>
               <option value="wasapi">WASAPI (shared)</option>
@@ -145,8 +145,16 @@ export function SettingsDialog({ onClose, onError }: { onClose: () => void; onEr
             </label>}
           </div>
           <small className="dim">{devicesError ? `Could not list the devices: ${devicesError}`
-            : 'Where a plug-in window\'s ▶ plays. ASIO uses the buffer size set in its own control panel. The arrangement still plays through the system output for now.'}</small>
+            : 'Where a plug-in window\'s ▶ plays, and the arrangement when it plays here. ASIO uses the buffer size set in its own control panel.'}</small>
         </div>
+        <label className="field">
+          <span>Arrangement playback</span>
+          <select value={output.playback} onChange={e => { setOutput({ ...output, playback: e.target.value as AppSettings['playback'] }); setSaved(false) }}>
+            <option value="browser">Browser audio (the system's default output)</option>
+            <option value="native">The audio output above (WASAPI or ASIO)</option>
+          </select>
+          <small className="dim">The audio output above plays the song, stems, hits and click from the app itself, so an interface's ASIO driver can be used.</small>
+        </label>
         <small className="dim mono">{view.file}</small>
       </div>}
       {error && <p className="error-text">{error}</p>}
