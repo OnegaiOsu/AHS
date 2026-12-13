@@ -264,6 +264,44 @@ public sealed class ProjectSession
         return moved;
     }
 
+    /// <summary>
+    /// Pastes hits (Ctrl+V, Ctrl+D), one undo step: on each lane given, the hits now in
+    /// [<paramref name="start"/>, <paramref name="end"/>) are removed and the given times added, as
+    /// pasting over a time selection replaces what was there. Returns how many were added.
+    /// </summary>
+    /// <remarks>With a source range (a drag of the selection) that range is emptied first: a move.</remarks>
+    public int PasteHits(IReadOnlyDictionary<string, List<double>> lanes, double start, double end, double? fromStart = null, double? fromEnd = null)
+    {
+        int added = 0;
+        Edit($"{(fromStart is null ? "Paste" : "Move")} {lanes.Values.Sum(t => t.Count)} hits", () =>
+        {
+            if (fromStart is { } a && fromEnd is { } b)
+                foreach (string lane in lanes.Keys) ClearRange(lane, a, b);
+            foreach (var (lane, times) in lanes)
+            {
+                ClearRange(lane, start, end);
+                foreach (double t in times.Where(t => t >= 0)) { Correct(lane, t, add: true); added++; }
+            }
+        });
+        return added;
+    }
+
+    /// <summary>Removes every hit of the lanes in [start, end) (Delete, Ctrl+X), one undo step.</summary>
+    public int DeleteHits(IReadOnlyList<string> lanes, double start, double end)
+    {
+        int removed = 0;
+        Edit($"Delete hits in {lanes.Count} lane{(lanes.Count == 1 ? "" : "s")}", () => { foreach (string lane in lanes) removed += ClearRange(lane, start, end); });
+        return removed;
+    }
+
+    private int ClearRange(string lane, double start, double end)
+    {
+        var own = Hits.Where(h => string.Equals(h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), lane, StringComparison.OrdinalIgnoreCase)
+                                  && !h.Silent && h.OutputTime >= start - 0.0005 && h.OutputTime < end - 0.0005).ToList();
+        foreach (var hit in own) Correct(lane, hit.Time, add: false);
+        return own.Count;
+    }
+
     private void Correct(string lane, double time, bool add)
     {
         var fixes = Fixes(lane);

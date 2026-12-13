@@ -131,6 +131,11 @@ export const api = {
   /** Several hits at once, one undo step (draw mode). */
   addHits: (lane: string, times: number[]) => call<Project>('POST', '/api/hits/add-many', { lane, times }),
   /** Moves a lane's hits in [start, end) onto a grid of `division` slots per beat, one undo step. */
+  /** Pastes hits (times in song seconds) over [start, end) of each lane; with `from` that range is emptied first (a move). One undo step. */
+  pasteHits: (lanes: Record<string, number[]>, start: number, end: number, from?: { start: number; end: number }) =>
+    call<Project>('POST', '/api/hits/paste', { lanes, start, end, fromStart: from?.start ?? null, fromEnd: from?.end ?? null }),
+  /** Removes every hit of the lanes in [start, end). One undo step. */
+  deleteHits: (lanes: string[], start: number, end: number) => call<Project>('POST', '/api/hits/delete-range', { lanes, start, end }),
   quantise: (lane: string, start: number, end: number, division: number) => call<Project>('POST', '/api/hits/quantise', { lane, start, end, division }),
   /** Each lane's sample box: start and end in ms (0 = the sample's end) and gain in dB. */
   clips: () => call<Record<string, ClipTrim>>('GET', '/api/clips'),

@@ -15,7 +15,7 @@ import { MidiTrackRows, PianoRoll } from './MidiTracks'
 import { NewLaneDialog, type LaneChoice } from './shell/NewLaneDialog'
 import { laneOf, midi, useMidi } from './midi'
 import { Playhead } from './Playhead'
-import { useShortcuts, withKeys } from './shortcuts'
+import { focus, useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
 
 /** Lanes in rack order, with the server's sample-lane names. */
@@ -62,8 +62,14 @@ const MIN_WINDOW = 20, MAX_WINDOW = 60
 const MIN_PX_PER_SEC = 2, MAX_PX_PER_SEC = 800
 /** A wheel handler for a canvas: `horizontal` means a plain wheel scrolls the song (the timeline). */
 type WheelHandler = (e: WheelEvent, canvas: HTMLCanvasElement, horizontal: boolean) => void
-/** Starts picking the autofill window from where the pointer went down (seconds), following it until release. */
-type WindowDrag = (anchor: number, canvas: HTMLCanvasElement) => void
+/**
+ * Starts a time selection from where the pointer went down (seconds), following it until release.
+ * From a lane it covers that lane, and the lanes the pointer is dragged across; from the ruler, every lane.
+ */
+type WindowDrag = (anchor: number, canvas: HTMLCanvasElement, lane?: string) => void
+
+/** What Ctrl+C or Ctrl+X took: each lane's hits as offsets from the selection start, and the selection's length. */
+let clipboard: { length: number; lanes: Record<string, number[]> } | null = null
 
 type Props = {
   project: Project
@@ -87,7 +93,10 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   const [clips, setClips] = useState<Record<string, ClipTrim>>({})
   const [drawMode, setDrawMode] = useState(false)
   const clipSlot = useClipSlot()
-  const [window_, setWindow] = useState<Span | null>(null)     // the autofill example window
+  // The time selection (Live's): drag over lanes, or the ruler for every lane. Autofill uses it as its window.
+  const [window_, setWindow] = useState<Span | null>(null)
+  const [selLanes, setSelLanes] = useState<string[] | null>(null)   // the lanes it covers; null: every lane
+  const [selDrag, setSelDrag] = useState<number | null>(null)       // seconds the selection is being dragged by
   const [selectedSection, setSelectedSection] = useState(0)
   const [pickerLane, setPickerLane] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
@@ -239,7 +248,16 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     return () => window.removeEventListener('hsassist:new-lane', open)
   })
 
+  // The editing keys act on the lanes when they were clicked last (else the clip view handles them).
+  const onLanes = (action: () => void) => () => { if (focus.area === 'lanes') action() }
   useShortcuts({
+    copy: onLanes(() => { copySelection() }),
+    cut: onLanes(() => { if (copySelection()) deleteSelection('Cutting') }),
+    paste: onLanes(() => paste()),
+    duplicate: onLanes(() => duplicate()),
+    deleteSelection: onLanes(() => { if (window_) deleteSelection() }),
+    selectAll: onLanes(() => { setWindow({ start: 0, end: duration }); setSelLanes(null) }),
+    stopAll: () => { setWindow(null); setSelLanes(null) },
     newLane: () => setNewLane(true),
     newMidiTrack: () => void addMidiTrack(),
     playStop: () => void togglePlay(),
@@ -309,20 +327,26 @@ export function Editor({ project, setProject, engine, onError }: Props) {
   // ---- Autofill window: Shift+drag on the timeline or a lane, or 30 s from the playhead ----------
   // Dragging across the timeline or an empty part of a lane picks the window; it never grows past
   // 60 s, and shows its length (amber while under 20 s) as it is dragged.
-  const beginWindow = useCallback<WindowDrag>((anchorTime, canvas) => {
+  const beginWindow = useCallback<WindowDrag>((anchorTime, canvas, lane) => {
     const rect = canvas.getBoundingClientRect()
     const timeAt = (x: number) => Math.max(0, Math.min(duration, view.start + (x - rect.left) / view.pxPerSec))
     const anchor = snapTime(anchorTime)
-    const follow = (x: number) => {
-      const t = snapTime(timeAt(x))
-      const length = Math.min(MAX_WINDOW, Math.abs(t - anchor))
-      setWindow(t >= anchor ? { start: anchor, end: anchor + length } : { start: anchor - length, end: anchor })
+    const order = laneViews(project).map(l => l.id)
+    setSelLanes(lane ? [lane] : null)
+    const follow = (m: MouseEvent) => {
+      const t = snapTime(timeAt(m.clientX))
+      setWindow(t >= anchor ? { start: anchor, end: t } : { start: t, end: anchor })
+      if (!lane) return
+      // Dragged up or down across other lanes: the selection covers every lane in between.
+      const over = (document.elementFromPoint(m.clientX, m.clientY) as HTMLElement | null)?.closest<HTMLElement>('[data-lane]')?.dataset.lane
+      const a = order.indexOf(lane), b = over ? order.indexOf(over) : -1
+      if (a >= 0 && b >= 0) setSelLanes(order.slice(Math.min(a, b), Math.max(a, b) + 1))
     }
-    const move = (m: MouseEvent) => follow(m.clientX)
+    const move = (m: MouseEvent) => follow(m)
     const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
-  }, [duration, snapTime, view])
+  }, [duration, project, snapTime, view])
   const windowLength = window_ ? window_.end - window_.start : 0
   const windowOk = windowLength >= MIN_WINDOW - 0.01 && windowLength <= MAX_WINDOW + 0.01
   const autofill = async (lane: string) => {
@@ -342,6 +366,60 @@ export function Editor({ project, setProject, engine, onError }: Props) {
     } finally {
       setBusy(null)
     }
+  }
+
+  // ---- Copy and paste, as in Live --------------------------------------------------------
+  // The keys act on the time selection on its lanes; Ctrl+V pastes at the selection's start, else at
+  // the playhead, replacing what is there for the copied length. One lane copied goes into the
+  // selected lane; several go back into the same lanes. Each is one undo step.
+  const laneIds = laneViews(project).map(l => l.id)
+  const inSelection = (id: string) => selLanes === null || selLanes.includes(id)
+  const hitsIn = (lanes: string[], s: Span, at = s.start) => Object.fromEntries(lanes.map(id => [id,
+    project.hits.filter(h => h.sampleLane === id && !h.silent && h.output >= s.start - 0.0005 && h.output < s.end - 0.0005).map(h => h.output - s.start + at)]))
+  const count = (lanes: Record<string, number[]>) => Object.values(lanes).reduce((n, t) => n + t.length, 0)
+  const needSelection = () => onError('Select a time range first: drag over a lane (or the ruler for every lane).', { kind: 'info' })
+  const copySelection = () => {
+    if (!window_) { needSelection(); return false }
+    clipboard = { length: window_.end - window_.start, lanes: hitsIn(selLanes ?? laneIds, window_, 0) }
+    onError(`Copied ${count(clipboard.lanes)} hits from ${Object.keys(clipboard.lanes).length} lane${Object.keys(clipboard.lanes).length === 1 ? '' : 's'}.`, { kind: 'info' })
+    return true
+  }
+  const deleteSelection = (label = 'Deleting') => {
+    if (!window_) { needSelection(); return }
+    const lanes = selLanes ?? laneIds, s = window_
+    void run(`${label} hits`, () => api.deleteHits(lanes, s.start, s.end))
+  }
+  const paste = () => {
+    if (!clipboard) { onError('Nothing copied yet: select a time range and press Ctrl+C.', { kind: 'info' }); return }
+    const at = window_?.start ?? snapTime(position)
+    const copied = Object.entries(clipboard.lanes)
+    const target = copied.length === 1 && selectedLane && laneIds.includes(selectedLane) ? [[selectedLane, copied[0][1]] as const] : copied.filter(([id]) => laneIds.includes(id))
+    if (target.length === 0) { onError('The copied lanes are gone: select a lane to paste into.', { kind: 'info' }); return }
+    const lanes = Object.fromEntries(target.map(([id, times]) => [id, times.map(t => t + at)]))
+    const length = clipboard.length
+    void run(`Pasting ${count(lanes)} hits`, () => api.pasteHits(lanes, at, at + length))
+    setWindow({ start: at, end: at + length })
+    setSelLanes(target.map(([id]) => id))
+  }
+  const duplicate = () => {
+    if (!window_) {
+      const lane = laneViews(project).find(l => l.id === selectedLane)
+      if (lane) void run(`Duplicating ${lane.label}`, () => api.duplicateInstrument(lane.id))
+      return
+    }
+    // After itself, and the selection moves onto the copy, so Ctrl+D again repeats it.
+    const s = window_, length = s.end - s.start, lanes = selLanes ?? laneIds
+    const copy = hitsIn(lanes, s, s.end)
+    void run(`Duplicating ${count(copy)} hits`, () => api.pasteHits(copy, s.end, s.end + length))
+    setWindow({ start: s.end, end: s.end + length })
+  }
+  /** Drops a dragged selection `offset` seconds away: moves its hits, or copies them with Ctrl. */
+  const dropSelection = (offset: number, copy: boolean) => {
+    if (!window_ || Math.abs(offset) < 0.002) return
+    const s = window_, lanes = selLanes ?? laneIds
+    const moved = hitsIn(lanes, s, s.start + offset)
+    void run(`${copy ? 'Copying' : 'Moving'} ${count(moved)} hits`, () => api.pasteHits(moved, s.start + offset, s.end + offset, copy ? undefined : s))
+    setWindow({ start: s.start + offset, end: s.end + offset })
   }
 
   // ---- Section edits ----------------------------------------------------------------------
@@ -498,8 +576,10 @@ export function Editor({ project, setProject, engine, onError }: Props) {
           )}
           {laneViews(project).map(lane => (<Fragment key={lane.id}>
             <LaneRow lane={lane} project={project} view={view} engine={engine} onWheel={onWheel}
-                     snapDiv={snapDiv} window_={window_} onBeginWindow={beginWindow} snapTime={snapTime}
+                     snapDiv={snapDiv} window_={inSelection(lane.id) ? window_ : null} onBeginWindow={(t, c) => beginWindow(t, c, lane.id)} snapTime={snapTime}
+                     selDrag={selDrag} onSelDrag={setSelDrag} onDropSelection={dropSelection}
                      onMove={(from, to) => run(`Moving a ${lane.label} hit`, () => api.moveHit(lane.id, from, to))}
+                     onCopyHit={to => run(`Copying a ${lane.label} hit`, () => api.addHit(lane.id, to))}
                      sectionIndex={selectedSection}
                      muted={muted.has(lane.id)} soloed={soloed.has(lane.id)} selected={selectedLane === lane.id} height={trackHeight}
                      onSelectSection={setSelectedSection} onMoveCut={moveCut}
@@ -722,8 +802,7 @@ function drawWindows(ctx: CanvasRenderingContext2D, project: Project, view: View
   for (const run of project.autofills ?? []) ctx.strokeRect(x(run.start) + 0.5, 0.5, x(run.end) - x(run.start), height - 1)
   if (current) {
     const length = current.end - current.start
-    const ok = length >= MIN_WINDOW - 0.01 && length <= MAX_WINDOW + 0.01
-    const colour = cssVar(ok ? '--accent' : '--warn')
+    const colour = cssVar('--accent')
     const x0 = x(current.start), x1 = x(current.end)
     ctx.globalAlpha = 0.14
     ctx.fillStyle = colour
@@ -733,7 +812,8 @@ function drawWindows(ctx: CanvasRenderingContext2D, project: Project, view: View
     ctx.fillRect(Math.round(x0), 0, 2, height)
     ctx.fillRect(Math.round(x1) - 2, 0, 2, height)
     if (label) {
-      const text = `${clock(current.start)}–${clock(current.end)} · ${length.toFixed(0)} s${ok ? '' : length < MIN_WINDOW ? ' (needs 20)' : ''}`
+      const bars = barAt(project, current.end - 0.001) - barAt(project, current.start) + 1
+      const text = `${clock(current.start)}–${clock(current.end)} · ${length < 10 ? length.toFixed(2) : length.toFixed(0)} s · ${bars} bar${bars === 1 ? '' : 's'}`
       ctx.font = '600 12px Segoe UI'
       const w = ctx.measureText(text).width + 10
       ctx.fillStyle = colour
@@ -1016,13 +1096,14 @@ function AudioTrack({ name, label, project, view, onWheel, engine, level, onLeve
 
 // ---- One lane: header and hits ------------------------------------------------------------
 
-function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, onDropSample, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
+function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeginWindow, snapTime, onMove, onCopyHit, selDrag, onSelDrag, onDropSelection, sectionIndex, muted, soloed, selected, onSelect, onSolo, height, onSelectSection, onMoveCut, onDropSample, level, onLevel, onMute, onPick, onPreview, onUseClosest, onAdd, onReject, onRemoveLane, onConfirm, onDuplicate, onRename, onNote }: {
   soloed: boolean; selected: boolean; onSelect: () => void; onSolo: () => void; height: number
   onSelectSection: (index: number) => void; onMoveCut: (index: number, bar: number) => void
   onDropSample: (path: string) => void
   lane: LaneView; project: Project; view: View; engine: AudioEngine; onWheel: WheelHandler
   snapDiv: number; window_: Span | null; onBeginWindow: WindowDrag
-  snapTime: (t: number) => number; onMove: (from: number, to: number) => void
+  snapTime: (t: number) => number; onMove: (from: number, to: number) => void; onCopyHit: (to: number) => void
+  selDrag: number | null; onSelDrag: (offset: number | null) => void; onDropSelection: (offset: number, copy: boolean) => void
   windowOk: boolean; busy: boolean; onConfirmWindow: () => void; onAutofill: () => void
   onDuplicate: () => void; onRename: () => void; onNote: () => void
   sectionIndex: number; muted: boolean; level: number; onLevel: (level: number) => void
@@ -1078,13 +1159,21 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
     ctx.translate(0, title)
     const body = h - title
     drawGrid(ctx, project, view, w, body, snapDiv)
-    drawWindows(ctx, project, view, body, window_)
+    drawWindows(ctx, project, view, body, window_ && selDrag !== null ? { start: window_.start + selDrag, end: window_.end + selDrag } : window_)
     const width = hitWidth(project, view, snapDiv)
     for (const hit of hits) {
       if (dragging && hit === dragging.hit) continue
       const x = (hit.output - view.start) * view.pxPerSec
       if (x < -width || x > w + 2) continue
       drawHit(ctx, hit, x, body, colour, width)
+    }
+    // The selection being dragged: its hits where they would land.
+    if (window_ && selDrag !== null) {
+      ctx.globalAlpha = 0.55
+      for (const hit of hits)
+        if (hit.output >= window_.start - 0.0005 && hit.output < window_.end - 0.0005)
+          drawHit(ctx, hit, (hit.output + selDrag - view.start) * view.pxPerSec, body, colour, width)
+      ctx.globalAlpha = 1
     }
     if (dragging) {
       const x = (dragging.to - view.start) * view.pxPerSec
@@ -1097,11 +1186,11 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
       ctx.fillStyle = cssVar('--accent')
       ctx.fillRect((barStart(project, cutDraft.bar) - view.start) * view.pxPerSec - 1, 0, 3, h)
     }
-  }, [project, view, lane.colour, sectionIndex, shown.join('|'), snapDiv, window_, hits, dragging, cutDraft])
+  }, [project, view, lane.colour, sectionIndex, shown.join('|'), snapDiv, window_, hits, dragging, cutDraft, selDrag])
   useNativeWheel(ref, false, onWheel)
 
   return (
-    <div className={`lane ${selected ? 'selected' : ''} ${dropping ? 'dropping' : ''}`} style={{ flex: `0 0 ${height}px`, maxHeight: 'none' }}
+    <div data-lane={lane.id} className={`lane ${selected ? 'selected' : ''} ${dropping ? 'dropping' : ''}`} style={{ flex: `0 0 ${height}px`, maxHeight: 'none' }}
          onDragOver={e => { if (e.dataTransfer.types.includes(SAMPLE_DRAG)) { e.preventDefault(); setDropping(true) } }}
          onDragLeave={() => setDropping(false)}
          onDrop={e => { const path = e.dataTransfer.getData(SAMPLE_DRAG); setDropping(false); if (path) { e.preventDefault(); onSelect(); onDropSample(path) } }}>
@@ -1184,8 +1273,27 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
             const dx = (t - h.output) * view.pxPerSec
             return dx >= -3 && dx <= width + 3
           }).sort((a, b) => Math.abs(a.output - t) - Math.abs(b.output - t))[0]
+          if (!near && window_ && t >= window_.start && t < window_.end) {
+            // Inside the time selection: a drag moves its hits (Ctrl: copies them), a click adds a hit.
+            const downX = e.clientX
+            let offset: number | null = null
+            const move = (m: MouseEvent) => {
+              if (offset === null && Math.abs(m.clientX - downX) < 5) return
+              offset = snapTime(window_.start + (m.clientX - downX) / view.pxPerSec) - window_.start
+              onSelDrag(offset)
+            }
+            const up = (m: MouseEvent) => {
+              window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up)
+              onSelDrag(null)
+              if (offset === null) onAdd(t)
+              else onDropSelection(offset, m.ctrlKey)
+            }
+            window.addEventListener('mousemove', move)
+            window.addEventListener('mouseup', up)
+            return
+          }
           if (!near) {
-            // Empty space: a click adds a hit, a drag picks the autofill window.
+            // Empty space: a click adds a hit, a drag makes a time selection.
             const downX = e.clientX, canvas = ref.current!
             const move = (m: MouseEvent) => {
               if (Math.abs(m.clientX - downX) < 5) return
@@ -1211,7 +1319,8 @@ function LaneRow({ lane, project, view, engine, onWheel, snapDiv, window_, onBeg
             // A click checks a detected hit (it becomes confirmed); a click on a confirmed one removes it.
             if (!moved) { if (near.confirmed) onReject(near.time); else onConfirm(near.time); return }
             const to = snapTime(near.output + (m.clientX - startX) / view.pxPerSec)
-            if (Math.abs(to - near.output) > 0.002) onMove(near.time, to)
+            // Ctrl+drag copies the hit, as in Live.
+            if (Math.abs(to - near.output) > 0.002) { if (m.ctrlKey) onCopyHit(to); else onMove(near.time, to) }
           }
           window.addEventListener('mousemove', move)
           window.addEventListener('mouseup', up)

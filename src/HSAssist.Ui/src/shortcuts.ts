@@ -12,6 +12,7 @@ export type ShortcutId =
   | 'modeOriginal' | 'modePattern' | 'modeLayered' | 'modeReplaced'
   | 'tap'
   | 'renameLane' | 'automationMode' | 'hotSwap' | 'gridNarrower' | 'gridWider' | 'gridTriplet' | 'gridSnap' | 'gridAdaptive' | 'drawMode' | 'splitClip' | 'zoomToSelection' | 'zoomBack' | 'toggleBrowser' | 'showClipView' | 'showDeviceView' | 'goToStart' | 'metronome'
+  | 'copy' | 'cut' | 'paste' | 'duplicate' | 'deleteSelection' | 'selectAll'
   | 'save' | 'saveAs' | 'exportOsu' | 'openSettings' | 'cheatSheet' | 'newLane' | 'newMidiTrack'
   | 'pickerNext' | 'pickerPrevious' | 'pickerUse' | 'pickerBack'
 
@@ -73,6 +74,19 @@ export const SHORTCUTS: Shortcut[] = [
     match: e => e.ctrlKey && !e.shiftKey && !e.altKey && key(e) === 't' },
   { id: 'newMidiTrack', keys: 'Ctrl+Shift+T', description: 'New MIDI track (notes for an instrument such as Serum)', scope: 'editor', prevent: true,
     match: e => e.ctrlKey && e.shiftKey && !e.altKey && key(e) === 't' },
+  // Editing, as in Live: they act on the area last clicked (the lanes, or the clip view below).
+  { id: 'copy', keys: 'Ctrl+C', description: 'Copy the hits in the time selection (or the selected notes)', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !e.altKey && !typing(e) && key(e) === 'c' },
+  { id: 'cut', keys: 'Ctrl+X', description: 'Cut the hits in the time selection (or the selected notes)', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !e.altKey && !typing(e) && key(e) === 'x' },
+  { id: 'paste', keys: 'Ctrl+V', description: 'Paste at the selection, else at the playhead, into the selected lane', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !e.altKey && !typing(e) && key(e) === 'v' },
+  { id: 'duplicate', keys: 'Ctrl+D', description: 'Duplicate the time selection after itself (no selection: the selected lane)', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !e.altKey && !typing(e) && key(e) === 'd' },
+  { id: 'deleteSelection', keys: 'Delete', description: 'Delete the hits in the time selection (or the selected notes)', scope: 'editor', prevent: true,
+    match: e => !typing(e) && (e.key === 'Delete' || e.key === 'Backspace') },
+  { id: 'selectAll', keys: 'Ctrl+A', description: 'Select the whole song on every lane (or every note)', scope: 'editor', prevent: true,
+    match: e => e.ctrlKey && !e.shiftKey && !e.altKey && !typing(e) && key(e) === 'a' },
   { id: 'renameLane', keys: 'Ctrl+R', description: 'Rename the selected lane', scope: 'editor', prevent: true,
     match: e => e.ctrlKey && !e.shiftKey && !typing(e) && key(e) === 'r' },
   { id: 'splitClip', keys: 'Ctrl+E', description: 'Split the section at the playhead', scope: 'editor', prevent: true,
@@ -112,6 +126,18 @@ export const SHORTCUTS: Shortcut[] = [
   { id: 'pickerUse', keys: 'Enter', description: 'Use the sample', scope: 'picker', prevent: true, match: e => pickerKey(e, 'Enter') },
   { id: 'pickerBack', keys: 'Esc', description: 'Back to the lane\'s sample, then close', scope: 'picker', prevent: true, match: e => pickerKey(e, 'Escape') },
 ]
+
+/**
+ * Which area the editing keys act on, as in Live: the one last clicked, the lanes (arrangement) or
+ * the clip view under them (detail).
+ */
+export const focus = { area: 'lanes' as 'lanes' | 'detail' }
+if (typeof window !== 'undefined')
+  window.addEventListener('mousedown', e => {
+    const t = e.target as HTMLElement | null
+    if (t?.closest('.piano-roll, .clip-view')) focus.area = 'detail'
+    else if (t?.closest('.editor')) focus.area = 'lanes'
+  }, true)
 
 const byId = new Map(SHORTCUTS.map(s => [s.id, s]))
 

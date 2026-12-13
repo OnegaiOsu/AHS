@@ -151,6 +151,9 @@ api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.Ad
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
 api.MapPost("/hits/move", (AppState s, MoveRequest request) => Mutate(s, p => p.MoveHit(request.Lane, request.From, request.To)));
 api.MapPost("/hits/add-many", (AppState s, AddHitsRequest request) => Mutate(s, p => p.AddHits(request.Lane, request.Times)));
+// Copy and paste (Ctrl+C/X/V/D, Delete) over a time selection, one undo step each.
+api.MapPost("/hits/paste", (AppState s, PasteRequest request) => Mutate(s, p => p.PasteHits(request.Lanes, request.Start, request.End, request.FromStart, request.FromEnd)));
+api.MapPost("/hits/delete-range", (AppState s, RangeRequest request) => Mutate(s, p => p.DeleteHits(request.Lanes, request.Start, request.End)));
 api.MapPost("/hits/quantise", (AppState s, QuantiseRequest request) => Mutate(s, p => p.QuantiseHits(request.Lane, request.Start, request.End, request.Division)));
 api.MapPost("/export", (AppState s) => s.Session is null ? Results.NotFound() : Results.Json(new { path = s.Session.ExportMidi() }));
 api.MapPost("/export/mp3", (AppState s, Mp3Request request) =>
@@ -335,6 +338,8 @@ record SampleRequest(string? Path);
 record AutofillRequest(double Start, double End, string? Lane = null);
 record MoveRequest(string Lane, double From, double To);
 record QuantiseRequest(string Lane, double Start, double End, int Division);
+record PasteRequest(Dictionary<string, List<double>> Lanes, double Start, double End, double? FromStart = null, double? FromEnd = null);
+record RangeRequest(List<string> Lanes, double Start, double End);
 record AddHitsRequest(string Lane, List<double> Times);
 record ProjectRequest(string Folder);
 record AutoDetectRequest(bool On);

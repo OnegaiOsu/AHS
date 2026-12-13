@@ -86,3 +86,49 @@ public sealed class LiveMixerTests
         Assert.False(mixer.Playing);
     }
 }
+
+/// <summary>
+/// What a lane's devices receive. Question from testing: Pro-Q 3's analyser on a kick lane looked as
+/// wide as the whole song. A device that records its input shows it gets the lane's hits and nothing
+/// of the song, stems or other lanes.
+/// </summary>
+public sealed class LaneInputTests
+{
+    private sealed class Recorder : NativeProcessor
+    {
+        public readonly List<float> Heard = [];
+        public override void Process(float[] l, float[] r, int n) { for (int i = 0; i < n; i++) Heard.Add(l[i]); }
+    }
+
+    [Fact]
+    public void A_lane_device_hears_only_its_lanes_hits()
+    {
+        const int rate = 48000;
+        var song = new[] { Enumerable.Repeat(0.5f, rate).ToArray(), Enumerable.Repeat(0.5f, rate).ToArray() };
+        var recorder = new Recorder();
+        LiveLaneState Lane(string id, NativeProcessor? device) => new()
+        {
+            Id = id, Devices = device is null ? [] : [new LiveChainDevice { Id = "rec", Native = device, Bypass = false }],
+            L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2],
+        };
+        float[][] Hit(float v) { var d = new float[200]; Array.Fill(d, v); return [d, (float[])d.Clone()]; }
+        var prepared = new LivePrepared
+        {
+            Rate = rate, Song = song, SongSeconds = 1,
+            Lanes = [Lane("kick", recorder), Lane("snare", null)],
+            Hits = [new(1000, 0, Hit(0.25f), 0, 200, 1, 1, 1, 1, []), new(1000, 1, Hit(0.125f), 0, 200, 1, 1, 1, 1, [])],
+        };
+        var mixer = new LiveMixer(rate);
+        mixer.Load(prepared);
+        mixer.SetMix(new LiveMix(1, 1, 1, [], new() { ["kick"] = 1, ["snare"] = 1 }, [], null, false));
+        mixer.Play(0);
+        var buffer = new float[4800 * 2];
+        mixer.Read(buffer);
+        // The device heard silence, then exactly the kick hit (0.25) for its 200 frames: no song (0.5), no snare (0.125).
+        Assert.All(recorder.Heard.Take(1000), v => Assert.Equal(0f, v));
+        Assert.All(recorder.Heard.Skip(1000).Take(199), v => Assert.Equal(0.25f, v, 5));
+        Assert.All(recorder.Heard.Skip(1200), v => Assert.Equal(0f, v));
+        // The output has all three: song + kick + snare.
+        Assert.Equal(0.5f + 0.25f + 0.125f, buffer[2 * 1010], 3);
+    }
+}
