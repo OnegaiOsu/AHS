@@ -153,7 +153,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             }).Where(x => x.Plugin is not null).ToArray();
             float[][]? data = h.Sample is { } path && File.Exists(path) ? Audio(path) : null;
             return new LiveHitState((long)Math.Round(h.Time * rate), h.Lane, data, h.Start, h.End > 0 ? h.End : data?[0].Length ?? 0,
-                                    h.Left, h.Right, h.Step, h.Velocity, parameters);
+                                    h.Left, h.Right, h.Step, h.Velocity, parameters,
+                                    h.Note is { } note ? Math.Clamp(note, 0, 127) : -1, h.NoteSeconds is { } length ? Math.Max(1, (int)(length * rate)) : 0);
         }).OrderBy(h => h.Frame).ToArray();
         int perBar = Math.Max(1, a.BeatsPerBar);
         var prepared = new LivePrepared

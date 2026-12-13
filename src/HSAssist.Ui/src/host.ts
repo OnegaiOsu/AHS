@@ -66,6 +66,14 @@ export async function browseForPreset(): Promise<string | null> {
   return answer
 }
 
+/** Windows' Open dialog for a MIDI file (desktop app); in a browser, a typed path. */
+export async function browseForMidi(): Promise<string | null> {
+  if (!webview) return window.prompt('Path of the .mid file')?.trim().replace(/^"|"$/g, '') || null
+  const answer = reply<string | null>('browsed')
+  webview.postMessage({ browse: true, kind: 'midi' })
+  return answer
+}
+
 /** Full paths of dropped files (desktop app only; a plain browser does not reveal them). */
 export async function pathsOf(files: FileList): Promise<string[] | null> {
   if (!webview?.postMessageWithAdditionalObjects || files.length === 0) return null

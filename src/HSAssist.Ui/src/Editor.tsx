@@ -11,6 +11,8 @@ import { ClipView } from './Clip'
 import { createPortal } from 'react-dom'
 import { SAMPLE_DRAG } from './shell/Browser'
 import { TimingTrack } from './shell/TimingTrack'
+import { MidiTrackRows, PianoRoll } from './MidiTracks'
+import { laneOf, midi, useMidi } from './midi'
 import { Playhead } from './Playhead'
 import { useShortcuts, withKeys } from './shortcuts'
 import { transport, useTransport } from './transport'
@@ -369,6 +371,8 @@ export function Editor({ project, setProject, engine, onError }: Props) {
 
   // The clip view shows the selected lane (else the first) in the selected section.
   const clipLane = laneViews(project).find(l => l.id === selectedLane) ?? laneViews(project)[0]
+  const midiTracks = useMidi()
+  const midiTrack = midiTracks.find(t => laneOf(t) === selectedLane)
   const clipSamples = (() => {
     if (!clipLane) return { files: [] as string[], auto: true }
     const groups = project.soundLanes[clipLane.id] ?? []
@@ -508,6 +512,7 @@ export function Editor({ project, setProject, engine, onError }: Props) {
                                                height={Math.max(48, Math.round(trackHeight * 0.75))} />}
           </Fragment>
           ))}
+          <MidiTrackRows project={project} view={view} engine={engine} />
           <div className="add-lanes">
             <span className="dim" title="A type you already have adds another lane of it, with its own sample and hits">Add instrument:</span>
             {LANES.map(l => {
@@ -529,6 +534,14 @@ export function Editor({ project, setProject, engine, onError }: Props) {
             }} title="Any other sound: its own lane name and MIDI note">
               <span className="swatch" style={{ background: PERC.colour }} /> Other…
             </button>
+            <button onClick={async () => {
+              try {
+                const track = await midi.add()
+                if (track) layout.set(l => ({ selectedLane: laneOf(track), regions: { ...l.regions, detail: true }, detailView: 'clip' }))
+              } catch (e) { onError((e as Error).message) }
+            }} title="A MIDI track: notes you draw (or import from a .mid) played live by a plug-in instrument such as Serum, with the song">
+              <span className="swatch" style={{ background: 'var(--accent)' }} /> MIDI track
+            </button>
           </div>
         </div>
 
@@ -544,7 +557,9 @@ export function Editor({ project, setProject, engine, onError }: Props) {
         </div>
       </div>
 
-      {clipSlot && clipLane && createPortal(
+      {clipSlot && midiTrack && createPortal(
+        <PianoRoll project={project} track={midiTrack} engine={engine} snapDiv={snapDiv} onError={onError} />, clipSlot)}
+      {clipSlot && clipLane && !midiTrack && createPortal(
         <ClipView project={project} lane={clipLane} sectionName={section.name} span={span} snapDiv={snapDiv} engine={engine}
                   samples={clipSamples.files} auto={clipSamples.auto}
                   trim={clips[clipLane.id] ?? { startMs: 0, endMs: 0, gainDb: 0 }} onTrim={t => changeClip(clipLane.id, t)}

@@ -174,3 +174,9 @@
 .device-panel.instrument { width: 250px; border-color: var(--accent); }
 .device-cpu { font-size: 10px; }
 .controlbar .live-on { color: var(--positive); border-color: var(--positive); }
+
+/* MIDI tracks: rows in the arrangement and the piano roll in the clip view. */
+.lane.midi-track .midi-instrument { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.piano-roll { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; }
+.piano-scroll { overflow-y: auto; min-height: 0; position: relative; }
+.piano-scroll canvas { position: absolute; inset: 0; display: block; }

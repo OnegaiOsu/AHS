@@ -170,10 +170,11 @@ public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? I
 /// One hit: when, on which lane (index into the lanes), the sample (a float WAV at the engine's rate;
 /// null on an instrument lane), its sample box in frames, its gain per side (velocity, osu! volume,
 /// box gain and pan), its speed (pitch), the instrument velocity, and the plug-in parameter values it
-/// sets ("deviceId:parameterId").
+/// sets ("deviceId:parameterId"). A MIDI track's note gives its own pitch and length (<see cref="Note"/>,
+/// <see cref="NoteSeconds"/>); a drum lane's instrument plays the lane's note.
 /// </summary>
 public sealed record LiveHit(double Time, int Lane, string? Sample, int Start, int End, float Left, float Right, double Step,
-                             float Velocity, Dictionary<string, double>? Parameters = null);
+                             float Velocity, Dictionary<string, double>? Parameters = null, int? Note = null, double? NoteSeconds = null);
 
 public sealed record LiveTrack(string Name, string Path);
 

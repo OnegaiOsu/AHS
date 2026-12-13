@@ -312,6 +312,19 @@ public sealed class NativeEngine : IDisposable
                 }
             }
         }
+        // MIDI tracks: lanes whose instrument plays each note at its own pitch, length and velocity.
+        foreach (var track in MidiTracks.Load(p).Tracks)
+        {
+            var chain = chains.Of(track.Lane);
+            if (chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
+            var devices = chain.Devices.Where(d => !LaneChain.IsNative(d) && LaneChain.Installed(d))
+                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
+            lanes.Add(new LiveLane(track.Lane, devices, new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, instrument.Bypass)));
+            if (track.Muted) continue;
+            int index = lanes.Count - 1;
+            foreach (var n in track.Notes)
+                hits.Add(new(n.Time, index, null, 0, 0, 1, 1, 1, (float)n.Velocity, null, n.Pitch, n.Length));
+        }
         Call(Ops.LiveLoad, new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds), Slow);
     }
 

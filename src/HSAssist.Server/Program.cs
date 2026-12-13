@@ -41,6 +41,7 @@ api.MapProjectFiles();
 AppSettings.MapSettings(api);
 api.MapPlugins();
 api.MapChains();
+api.MapMidi();
 HSAssist.Server.Playback.EngineEndpoints.MapEngine(api);
 HSAssist.Server.Playback.LiveCompare.MapCompare(api);
 

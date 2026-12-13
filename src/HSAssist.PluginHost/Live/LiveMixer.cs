@@ -36,6 +36,8 @@ internal sealed class LiveLaneState
     public int Note { get; init; }
     public int NoteFrames { get; init; }
     public float[] L = [], R = [];
+    /// <summary>For the instrument: the clock at which each pitch's latest note ends (so Stop can end it).</summary>
+    public readonly long[] NoteEnds = new long[128];
     /// <summary>Delay line (stereo, interleaved) of <see cref="Delay"/> frames.</summary>
     public float[] DelayLine = [];
     public int Delay;
@@ -46,7 +48,7 @@ internal sealed class LiveLaneState
 
 /// <summary>A hit ready for the audio thread: frame, lane, data and how it plays, and the automated parameters it sets.</summary>
 internal sealed record LiveHitState(long Frame, int Lane, float[][]? Data, int Start, int End, float Left, float Right, double Step, float Velocity,
-                                    (Vst3Plugin Plugin, uint Id, double Value)[] Parameters);
+                                    (Vst3Plugin Plugin, uint Id, double Value)[] Parameters, int Note = -1, int NoteFrames = 0);
 
 /// <summary>Everything one play needs, prepared on the UI thread and handed to the audio thread whole.</summary>
 internal sealed class LivePrepared
@@ -205,7 +207,17 @@ internal sealed class LiveMixer : ISampleProvider
         var p = _prepared;
         var g = _gains;
         Array.Clear(_busL, 0, n); Array.Clear(_busR, 0, n); Array.Clear(_directL, 0, n); Array.Clear(_directR, 0, n);
-        if (_stopVoices) { foreach (var v in _voices) v.Active = false; _stopVoices = false; }
+        if (_stopVoices)
+        {
+            foreach (var v in _voices) v.Active = false;
+            _stopVoices = false;
+            // Notes still held (a long MIDI note) end now rather than at their scheduled off.
+            if (p is not null)
+                foreach (var lane in p.Lanes)
+                    if (lane.Instrument is { } instrument)
+                        for (int note = 0; note < 128; note++)
+                            if (lane.NoteEnds[note] > instrument.Clock) { instrument.Plugin.ScheduleNoteOff(instrument.Clock, note, 0f, 0); lane.NoteEnds[note] = 0; }
+        }
         if (_pendingPreview is { } preview) { _pendingPreview = null; foreach (var v in preview) Take()?.CopyFrom(v); }
         if (p is null) { Finish(output, n, g); return; }
         foreach (var lane in p.Lanes) { Array.Clear(lane.L, 0, n); Array.Clear(lane.R, 0, n); }
@@ -310,8 +322,11 @@ internal sealed class LiveMixer : ISampleProvider
         var lane = p.Lanes[h.Lane];
         if (lane.Instrument is { Bypass: false } instrument)
         {
-            instrument.Plugin.ScheduleNoteOn(instrument.Clock + offset, lane.Note, Math.Clamp(h.Velocity, 0.01f, 1f), 0);
-            instrument.Plugin.ScheduleNoteOff(instrument.Clock + offset + lane.NoteFrames, lane.Note, 0f, 0);
+            int note = h.Note >= 0 ? h.Note : lane.Note, frames = h.NoteFrames > 0 ? h.NoteFrames : lane.NoteFrames;
+            long on = instrument.Clock + offset, off = on + frames;
+            instrument.Plugin.ScheduleNoteOn(on, note, Math.Clamp(h.Velocity, 0.01f, 1f), 0);
+            instrument.Plugin.ScheduleNoteOff(off, note, 0f, 0);
+            lane.NoteEnds[note] = Math.Max(lane.NoteEnds[note], off);
             return;
         }
         if (h.Data is not null && Take() is { } v) v.Set(h.Data, h.Start, h.End, h.Left, h.Right, h.Step, h.Lane, offset, direct: false);

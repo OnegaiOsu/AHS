@@ -6,6 +6,7 @@ import { osuApi } from '../osuApi'
 import { useShortcuts, withKeys } from '../shortcuts'
 import type { Notify } from '../toast'
 import { PluginList } from './PluginList'
+import { laneOf, useMidi } from '../midi'
 import { DEVICE_DRAG } from './DeviceChain'
 import { chains, NATIVE_DEVICES } from '../chains'
 
@@ -45,8 +46,10 @@ export function Browser({ project, setProject, engine, status, onError }: {
   const shown = useMemo(() => (place ? results.filter(r => r.path.toLowerCase().startsWith(place.toLowerCase())) : results).slice(0, 300),
     [place, results])
   const lane = project.instruments.find(i => i.id === selectedLane) ?? project.instruments[0]
-  const laneId = lane?.id ?? null
-  const laneLabel = lane ? (lane.name ?? lane.id) : 'a lane'
+  // A selected MIDI track takes plug-ins (its instrument) like a lane.
+  const midiTrack = useMidi().find(t => laneOf(t) === selectedLane)
+  const laneId = midiTrack ? laneOf(midiTrack) : lane?.id ?? null
+  const laneLabel = midiTrack ? midiTrack.name : lane ? (lane.name ?? lane.id) : 'a lane'
   const addNative = async (laneId: string, path: string, name: string) => {
     try {
       await chains.add(laneId, path, '')

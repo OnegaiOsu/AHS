@@ -8,6 +8,7 @@ import { withKeys } from '../shortcuts'
 import { slots } from '../slots'
 import { Timing } from '../Timing'
 import { DeviceChain } from './DeviceChain'
+import { laneOf, useMidi } from '../midi'
 import './shell.css'
 
 /** A bar between two regions that resizes the one it belongs to. */
@@ -30,8 +31,10 @@ function Splitter({ axis, size, min, max, invert, onSize }: {
 /** The detail region (bottom): the selected lane's clip or its device chain, or the song's timing. */
 function Detail({ project, engine, onError, onTimingApplied }: { project: Project; engine: AudioEngine; onError: Notify; onTimingApplied: () => void }) {
   const { detailView, selectedLane } = useLayout()
+  const midiTrack = useMidi().find(t => laneOf(t) === selectedLane)
   const lane = project.instruments.find(i => i.id === selectedLane) ?? project.instruments[0]
   const samples = lane ? project.laneSamples[lane.id]?.files ?? [] : []
+  const tracks = useMidi()
   return (
     <div className="region detail">
       <div className="region-title">
@@ -41,11 +44,15 @@ function Detail({ project, engine, onError, onTimingApplied }: { project: Projec
                 title={withKeys('Device view', 'showDeviceView')}>Device</button>
         <button className={detailView === 'timing' ? 'on' : ''} onClick={() => layout.set(l => ({ detailView: 'timing', sizes: { ...l.sizes, detail: Math.max(l.sizes.detail, 360) } }))}
                 title="The song's timing: red lines, offset, and where it came from">Timing</button>
-        {detailView !== 'timing' && <select value={lane?.id ?? ''} onChange={e => layout.set({ selectedLane: e.target.value })}>
+        {detailView !== 'timing' && <select value={midiTrack ? laneOf(midiTrack) : lane?.id ?? ''} onChange={e => layout.set({ selectedLane: e.target.value })}>
           {project.instruments.map(i => <option key={i.id} value={i.id}>{i.name ?? i.id}</option>)}
+          {tracks.map(t => <option key={t.id} value={laneOf(t)}>{t.name} (MIDI)</option>)}
         </select>}
       </div>
       {detailView === 'timing' ? <div className="timing-slot"><Timing engine={engine} onError={onError} onApplied={onTimingApplied} /></div>
+        : midiTrack && detailView === 'device'
+          ? <DeviceChain lane={laneOf(midiTrack)} laneLabel={midiTrack.name} onError={onError} position={() => engine.position} />
+        : midiTrack ? <div className="clip-slot" ref={slots.setClip} />
         : !lane ? <p className="dim">No lanes yet.</p>
         : detailView === 'clip'
           ? <div className="clip-slot" ref={slots.setClip}>
