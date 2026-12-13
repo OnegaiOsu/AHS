@@ -45,6 +45,16 @@ public static class Ops
     public const string SetState = "setState";
     public const string Render = "render";
     public const string RenderNote = "renderNote";
+    public const string Benchmark = "benchmark";
+    public const string LiveOpen = "liveOpen";
+    public const string LiveClose = "liveClose";
+    public const string LiveLoad = "liveLoad";
+    public const string LivePlay = "livePlay";
+    public const string LiveStop = "liveStop";
+    public const string LiveMix = "liveMix";
+    public const string LiveState = "liveState";
+    public const string LivePreview = "livePreview";
+    public const string LiveBounce = "liveBounce";
     public const string OpenEditor = "openEditor";
     public const string EditorState = "editorState";
     public const string CloseEditor = "closeEditor";
@@ -128,3 +138,57 @@ public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, stri
 public sealed record RenderNoteArgs(RenderDevice Instrument, int Note, double Velocity, double LengthSeconds, string Output,
                                     RenderRules Rules, int SampleRate = 44100, int BlockSize = 512, bool Musical = true, double Bpm = 120,
                                     int WarmupBlocks = 2, int WarmupMs = 0);
+
+/// <summary>Times each device's process() over <see cref="Seconds"/> of signal in blocks of <see cref="BlockSize"/> (instruments get a note every 250 ms).</summary>
+public sealed record BenchmarkArgs(List<RenderDevice> Devices, int SampleRate = 48000, int BlockSize = 128, double Seconds = 10);
+
+/// <summary>Per device: microseconds per block (mean, 99th percentile, worst), against the block's real-time budget.</summary>
+public sealed record BenchmarkResult(double BudgetMicroseconds, List<DeviceTiming> Devices);
+public sealed record DeviceTiming(string Name, bool Instrument, double MeanMicroseconds, double P99Microseconds, double MaxMicroseconds);
+
+// ---- Live playback: the arrangement plays in the plug-in host, lanes through their live chains ----
+
+/// <summary>
+/// The output to open: "wasapi" (shared), "wasapi-exclusive" or "asio", a device or driver name (empty:
+/// default), and the buffer; or "offline": no device, the engine runs only for <see cref="Ops.LiveBounce"/>.
+/// </summary>
+public sealed record LiveOutput(string Driver = "wasapi", string Device = "", int LatencyMs = 10);
+
+public sealed record LiveOpenResult(int SampleRate, int LatencyFrames, string Name);
+
+/// <summary>A device of a lane's live chain (its id is the chain device's, so a window and an automation curve find it).</summary>
+public sealed record LiveDevice(string Id, string Path, string ClassId, string State, bool Bypass);
+
+/// <summary>A lane: its effects in order, and an instrument that plays its note instead of samples (null: samples).</summary>
+public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25);
+
+/// <summary>
+/// One hit: when, on which lane (index into the lanes), the sample (a float WAV at the engine's rate;
+/// null on an instrument lane), its sample box in frames, its gain per side (velocity, osu! volume,
+/// box gain and pan), its speed (pitch), the instrument velocity, and the plug-in parameter values it
+/// sets ("deviceId:parameterId").
+/// </summary>
+public sealed record LiveHit(double Time, int Lane, string? Sample, int Start, int End, float Left, float Right, double Step,
+                             float Velocity, Dictionary<string, double>? Parameters = null);
+
+public sealed record LiveTrack(string Name, string Path);
+
+/// <summary>Everything a play needs; audio files are float WAV at the engine's rate.</summary>
+public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<LiveLane> Lanes, List<LiveHit> Hits,
+                                     List<double> Beats, int BeatsPerBar, double SongSeconds);
+
+/// <summary>Gains (linear, squared from the sliders), lane mutes, the loop and the click.</summary>
+public sealed record LiveMix(double Master, double Song, double Pattern, Dictionary<string, double> Stems, Dictionary<string, double> Lanes,
+                             List<string> MutedLanes, double[]? Loop, bool Metronome);
+
+public sealed record LivePlayArgs(double From);
+
+public sealed record LivePreviewArgs(string Path, int Start = 0, int End = 0, float Gain = 1);
+
+/// <summary>The engine now: transport, CPU (share of the buffer's time the callback took), latencies, errors, per-device CPU.</summary>
+public sealed record LiveState(bool Open, bool Playing, double Position, double CpuPercent, double PeakCpuPercent, int SampleRate,
+                               int OutputLatencyFrames, int PluginLatencyFrames, string Output, string? Error, bool Previewing,
+                               Dictionary<string, double> DeviceCpu);
+
+/// <summary>Plays the loaded arrangement from <see cref="From"/> for <see cref="Seconds"/> into a float WAV, as the output would hear it, in callbacks of <see cref="BlockFrames"/>.</summary>
+public sealed record LiveBounceArgs(double From, double Seconds, string Output, int BlockFrames = 256);

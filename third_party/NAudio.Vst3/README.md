@@ -14,3 +14,6 @@ files were removed and the COM types marked `partial`), plus one fix:
 
 NAudio is MIT licensed, copyright Mark Heath (see THIRD-PARTY-NOTICES.md). When a NAudio.Vst3
 release fixes the Event size, go back to the package and delete this folder.
+
+Also added: `Vst3Plugin.QueueProcessorParameter(id, value)`, which queues a value for the processor
+without touching the edit controller (live playback sets automated parameters from the audio thread).

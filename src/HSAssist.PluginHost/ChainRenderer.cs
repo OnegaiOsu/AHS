@@ -157,6 +157,47 @@ internal static class ChainRenderer
         return (audio, latency, capped);
     }
 
+    /// <summary>How long each device's process() takes per block, as the live engine would call it.</summary>
+    public static BenchmarkResult Benchmark(BenchmarkArgs args)
+    {
+        var timings = new List<DeviceTiming>();
+        var random = new Random(1);
+        foreach (var d in args.Devices)
+        {
+            using var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
+            var cls = module.GetClasses().First(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
+            using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize);
+            BusPatch.Apply(plugin);
+            if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
+            int block = args.BlockSize, inCh = Math.Max(1, plugin.InputChannelCount), outCh = Math.Max(1, plugin.OutputChannelCount);
+            var input = new float[block * inCh];
+            var output = new float[block * outCh];
+            int blocks = (int)(args.Seconds * args.SampleRate / block), every = (int)(0.25 * args.SampleRate);
+            if (plugin.IsInstrument)
+            {
+                plugin.ResetEventSchedule();
+                for (long t = 0; t < (long)blocks * block; t += every)
+                {
+                    plugin.ScheduleNoteOn(t, 48 + (int)(t / every % 24), 0.8f, 0);
+                    plugin.ScheduleNoteOff(t + every / 2, 48 + (int)(t / every % 24), 0f, 0);
+                }
+            }
+            var times = new double[blocks];
+            var watch = new Stopwatch();
+            for (int b = 0; b < blocks; b++)
+            {
+                if (!plugin.IsInstrument)
+                    for (int i = 0; i < input.Length; i++) input[i] = (float)(random.NextDouble() * 0.2 - 0.1);
+                watch.Restart();
+                plugin.Process(input, output, block);
+                times[b] = watch.Elapsed.TotalMicroseconds;
+            }
+            var warm = times.Skip(Math.Min(blocks / 10, 50)).OrderBy(t => t).ToArray();
+            timings.Add(new(cls.Name ?? "", plugin.IsInstrument, warm.Average(), warm[(int)(warm.Length * 0.99)], warm[^1]));
+        }
+        return new(args.BlockSize * 1e6 / args.SampleRate, timings);
+    }
+
     internal static (int Rate, float[][] Audio) Read(string path)
     {
         using var file = new WaveFileReader(path);

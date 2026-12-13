@@ -1,0 +1,298 @@
+using System.Diagnostics;
+using System.Runtime;
+using HSAssist.Plugins;
+using NAudio.CoreAudioApi;
+using NAudio.Vst3;
+using NAudio.Wave;
+
+namespace HSAssist.PluginHost.Live;
+
+/// <summary>
+/// Live playback in the plug-in host: owns the audio output (WASAPI or ASIO) and one live instance
+/// of every lane device, prepares arrangements for <see cref="LiveMixer"/> on the UI thread, and keeps
+/// instances across edits (a device whose plug-in is unchanged keeps playing, tails and all, and its
+/// open window stays connected). Runs on the host's UI thread, as every plug-in call outside the
+/// audio callback does.
+/// </summary>
+internal sealed class LiveEngine(Control ui) : IDisposable
+{
+    private sealed class Instance
+    {
+        public required Vst3Module Module;
+        public required LiveChainDevice Device;
+        public required string Plugin;       // path|classId
+        public required string AppliedState;
+    }
+
+    private IWavePlayer? _output;
+    private LiveMixer? _mixer;
+    private LiveOutput? _outputChoice;
+    private string _outputName = "";
+    private int _outputLatency;
+    private string? _error;
+    private readonly Dictionary<string, Instance> _instances = [];
+    private readonly Dictionary<string, (DateTime Modified, float[][] Data)> _audio = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Stopwatch _sinceState = Stopwatch.StartNew();
+
+    /// <summary>The live instance of a lane device (lane/device id), for its editor window and parameter list.</summary>
+    public Vst3Plugin? InstanceOf(string lane, string device) =>
+        _instances.TryGetValue(Key(lane, device), out var i) ? i.Device.Plugin : null;
+
+    /// <summary>Marks a live instance's state as current (its window changed it), so a reload does not overwrite it.</summary>
+    public void Adopt(string lane, string device, string state)
+    {
+        if (_instances.TryGetValue(Key(lane, device), out var i)) i.AppliedState = state;
+    }
+
+    private static string Key(string lane, string device) => $"{lane}/{device}";
+
+    public LiveOpenResult Open(LiveOutput choice)
+    {
+        if (_output is not null && _mixer is not null && choice == _outputChoice && _output.PlaybackState == PlaybackState.Playing)
+            return new(_mixer.Rate, _outputLatency, _outputName);
+        Close();
+        // The audio callback allocates nothing in its steady state; the collector stays out of its way.
+        GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
+        _error = null;
+        int rate;
+        if (choice.Driver == "offline")
+        {
+            _mixer = new LiveMixer(48000);
+            _outputLatency = 0;
+            _outputName = "offline";
+            _outputChoice = choice;
+            return new(48000, 0, _outputName);
+        }
+        if (choice.Driver == "asio")
+        {
+            var names = AsioOut.GetDriverNames();
+            if (names.Length == 0) throw new InvalidOperationException("No ASIO driver is installed.");
+            string name = names.FirstOrDefault(n => n == choice.Device) ?? names[0];
+            var asio = new AsioOut(name);
+            rate = asio.IsSampleRateSupported(48000) ? 48000 : 44100;
+            _mixer = new LiveMixer(rate);
+            asio.Init(_mixer);
+            _outputLatency = asio.PlaybackLatency;
+            _outputName = $"ASIO: {name}";
+            _output = asio;
+        }
+        else
+        {
+            using var devices = new MMDeviceEnumerator();
+            var device = string.IsNullOrEmpty(choice.Device) ? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia)
+                : devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).FirstOrDefault(d => d.FriendlyName == choice.Device)
+                  ?? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+            bool exclusive = choice.Driver == "wasapi-exclusive";
+            using (var client = device.CreateAudioClient()) rate = exclusive ? 48000 : client.MixFormat.SampleRate;
+            var builder = new WasapiPlayerBuilder().WithDevice(device).WithEventSync().WithLatency(Math.Clamp(choice.LatencyMs, 3, 200))
+                .WithMmcssThreadPriority("Pro Audio");
+            builder = exclusive ? builder.WithExclusiveMode() : builder.WithSharedMode().WithLowLatency(true);
+            var player = builder.Build();
+            _mixer = new LiveMixer(rate);
+            player.Init(_mixer);
+            _outputLatency = (int)(Math.Clamp(choice.LatencyMs, 3, 200) / 1000.0 * rate);
+            _outputName = $"WASAPI{(exclusive ? " exclusive" : "")}: {device.FriendlyName}";
+            _output = player;
+        }
+        _output.PlaybackStopped += (_, e) => { if (e.Exception is not null) _error = e.Exception.Message; };
+        _output.Play();
+        _outputChoice = choice;
+        return new(rate, _outputLatency, _outputName);
+    }
+
+    public void Close()
+    {
+        try { _output?.Stop(); } catch (Exception) { /* already stopped */ }
+        _output?.Dispose();
+        _output = null;
+        _mixer = null;
+        _outputChoice = null;
+        foreach (var i in _instances.Values) { i.Device.Plugin.Dispose(); i.Module.Dispose(); }
+        _instances.Clear();
+        _audio.Clear();
+    }
+
+    private LiveMixer Mixer => _mixer ?? throw new InvalidOperationException("The live output is not open.");
+
+    /// <summary>
+    /// Prepares an arrangement and hands it to the audio thread. Devices whose plug-in is unchanged
+    /// keep their live instance (a changed state is loaded into it); new ones are created at the
+    /// engine's rate; ones no longer used are let go once the audio thread is past them.
+    /// </summary>
+    public object? Load(LiveArrangement a)
+    {
+        var mixer = Mixer;
+        int rate = mixer.Rate;
+        var used = new HashSet<string>();
+        var lanes = new List<LiveLaneState>();
+        foreach (var lane in a.Lanes)
+        {
+            var devices = lane.Devices.Where(d => LaneChainInstalled(d.Path)).Select(d => Live(lane.Id, d, rate, used)).ToArray();
+            var instrument = lane.Instrument is { } i && LaneChainInstalled(i.Path) ? Live(lane.Id, i, rate, used) : null;
+            lanes.Add(new LiveLaneState
+            {
+                Id = lane.Id, Devices = devices, Instrument = instrument, Note = lane.Note,
+                NoteFrames = Math.Max(1, (int)(lane.NoteSeconds * rate)),
+                L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk],
+            });
+        }
+        int maxLatency = lanes.Count == 0 ? 0 : lanes.Max(l => l.Latency);
+        foreach (var lane in lanes)
+        {
+            lane.Delay = maxLatency - lane.Latency;
+            lane.DelayLine = new float[Math.Max(1, lane.Delay) * 2];
+        }
+        var hits = a.Hits.Select(h =>
+        {
+            var lane = h.Lane >= 0 && h.Lane < lanes.Count ? lanes[h.Lane] : null;
+            var parameters = (h.Parameters ?? []).Select(kv =>
+            {
+                var parts = kv.Key.Split(':');
+                var device = lane?.Devices.FirstOrDefault(d => d.Id == parts[0]) ?? (lane?.Instrument?.Id == parts[0] ? lane.Instrument : null);
+                return device is not null && parts.Length == 2 && uint.TryParse(parts[1], out uint id) ? (device.Plugin, id, kv.Value) : default;
+            }).Where(x => x.Plugin is not null).ToArray();
+            float[][]? data = h.Sample is { } path && File.Exists(path) ? Audio(path) : null;
+            return new LiveHitState((long)Math.Round(h.Time * rate), h.Lane, data, h.Start, h.End > 0 ? h.End : data?[0].Length ?? 0,
+                                    h.Left, h.Right, h.Step, h.Velocity, parameters);
+        }).OrderBy(h => h.Frame).ToArray();
+        int perBar = Math.Max(1, a.BeatsPerBar);
+        var prepared = new LivePrepared
+        {
+            Rate = rate,
+            Song = a.Song is { } song && File.Exists(song) ? Audio(song) : null,
+            Stems = a.Stems.Where(s => File.Exists(s.Path)).Select(s => (s.Name, Audio(s.Path))).ToArray(),
+            Lanes = [.. lanes], Hits = hits,
+            Clicks = a.Beats.Select((t, i) => ((long)Math.Round(t * rate), i % perBar == 0)).ToArray(),
+            SongSeconds = a.SongSeconds, MaxLatency = maxLatency,
+        };
+        mixer.Load(prepared);
+        // Instances no longer in any lane go once the audio thread has moved to the new arrangement.
+        var gone = _instances.Where(kv => !used.Contains(kv.Key)).ToList();
+        foreach (var (key, _) in gone) _instances.Remove(key);
+        if (gone.Count > 0)
+        {
+            var timer = new System.Windows.Forms.Timer { Interval = 500 };
+            timer.Tick += (_, _) =>
+            {
+                timer.Dispose();
+                foreach (var (_, i) in gone) { i.Device.Plugin.Dispose(); i.Module.Dispose(); }
+            };
+            timer.Start();
+        }
+        return new { maxLatency, hits = hits.Length, lanes = lanes.Count, instances = _instances.Count };
+    }
+
+    private static bool LaneChainInstalled(string path) => Directory.Exists(path) || File.Exists(path);
+
+    private LiveChainDevice Live(string lane, LiveDevice d, int rate, HashSet<string> used)
+    {
+        string key = Key(lane, d.Id), plugin = $"{d.Path}|{d.ClassId}";
+        used.Add(key);
+        if (_instances.TryGetValue(key, out var known) && known.Plugin == plugin)
+        {
+            if (known.AppliedState != d.State && d.State.Length > 0)
+            {
+                known.Device.Plugin.LoadState(Convert.FromBase64String(d.State));
+                known.AppliedState = d.State;
+            }
+            if (known.Device.Bypass == d.Bypass) return known.Device;
+            // Bypass is the lane's choice: a new wrapper around the same instance.
+            var rewrapped = new LiveChainDevice { Id = d.Id, Plugin = known.Device.Plugin, Bypass = d.Bypass, Clock = known.Device.Clock };
+            rewrapped.Allocate(LiveMixer.Chunk);
+            known.Device = rewrapped;
+            return rewrapped;
+        }
+        if (known is not null) { _instances.Remove(key); var old = known; ui.BeginInvoke(() => { old.Device.Plugin.Dispose(); old.Module.Dispose(); }); }
+        var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
+        var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
+        if (cls is null) { module.Dispose(); throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}."); }
+        var instance = module.CreatePlugin(cls, rate, LiveMixer.Chunk);
+        BusPatch.Apply(instance);
+        if (d.State.Length > 0) instance.LoadState(Convert.FromBase64String(d.State));
+        var device = new LiveChainDevice { Id = d.Id, Plugin = instance, Bypass = d.Bypass };
+        device.Allocate(LiveMixer.Chunk);
+        // A plug-in's first process calls (and its first signal) often set things up: allocate, build
+        // tables. They happen here, off the audio thread, so its first block in the callback is an
+        // ordinary one.
+        var noise = new Random(7);
+        for (int i = 0; i < 16; i++)
+        {
+            for (int k = 0; k < device.In.Length; k++) device.In[k] = i < 12 ? (float)(noise.NextDouble() - 0.5) * 0.5f : 0;
+            instance.Process(device.In, device.Out, LiveMixer.Chunk);
+        }
+        Array.Clear(device.In);
+        if (instance.IsInstrument) instance.ResetEventSchedule();
+        _instances[key] = new Instance { Module = module, Device = device, Plugin = plugin, AppliedState = d.State };
+        return device;
+    }
+
+    /// <summary>A float WAV at the engine's rate, as two channels (kept while unchanged on disk).</summary>
+    private float[][] Audio(string path)
+    {
+        var modified = File.GetLastWriteTimeUtc(path);
+        if (_audio.TryGetValue(path, out var known) && known.Modified == modified) return known.Data;
+        var (_, data) = ChainRenderer.Read(path);
+        float[][] stereo = data.Length >= 2 ? [data[0], data[1]] : [data[0], data[0]];
+        _audio[path] = (modified, stereo);
+        return stereo;
+    }
+
+    public object? Play(LivePlayArgs args) { Mixer.Play(args.From); return null; }
+    public object? Stop() { _mixer?.Stop(); return null; }
+    public object? SetMix(LiveMix mix) { Mixer.SetMix(mix); return null; }
+
+    public object? Preview(LivePreviewArgs args)
+    {
+        var data = Audio(args.Path);
+        Mixer.Preview(data, args.Start, args.End > 0 ? args.End : data[0].Length, args.Gain);
+        return null;
+    }
+
+    /// <summary>Plays the arrangement into a file instead of the device (the live versus export check, and tests).</summary>
+    public object? Bounce(LiveBounceArgs args)
+    {
+        var mixer = Mixer;
+        if (_output is not null) throw new InvalidOperationException("Bounce runs on an offline engine (open with driver \"offline\").");
+        mixer.Play(args.From);
+        int total = (int)(args.Seconds * mixer.Rate), block = Math.Clamp(args.BlockFrames, 16, 8192);
+        var buffer = new float[block * 2];
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args.Output))!);
+        var watch = Stopwatch.StartNew();
+        double worst = 0;
+        var blocks = new List<double>(total / block + 1);
+        using (var writer = new WaveFileWriter(args.Output, WaveFormat.CreateIeeeFloatWaveFormat(mixer.Rate, 2)))
+            for (int done = 0; done < total; done += block)
+            {
+                int n = Math.Min(block, total - done);
+                long started = Stopwatch.GetTimestamp();
+                mixer.Read(buffer.AsSpan(0, n * 2));
+                double took = Stopwatch.GetElapsedTime(started).TotalMicroseconds;
+                worst = Math.Max(worst, took);
+                blocks.Add(took);
+                writer.WriteSamples(buffer, 0, n * 2);
+            }
+        mixer.Stop();
+        double seconds = watch.Elapsed.TotalSeconds;
+        blocks.Sort();
+        return new { args.Output, cpuPercent = Math.Round(seconds / args.Seconds * 100, 1), worstBlockMicroseconds = Math.Round(worst),
+                     p99BlockMicroseconds = Math.Round(blocks[(int)(blocks.Count * 0.99)]), p999BlockMicroseconds = Math.Round(blocks[(int)(blocks.Count * 0.999)]),
+                     budgetMicroseconds = Math.Round(block * 1e6 / mixer.Rate) };
+    }
+
+    public LiveState State()
+    {
+        var mixer = _mixer;
+        double seconds = Math.Max(1e-3, _sinceState.Elapsed.TotalSeconds);
+        _sinceState.Restart();
+        var deviceCpu = new Dictionary<string, double>();
+        if (mixer?.Prepared is { } p)
+            foreach (var lane in p.Lanes)
+                foreach (var d in lane.Devices.Append(lane.Instrument).OfType<LiveChainDevice>())
+                    deviceCpu[$"{lane.Id}/{d.Id}"] = Math.Round(Interlocked.Exchange(ref d.Ticks, 0) / (double)Stopwatch.Frequency / seconds * 100, 2);
+        var (cpu, peak) = mixer?.TakeCpu() ?? (0, 0);
+        return new(mixer is not null, mixer?.Playing == true, mixer?.Position(_outputLatency) ?? 0, Math.Round(cpu, 1), Math.Round(peak, 1),
+                   mixer?.Rate ?? 0, _outputLatency, mixer?.Prepared?.MaxLatency ?? 0, _outputName, _error, mixer?.Previewing == true, deviceCpu);
+    }
+
+    public void Dispose() => Close();
+}

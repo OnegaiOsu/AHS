@@ -14,6 +14,8 @@ internal sealed class Plugins(Control ui) : IDisposable
     private int _next;
 
     public Control Ui { get; } = ui;
+    /// <summary>Live playback: the arrangement and its lane chains in the audio callback.</summary>
+    public Live.LiveEngine Live { get; } = new(ui);
     /// <summary>Sends a line to the app (an event); set by the pipe.</summary>
     public Action<string> Send { get; set; } = _ => { };
 
@@ -29,6 +31,16 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.SetState => SetState(Parse<StateBlob>(args)),
         Ops.Render => ChainRenderer.Render(Parse<RenderArgs>(args)),
         Ops.RenderNote => ChainRenderer.RenderNote(Parse<RenderNoteArgs>(args)),
+        Ops.Benchmark => ChainRenderer.Benchmark(Parse<BenchmarkArgs>(args)),
+        Ops.LiveOpen => Live.Open(Parse<LiveOutput>(args)),
+        Ops.LiveClose => CloseLive(),
+        Ops.LiveLoad => Live.Load(Parse<LiveArrangement>(args)),
+        Ops.LivePlay => Live.Play(Parse<LivePlayArgs>(args)),
+        Ops.LiveStop => Live.Stop(),
+        Ops.LiveMix => Live.SetMix(Parse<LiveMix>(args)),
+        Ops.LiveState => Live.State(),
+        Ops.LivePreview => Live.Preview(Parse<LivePreviewArgs>(args)),
+        Ops.LiveBounce => Live.Bounce(Parse<LiveBounceArgs>(args)),
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
         Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
         Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),
@@ -226,8 +238,11 @@ internal sealed class Plugins(Control ui) : IDisposable
         return null;
     }
 
+    private object? CloseLive() { Live.Close(); return null; }
+
     public void Dispose()
     {
+        Live.Dispose();
         foreach (var editor in _editors.Values.ToList()) editor.Close();
         foreach (int instance in _loaded.Keys.ToList()) Unload(instance);
     }

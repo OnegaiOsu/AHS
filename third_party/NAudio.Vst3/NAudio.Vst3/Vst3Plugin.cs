@@ -1250,6 +1250,16 @@ public sealed class Vst3Plugin : IDisposable
 		ScheduleNote(sampleTime, EventType.NoteOff, channel, pitch, velocity);
 	}
 
+	/// <summary>
+	/// HSAssist addition: queues a parameter value for the processor at offset 0 of the next
+	/// <see cref="M:NAudio.Vst3.Vst3Plugin.Process(System.ReadOnlySpan{System.Single},System.Span{System.Single},System.Int32)" />
+	/// block, without touching the edit controller, so the audio thread can play automation.
+	/// </summary>
+	public void QueueProcessorParameter(uint id, double value)
+	{
+		_immediateParamChanges.Enqueue((id, value));
+	}
+
 	/// <summary>Clears all scheduled events and resets the sample clock to zero.</summary>
 	public void ResetEventSchedule()
 	{
