@@ -211,42 +211,19 @@ public static class OsuEndpoints
     internal static (List<OsuLayer> Layers, int Suggested) Layers(ProjectSession p, OsuSettings settings, bool render = true,
                                                                   PluginService? plugins = null, List<ApplyWarning>? notes = null)
     {
-        // Each lane's plug-in chain, rendered once per distinct sound (named by the chain and its state).
-        var chains = ChainEndpoints.Load(p);
-        var rules = ChainEndpoints.Rules();
         notes ??= [];
-        foreach (var (laneId, chain) in chains.Lanes)
-            foreach (var missing in chain.Missing)
-                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); the lane is exported without it."));
+        var sounds = new SoundNamer(p, plugins, notes);
+        sounds.ReportMissing();
         var order = p.Instruments.ToList();
-        var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
-        var clips = ClipEndpoints.Load(p);
-        string bounces = Path.Combine(WorkFolder(p), "bounce");
+        var automation = sounds.Automation;
+        var clips = sounds.Clips;
         var hits = p.Hits.Where(h => !h.Silent && (!settings.ConfirmedOnly || h.Confirmed)).ToList();
         int suggested = hits.Count(h => !h.Confirmed);
         var layers = new List<OsuLayer>();
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
-        var sounds = new Dictionary<(string, double, double, SampleTrim?, string?), string>();
-        string SoundOf(string lane, string file, AutomationValues v, SampleTrim? trim, double time)
-        {
-            var chain = chains.Of(lane);
-            // Plug-in parameter automation at the hit: only for the lane's active plug-ins.
-            var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
-            var deviceValues = automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
-            string? key = chain.Key(rules) is { } chainKey
-                ? deviceValues.Count == 0 ? chainKey : chainKey + "|" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
-                : null;
-            if (v.NeutralSound && trim is null && key is null) return file;
-            if (sounds.TryGetValue((file, v.Pan, v.Pitch, trim, key), out var done)) return done;
-            if (!render || key is null)
-                return sounds[(file, v.Pan, v.Pitch, trim, key)] = render
-                    ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim)
-                    : SampleBouncer.PathFor(file, v.Pan, v.Pitch, bounces, trim, key);
-            if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to render this lane's chain.");
-            var renderer = ChainEndpoints.Renderer(plugins, lane, chain, rules, Path.Combine(bounces, "tmp"), notes, deviceValues);
-            return sounds[(file, v.Pan, v.Pitch, trim, key)] = SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim, key, renderer);
-        }
+        string SoundOf(string lane, string file, AutomationValues v, SampleTrim? trim, double time) =>
+            render ? sounds.Render(lane, file, v, trim, time) : sounds.Resolve(lane, file, v, trim, time).Path;
         foreach (var lane in hits.GroupBy(h => h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
             var slot = SlotOf(p, settings, lane.Key);
@@ -316,4 +293,77 @@ public static class OsuEndpoints
         plan.TickSamples,
         mapset = plan.Options.MapsetFolder,
     };
+}
+
+/// <summary>
+/// Names (and renders) the file each hit sounds: its sample with the lane's sample box, pitch, plug-in
+/// chain (with the plug-in automation at the hit) and pan baked in. The export and the baked playback
+/// both use it, so they play the same files. A sound is named by everything that makes it different,
+/// so an unchanged sound is found in the bounce cache and never rendered twice.
+/// </summary>
+internal sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<ApplyWarning> notes)
+{
+    private readonly ChainFile _chains = ChainEndpoints.Load(p);
+    private readonly RenderRules _rules = ChainEndpoints.Rules();
+    private readonly string _bounces = Path.Combine(OsuEndpoints.WorkFolder(p), "bounce");
+    private readonly Dictionary<(string, double, double, SampleTrim?, string?), (string Path, Func<string>? Render)> _sounds = [];
+
+    public AutomationFile Automation { get; } = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
+    public Dictionary<string, SampleTrim> Clips { get; } = ClipEndpoints.Load(p);
+    public ChainFile Chains => _chains;
+
+    public void ReportMissing()
+    {
+        foreach (var (laneId, chain) in _chains.Lanes)
+            foreach (var missing in chain.Missing)
+                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); the lane is exported without it."));
+    }
+
+    /// <summary>
+    /// The file a hit's sound is (or will be) in, and how to render it when it is not there yet (null:
+    /// the source itself, or already rendered).
+    /// </summary>
+    public (string Path, Func<string>? Render) Resolve(string lane, string file, AutomationValues v, SampleTrim? trim, double time)
+    {
+        var chain = _chains.Of(lane);
+        var (key, deviceValues) = ChainKeyAt(lane, time);
+        if (v.NeutralSound && trim is null && key is null) return (file, null);
+        var id = (file, v.Pan, v.Pitch, trim, key);
+        if (_sounds.TryGetValue(id, out var known)) return known;
+        string path = SampleBouncer.PathFor(file, v.Pan, v.Pitch, _bounces, trim, key);
+        Func<string>? render = path == file || File.Exists(path) ? null : key is null
+            ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
+            : () =>
+            {
+                if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to render this lane's chain.");
+                var renderer = ChainEndpoints.Renderer(plugins, lane, chain, _rules, Path.Combine(_bounces, "tmp"), notes, deviceValues);
+                return SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, renderer);
+            };
+        return _sounds[id] = (path, render);
+    }
+
+    /// <summary>The hit's sound file, rendered now if it is not in the cache yet.</summary>
+    public string Render(string lane, string file, AutomationValues v, SampleTrim? trim, double time)
+    {
+        var (path, render) = Resolve(lane, file, v, trim, time);
+        if (render is null) return path;
+        string done = render();
+        _sounds[(file, v.Pan, v.Pitch, trim, ChainKeyAt(lane, time).Key)] = (done, null);
+        return done;
+    }
+
+    /// <summary>
+    /// The lane's chain key at a time (null: no active device), with the plug-in automation values at
+    /// that time for the lane's active plug-ins.
+    /// </summary>
+    private (string? Key, List<KeyValuePair<string, double>> DeviceValues) ChainKeyAt(string lane, double time)
+    {
+        var chain = _chains.Of(lane);
+        var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
+        var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
+        string? key = chain.Key(_rules) is { } chainKey
+            ? deviceValues.Count == 0 ? chainKey : chainKey + "|" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
+            : null;
+        return (key, deviceValues);
+    }
 }
