@@ -47,6 +47,8 @@ public static class Ops
     public const string OpenEditor = "openEditor";
     public const string EditorState = "editorState";
     public const string CloseEditor = "closeEditor";
+    public const string SavePreset = "savePreset";
+    public const string LoadPreset = "loadPreset";
     /// <summary>Event: an editor window closed; carries "key" and "state" (base64).</summary>
     public const string EditorClosed = "editorClosed";
     public const string Quit = "quit";
@@ -98,3 +100,6 @@ public sealed record EditorKey(string Key);
 
 public sealed record EditorInfo(string Key, int Width, int Height, bool Reused);
 
+
+/// <summary>A plug-in with a state, and a .vstpreset file to write it to or read a state from.</summary>
+public sealed record PresetArgs(string Path, string ClassId, string State, string File);

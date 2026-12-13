@@ -214,6 +214,9 @@ public static class OsuEndpoints
         var chains = ChainEndpoints.Load(p);
         var rules = ChainEndpoints.Rules();
         notes ??= [];
+        foreach (var (laneId, chain) in chains.Lanes)
+            foreach (var missing in chain.Missing)
+                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); the lane is exported without it."));
         var order = p.Instruments.ToList();
         var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
         var clips = ClipEndpoints.Load(p);

@@ -31,6 +31,8 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
         Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
         Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),
+        Ops.SavePreset => Preset(Parse<PresetArgs>(args), save: true),
+        Ops.LoadPreset => Preset(Parse<PresetArgs>(args), save: false),
         _ => throw new InvalidOperationException($"Unknown operation \"{op}\"."),
     };
 
@@ -157,6 +159,29 @@ internal sealed class Plugins(Control ui) : IDisposable
         _editors[args.Key] = editor;
         var (w, h) = editor.ViewSize;
         return new(args.Key, w, h, false);
+    }
+
+    /// <summary>
+    /// Writes a state as a Steinberg .vstpreset (any VST3 host can load it), or reads one and returns
+    /// the plug-in's state after loading it.
+    /// </summary>
+    private static StateBlob Preset(PresetArgs args, bool save)
+    {
+        using var module = Vst3Module.Load(PluginScanner.Binary(args.Path));
+        var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
+                  ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
+        using var plugin = module.CreatePlugin(cls, 44100, 512);
+        if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
+        if (save)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args.File))!);
+            plugin.SavePreset(args.File);
+            return new(0, args.State);
+        }
+        plugin.LoadPreset(args.File);
+        const int frames = 32;
+        plugin.Process(new float[frames * Math.Max(1, plugin.InputChannelCount)], new float[frames * Math.Max(1, plugin.OutputChannelCount)], frames);
+        return new(0, Convert.ToBase64String(plugin.SaveState()));
     }
 
     private object? CloseEditor(string key)

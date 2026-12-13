@@ -139,3 +139,4 @@
 .plugin-row:hover .plugin-add { visibility: visible; }
 .device-name { text-align: left; border-color: transparent; padding: 0 4px; } .device-name.on { color: var(--accent); }
 .output-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; } .output-row select { max-width: 260px; } .inline-number input { width: 64px; }
+.device.plugin.missing { border-color: var(--error); color: var(--error); }

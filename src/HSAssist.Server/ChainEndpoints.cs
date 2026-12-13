@@ -62,7 +62,9 @@ public static class ChainEndpoints
         {
             d.Id, d.Path, d.ClassId, d.Name, d.Vendor, d.Bypass, stateBytes = (d.State.Length * 3) / 4,
             open = Plugins?.IsOpen(PluginService.EditorKey(outDir, kv.Key, d.Id)) == true,
+            missing = !LaneChain.Installed(d),
         })),
+        rolls = chains.Lanes.ToDictionary(kv => kv.Key, kv => kv.Value.Roll),
         lostEditors = Plugins?.LostEditors,
     };
 
@@ -79,7 +81,7 @@ public static class ChainEndpoints
             int at = list.FindIndex(d => d.Id == id);
             if (at < 0 || list[at].State == state) return;
             list[at] = list[at] with { State = state };
-            chains.Lanes[lane] = new LaneChain(list);
+            chains.Lanes[lane] = chains.Of(lane) with { Devices = list };
             chains.Save(path);
         }
     }
@@ -103,9 +105,10 @@ public static class ChainEndpoints
         lock (Gate)
         {
             var chains = Load(p);
-            var next = change([.. chains.Of(lane).Devices]);
+            var current = chains.Of(lane);
+            var next = change([.. current.Devices]);
             if (next.Count == 0) chains.Lanes.Remove(lane);
-            else chains.Lanes[lane] = new LaneChain(next);
+            else chains.Lanes[lane] = current with { Devices = next };
             chains.Save(PathOf(p));
             return Results.Json(View(chains, p.OutDir));
         }
@@ -171,8 +174,100 @@ public static class ChainEndpoints
                 return Results.BadRequest(new { error = e.Message });
             }
         });
+
+        // Adds a plug-in at the end of the lane's chain (or at index), with its default state.
+        api.MapPost("/chains/{lane}/devices", async (AppState s, PluginService plugins, string lane, AddDevice request) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            try
+            {
+                var host = plugins.Host;
+                var loaded = await host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(request.Path, request.ClassId, 44100, 512), TimeSpan.FromSeconds(30));
+                try
+                {
+                    if (loaded.IsInstrument) return Results.BadRequest(new { error = $"{loaded.Name} is an instrument; a lane's chain takes effects for now." });
+                    var state = await host.CallAsync<StateBlob>(Ops.GetState, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10));
+                    var device = new ChainDevice(Guid.NewGuid().ToString("N")[..8], request.Path, request.ClassId, loaded.Name, loaded.Vendor, state.State);
+                    return Change(p, lane, list => { list.Insert(Math.Clamp(request.Index ?? list.Count, 0, list.Count), device); return list; });
+                }
+                finally
+                {
+                    await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10));
+                }
+            }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or FileNotFoundException or InvalidOperationException)
+            {
+                return Results.BadRequest(new { error = e.Message });
+            }
+        });
+
+        api.MapPut("/chains/{lane}/devices/{id}", (AppState s, string lane, string id, DeviceChange request) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            return Change(p, lane, list =>
+            {
+                int at = list.FindIndex(d => d.Id == id);
+                if (at < 0) return list;
+                var device = list[at] with { Bypass = request.Bypass ?? list[at].Bypass };
+                list.RemoveAt(at);
+                list.Insert(Math.Clamp(request.Index ?? at, 0, list.Count), device);
+                return list;
+            });
+        });
+
+        // Re-roll: every sound of the lane renders anew on the next export.
+        api.MapPost("/chains/{lane}/reroll", (AppState s, string lane) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            lock (Gate)
+            {
+                var chains = Load(p);
+                if (!chains.Lanes.TryGetValue(lane, out var chain)) return Results.BadRequest(new { error = "This lane has no plug-ins." });
+                chains.Lanes[lane] = chain with { Roll = chain.Roll + 1 };
+                chains.Save(PathOf(p));
+                return Results.Json(View(chains, p.OutDir));
+            }
+        });
+
+        // Saves the device's state as a .vstpreset (in the project's presets folder unless a file is given).
+        api.MapPost("/chains/{lane}/devices/{id}/preset", async (AppState s, PluginService plugins, string lane, string id, PresetFile request) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            await plugins.SyncOpenEditors(p.OutDir);
+            var device = Load(p).Of(lane).Devices.FirstOrDefault(d => d.Id == id);
+            if (device is null) return Results.NotFound(new { error = "No such device." });
+            string name = string.Concat($"{lane} {device.Name}".Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            string file = request.File ?? Path.Combine(p.OutDir, "presets", $"{name}.vstpreset");
+            try
+            {
+                await plugins.Host.CallAsync<StateBlob>(Ops.SavePreset, new PresetArgs(device.Path, device.ClassId, device.State, file), TimeSpan.FromSeconds(30));
+                return Results.Json(new { file });
+            }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { return Results.BadRequest(new { error = e.Message }); }
+        });
+
+        // Loads a .vstpreset into the device (its state becomes the preset's).
+        api.MapPut("/chains/{lane}/devices/{id}/preset", async (AppState s, PluginService plugins, string lane, string id, PresetFile request) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            if (request.File is not { } file || !File.Exists(file)) return Results.BadRequest(new { error = "No such preset file." });
+            var device = Load(p).Of(lane).Devices.FirstOrDefault(d => d.Id == id);
+            if (device is null) return Results.NotFound(new { error = "No such device." });
+            if (plugins.IsOpen(PluginService.EditorKey(p.OutDir, lane, id))) return Results.BadRequest(new { error = "Close the plug-in's window first." });
+            try
+            {
+                var state = await plugins.Host.CallAsync<StateBlob>(Ops.LoadPreset, new PresetArgs(device.Path, device.ClassId, device.State, file), TimeSpan.FromSeconds(30));
+                SetState(p.OutDir, lane, id, state.State);
+                return Results.Json(View(Load(p), p.OutDir));
+            }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { return Results.BadRequest(new { error = e.Message }); }
+        });
+
+        api.MapDelete("/chains/{lane}/devices/{id}", (AppState s, string lane, string id) =>
+            s.Session is { } p ? Change(p, lane, list => { list.RemoveAll(d => d.Id == id); return list; }) : Results.NotFound());
     }
 
     public sealed record AddDevice(string Path, string ClassId, int? Index);
+    public sealed record PresetFile(string? File);
     public sealed record DeviceChange(bool? Bypass, int? Index);
 }

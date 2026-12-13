@@ -4,8 +4,8 @@ import { useSyncExternalStore } from 'react'
  * Each lane's plug-in chain (chains.json in the project), loaded once per project and replaced by
  * the server's answer after every change. The export renders the lane's sample through it.
  */
-export type ChainDevice = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; stateBytes: number; open: boolean }
-export type Chains = { lanes: Record<string, ChainDevice[]>; lostEditors?: string | null }
+export type ChainDevice = { id: string; path: string; classId: string; name: string; vendor: string; bypass: boolean; stateBytes: number; open: boolean; missing: boolean }
+export type Chains = { lanes: Record<string, ChainDevice[]>; rolls?: Record<string, number>; lostEditors?: string | null }
 
 async function call<T = Chains>(method: string, url: string, body?: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -40,6 +40,11 @@ export const chains = {
   openEditor: async (laneId: string, id: string) =>
     set((await call<{ chains: Chains }>('POST', `/api/chains/${lane(laneId)}/devices/${id}/editor`)).chains),
   closeEditor: async (laneId: string, id: string) => set(await call('DELETE', `/api/chains/${lane(laneId)}/devices/${id}/editor`)),
+  /** Every sound of the lane renders anew on the next export (plug-ins that vary from render to render). */
+  reroll: async (laneId: string) => set(await call('POST', `/api/chains/${lane(laneId)}/reroll`)),
+  /** Saves the device's settings as a .vstpreset (in the project's presets folder); returns the file. */
+  savePreset: async (laneId: string, id: string) => (await call<{ file: string }>('POST', `/api/chains/${lane(laneId)}/devices/${id}/preset`, {})).file,
+  loadPreset: async (laneId: string, id: string, file: string) => set(await call('PUT', `/api/chains/${lane(laneId)}/devices/${id}/preset`, { file })),
   /** Plays the lane's sample through its chain as set now (open windows included), on the output chosen in Settings. */
   audition: async (laneId: string, id: string) => { await call<unknown>('POST', `/api/chains/${lane(laneId)}/devices/${id}/audition`) },
 }

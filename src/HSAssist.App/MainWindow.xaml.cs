@@ -88,10 +88,12 @@ public partial class MainWindow : Window
             // Windows' Open dialog for Browse: the page gets the chosen song's full path.
             if (message.RootElement.TryGetProperty("browse", out _))
             {
+                // kind "preset": a VST3 preset for a plug-in on a lane; otherwise a song to import.
+                bool preset = message.RootElement.TryGetProperty("kind", out var kind) && kind.GetString() == "preset";
                 var dialog = new Microsoft.Win32.OpenFileDialog
                 {
-                    Title = "Import a song",
-                    Filter = "Songs|*.flac;*.mp3;*.wav;*.ogg;*.m4a;*.aac|All files|*.*",
+                    Title = preset ? "Load a VST3 preset" : "Import a song",
+                    Filter = preset ? "VST3 presets|*.vstpreset|All files|*.*" : "Songs|*.flac;*.mp3;*.wav;*.ogg;*.m4a;*.aac|All files|*.*",
                 };
                 string? chosen = dialog.ShowDialog(this) == true ? dialog.FileName : null;
                 Browser.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new { browsed = chosen }));

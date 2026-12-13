@@ -10,10 +10,20 @@ namespace HSAssist.Plugins;
 /// </summary>
 public sealed record ChainDevice(string Id, string Path, string ClassId, string Name, string Vendor, string State, bool Bypass = false);
 
-/// <summary>A lane's devices in order: the lane's sample goes through each one before it is exported.</summary>
-public sealed record LaneChain(List<ChainDevice> Devices)
+/// <summary>
+/// A lane's devices in order: the lane's sample goes through each one before it is exported.
+/// <see cref="Roll"/> counts re-rolls: each one renders every sound of the lane anew (for plug-ins
+/// that sound a little different each time).
+/// </summary>
+public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
 {
-    public IReadOnlyList<ChainDevice> Active => Devices.Where(d => !d.Bypass).ToList();
+    /// <summary>The devices that render: switched on, and installed on this computer.</summary>
+    public IReadOnlyList<ChainDevice> Active => Devices.Where(d => !d.Bypass && Installed(d)).ToList();
+
+    /// <summary>Active by choice, but missing here (the project came from another computer, or the plug-in was removed).</summary>
+    public IReadOnlyList<ChainDevice> Missing => Devices.Where(d => !d.Bypass && !Installed(d)).ToList();
+
+    public static bool Installed(ChainDevice d) => Directory.Exists(d.Path) || File.Exists(d.Path);
 
     /// <summary>
     /// What makes a rendered sound different: each active device's plug-in and state, and the
@@ -23,7 +33,7 @@ public sealed record LaneChain(List<ChainDevice> Devices)
     {
         var active = Active;
         if (active.Count == 0) return null;
-        var text = new StringBuilder($"chain{ChainFile.Version}|{rules}");
+        var text = new StringBuilder($"chain{ChainFile.Version}|{rules}|roll{Roll}");
         foreach (var d in active) text.Append('|').Append(d.Path.ToLowerInvariant()).Append('|').Append(d.ClassId).Append('|').Append(d.State);
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..12].ToLowerInvariant();
     }
