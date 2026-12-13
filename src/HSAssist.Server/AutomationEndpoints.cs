@@ -37,6 +37,21 @@ public static class AutomationEndpoints
             return Results.Json(View(p), Json);
         });
 
+        // A plug-in parameter's curve on a lane; key is "deviceId:parameterId", values normalised 0..1.
+        api.MapPut("/automation/{lane}/device/{key}", async (AppState s, string lane, string key, HttpRequest http) =>
+        {
+            if (s.Session is not { } p) return Results.NotFound();
+            if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) return Results.BadRequest(new { error = $"No lane {lane}." });
+            if (key.Split(':') is not [var device, var parameter] || device.Length == 0 || !uint.TryParse(parameter, out _))
+                return Results.BadRequest(new { error = "The key is deviceId:parameterId." });
+            var curve = await JsonSerializer.DeserializeAsync<DeviceCurve>(http.Body, Json);
+            if (curve is null) return Results.BadRequest(new { error = "No curve sent." });
+            var file = AutomationFile.Load(PathOf(p));
+            file.SetDevice(lane, key, curve);
+            file.Save(PathOf(p));
+            return Results.Json(View(p), Json);
+        });
+
         api.MapGet("/automation/budget", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(Budget(p), Json));
     }
 
@@ -45,6 +60,7 @@ public static class AutomationEndpoints
     private static object View(ProjectSession p) => new
     {
         lanes = AutomationFile.Load(PathOf(p)).Lanes,
+        devices = AutomationFile.Load(PathOf(p)).Devices,
         ranges = Enum.GetValues<AutomationParameter>().ToDictionary(x => x.ToString(), x =>
         {
             var (min, max, @default, step) = AutomationFile.Range(x);
@@ -62,12 +78,13 @@ public static class AutomationEndpoints
         {
             var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
             var values = hits.Select(h => automation.At(l.Id, h.OutputTime)).ToList();
+            var deviceValues = hits.Select(h => string.Join(';', automation.DeviceValuesAt(l.Id, h.OutputTime).Select(kv => $"{kv.Key}={kv.Value}"))).ToList();
             int files = Math.Max(1, p.LaneSamples(l.Id).Files.Count);
             return new
             {
                 lane = l.Id,
                 hits = hits.Count,
-                sounds = values.Select(v => (v.Pan, v.Pitch)).Distinct().Count() * files,
+                sounds = values.Zip(deviceValues, (v, d) => (v.Pan, v.Pitch, d)).Distinct().Count() * files,
                 volumes = values.Select(v => v.Volume).Distinct().Count(),
             };
         }).ToList();
@@ -78,7 +95,7 @@ public static class AutomationEndpoints
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");
         else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");
         foreach (var lane in lanes.Where(l => l.sounds > 24))
-            warnings.Add($"{lane.lane}: {lane.sounds} distinct sounds; a coarser pan or pitch step would need fewer files");
+            warnings.Add($"{lane.lane}: {lane.sounds} distinct sounds; a coarser pan, pitch or plug-in parameter step would need fewer files");
         return new { lanes, moments, indices, sampleFiles, layers = layers.Count, warnings };
     }
 }

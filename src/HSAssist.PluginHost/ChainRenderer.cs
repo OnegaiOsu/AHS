@@ -42,6 +42,8 @@ internal static class ChainRenderer
         using var plugin = module.CreatePlugin(cls, rate, block);
         if (plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is an instrument; a lane's chain takes effects (instruments come with V8).");
         if (device.State.Length > 0) plugin.LoadState(Convert.FromBase64String(device.State));
+        foreach (var (id, value) in device.Parameters ?? [])
+            if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null) parameter.NormalizedValue = Math.Clamp(value, 0, 1);
         int inCh = plugin.InputChannelCount, outCh = plugin.OutputChannelCount;
         if (inCh == 0 || outCh == 0) throw new InvalidOperationException($"{cls.Name} has no audio {(inCh == 0 ? "input" : "output")}.");
         int latency = (int)Math.Max(0, plugin.LatencySamples);

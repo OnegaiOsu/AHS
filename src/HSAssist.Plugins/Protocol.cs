@@ -81,8 +81,8 @@ public sealed record ParameterInfo(uint Id, string Title, string Units, int Step
 /// <summary>A plug-in's whole state (component and controller), base64 in JSON.</summary>
 public sealed record StateBlob(int Instance, string State);
 
-/// <summary>One device of a chain to render: a fresh instance with this state.</summary>
-public sealed record RenderDevice(string Path, string ClassId, string State);
+/// <summary>One device of a chain to render: a fresh instance with this state, then these parameter values (automation at the hit).</summary>
+public sealed record RenderDevice(string Path, string ClassId, string State, Dictionary<uint, double>? Parameters = null);
 
 /// <summary>
 /// Renders <see cref="Input"/> (a WAV file) through the devices in order and writes

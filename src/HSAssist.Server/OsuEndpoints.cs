@@ -2,6 +2,7 @@ using System.Text.Json;
 using HSAssist.Core.Automation;
 using HSAssist.Core.Refinement;
 using HSAssist.Osu;
+using HSAssist.Plugins;
 
 namespace HSAssist.Server;
 
@@ -227,10 +228,15 @@ public static class OsuEndpoints
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
         var sounds = new Dictionary<(string, double, double, SampleTrim?, string?), string>();
-        string SoundOf(string lane, string file, AutomationValues v, SampleTrim? trim)
+        string SoundOf(string lane, string file, AutomationValues v, SampleTrim? trim, double time)
         {
             var chain = chains.Of(lane);
-            string? key = chain.Key(rules);
+            // Plug-in parameter automation at the hit: only for the lane's active plug-ins.
+            var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
+            var deviceValues = automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
+            string? key = chain.Key(rules) is { } chainKey
+                ? deviceValues.Count == 0 ? chainKey : chainKey + "|" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
+                : null;
             if (v.NeutralSound && trim is null && key is null) return file;
             if (sounds.TryGetValue((file, v.Pan, v.Pitch, trim, key), out var done)) return done;
             if (!render || key is null)
@@ -238,7 +244,7 @@ public static class OsuEndpoints
                     ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim)
                     : SampleBouncer.PathFor(file, v.Pan, v.Pitch, bounces, trim, key);
             if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to render this lane's chain.");
-            var renderer = ChainEndpoints.Renderer(plugins, lane, chain, rules, Path.Combine(bounces, "tmp"), notes);
+            var renderer = ChainEndpoints.Renderer(plugins, lane, chain, rules, Path.Combine(bounces, "tmp"), notes, deviceValues);
             return sounds[(file, v.Pan, v.Pitch, trim, key)] = SampleBouncer.Bounce(file, v.Pan, v.Pitch, bounces, trim, key, renderer);
         }
         foreach (var lane in hits.GroupBy(h => h.Instrument ?? SampleRefinement.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
@@ -251,7 +257,7 @@ public static class OsuEndpoints
                     var values = automation.At(lane.Key, h.OutputTime);
                     double volume = Math.Round(Math.Clamp(values.Volume / 100 * Step(h.Velocity, settings.VelocitySteps), 0.05, 1), 4);
                     double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
-                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(lane.Key, file, values, trim), Volume: volume, Ms: ms));
+                    return MixRenderer.SamplesFor(h, lane.Key, FilesOf).Select(file => (File: SoundOf(lane.Key, file, values, trim, h.OutputTime), Volume: volume, Ms: ms));
                 })
                 .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))

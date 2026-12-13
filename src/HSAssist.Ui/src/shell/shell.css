@@ -166,7 +166,8 @@
 .device-buttons { display: flex; gap: 4px; flex-wrap: wrap; }
 .device-params { display: grid; gap: 4px; min-height: 0; }
 .param-list { display: grid; gap: 2px; max-height: 220px; overflow-y: auto; }
-.param-row { display: grid; grid-template-columns: 90px minmax(60px, 1fr) 70px; gap: 4px; align-items: center; font-size: 11px; }
+.param-row { display: grid; grid-template-columns: 82px minmax(50px, 1fr) 64px 22px; gap: 4px; align-items: center; font-size: 11px; }
 .param-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .param-value { text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); }
 .device-info { font-size: 11px; }
+.param-auto { padding: 0 4px; font-size: 10px; } .param-auto.on { color: var(--accent); border-color: var(--accent); }

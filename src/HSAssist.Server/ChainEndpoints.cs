@@ -23,8 +23,15 @@ public static class ChainEndpoints
     /// back rendered. What a render reports (clipping, a tail cut at the cap) becomes an export warning.
     /// </summary>
     public static Func<AudioBuffer, AudioBuffer> Renderer(PluginService plugins, string lane, LaneChain chain, RenderRules rules,
-                                                          string folder, List<ApplyWarning> notes)
+                                                          string folder, List<ApplyWarning> notes,
+                                                          IReadOnlyList<KeyValuePair<string, double>>? parameterValues = null)
     {
+        // Automated plug-in parameters ("deviceId:parameterId" = value), by device.
+        var overrides = (parameterValues ?? [])
+            .Select(kv => (Parts: kv.Key.Split(':'), kv.Value))
+            .Where(x => x.Parts.Length == 2 && uint.TryParse(x.Parts[1], out _))
+            .GroupBy(x => x.Parts[0])
+            .ToDictionary(g => g.Key, g => g.ToDictionary(x => uint.Parse(x.Parts[1]), x => x.Value));
         // Consecutive plug-ins render in one host call; a built-in device splits the run.
         var steps = new List<(ISampleEffect? Native, List<ChainDevice> Plugins)>();
         foreach (var d in chain.Active)
@@ -36,15 +43,16 @@ public static class ChainEndpoints
         return audio =>
         {
             foreach (var (native, run) in steps)
-                audio = native is not null ? native.Process(audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio);
+                audio = native is not null ? native.Process(audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, overrides);
             return audio;
         };
     }
 
     private static AudioBuffer RenderInHost(PluginService plugins, string lane, List<ChainDevice> run, RenderRules rules,
-                                            string folder, List<ApplyWarning> notes, AudioBuffer audio)
+                                            string folder, List<ApplyWarning> notes, AudioBuffer audio,
+                                            Dictionary<string, Dictionary<uint, double>> overrides)
     {
-        var devices = run.Select(d => new RenderDevice(d.Path, d.ClassId, d.State)).ToList();
+        var devices = run.Select(d => new RenderDevice(d.Path, d.ClassId, d.State, overrides.GetValueOrDefault(d.Id))).ToList();
         string names = string.Join(" → ", run.Select(d => d.Name));
         Directory.CreateDirectory(folder);
         string id = Guid.NewGuid().ToString("N")[..12];

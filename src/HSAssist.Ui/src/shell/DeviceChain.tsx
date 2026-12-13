@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useState } from 'react'
 import { chains, isNative, useChains, type ChainDevice } from '../chains'
 import { browseForPreset } from '../host'
+import { automation, DEVICE_STEP, useAutomation } from '../automation'
+import { layout } from '../layout'
 import type { Notify } from '../toast'
 
 /** The drag type a plug-in or built-in device carries from the browser onto the device view. */
@@ -100,6 +102,16 @@ function DevicePanel({ lane, device: d, busy, run, onError }: {
     setParams(await parameterCall('PUT', lane, d.id, { [id]: value }))
     await chains.load()
   })
+  const automatedCurves = useAutomation()?.devices?.[lane] ?? {}
+  const automated = new Set(Object.keys(automatedCurves))
+  // A: an automation curve for this parameter on the lane, starting at its value; edited in the lane's automation (A).
+  const automate = (p: ParameterInfo) => {
+    const key = `${d.id}:${p.id}`
+    if (automated.has(key)) { layout.set({ showAutomation: true }); return }
+    automation.setDevice(lane, key, { points: [{ time: 0, value: p.value, hold: false }], step: DEVICE_STEP, label: `${d.name}: ${p.title}`, default: p.value })
+    layout.set({ showAutomation: true })
+    onError(`Automating ${d.name}: ${p.title}. Pick it under the lane (Device ${d.name}).`, { kind: 'info' })
+  }
   const q = query.trim().toLowerCase()
   const shown = (params?.parameters ?? []).filter(p => !q || p.title.toLowerCase().includes(q)).slice(0, 60)
   return (
@@ -127,7 +139,8 @@ function DevicePanel({ lane, device: d, busy, run, onError }: {
             {showParams && params && <div className="device-params">
               <input placeholder={`Search ${params.parameters.length} parameters`} value={query} onChange={e => setQuery(e.target.value)} />
               <div className="param-list">
-                {shown.map(p => <ParameterRow key={`${p.id}:${p.value}`} parameter={p} disabled={busy} onCommit={v => setParam(p.id, v)} />)}
+                {shown.map(p => <ParameterRow key={`${p.id}:${p.value}`} parameter={p} disabled={busy} onCommit={v => setParam(p.id, v)}
+                                              automated={automated.has(`${d.id}:${p.id}`)} onAutomate={() => automate(p)} />)}
               </div>
               <div className="dim device-info">
                 {params.inputs} in · {params.outputs} out · latency {params.latencySamples} samples
@@ -147,7 +160,9 @@ function DevicePanel({ lane, device: d, busy, run, onError }: {
 }
 
 /** A parameter: a slider for continuous ones, a stepped slider for switches and lists; kept on release. */
-function ParameterRow({ parameter: p, disabled, onCommit }: { parameter: ParameterInfo; disabled: boolean; onCommit: (value: number) => void }) {
+function ParameterRow({ parameter: p, disabled, onCommit, automated, onAutomate }: {
+  parameter: ParameterInfo; disabled: boolean; onCommit: (value: number) => void; automated: boolean; onAutomate: () => void
+}) {
   const [value, setValue] = useState(p.value)        // the row is keyed by its value, so a new value starts fresh
   const step = p.stepCount > 0 ? 1 / p.stepCount : 0.001
   return (
@@ -159,6 +174,9 @@ function ParameterRow({ parameter: p, disabled, onCommit }: { parameter: Paramet
              onKeyUp={() => { if (value !== p.value) onCommit(value) }}
              onDoubleClick={() => onCommit(p.default)} />
       <span className="param-value mono">{p.display}{p.units && !p.display.includes(p.units) ? ` ${p.units}` : ''}</span>
+      <button className={`param-auto${automated ? ' on' : ''}`} disabled={!p.automatable} onClick={e => { e.preventDefault(); onAutomate() }}
+              title={!p.automatable ? 'This parameter cannot be automated'
+                : automated ? 'Automated: its curve is in the lane\'s automation' : 'Automate it: a curve under the lane sets it per hit in the export'}>A</button>
     </label>
   )
 }

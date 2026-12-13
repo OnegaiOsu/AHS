@@ -190,7 +190,8 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     private void Kill()
     {
         _connected = false;
-        _writer?.Dispose(); _pipe?.Dispose();
+        try { _writer?.Dispose(); } catch (IOException) { /* the pipe broke first: nothing left to flush */ }
+        try { _pipe?.Dispose(); } catch (IOException) { /* same */ }
         _writer = null; _pipe = null;
         try { if (_process is { HasExited: false }) { _process.Kill(); _process.WaitForExit(2000); } }
         catch (InvalidOperationException) { /* already gone */ }

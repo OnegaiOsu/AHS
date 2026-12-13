@@ -2,7 +2,8 @@ import type { AudioEngine } from './audio'
 import { Playhead } from './Playhead'
 import { useRef, useState } from 'react'
 import type { Project } from './api'
-import { automation, evaluate, PARAMETERS, quantise, UNIT, useAutomation, type Curve, type Parameter } from './automation'
+import { automation, evaluate, PARAMETERS, quantise, UNIT, useAutomation, type Curve, type DeviceCurve, type Parameter, type Range } from './automation'
+import { useChains } from './chains'
 import { cssVar, drawGrid, useCanvas, type LaneView, type View } from './Editor'
 
 const HINT: Record<Parameter, string> = {
@@ -22,12 +23,25 @@ export function AutomationLane({ project, lane, view, engine, snapTime, height }
   project: Project; lane: LaneView; view: View; engine: AudioEngine; snapTime: (t: number) => number; height: number
 }) {
   const state = useAutomation()
+  const devices = (useChains().lanes?.[lane.id] ?? []).filter(d => !d.path.startsWith('native:'))
   const [parameter, setParameter] = useState<Parameter>('Volume')
+  // "mixer", or a plug-in device's id: its automated parameters are chosen in the second list.
+  const [device, setDevice] = useState('mixer')
+  const [deviceKey, setDeviceKey] = useState<string | null>(null)
   const drag = useRef<{ index: number; drawing: boolean } | null>(null)
-  const range = state?.ranges[parameter]
-  const curve: Curve = state?.lanes[lane.id]?.[parameter] ?? { points: [], step: range?.step ?? 0 }
+  const deviceCurves = Object.entries(state?.devices?.[lane.id] ?? {}).filter(([key]) => key.startsWith(`${device}:`))
+  const key = device === 'mixer' ? null : (deviceCurves.find(([k]) => k === deviceKey) ?? deviceCurves[0])?.[0] ?? null
+  const deviceCurve: DeviceCurve | undefined = key ? state?.devices?.[lane.id]?.[key] : undefined
+  const range: Range | undefined = device === 'mixer' ? state?.ranges[parameter]
+    : deviceCurve ? { min: 0, max: 1, default: deviceCurve.default, step: deviceCurve.step } : undefined
+  const curve: Curve = device === 'mixer'
+    ? state?.lanes[lane.id]?.[parameter] ?? { points: [], step: range?.step ?? 0 }
+    : deviceCurve ?? { points: [], step: 0 }
   const hits = project.hits.filter(h => h.sampleLane === lane.id && !h.silent)
-  const update = (next: Curve) => automation.set(lane.id, parameter, next)
+  const update = (next: Curve) => {
+    if (device === 'mixer') automation.set(lane.id, parameter, next)
+    else if (key && deviceCurve) automation.setDevice(lane.id, key, { ...deviceCurve, ...next })
+  }
 
   const toY = (value: number, h: number) => range ? h - 6 - (value - range.min) / (range.max - range.min) * (h - 12) : 0
   const { ref, height: h } = useCanvas((ctx, w, ch) => {
@@ -64,7 +78,7 @@ export function AutomationLane({ project, lane, view, engine, snapTime, height }
       if (hx < -2 || hx > w + 2) continue
       ctx.fillRect(Math.round(hx) - 1, Math.round(toY(quantise(evaluate(curve, hit.output, range.default), curve.step, range), ch)) - 1, 3, 3)
     }
-  }, [project, view, state, parameter, lane.id])
+  }, [project, view, state, parameter, lane.id, device, key])
 
   const at = (e: React.MouseEvent) => {
     const rect = ref.current!.getBoundingClientRect()
@@ -80,19 +94,29 @@ export function AutomationLane({ project, lane, view, engine, snapTime, height }
       <div className="lane-head track-head">
         <span className="track-colour" style={{ background: lane.colour, opacity: 0.5 }} />
         <div className="name">
-          <select value="mixer" title="Device: the lane's mixer (plug-in parameters come with the plug-in steps)">
+          <select value={device} onChange={e => { setDevice(e.target.value); setDeviceKey(null) }}
+                  title="Device: the lane's mixer, or one of its plug-ins (automate a parameter with A in its device panel)">
             <option value="mixer">Mixer</option>
+            {devices.map(d => <option key={d.id} value={d.id}>{d.name}{Object.keys(state?.devices?.[lane.id] ?? {}).some(k => k.startsWith(`${d.id}:`)) ? ' •' : ''}</option>)}
           </select>
-          <select value={parameter} onChange={e => setParameter(e.target.value as Parameter)} title={HINT[parameter]}>
-            {PARAMETERS.map(p => <option key={p} value={p}>{p}{state?.lanes[lane.id]?.[p] ? ' •' : ''}</option>)}
-          </select>
+          {device === 'mixer'
+            ? <select value={parameter} onChange={e => setParameter(e.target.value as Parameter)} title={HINT[parameter]}>
+                {PARAMETERS.map(p => <option key={p} value={p}>{p}{state?.lanes[lane.id]?.[p] ? ' •' : ''}</option>)}
+              </select>
+            : <select value={key ?? ''} onChange={e => setDeviceKey(e.target.value)}
+                      title="Baked into the rendered sample: every distinct value is another file (default step: nine values)">
+                {deviceCurves.length === 0 && <option value="">No parameter automated: use A in its device panel</option>}
+                {deviceCurves.map(([k, c]) => <option key={k} value={k}>{c.label.replace(/^[^:]*: /, '')}</option>)}
+              </select>}
         </div>
         <div className="controls">
           <span className="dim">step</span>
-          <input type="number" min={0} step={parameter === 'Volume' ? 5 : parameter === 'Pan' ? 0.25 : 1} value={curve.step} style={{ width: 54 }}
-                 title={curve.step > 0 ? `Values round to ${curve.step}${UNIT[parameter]}` : 'Not rounded'}
+          <input type="number" min={0} step={device !== 'mixer' ? 0.025 : parameter === 'Volume' ? 5 : parameter === 'Pan' ? 0.25 : 1} value={curve.step} style={{ width: 54 }}
+                 disabled={device !== 'mixer' && !key}
+                 title={curve.step > 0 ? `Values round to ${curve.step}${device === 'mixer' ? UNIT[parameter] : ' (of 0 to 1)'}` : 'Not rounded'}
                  onChange={e => update({ ...curve, step: Math.max(0, Number(e.target.value) || 0) })} />
-          <button disabled={curve.points.length === 0} onClick={() => update({ ...curve, points: [] })} title="Clear this curve">Clear</button>
+          <button disabled={curve.points.length === 0} onClick={() => update({ ...curve, points: [] })}
+                  title={device === 'mixer' ? 'Clear this curve' : 'Stop automating this parameter (its curve is removed)'}>Clear</button>
         </div>
       </div>
       <div className="canvas-wrap">

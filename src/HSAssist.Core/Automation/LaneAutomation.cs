@@ -23,6 +23,12 @@ public sealed record AutomationPoint(double Time, double Value, bool Hold = fals
 /// <summary>One parameter's curve on one lane, and the step its values are rounded to before export.</summary>
 public sealed record AutomationCurve(IReadOnlyList<AutomationPoint> Points, double Step);
 
+/// <summary>
+/// A plug-in parameter's curve on a lane (normalised 0..1, as VST3 parameters are), with the step its
+/// values are rounded to: every distinct value is another rendered file, which the step keeps in check.
+/// </summary>
+public sealed record DeviceCurve(IReadOnlyList<AutomationPoint> Points, double Step, string Label, double Default);
+
 /// <summary>The values a hit takes from its lane's automation.</summary>
 public sealed record AutomationValues(double Volume, double Pan, double Pitch)
 {
@@ -41,6 +47,12 @@ public sealed class AutomationFile
 
     /// <summary>Lane id to its curves.</summary>
     public Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>> Lanes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Lane id to its plug-in parameter curves, by "deviceId:parameterId".</summary>
+    public Dictionary<string, Dictionary<string, DeviceCurve>> Devices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The default step of a plug-in parameter curve: nine values from 0 to 1.</summary>
+    public const double DefaultDeviceStep = 0.125;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -61,6 +73,7 @@ public sealed class AutomationFile
         if (!File.Exists(path)) return new AutomationFile();
         var file = JsonSerializer.Deserialize<AutomationFile>(File.ReadAllText(path), Json) ?? new AutomationFile();
         file.Lanes = new Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>>(file.Lanes, StringComparer.OrdinalIgnoreCase);
+        file.Devices = new Dictionary<string, Dictionary<string, DeviceCurve>>(file.Devices ?? [], StringComparer.OrdinalIgnoreCase);
         return file;
     }
 
@@ -78,6 +91,36 @@ public sealed class AutomationFile
         if (points.Count == 0) curves.Remove(parameter);
         else curves[parameter] = new AutomationCurve(points, Math.Max(0, double.IsFinite(curve.Step) ? curve.Step : 0));
         if (curves.Count == 0) Lanes.Remove(lane);
+    }
+
+    /// <summary>Sets or (with no points) clears a plug-in parameter's curve.</summary>
+    public void SetDevice(string lane, string key, DeviceCurve curve)
+    {
+        var points = curve.Points
+            .Where(p => double.IsFinite(p.Time) && double.IsFinite(p.Value))
+            .Select(p => p with { Value = Math.Clamp(p.Value, 0, 1) })
+            .OrderBy(p => p.Time).ToList();
+        if (!Devices.TryGetValue(lane, out var curves)) Devices[lane] = curves = [];
+        if (points.Count == 0) curves.Remove(key);
+        else curves[key] = curve with { Points = points, Step = Math.Clamp(double.IsFinite(curve.Step) ? curve.Step : DefaultDeviceStep, 0, 1), Default = Math.Clamp(curve.Default, 0, 1) };
+        if (curves.Count == 0) Devices.Remove(lane);
+    }
+
+    /// <summary>
+    /// The plug-in parameter values a lane's hit at <paramref name="time"/> takes, by
+    /// "deviceId:parameterId", each rounded to its curve's step (empty when the lane has none).
+    /// </summary>
+    public SortedDictionary<string, double> DeviceValuesAt(string lane, double time)
+    {
+        var values = new SortedDictionary<string, double>(StringComparer.Ordinal);
+        if (!Devices.TryGetValue(lane, out var curves)) return values;
+        foreach (var (key, curve) in curves)
+        {
+            double raw = Evaluate(new AutomationCurve(curve.Points, curve.Step), time, curve.Default);
+            double rounded = curve.Step > 0 ? Math.Round(raw / curve.Step) * curve.Step : raw;
+            values[key] = Math.Round(Math.Clamp(rounded, 0, 1), 6);
+        }
+        return values;
     }
 
     /// <summary>A lane's volume, pan and pitch at <paramref name="time"/>, each rounded to its step.</summary>

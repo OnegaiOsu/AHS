@@ -14,7 +14,16 @@ export type Budget = {
   lanes: { lane: string; hits: number; sounds: number; volumes: number }[]
   moments: number; indices: number; sampleFiles: number; layers: number; warnings: string[]
 }
-export type AutomationState = { lanes: Record<string, Partial<Record<Parameter, Curve>>>; ranges: Record<Parameter, Range>; budget: Budget }
+/** A plug-in parameter's curve (normalised 0..1), keyed "deviceId:parameterId" on its lane. */
+export type DeviceCurve = Curve & { label: string; default: number }
+export type AutomationState = {
+  lanes: Record<string, Partial<Record<Parameter, Curve>>>
+  devices: Record<string, Record<string, DeviceCurve>>
+  ranges: Record<Parameter, Range>
+  budget: Budget
+}
+/** Nine values from 0 to 1: each distinct value of a plug-in parameter is another rendered file. */
+export const DEVICE_STEP = 0.125
 
 export const PARAMETERS: Parameter[] = ['Volume', 'Pan', 'Pitch']
 export const UNIT: Record<Parameter, string> = { Volume: '%', Pan: '', Pitch: ' st' }
@@ -89,6 +98,24 @@ export const automation = {
     timers.set(key, window.setTimeout(() => {
       timers.delete(key)
       call<AutomationState>('PUT', `/api/automation/${encodeURIComponent(lane)}/${parameter}`, sorted)
+        .then(fresh => { if (state) publish({ ...state, budget: fresh.budget }) })
+        .catch(e => onError((e as Error).message))
+    }, 400))
+  },
+  /** Sets one plug-in parameter's curve (no points: removes it); saved like the others. */
+  setDevice(lane: string, key: string, curve: DeviceCurve) {
+    if (!state) return
+    const sorted = { ...curve, points: [...curve.points].sort((a, b) => a.time - b.time) }
+    const laneCurves = { ...(state.devices?.[lane] ?? {}) }
+    if (sorted.points.length === 0) delete laneCurves[key]
+    else laneCurves[key] = sorted
+    publish({ ...state, devices: { ...(state.devices ?? {}), [lane]: laneCurves } })
+    const timer = `${lane}/device/${key}`
+    const pending = timers.get(timer)
+    if (pending) window.clearTimeout(pending)
+    timers.set(timer, window.setTimeout(() => {
+      timers.delete(timer)
+      call<AutomationState>('PUT', `/api/automation/${encodeURIComponent(lane)}/device/${encodeURIComponent(key)}`, sorted)
         .then(fresh => { if (state) publish({ ...state, budget: fresh.budget }) })
         .catch(e => onError((e as Error).message))
     }, 400))

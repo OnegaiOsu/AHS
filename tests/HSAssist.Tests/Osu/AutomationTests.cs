@@ -66,3 +66,36 @@ public sealed class AutomationTests : IDisposable
         Assert.Equal(written, File.GetLastWriteTimeUtc(up));     // cached, not rendered again
     }
 }
+
+public sealed class DeviceAutomationTests
+{
+    [Fact]
+    public void Plugin_parameter_curves_round_to_their_step_per_hit()
+    {
+        var file = new AutomationFile();
+        file.SetDevice("kick", "a1b2:7", new DeviceCurve([new(0, 0), new(4, 1)], 0.25, "Pro-Q 3: Output Level", 0.5));
+        Assert.Equal(0.25, file.DeviceValuesAt("kick", 1.2)["a1b2:7"]);       // 0.3 rounds to 0.25
+        Assert.Equal(0.5, file.DeviceValuesAt("kick", 2.1)["a1b2:7"]);        // 0.525 rounds to 0.5
+        Assert.Equal(1, file.DeviceValuesAt("kick", 9)["a1b2:7"]);            // held after the last point
+        Assert.Empty(file.DeviceValuesAt("snare", 1));
+        file.SetDevice("kick", "a1b2:7", new DeviceCurve([], 0.25, "", 0.5));
+        Assert.Empty(file.Devices);
+    }
+
+    [Fact]
+    public void Plugin_parameter_curves_survive_a_save()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"hsassist-devauto-{Guid.NewGuid():N}.json");
+        try
+        {
+            var file = new AutomationFile();
+            file.SetDevice("Kick", "dev:3", new DeviceCurve([new(1, 2)], 0.125, "Saturn 2: Drive", 0.1));    // clamped to 1
+            file.Save(path);
+            var back = AutomationFile.Load(path);
+            var curve = back.Devices["kick"]["dev:3"];
+            Assert.Equal(1, curve.Points[0].Value);
+            Assert.Equal("Saturn 2: Drive", curve.Label);
+        }
+        finally { File.Delete(path); }
+    }
+}
