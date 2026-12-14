@@ -309,6 +309,24 @@ public static class Smoke
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
             times.Sort();
             Check($"status call: median {times[30]:0.00} ms, p95 {times[56]:0.00} ms (budget at 30 a second: 33 ms)", times[56] < 10);
+            // A built-in device automated: a Utility on a lane, its gain curve at -12 dB. Live (the host sets it per
+            // hit) and export (each hit rendered with it) must agree, and be about 12 dB down.
+            string lane2 = p.Instruments.Count > 1 ? p.Instruments[1] : lane;
+            var unautomated = HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
+            HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane2, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
+            var util = HSAssist.Server.Chains.Load(p).Of(lane2).Devices.Last();
+            var gainParameter = HSAssist.Osu.Effects.NativeDevices.Parameters(util.Path)[0];
+            var autoFile = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
+            autoFile.SetDevice(lane2, $"{util.Id}:0", new HSAssist.Core.Automation.DeviceCurve([new(0, gainParameter.Normalized(-12))], 0, "Utility: Gain", gainParameter.Normalized(0)));
+            autoFile.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
+            var automated = HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
+            autoFile.SetDevice(lane2, $"{util.Id}:0", new HSAssist.Core.Automation.DeviceCurve([], 0, "", 0));
+            autoFile.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
+            HSAssist.Server.Chains.RemoveDevice(p, lane2, util.Id);
+            if (unautomated is not null && automated is not null)
+                Check($"Utility gain automated to -12 dB on {lane2}: export {unautomated.ExportDb:0.0} -> {automated.ExportDb:0.0} dB, live {unautomated.LiveDb:0.0} -> {automated.LiveDb:0.0} dB, live vs export difference {automated.ResidualDb:0.0} dB",
+                      Math.Abs(unautomated.ExportDb - automated.ExportDb - 12) < 1 && Math.Abs(unautomated.LiveDb - automated.LiveDb - 12) < 1 && automated.ResidualDb < -30);
+            else line($"  no {lane2} hits at 20-28 s: built-in automation not compared");
             var v = HSAssist.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
             Check($"Main automation on a lane: volume 80 x 50 % = {v.Volume}, pan 0.5 + 0.75 = {v.Pan}, pitch 2 - 1 = {v.Pitch}", v is { Volume: 40, Pan: 1, Pitch: 1 });
         }

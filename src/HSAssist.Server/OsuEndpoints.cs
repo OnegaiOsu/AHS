@@ -272,7 +272,7 @@ internal sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<
     private (string? Key, List<KeyValuePair<string, double>> DeviceValues) ChainKeyAt(string lane, double time)
     {
         var chain = _chains.Of(lane);
-        var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
+        var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins
         var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
         string? key = chain.Key(_rules) is { } chainKey
             ? deviceValues.Count == 0 ? chainKey : chainKey + "|" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))

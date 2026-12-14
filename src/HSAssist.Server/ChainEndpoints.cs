@@ -36,7 +36,8 @@ public static class ChainEndpoints
         var steps = new List<(ISampleEffect? Native, List<ChainDevice> Plugins)>();
         foreach (var d in chain.Active)
         {
-            if (LaneChain.IsNative(d)) steps.Add((NativeDevices.Create(d.Path, d.State), []));
+            if (LaneChain.IsNative(d))
+                steps.Add((NativeDevices.Create(d.Path, overrides.TryGetValue(d.Id, out var values) ? NativeDevices.WithParameters(d.Path, d.State, values) : d.State), []));
             else if (steps.Count > 0 && steps[^1].Native is null) steps[^1].Plugins.Add(d);
             else steps.Add((null, [d]));
         }

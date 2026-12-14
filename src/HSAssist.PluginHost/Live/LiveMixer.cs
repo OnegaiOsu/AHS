@@ -54,7 +54,8 @@ internal sealed class LiveLaneState
 
 /// <summary>A hit ready for the audio thread: frame, lane, data and how it plays, and the automated parameters it sets.</summary>
 internal sealed record LiveHitState(long Frame, int Lane, float[][]? Data, int Start, int End, float Left, float Right, double Step, float Velocity,
-                                    (Vst3Plugin Plugin, uint Id, double Value)[] Parameters, int Note = -1, int NoteFrames = 0, float PostGain = 1);
+                                    (Vst3Plugin Plugin, uint Id, double Value)[] Parameters, int Note = -1, int NoteFrames = 0, float PostGain = 1,
+                                    (NativeProcessor Device, uint Id, double Value)[]? Native = null);
 
 /// <summary>Everything one play needs, prepared on the UI thread and handed to the audio thread whole.</summary>
 internal sealed class LivePrepared
@@ -347,6 +348,7 @@ internal sealed class LiveMixer : ISampleProvider
     private void Trigger(LivePrepared p, LiveHitState h, int offset)
     {
         foreach (var (plugin, id, value) in h.Parameters) plugin.QueueProcessorParameter(id, value);
+        if (h.Native is { } native) foreach (var (device, id, value) in native) device.Set(id, value);
         var lane = p.Lanes[h.Lane];
         lane.PostTarget = h.PostGain;
         if (lane.Instrument is { Bypass: false } instrument)

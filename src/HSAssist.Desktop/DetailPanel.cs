@@ -446,34 +446,67 @@ public sealed class DeviceView : ScrollViewer
     }
 
     /// <summary>A built-in device's settings as fields (saved when one changes).</summary>
+    private AutomationLinks? _links;
+
+    /// <summary>
+    /// A built-in device's settings as Live-style boxes (drag, Shift fine, double-click default). Each
+    /// automatable one shows Live's dot when it has a curve on this lane (follows it while playing; a
+    /// hand on it overrides it until right-click > Re-enable Automation); right-click > Show
+    /// automation opens (or makes) its curve under the lane. On Main, one curve drives every lane.
+    /// </summary>
     private Control NativeSettings(ChainDevice d)
     {
         var p = _studio.Project!;
+        if (_links is null)
+        {
+            _links = new AutomationLinks(_studio, text => _studio.Say(text, info: true));
+            void Follow(double t) => _links.Follow(t);
+            AttachedToVisualTree += (_, _) => _timeline().PlayFrame += Follow;
+            DetachedFromVisualTree += (_, _) => _timeline().PlayFrame -= Follow;
+        }
         var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
         var panel = new StackPanel { Spacing = 4 };
-        void Save(object settings) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, null, System.Text.Json.JsonSerializer.Serialize(settings, json)); return Task.CompletedTask; });
-        NumericUpDown Field(string label, double value, double min, double max, double step, Action<double> set)
+        string state = d.State;
+        void Save(string next) { state = next; Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, null, next); return Task.CompletedTask; }); }
+        void Row(string label, Control box) => panel.Children.Add(new DockPanel { Children = { new Border { Child = box, [DockPanel.DockProperty] = Dock.Right }, Look.Dim(label) } });
+        static string Text(double v) => Math.Abs(v) >= 100 ? v.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : v.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
+        var file = _links.File();
+        foreach (var x in NativeDevices.Parameters(d.Path))
         {
-            var box = new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, Value = (decimal)value, FormatString = "0.##", Width = 120 };
-            box.ValueChanged += (_, _) => set((double)(box.Value ?? (decimal)value));
-            panel.Children.Add(new DockPanel { Children = { new Border { Child = box, [DockPanel.DockProperty] = Dock.Right }, Look.Dim(label) } });
-            return box;
+            string key = $"{d.Id}:{x.Id}";
+            double value = NativeDevices.ValueOf(d.Path, d.State, x.Id);
+            double perPixel = x.Switch ? 0.05 : (x.Max - x.Min) / 200;
+            var box = new DragBox(value, x.Min, x.Max, x.Switch ? 0 : NativeDevices.ValueOf(d.Path, NativeDevices.DefaultState(d.Path), x.Id), perPixel,
+                                  v => x.Switch ? (v >= 0.5 ? "On" : "Off") : Text(v), DragBox.PanFill,
+                                  $"{x.Title}{(x.Units.Length > 0 ? $" ({x.Units})" : "")}: drag up or down (Shift: fine), double-click for its default; right-click to automate it")
+                      { Width = 52, Switch = x.Switch };
+            box.Committed += v => Save(NativeDevices.WithParameters(d.Path, state, new Dictionary<uint, double> { [x.Id] = x.Normalized(v) }));
+            var show = new MenuItem { Header = "Show automation" };
+            show.Click += (_, _) =>
+            {
+                var f = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
+                if (!f.HasDevice(_lane, key))
+                {
+                    double now = x.Normalized(NativeDevices.ValueOf(d.Path, state, x.Id));
+                    f.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, now)], x.Switch ? 1 : HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {x.Title}", now));
+                    f.Save(AutomationEndpoints.PathOf(p));
+                    _studio.Changed();
+                }
+                _timeline().ShowDeviceAutomation(_lane, key);
+                _refresh();
+            };
+            if (file.HasDevice(_lane, key))
+                _links.Bind(box, _lane, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",
+                            (f, t) => f.DeviceValuesAt(_lane, t).TryGetValue(key, out double n) ? x.Value(n) : null, show);
+            else box.ContextMenu = new ContextMenu { ItemsSource = new[] { show } };
+            Row($"{x.Title}{(x.Units.Length > 0 ? $" {x.Units}" : "")}", box);
         }
-        if (d.Path == NativeDevices.UtilityPath)
-        {
-            var s = System.Text.Json.JsonSerializer.Deserialize<UtilitySettings>(d.State, json) ?? new UtilitySettings();
-            Field("Gain dB", s.GainDb, -60, 24, 0.5, v => Save(s = s with { GainDb = v }));
-            Field("Width", s.Width, 0, 2, 0.05, v => Save(s = s with { Width = v }));
-            var mono = new CheckBox { Content = "Mono", IsChecked = s.Mono };
-            mono.IsCheckedChanged += (_, _) => Save(s = s with { Mono = mono.IsChecked == true });
-            panel.Children.Add(mono);
-        }
-        else
+        if (d.Path == NativeDevices.LimiterPath)
         {
             var s = System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(d.State, json) ?? new LimiterSettings();
-            Field("Ceiling dB", s.CeilingDb, -24, 0, 0.1, v => Save(s = s with { CeilingDb = v }));
-            Field("Release ms", s.ReleaseMs, 1, 1000, 5, v => Save(s = s with { ReleaseMs = v }));
-            Field("Look-ahead ms", s.LookaheadMs, 0, 10, 0.1, v => Save(s = s with { LookaheadMs = v }));
+            var ahead = new DragBox(s.LookaheadMs, 0.1, 10, 1.5, 0.05, Text, DragBox.PanFill, "Look-ahead (ms): how far ahead it sees a peak (not automatable: it sets the delay)") { Width = 52 };
+            ahead.Committed += v => Save(System.Text.Json.JsonSerializer.Serialize((System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(state, json) ?? s) with { LookaheadMs = Math.Round(v, 2) }, json));
+            Row("Look-ahead ms", ahead);
         }
         return panel;
     }

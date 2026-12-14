@@ -120,6 +120,48 @@ public static class NativeDevices
 
     public static string NameOf(string path) => path == UtilityPath ? "Utility" : path == LimiterPath ? "Limiter" : path;
 
+    /// <summary>
+    /// A built-in device's automatable parameter: its id (as a plug-in parameter's, so curves are
+    /// "deviceId:id"), and the range a curve's 0..1 spans (a switch: on from 0.5). The live engine
+    /// (HSAssist.PluginHost NativeProcessor.Set) uses the same table.
+    /// </summary>
+    public sealed record NativeParameter(uint Id, string Title, double Min, double Max, string Units, bool Switch = false)
+    {
+        public double Value(double normalized) => Switch ? (normalized >= 0.5 ? 1 : 0) : Min + Math.Clamp(normalized, 0, 1) * (Max - Min);
+        public double Normalized(double value) => Switch ? (value >= 0.5 ? 1 : 0) : Math.Clamp((value - Min) / (Max - Min), 0, 1);
+    }
+
+    public static IReadOnlyList<NativeParameter> Parameters(string path) => path switch
+    {
+        UtilityPath => [new(0, "Gain", -36, 12, "dB"), new(1, "Width", 0, 2, ""), new(2, "Mono", 0, 1, "", Switch: true)],
+        LimiterPath => [new(0, "Ceiling", -24, 0, "dB"), new(1, "Release", 1, 1000, "ms")],     // look-ahead sets latency: not automated
+        _ => [],
+    };
+
+    /// <summary>A parameter's value in a device's settings (JSON state).</summary>
+    public static double ValueOf(string path, string state, uint id) => path switch
+    {
+        UtilityPath => Parse(state, new UtilitySettings()) is var u ? id switch { 0 => u.GainDb, 1 => u.Width, 2 => u.Mono ? 1 : 0, _ => 0 } : 0,
+        LimiterPath => Parse(state, new LimiterSettings()) is var l ? id switch { 0 => l.CeilingDb, 1 => l.ReleaseMs, _ => 0 } : 0,
+        _ => 0,
+    };
+
+    /// <summary>The device's settings with automated parameters (id to 0..1) applied: what a hit renders with.</summary>
+    public static string WithParameters(string path, string state, IReadOnlyDictionary<uint, double> normalized)
+    {
+        if (normalized.Count == 0) return state;
+        var table = Parameters(path).ToDictionary(x => x.Id);
+        double V(uint id, double current) => normalized.TryGetValue(id, out double n) && table.TryGetValue(id, out var x) ? x.Value(n) : current;
+        return path switch
+        {
+            UtilityPath => JsonSerializer.Serialize(Parse(state, new UtilitySettings()) is var u
+                ? u with { GainDb = V(0, u.GainDb), Width = V(1, u.Width), Mono = V(2, u.Mono ? 1 : 0) >= 0.5 } : u, Json),
+            LimiterPath => JsonSerializer.Serialize(Parse(state, new LimiterSettings()) is var l
+                ? l with { CeilingDb = V(0, l.CeilingDb), ReleaseMs = V(1, l.ReleaseMs) } : l, Json),
+            _ => state,
+        };
+    }
+
     private static T Parse<T>(string state, T fallback)
     {
         if (string.IsNullOrWhiteSpace(state)) return fallback;

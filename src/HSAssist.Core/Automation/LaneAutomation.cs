@@ -59,6 +59,17 @@ public sealed class AutomationFile
 
     public static string KeyOf(string lane, AutomationParameter parameter) => $"{lane}/{parameter}";
 
+    /// <summary>A plug-in or built-in parameter's override key: "lane/deviceId:parameterId".</summary>
+    public static string DeviceKeyOf(string lane, string deviceKey) => $"{lane}/{deviceKey}";
+
+    public bool HasDevice(string lane, string deviceKey) => Devices.TryGetValue(lane, out var c) && c.ContainsKey(deviceKey);
+
+    /// <summary>Overrides (true) or re-enables (false) any curve by its override key.</summary>
+    public void SetOverride(string key, bool overridden)
+    {
+        if (overridden) Overridden.Add(key); else Overridden.Remove(key);
+    }
+
     /// <summary>Whether a lane has a curve for this parameter (overridden or not).</summary>
     public bool Has(string lane, AutomationParameter parameter) => Lanes.TryGetValue(lane, out var c) && c.ContainsKey(parameter);
 
@@ -140,6 +151,7 @@ public sealed class AutomationFile
         if (!Devices.TryGetValue(lane, out var curves)) return values;
         foreach (var (key, curve) in curves)
         {
+            if (Overridden.Contains(DeviceKeyOf(lane, key))) continue;     // a hand on its control: the device's own setting plays
             double raw = Evaluate(new AutomationCurve(curve.Points, curve.Step), time, curve.Default);
             double rounded = curve.Step > 0 ? Math.Round(raw / curve.Step) * curve.Step : raw;
             values[key] = Math.Round(Math.Clamp(rounded, 0, 1), 6);

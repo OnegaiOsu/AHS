@@ -171,11 +171,18 @@ internal sealed class LiveEngine(Control ui) : IDisposable
                 var device = lane?.Devices.FirstOrDefault(d => d.Id == parts[0]) ?? (lane?.Instrument?.Id == parts[0] ? lane.Instrument : null);
                 return device?.Plugin is { } plugin && parts.Length == 2 && uint.TryParse(parts[1], out uint id) ? (plugin, id, kv.Value) : default;
             }).Where(x => x.Item1 is not null).ToArray();
+            // Built-in devices' automated parameters: set on the device as the hit starts, as plug-ins' are.
+            var native = (h.Parameters ?? []).Select(kv =>
+            {
+                var parts = kv.Key.Split(':');
+                var device = lane?.Devices.FirstOrDefault(d => d.Id == parts[0]);
+                return device?.Native is { } n && parts.Length == 2 && uint.TryParse(parts[1], out uint id) ? (n, id, kv.Value) : default;
+            }).Where(x => x.Item1 is not null).ToArray();
             float[][]? data = h.Sample is { } path && File.Exists(path) ? Audio(path) : null;
             return new LiveHitState((long)Math.Round(h.Time * rate), h.Lane, data, h.Start, h.End > 0 ? h.End : data?[0].Length ?? 0,
                                     h.Left, h.Right, h.Step, h.Velocity, parameters,
                                     h.Note is { } note ? Math.Clamp(note, 0, 127) : -1, h.NoteSeconds is { } length ? Math.Max(1, (int)(length * rate)) : 0,
-                                    h.PostGain);
+                                    h.PostGain, native.Length > 0 ? native : null);
         }).OrderBy(h => h.Frame).ToArray();
         int perBar = Math.Max(1, a.BeatsPerBar);
         var prepared = new LivePrepared

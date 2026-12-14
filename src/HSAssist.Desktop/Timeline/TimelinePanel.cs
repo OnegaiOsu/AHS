@@ -135,7 +135,7 @@ public sealed class TimelinePanel : Grid
         _pinnedTracks.Children.Clear();
         _rows.Clear();
         _meters.Clear();
-        _automatedBoxes.Clear();
+        Links.Clear();
         if (_studio.Project is not { } p) return;
         if (_heightsFor != p.OutDir) { _heights = new RowHeights(p.OutDir); _heightsFor = p.OutDir; }
         int number = 0;
@@ -393,74 +393,38 @@ public sealed class TimelinePanel : Grid
 
     // ---- Automation on the controls (Live's dot and override) ----------------------------------
 
-    private sealed record AutomatedBox(DragBox Box, string Lane, AutomationParameter Parameter);
-    private readonly List<AutomatedBox> _automatedBoxes = [];
+    private AutomationLinks? _linksField;
+    /// <summary>The controls in the heads that show automation (dot, follow, override).</summary>
+    public AutomationLinks Links => _linksField ??= new AutomationLinks(_studio, Say);
+
     /// <summary>Controls showing automation (the unattended check).</summary>
-    public IReadOnlyList<(string Lane, string Parameter, string State)> AutomatedControls =>
-        _automatedBoxes.Select(b => (b.Lane, b.Parameter.ToString(), b.Box.Automation.ToString())).ToList();
-    private AutomationFile? _automationFile;
-    private DateTime _automationRead;
-    private long _automationChecked;
+    public IReadOnlyList<(string Lane, string Parameter, string State)> AutomatedControls => Links.Controls;
 
-    /// <summary>The project's automation, read again when the file changed.</summary>
-    private AutomationFile Automations()
-    {
-        if (_automationFile is not null && Stopwatch.GetElapsedTime(_automationChecked).TotalMilliseconds < 250) return _automationFile;
-        _automationChecked = Stopwatch.GetTimestamp();
-        string path = AutomationEndpoints.PathOf(_studio.Project!);
-        var written = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
-        if (_automationFile is null || written != _automationRead) { _automationFile = AutomationFile.Load(path); _automationRead = written; }
-        return _automationFile;
-    }
+    /// <summary>Every display frame while playing: the song time (automated controls elsewhere follow it).</summary>
+    public event Action<double>? PlayFrame;
 
-    /// <summary>
-    /// A control whose lane has this automation shows Live's dot and follows the curve while playing.
-    /// Moving it by hand overrides the curve (grey dot: not played or exported) until right-click >
-    /// Re-enable Automation. The override is saved with the project (automation.json).
-    /// </summary>
+    /// <summary>A lane (or Main) volume or pan box shows its curve (fader times the curve's hit volume, or knob plus curve).</summary>
     private void Automate(DragBox box, string lane, AutomationParameter parameter)
     {
-        if (_studio.Project is not { } p) return;
-        var file = Automations();
+        if (_studio.Project is null) return;
+        var file = Links.File();
         if (!file.Has(lane, parameter)) return;
-        box.Automation = file.IsOverridden(lane, parameter) ? DragBox.Automated.Overridden : DragBox.Automated.On;
-        _automatedBoxes.Add(new(box, lane, parameter));
-        box.Overriding += () =>
+        Links.Bind(box, lane, AutomationFile.KeyOf(lane, parameter), $"{Capital(lane)} {parameter.ToString().ToLowerInvariant()}", (f, t) =>
         {
-            AutomationEndpoints.SetOverride(p, lane, parameter, true);
-            _studio.Changed();
-            Say($"{Capital(lane)} {parameter.ToString().ToLowerInvariant()} automation overridden: right-click the box to re-enable it.");
-        };
-        var reenable = new MenuItem { Header = "Re-enable Automation" };
-        reenable.Click += (_, _) =>
-        {
-            AutomationEndpoints.SetOverride(p, lane, parameter, false);
-            box.Automation = DragBox.Automated.On;
-            _studio.Changed();
-            Say($"{Capital(lane)} {parameter.ToString().ToLowerInvariant()} follows its automation again.");
-        };
-        var menu = new ContextMenu { ItemsSource = new[] { reenable } };
-        menu.Opening += (_, _) => reenable.IsEnabled = box.Automation == DragBox.Automated.Overridden;
-        box.ContextMenu = menu;
+            var values = f.At(lane, t);
+            return parameter == AutomationParameter.Volume
+                ? DragBox.DbOf(_studio.LevelOf(lane)) + 20 * Math.Log10(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005)
+                : values.Pan * 50;
+        });
     }
 
-    /// <summary>While playing, automated controls show the value they play now (as Live's do).</summary>
-    private void FollowAutomation(double time)
+    /// <summary>Opens a lane's automation row on one of its device curves (a built-in's Show automation).</summary>
+    public void ShowDeviceAutomation(string lane, string deviceKey)
     {
-        if (_automatedBoxes.Count == 0 || _studio.Project is not { } p) return;
-        var file = Automations();
-        foreach (var (box, lane, parameter) in _automatedBoxes)
-        {
-            if (box.Automation != DragBox.Automated.On) continue;
-            var values = file.At(lane, time);
-            if (parameter == AutomationParameter.Volume)
-            {
-                // The fader times the curve's hit volume (as the engine plays it), in dB.
-                double curve = 0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005;
-                box.Show(DragBox.DbOf(_studio.LevelOf(lane)) + 20 * Math.Log10(curve));
-            }
-            else if (parameter == AutomationParameter.Pan) box.Show(values.Pan * 50);
-        }
+        Editing.AutomationShown.Add(lane);
+        if (!_automation.TryGetValue(lane, out var target)) _automation[lane] = target = new AutomationTarget();
+        target.DeviceKey = deviceKey;
+        Rebuild();
     }
 
     /// <summary>A lane's (or Main's) pan as Live shows it: 50L to 50R; heard and exported once released.</summary>
@@ -1062,7 +1026,8 @@ public sealed class TimelinePanel : Grid
             foreach (var meter in _meters.Values) { meter.Tick(dt); falling |= !meter.Quiet; }
             if (_clock.Playing)
             {
-                FollowAutomation(PlayheadTime());
+                Links.Follow(PlayheadTime());
+                PlayFrame?.Invoke(PlayheadTime());
                 _view.Keep(PlayheadTime());
                 _playhead.InvalidateVisual();
             }

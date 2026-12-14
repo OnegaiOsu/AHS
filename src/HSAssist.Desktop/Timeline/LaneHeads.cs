@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Text.Json;
+using HSAssist.Core.Automation;
+using HSAssist.Server;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -38,6 +41,9 @@ public sealed class DragBox : Control
     }
 
     public event Action<double>? Changed, Committed;
+
+    /// <summary>An on/off control (Utility's Mono): a click flips it; dragging works too.</summary>
+    public bool Switch { get; init; }
 
     /// <summary>Automation on this control (Live's dot): none, playing it, or overridden by hand (a grey dot).</summary>
     public enum Automated { None, On, Overridden }
@@ -115,6 +121,7 @@ public sealed class DragBox : Control
         e.Pointer.Capture(null);
         Cursor = Drag;
         if (OperatingSystem.IsWindows()) SetCursorPos(origin.X, origin.Y);
+        if (Switch && !_moved) { TakeOver(); Set(_value >= 0.5 ? _min : _max); }
         if (_value != _downValue) Committed?.Invoke(_value);
     }
 
@@ -277,5 +284,71 @@ public sealed class RowHeights
         if (_path is null) return;
         try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights)))); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+}
+
+/// <summary>
+/// Controls that show automation, as in Live: a dot when their curve exists, the value it plays
+/// while playing, and a hand on the control overrides it (grey dot: kept, not played or exported)
+/// until right-click > Re-enable Automation. Overrides are saved with the project (automation.json).
+/// </summary>
+public sealed class AutomationLinks(Studio studio, Action<string> say)
+{
+    private sealed record Link(DragBox Box, string Lane, string Key, Func<AutomationFile, double, double?> ValueAt);
+    private readonly List<Link> _links = [];
+    private AutomationFile? _file;
+    private DateTime _read;
+    private long _checked;
+
+    public IReadOnlyList<(string Lane, string Parameter, string State)> Controls =>
+        _links.Select(l => (l.Lane, l.Key[(l.Key.IndexOf('/') + 1)..], l.Box.Automation.ToString())).ToList();
+
+    public void Clear() => _links.Clear();
+
+    /// <summary>The project's automation, read again when the file changed (looked at 4 times a second at most).</summary>
+    public AutomationFile File()
+    {
+        if (_file is not null && Stopwatch.GetElapsedTime(_checked).TotalMilliseconds < 250) return _file;
+        _checked = Stopwatch.GetTimestamp();
+        string path = AutomationEndpoints.PathOf(studio.Project!);
+        var written = System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+        if (_file is null || written != _read) { _file = AutomationFile.Load(path); _read = written; }
+        return _file;
+    }
+
+    /// <summary>Links a control to its curve (override key "lane/Volume" or "lane/deviceId:parameterId").</summary>
+    public void Bind(DragBox box, string lane, string key, string what, Func<AutomationFile, double, double?> valueAt, params MenuItem[] more)
+    {
+        if (studio.Project is not { } p) return;
+        box.Automation = File().Overridden.Contains(key) ? DragBox.Automated.Overridden : DragBox.Automated.On;
+        _links.Add(new(box, lane, key, valueAt));
+        box.Overriding += () =>
+        {
+            AutomationEndpoints.SetOverride(p, key, true);
+            _checked = 0;
+            studio.Changed();
+            say($"{what} automation overridden: right-click the box to re-enable it.");
+        };
+        var reenable = new MenuItem { Header = "Re-enable Automation" };
+        reenable.Click += (_, _) =>
+        {
+            AutomationEndpoints.SetOverride(p, key, false);
+            _checked = 0;
+            box.Automation = DragBox.Automated.On;
+            studio.Changed();
+            say($"{what} follows its automation again.");
+        };
+        var menu = new ContextMenu { ItemsSource = new[] { reenable }.Concat(more).ToList() };
+        menu.Opening += (_, _) => reenable.IsEnabled = box.Automation == DragBox.Automated.Overridden;
+        box.ContextMenu = menu;
+    }
+
+    /// <summary>While playing: each followed control shows the value it plays now.</summary>
+    public void Follow(double time)
+    {
+        if (_links.Count == 0 || studio.Project is null) return;
+        var file = File();
+        foreach (var link in _links)
+            if (link.Box.Automation == DragBox.Automated.On && link.ValueAt(file, time) is { } v) link.Box.Show(v);
     }
 }

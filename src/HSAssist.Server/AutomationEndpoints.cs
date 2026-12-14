@@ -36,6 +36,18 @@ public static class AutomationEndpoints
 
     public static double PanOf(ProjectSession p, string lane) => AutomationFile.Load(PathOf(p)).Pans.GetValueOrDefault(lane);
 
+    /// <summary>Overrides or re-enables any curve by its override key ("lane/Volume", "lane/deviceId:parameterId").</summary>
+    public static void SetOverride(ProjectSession p, string key, bool overridden)
+    {
+        lock (PanGate)
+        {
+            var file = AutomationFile.Load(PathOf(p));
+            if (file.Overridden.Contains(key) == overridden) return;
+            file.SetOverride(key, overridden);
+            file.Save(PathOf(p));
+        }
+    }
+
     /// <summary>Overrides a lane's curve (a hand on its control) or re-enables it; saved with the project.</summary>
     public static void SetOverride(ProjectSession p, string lane, AutomationParameter parameter, bool overridden)
     {

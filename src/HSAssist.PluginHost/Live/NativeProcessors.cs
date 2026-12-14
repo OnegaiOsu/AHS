@@ -12,6 +12,14 @@ internal abstract class NativeProcessor
     public virtual int Latency => 0;
     public abstract void Process(float[] l, float[] r, int n);
 
+    /// <summary>
+    /// An automated parameter, as a hit sets it (0..1 over the range of HSAssist.Osu NativeDevices.Parameters:
+    /// Utility 0 gain -36..12 dB, 1 width 0..2, 2 mono; Limiter 0 ceiling -24..0 dB, 1 release 1..1000 ms).
+    /// </summary>
+    public virtual void Set(uint id, double normalized) { }
+
+    protected static double Range(double normalized, double min, double max) => min + Math.Clamp(normalized, 0, 1) * (max - min);
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static NativeProcessor? Create(string path, string state, int rate) => path switch
@@ -34,9 +42,22 @@ internal abstract class NativeProcessor
 
 internal sealed class UtilityProcessor(NativeProcessor.UtilitySettings s) : NativeProcessor
 {
-    private readonly float _gain = (float)Math.Pow(10, s.GainDb / 20);
-    private readonly float _width = s.Mono ? 0 : (float)Math.Clamp(s.Width, 0, 2);
+    private float _gain = (float)Math.Pow(10, s.GainDb / 20);
+    private double _widthSetting = Math.Clamp(s.Width, 0, 2);
+    private bool _mono = s.Mono;
+    private float _width = s.Mono ? 0 : (float)Math.Clamp(s.Width, 0, 2);
     private readonly float _signL = s.InvertLeft ? -1 : 1, _signR = s.InvertRight ? -1 : 1;
+
+    public override void Set(uint id, double normalized)
+    {
+        switch (id)
+        {
+            case 0: _gain = (float)Math.Pow(10, Range(normalized, -36, 12) / 20); break;
+            case 1: _widthSetting = Range(normalized, 0, 2); break;
+            case 2: _mono = normalized >= 0.5; break;
+        }
+        _width = _mono ? 0 : (float)_widthSetting;
+    }
 
     public override void Process(float[] l, float[] r, int n)
     {
@@ -56,7 +77,14 @@ internal sealed class UtilityProcessor(NativeProcessor.UtilitySettings s) : Nati
 /// </summary>
 internal sealed class LimiterProcessor : NativeProcessor
 {
-    private readonly float _ceiling, _release;
+    private float _ceiling, _release;
+    private readonly int _rate;
+
+    public override void Set(uint id, double normalized)
+    {
+        if (id == 0) _ceiling = (float)Math.Pow(10, Range(normalized, -24, 0) / 20);
+        else if (id == 1) _release = 1f / Math.Max(1, (float)(Range(normalized, 1, 1000) / 1000 * _rate));
+    }
     private readonly int _ahead;
     private readonly float[] _dl, _dr, _need;
     private int _at, _needAt;
@@ -64,6 +92,7 @@ internal sealed class LimiterProcessor : NativeProcessor
 
     public LimiterProcessor(LimiterSettings s, int rate)
     {
+        _rate = rate;
         _ceiling = (float)Math.Pow(10, s.CeilingDb / 20);
         _ahead = Math.Max(1, (int)(s.LookaheadMs / 1000 * rate));
         _release = 1f / Math.Max(1, (float)(s.ReleaseMs / 1000 * rate));

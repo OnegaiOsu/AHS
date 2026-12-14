@@ -282,7 +282,7 @@ public sealed class NativeEngine : IDisposable
         // alone, so this is how the export will hear it too); its automation rides on every lane's.
         var mainChain = chains.Of(MainTrack.Id);
         var mainDevices = mainChain.Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
-        var mainActive = mainChain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
+        var mainActive = mainChain.Active.Select(d => d.Id).ToHashSet();
         bool mainChained = mainChain.Active.Count > 0;
         var lanes = laneIds.Select(id =>
         {
@@ -322,7 +322,7 @@ public sealed class NativeEngine : IDisposable
                 float post = chained ? volume : 1;
                 float left = (float)Math.Min(1, 1 - values.Pan), right = (float)Math.Min(1, 1 + values.Pan);
                 double step = Math.Pow(2, values.Pitch / 12);
-                var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
+                var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins (the host sets both per hit)
                 var parameters = automation.DeviceValuesAt(lane, hit.OutputTime).Where(kv => activeIds.Contains(kv.Key.Split(':')[0]))
                     .Concat(automation.DeviceValuesAt(MainTrack.Id, hit.OutputTime).Where(kv => mainActive.Contains(kv.Key.Split(':')[0])))
                     .ToDictionary(kv => kv.Key, kv => kv.Value);

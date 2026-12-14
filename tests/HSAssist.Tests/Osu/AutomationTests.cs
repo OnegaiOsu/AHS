@@ -61,6 +61,26 @@ public sealed class AutomationTests : IDisposable
     }
 
     [Fact]
+    public void Built_in_device_curves_set_its_settings_and_an_override_leaves_the_device_its_own()
+    {
+        string utility = HSAssist.Osu.Effects.NativeDevices.UtilityPath;
+        var gain = HSAssist.Osu.Effects.NativeDevices.Parameters(utility).Single(x => x.Title == "Gain");
+        var file = new AutomationFile();
+        file.SetDevice("main", "u1:0", new DeviceCurve([new(0, gain.Normalized(-12))], 0, "Utility: Gain", gain.Normalized(0)));
+        var values = file.DeviceValuesAt("main", 1).ToDictionary(kv => uint.Parse(kv.Key.Split(':')[1]), kv => kv.Value);
+        string state = HSAssist.Osu.Effects.NativeDevices.WithParameters(utility, HSAssist.Osu.Effects.NativeDevices.DefaultState(utility), values);
+        Assert.Equal(-12, HSAssist.Osu.Effects.NativeDevices.ValueOf(utility, state, 0), 6);
+
+        // The rendered sound is 12 dB down: a quarter of the amplitude.
+        var effect = HSAssist.Osu.Effects.NativeDevices.Create(utility, state);
+        var tone = new AudioBuffer(44100, [[0.8f, -0.8f], [0.8f, -0.8f]]);
+        Assert.Equal(0.8 * Math.Pow(10, -12 / 20.0), effect.Process(tone).Channels[0][0], 4);
+
+        file.SetOverride(AutomationFile.DeviceKeyOf("main", "u1:0"), true);
+        Assert.Empty(file.DeviceValuesAt("main", 1));                    // overridden: the device's own gain plays
+    }
+
+    [Fact]
     public void Bounce_bakes_pitch_and_pan_once_per_sound()
     {
         string source = Path.Combine(_folder, "hat.wav");

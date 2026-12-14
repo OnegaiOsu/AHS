@@ -66,7 +66,7 @@ public static class LiveCompare
                     }
                 }
                 // Live: the same hit into the lane's chain (pan before the chain, as live plays it).
-                var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
+                var activeIds = chain.Active.Select(d => d.Id).ToHashSet();
                 var parameters = automation.DeviceValuesAt(lane, h.OutputTime).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToDictionary(kv => kv.Key, kv => kv.Value);
                 double step = Math.Pow(2, values.Pitch / 12);
                 if (chain.Instrument is { Bypass: false } && note is not null)
