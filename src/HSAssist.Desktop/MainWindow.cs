@@ -118,7 +118,7 @@ public sealed class MainWindow : Window
     private static readonly double[] Sizes = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
     /// <summary>The UI size (Ctrl+= larger, Ctrl+- smaller, Ctrl+0 100 %), kept in the settings.</summary>
-    private void Scale(double size, bool save = true)
+    internal void Scale(double size, bool save = true)
     {
         size = Math.Clamp(size, Sizes[0], Sizes[^1]);
         _scale.LayoutTransform = Math.Abs(size - 1) < 0.001 ? null : new ScaleTransform(size, size);
@@ -203,7 +203,12 @@ public sealed class MainWindow : Window
         _transport.Refresh();
     }
 
-    private void OpenFolder(string folder) => ShowJob(_studio.OpenProject(folder));
+    private void OpenFolder(string folder)
+    {
+        // A second Open while one is still opening (a double click, or a click during a long open) is told, not thrown.
+        try { ShowJob(_studio.OpenProject(folder)); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _status.Say(e.Message); }
+    }
 
     private async void Import()
     {

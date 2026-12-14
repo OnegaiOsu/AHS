@@ -51,7 +51,8 @@ public static class Smoke
                         () => MidiCheck(window, studio, line, Path.ChangeExtension(picture, ".midi.png"),
                             () => TimingCheck(window, studio, line, Path.ChangeExtension(picture, ".timing.png"),
                                 () => ExportCheck(studio, line, () => ExportPicture(window, studio, line, Path.ChangeExtension(picture, ".export.png"),
-                                    () => HeadsCheck(window, studio, line, Path.ChangeExtension(picture, ".heads.png"), done))))));
+                                    () => HeadsCheck(window, studio, line, Path.ChangeExtension(picture, ".heads.png"),
+                                        () => StressCheck(window, line, done)))))));
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
@@ -281,6 +282,8 @@ public static class Smoke
             p.Undo(); p.Undo();
             Check($"quantise and hit undone ({p.Hits.Count(h => Math.Abs(h.OutputTime - t) < 0.01)} left there)", !p.Hits.Any(h => h.Instrument == lane && Math.Abs(h.OutputTime - t) < 0.002));
             // Main: a Utility that every lane's chain then ends with in playback.
+            foreach (var d in HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.ToList())
+                HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);     // left by an interrupted run
             HSAssist.Server.Chains.AddDevice(p, studio.Plugins, HSAssist.Server.Playback.MainTrack.Id, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
             Check($"Utility on Main ({HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count} device)", HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 1);
             // What is heard: the song (or the song without drums), silent while a stem is on.
@@ -328,6 +331,43 @@ public static class Smoke
         }, TimeSpan.FromSeconds(1.5));
     }
 
+    /// <summary>
+    /// Rapid UI actions (the crash of 2026-12-14): the browser's tabs switched, the UI size stepped and
+    /// the sample search changed every 8 ms for 4 s, so lists are rebuilt and recycled while layout
+    /// runs. Passes when the app is still here and answering at the end.
+    /// </summary>
+    private static void StressCheck(MainWindow window, Action<string> line, Action done)
+    {
+        var browser = window.ProjectView!.Browser;
+        double[] sizes = [1, 1.25, 0.8, 1.5, 0.9, 1.1];
+        string[] queries = ["kick", "snare", "", "hat", "clap", "k"];
+        int ticks = 0;
+        var clock = Stopwatch.StartNew();
+        line("stress check: tabs, UI size and search every 8 ms for 4 s");
+        var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(8), DispatcherPriority.Input, (_, _) => { });
+        timer.Tick += (_, _) =>
+        {
+            ticks++;
+            try
+            {
+                browser.ShowTab(ticks % 2 == 0);
+                if (ticks % 3 == 0) window.Scale(sizes[ticks / 3 % sizes.Length], save: false);
+                if (ticks % 5 == 0) browser.SetSearch(queries[ticks / 5 % queries.Length]);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { App.Caught++; }
+            if (clock.Elapsed.TotalSeconds < 4) return;
+            timer.Stop();
+            window.Scale(1, save: false);
+            browser.ShowTab(false);
+            DispatcherTimer.RunOnce(() =>
+            {
+                line($"  {(App.Caught == 0 ? "ok  " : "FAIL")} {ticks} rounds of tab, size and search changes; still running, {App.Caught} errors caught");
+                done();
+            }, TimeSpan.FromSeconds(1));
+        };
+        timer.Start();
+    }
+
     /// <summary>A picture of the Export to osu! dialog (shown, captured, closed).</summary>
     private static void ExportPicture(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
     {
@@ -347,7 +387,9 @@ public static class Smoke
     {
         var lines = new List<string>();
         var clock = Stopwatch.StartNew();
-        void Line(string text) => lines.Add($"{clock.Elapsed.TotalSeconds,6:0.0} s  {text}");
+        File.WriteAllText(log, "");
+        // Each line is written at once too, so a crash leaves the log up to where it happened.
+        void Line(string text) { string l = $"{clock.Elapsed.TotalSeconds,6:0.0} s  {text}"; lines.Add(l); File.AppendAllText(log, l + Environment.NewLine); }
         window.Opened += (_, _) =>
         {
             Line($"window open, {studio.State.SavedProjects().Count} saved project(s) listed");

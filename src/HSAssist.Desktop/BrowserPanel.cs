@@ -64,10 +64,20 @@ public sealed class BrowserPanel : DockPanel
         body.Children.Add(plugins);
         Children.Add(body);
 
-        _samplesTab.Click += (_, _) => { _samplesTab.IsChecked = true; _pluginsTab.IsChecked = false; samples.IsVisible = true; plugins.IsVisible = false; };
-        _pluginsTab.Click += (_, _) => { _pluginsTab.IsChecked = true; _samplesTab.IsChecked = false; samples.IsVisible = false; plugins.IsVisible = true; LoadPlugins(); };
+        _showTab = showPlugins =>
+        {
+            _pluginsTab.IsChecked = showPlugins;
+            _samplesTab.IsChecked = !showPlugins;
+            samples.IsVisible = !showPlugins;
+            plugins.IsVisible = showPlugins;
+            if (showPlugins) LoadPlugins();
+        };
+        _samplesTab.Click += (_, _) => _showTab(false);
+        _pluginsTab.Click += (_, _) => _showTab(true);
 
-        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SampleEntry>((e, _) => new StackPanel
+        // A recycled row is built with no item while the list changes under it (tabs, search, UI size
+        // in quick succession crashed here): such a row is empty until it gets an item.
+        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SampleEntry>((e, _) => e is null ? new Panel() : new StackPanel
         {
             Margin = new Thickness(0, 1),
             Children = { new TextBlock { Text = e.Name, FontSize = 12 }, new TextBlock { Text = e.Folder, FontSize = 10, Foreground = Look.FaintBrush, TextTrimming = TextTrimming.CharacterEllipsis } },
@@ -91,7 +101,7 @@ public sealed class BrowserPanel : DockPanel
             _searchDelay.Tick += (_, _) => { _searchDelay!.Stop(); Search(); };
             _searchDelay.Start();
         };
-        _plugins.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<PluginItem>((p, _) => new StackPanel
+        _plugins.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<PluginItem>((p, _) => p is null ? new Panel() : new StackPanel
         {
             Margin = new Thickness(0, 1),
             Children = { new TextBlock { Text = p.Name, FontSize = 12, Foreground = p.Instrument ? Look.AccentBrush : Look.InkBrush }, new TextBlock { Text = p.Detail, FontSize = 10, Foreground = Look.FaintBrush } },
@@ -103,6 +113,14 @@ public sealed class BrowserPanel : DockPanel
         Search();
         UpdateHint();
     }
+
+    private readonly Action<bool> _showTab;
+
+    /// <summary>The Samples or Plug-ins tab (as its button does; the unattended stress check).</summary>
+    public void ShowTab(bool plugins) => _showTab(plugins);
+
+    /// <summary>The search text (the unattended stress check).</summary>
+    public void SetSearch(string text) => _search.Text = text;
 
     public void UpdateHint() => _hint.Text = _lane() is { } lane ? $"Double-click (or Q) to use on {lane}." : "Click a lane, then double-click here to use a sample or a plug-in on it.";
 

@@ -26,11 +26,27 @@ public sealed class App : Avalonia.Application
             File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {text}{Environment.NewLine}");
     }
 
+    /// <summary>Errors a UI action threw that were caught and written to crash.log (the app kept running).</summary>
+    public static int Caught;
+
+    /// <summary>%LocalAppData%\HSAssist\crash.log (or the test instance's settings folder).</summary>
+    public static string CrashLog => Path.Combine(HSAssist.Server.AppSettings.Folder, "crash.log");
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var studio = new Studio();
+            // A UI action that throws must not take the app (and the user's unsaved edits) down:
+            // it is written to crash.log and shown in the status bar.
+            Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+            {
+                Caught++;
+                try { Directory.CreateDirectory(HSAssist.Server.AppSettings.Folder); File.AppendAllText(CrashLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {e.Exception}{Environment.NewLine}{Environment.NewLine}"); }
+                catch (IOException) { }
+                studio.Say($"Something went wrong ({e.Exception.GetType().Name}: {e.Exception.Message}); written to {CrashLog}.", reveal: CrashLog);
+                e.Handled = true;
+            };
             var window = new MainWindow(studio);
             desktop.MainWindow = window;
             desktop.Exit += (_, _) =>
@@ -41,7 +57,14 @@ public sealed class App : Avalonia.Application
             };
             // --smoke <project folder> <log file>: opens the project, waits for live playback to be
             // ready, writes what it saw and closes (a check that needs no one at the screen).
-            if (desktop.Args is ["--smoke", var folder, var log]) Smoke.Run(studio, window, folder, log);
+            if (desktop.Args is ["--smoke", var folder, var log])
+            {
+                // Off to the side and not activated: the check must not take clicks meant for the user's own window.
+                window.ShowActivated = false;
+                window.WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.Manual;
+                window.Position = new PixelPoint(-2400, 40);
+                Smoke.Run(studio, window, folder, log);
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }

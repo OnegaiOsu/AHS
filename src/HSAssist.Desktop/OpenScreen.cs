@@ -23,6 +23,7 @@ public sealed class OpenScreen : Border
             MaxHeight = 520,
             ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SavedProject>((p, _) =>
             {
+                if (p is null) return new Panel();          // a recycled row with no item yet
                 var row = new DockPanel { Margin = new Thickness(4, 3) };
                 var when = Look.Dim(p.Saved.ToLocalTime().ToString("d MMM HH:mm"), 11);
                 DockPanel.SetDock(when, Dock.Right);
