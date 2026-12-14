@@ -82,6 +82,14 @@ public sealed class PluginService : IDisposable
 
     public bool Scanning => _scan is { IsCompleted: false };
 
+    /// <summary>Every scanned plug-in class with its module's path, by vendor and name.</summary>
+    public List<(string Path, PluginClass Class)> Catalog() =>
+        PluginScanner.Load(CachePath).Modules.SelectMany(m => m.Classes.Select(c => (m.Path, c)))
+            .OrderBy(p => p.c.Vendor, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.c.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>The scan: whether it runs, how far it is, and its error if it failed.</summary>
+    public (bool Running, ScanProgress? Progress, string? Error) ScanState => (Scanning, _progress, _scanError);
+
     public object View()
     {
         var cache = PluginScanner.Load(CachePath);

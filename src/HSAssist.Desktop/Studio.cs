@@ -92,6 +92,10 @@ public sealed class Studio : IDisposable
 
     public void Stop() => Background(Engine.Stop, "Stop");
 
+    /// <summary>Plays a sample on the output (the browser, the clip view): its box (ms; end 0 = the sample's end) and gain.</summary>
+    public void Preview(string path, double startMs = 0, double endMs = 0, double gainDb = 0) =>
+        Background(() => Engine.Preview(path, startMs, endMs, gainDb, path), "Preview");
+
     /// <summary>Levels, mutes and the loop changed: heard at once while playing.</summary>
     public void ApplyMix()
     {

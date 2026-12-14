@@ -27,13 +27,20 @@ public static class ClipEndpoints
         api.MapPut("/clips/{lane}", (AppState s, string lane, SampleTrim trim) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
-            if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) return Results.BadRequest(new { error = $"No lane {lane}." });
-            if (trim.StartMs < 0 || trim.EndMs < 0 || (trim.EndMs > 0 && trim.EndMs <= trim.StartMs) || trim.GainDb is < -60 or > 24)
-                return Results.BadRequest(new { error = "Start and end are milliseconds into the sample (end after start, 0 = its end); gain is -60 to +24 dB." });
-            var clips = Load(p);
-            if (trim.Neutral) clips.Remove(lane); else clips[lane] = trim;
-            File.WriteAllText(PathOf(p), JsonSerializer.Serialize(clips, Json));
-            return Results.Json(clips, Json);
+            try { return Results.Json(Save(p, lane, trim), Json); }
+            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
         });
+    }
+
+    /// <summary>A lane's sample box (start and end in ms, 0 = the sample's end; gain in dB); a neutral box is removed.</summary>
+    public static Dictionary<string, SampleTrim> Save(ProjectSession p, string lane, SampleTrim trim)
+    {
+        if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) throw new ArgumentException($"No lane {lane}.");
+        if (trim.StartMs < 0 || trim.EndMs < 0 || (trim.EndMs > 0 && trim.EndMs <= trim.StartMs) || trim.GainDb is < -60 or > 24)
+            throw new ArgumentException("Start and end are milliseconds into the sample (end after start, 0 = its end); gain is -60 to +24 dB.");
+        var clips = Load(p);
+        if (trim.Neutral) clips.Remove(lane); else clips[lane] = trim;
+        File.WriteAllText(PathOf(p), JsonSerializer.Serialize(clips, Json));
+        return clips;
     }
 }

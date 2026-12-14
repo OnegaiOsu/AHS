@@ -109,6 +109,9 @@ public sealed class TimelinePanel : Grid
 
     public TimelineView View => _view;
     public Editing Editing { get; }
+    /// <summary>Where Play starts (the start point).</summary>
+    public double StartPoint() => _cursor();
+    private readonly Dictionary<string, AutomationTarget> _automation = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>After opening a project, or an edit that adds or removes lanes.</summary>
     public void Rebuild()
@@ -128,7 +131,13 @@ public sealed class TimelinePanel : Grid
         }
         AddRow(SongHead(), new WaveTrack(_studio, _view, () => _wave, Look.InkMuted), SongHeight);
         foreach (var lane in p.Lanes)
+        {
             AddRow(LaneHead(lane), new LaneTrack(_studio, _view, Editing, lane, LaneUnder), LaneHeight);
+            if (!Editing.ShowAutomation) continue;
+            if (!_automation.TryGetValue(lane.Id, out var target)) _automation[lane.Id] = target = new AutomationTarget();
+            var track = new AutomationTrack(_studio, _view, Editing, lane.Id, target);
+            AddRow(AutomationTrack.Head(_studio, lane.Id, target, track, Paints.Lane(lane.Type)), track, Math.Round(LaneHeight * 0.8));
+        }
         if (p.Lanes.Count == 0)
             AddRow(new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes yet: Ctrl+T adds one.", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
                    new Border { Background = Look.BgBrush }, LaneHeight);
@@ -436,6 +445,14 @@ public sealed class TimelinePanel : Grid
             case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection(_cursor()); return true;
             case Avalonia.Input.Key.D1 or Avalonia.Input.Key.D2 or Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4 or Avalonia.Input.Key.D5 when ctrl:
                 Say(Editing.GridKey(e.Key - Avalonia.Input.Key.D0));
+                return true;
+            case Avalonia.Input.Key.A when !ctrl:
+                Editing.ShowAutomation = !Editing.ShowAutomation;
+                Rebuild();
+                return true;
+            case Avalonia.Input.Key.B when !ctrl:
+                Editing.DrawMode = !Editing.DrawMode;
+                Say($"Draw mode {(Editing.DrawMode ? "on: drag on a lane to place a hit on every grid cell" : "off")}");
                 return true;
             case Avalonia.Input.Key.T when ctrl && shift: Say("MIDI tracks come with the MIDI step (A5)."); return true;
             case Avalonia.Input.Key.T when ctrl: _ = NewLane(); return true;

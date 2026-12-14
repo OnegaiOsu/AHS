@@ -47,7 +47,7 @@ public static class Smoke
                     foreach (string l in FrameStats.Report()) line("  " + l);
                     line($"process after: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
                     EditCheck(timeline.Editing, studio, line);
-                    done();
+                    DetailCheck(window, studio, line, Path.ChangeExtension(picture, ".detail.png"), done);
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
@@ -109,6 +109,35 @@ public static class Smoke
         line($"  {editing.GridKey(1)}");
         editing.GridKey(5);
         Check($"the project's hits at the end: {p.Hits.Count} ({all} at the start)", p.Hits.Count == all);
+    }
+
+    /// <summary>The browser, the device view with a built-in Limiter, and automation lanes: what they hold, and a picture.</summary>
+    private static void DetailCheck(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
+    {
+        var view = window.ProjectView!;
+        var p = studio.Project!;
+        string lane = p.Instruments[0];
+        line("detail check:");
+        var found = studio.State.Library.Search("kick", studio.State.ExtraSampleFolders(), 300).Count();
+        line($"  browser: {found} samples for \"kick\", {studio.Plugins.Catalog().Count} plug-ins scanned");
+        int before = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count;
+        HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane, HSAssist.Osu.Effects.NativeDevices.LimiterPath, "", null).GetAwaiter().GetResult();
+        int after = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count;
+        line($"  {(after == before + 1 ? "ok  " : "FAIL")} built-in Limiter added to {lane}: {before} -> {after} devices");
+        view.Timeline.Editing.SelectedLane = lane;
+        view.Timeline.Editing.ShowAutomation = true;
+        view.Timeline.Rebuild();
+        view.Detail.Show(device: true);
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
+            line($"  picture: {picture}");
+            var added = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Last();
+            HSAssist.Server.Chains.RemoveDevice(p, lane, added.Id);
+            line($"  {(HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count == before ? "ok  " : "FAIL")} removed again");
+            done();
+        }, TimeSpan.FromSeconds(1.5));
     }
 
     public static void Run(Studio studio, MainWindow window, string folder, string log)

@@ -1,0 +1,437 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using HSAssist.Core.Audio;
+using HSAssist.Desktop.Timeline;
+using HSAssist.Osu;
+using HSAssist.Osu.Effects;
+using HSAssist.Plugins;
+using HSAssist.Server;
+using SkiaSharp;
+
+namespace HSAssist.Desktop;
+
+/// <summary>
+/// Live's detail view, under the arrangement: the selected lane's Clip (its sample box and gain, the
+/// section's hits) or Device chain (its plug-ins and built-in devices). Tab switches between them.
+/// </summary>
+public sealed class DetailPanel : DockPanel
+{
+    private readonly Studio _studio;
+    private readonly Func<TimelinePanel> _timeline;
+    private readonly ToggleButton _clipTab = new() { Content = "Clip", IsChecked = true }, _deviceTab = new() { Content = "Device" };
+    private readonly ContentControl _body = new();
+    private readonly TextBlock _title = Look.Label("", 13, FontWeight.SemiBold);
+
+    public DetailPanel(Studio studio, Func<TimelinePanel> timeline)
+    {
+        _studio = studio;
+        _timeline = timeline;
+        Background = Look.SurfaceBrush;
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(8, 6) };
+        bar.Children.Add(_clipTab);
+        bar.Children.Add(_deviceTab);
+        bar.Children.Add(new Border { Width = 10 });
+        bar.Children.Add(_title);
+        SetDock(bar, Dock.Top);
+        Children.Add(bar);
+        Children.Add(_body);
+        _clipTab.Click += (_, _) => Show(device: false);
+        _deviceTab.Click += (_, _) => Show(device: true);
+    }
+
+    private bool _device;
+    public void Toggle() => Show(!_device);
+
+    public void Show(bool device)
+    {
+        _device = device;
+        _clipTab.IsChecked = !device;
+        _deviceTab.IsChecked = device;
+        Refresh();
+    }
+
+    /// <summary>After the selected lane changed, or the project did.</summary>
+    public void Refresh()
+    {
+        var lane = _timeline().Editing.SelectedLane;
+        var p = _studio.Project;
+        var entry = p?.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase));
+        if (p is null || entry is null)
+        {
+            _title.Text = "";
+            _body.Content = new TextBlock { Text = "Click a lane's head to see its clip and its devices here.", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
+            return;
+        }
+        _title.Text = entry.Name ?? entry.Id;
+        _body.Content = _device ? new DeviceView(_studio, entry.Id, Refresh, _timeline) : new ClipView(_studio, entry.Id, _timeline());
+    }
+}
+
+/// <summary>
+/// The clip view: the lane's sample as a waveform with its box (drag the start and end handles) and
+/// gain, Play to hear it as the lane plays it; Quantise moves the lane's hits in the section at the
+/// start point onto the grid; Draw (B) makes a drag on the lane place a hit on every grid cell.
+/// </summary>
+public sealed class ClipView : DockPanel
+{
+    public ClipView(Studio studio, string lane, TimelinePanel timeline)
+    {
+        var p = studio.Project!;
+        string? sample = p.LaneSamples(lane).Files.FirstOrDefault();
+        var trim = ClipEndpoints.Load(p).GetValueOrDefault(lane) ?? new SampleTrim();
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 6) };
+        SetDock(tools, Dock.Top);
+        Children.Add(tools);
+        var play = new Button { Content = "▶ Play", IsEnabled = sample is not null };
+        var swap = new Button { Content = "Sample…" };
+        var gain = new NumericUpDown { Minimum = -60, Maximum = 24, Increment = 0.5m, Value = (decimal)trim.GainDb, FormatString = "0.0", Width = 110 };
+        var draw = new ToggleButton { Content = "Draw (B)", IsChecked = timeline.Editing.DrawMode };
+        var quantise = new Button { Content = "Quantise section" };
+        ToolTip.SetTip(quantise, "Move this lane's hits in the section at the start point onto the grid (one undo step)");
+        ToolTip.SetTip(draw, "Draw mode: a drag on a lane places a hit on every grid cell it crosses");
+        tools.Children.Add(play);
+        tools.Children.Add(swap);
+        tools.Children.Add(Look.Dim("Gain dB"));
+        tools.Children.Add(gain);
+        tools.Children.Add(draw);
+        tools.Children.Add(quantise);
+        tools.Children.Add(Look.Dim(sample is null ? "No sample: drop a .wav on the lane, or use the browser." : Path.GetFileName(sample), 11));
+
+        var box = new SampleBox(sample, trim);
+        Children.Add(new Border { Margin = new Thickness(8, 0, 8, 8), Background = Look.SunkenBrush, Child = box });
+        void Save(SampleTrim t)
+        {
+            try { ClipEndpoints.Save(p, lane, t); studio.Changed(); }
+            catch (ArgumentException e) { studio.Say(e.Message); }
+        }
+        box.Committed += t => Save(t with { GainDb = (double)(gain.Value ?? 0) });
+        gain.ValueChanged += (_, _) => Save(box.Trim with { GainDb = (double)(gain.Value ?? 0) });
+        play.Click += (_, _) => { if (sample is not null) studio.Preview(sample, box.Trim.StartMs, box.Trim.EndMs, (double)(gain.Value ?? 0)); };
+        swap.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not { } top) return;
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = $"Sample for {lane}", FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }] });
+            if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) { p.SetLaneSamples(lane, [path]); studio.Changed(); timeline.Rebuild(); }
+        };
+        draw.Click += (_, _) => timeline.Editing.DrawMode = draw.IsChecked == true;
+        quantise.Click += (_, _) =>
+        {
+            double at = timeline.StartPoint();
+            if (p.Plan().FirstOrDefault(s => at >= s.Start && at < s.End) is not { } section) return;
+            int moved = p.QuantiseHits(lane, section.Start, section.End, timeline.Editing.Division(p.Grid));
+            studio.Changed();
+            studio.Say($"Quantised {lane} in {section.Name}: {moved} hits moved.", info: true);
+        };
+    }
+}
+
+/// <summary>A sample's waveform with its box: drag the start or end handle; Committed fires on release.</summary>
+public sealed class SampleBox : SkiaControl
+{
+    private readonly float[]? _peaks;
+    private readonly double _seconds;
+    private string? _dragging;
+
+    public SampleBox(string? path, SampleTrim trim)
+    {
+        Trim = trim;
+        if (path is null || !File.Exists(path)) return;
+        var audio = AudioFile.Read(path);
+        _seconds = audio.DurationSeconds;
+        const int bins = 1200;
+        _peaks = new float[bins];
+        var mono = audio.ToMono();
+        for (int b = 0; b < bins; b++)
+        {
+            int from = (int)((long)b * mono.Length / bins), to = (int)((long)(b + 1) * mono.Length / bins);
+            float peak = 0;
+            for (int i = from; i < to; i++) peak = Math.Max(peak, Math.Abs(mono[i]));
+            _peaks[b] = peak;
+        }
+        Cursor = new Cursor(StandardCursorType.SizeWestEast);
+    }
+
+    public SampleTrim Trim { get; private set; }
+    public event Action<SampleTrim>? Committed;
+
+    private double EndMs => Trim.EndMs > 0 ? Trim.EndMs : _seconds * 1000;
+
+    protected override Action<SKCanvas, float, float>? Paint()
+    {
+        var peaks = _peaks;
+        double total = _seconds * 1000, start = Trim.StartMs, end = EndMs;
+        return (c, w, h) =>
+        {
+            c.Clear(Paints.Sunken);
+            using var text = new SKPaint { Color = Paints.Muted, IsAntialias = true };
+            if (peaks is null) { c.DrawText("No sample", 10, h / 2, Paints.Normal, text); return; }
+            using var wave = new SKPaint { Color = Paints.Muted };
+            using var kept = new SKPaint { Color = Paints.Accent };
+            float mid = h / 2;
+            for (int x = 0; x < w; x++)
+            {
+                int b = (int)((long)x * peaks.Length / Math.Max(1, (int)w));
+                double ms = x / w * total;
+                float a = peaks[Math.Min(peaks.Length - 1, b)] * mid;
+                c.DrawRect(x, mid - a, 1, Math.Max(1, 2 * a), ms >= start && ms <= end ? kept : wave);
+            }
+            using var handle = new SKPaint { Color = Paints.Ink };
+            float xs = (float)(start / total * w), xe = (float)(end / total * w);
+            c.DrawRect(xs, 0, 2, h, handle);
+            c.DrawRect(xe - 2, 0, 2, h, handle);
+            c.DrawText($"{start:0} - {end:0} ms of {total:0} ms", 8, 14, Paints.Small, text);
+        };
+    }
+
+    private double MsAt(double x) => Math.Clamp(x / Math.Max(1, Bounds.Width) * _seconds * 1000, 0, _seconds * 1000);
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (_peaks is null) return;
+        double ms = MsAt(e.GetPosition(this).X);
+        _dragging = Math.Abs(ms - Trim.StartMs) <= Math.Abs(ms - EndMs) ? "start" : "end";
+        e.Pointer.Capture(this);
+        Move(ms);
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e) { if (_dragging is not null) Move(MsAt(e.GetPosition(this).X)); }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        if (_dragging is null) return;
+        _dragging = null;
+        e.Pointer.Capture(null);
+        Committed?.Invoke(Trim);
+    }
+
+    private void Move(double ms)
+    {
+        double total = _seconds * 1000;
+        if (_dragging == "start") Trim = Trim with { StartMs = Math.Round(Math.Min(ms, EndMs - 1)) };
+        else Trim = Trim with { EndMs = ms >= total - 0.5 ? 0 : Math.Round(Math.Max(ms, Trim.StartMs + 1)) };
+        InvalidateVisual();
+    }
+}
+
+/// <summary>
+/// The device view: the lane's chain in the order the export renders it (sample → devices → pan).
+/// A panel: on/off, name, move left or right, remove; a plug-in opens its window, lists its
+/// parameters (set one, or A to automate it), saves or loads a .vstpreset; a built-in device shows
+/// its settings. Hear plays the lane's sample through the chain; Re-roll renders anew on export.
+/// </summary>
+public sealed class DeviceView : ScrollViewer
+{
+    private readonly Studio _studio;
+    private readonly string _lane;
+    private readonly Action _refresh;
+    private readonly Func<TimelinePanel> _timeline;
+
+    public DeviceView(Studio studio, string lane, Action refresh, Func<TimelinePanel> timeline)
+    {
+        _studio = studio;
+        _lane = lane;
+        _refresh = refresh;
+        _timeline = timeline;
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+        VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
+        var p = studio.Project!;
+        var chain = Chains.Load(p).Of(lane);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
+        row.Children.Add(Fixed("Sample", "box · pitch"));
+        for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
+        if (chain.Devices.Count == 0)
+            row.Children.Add(new TextBlock { Text = $"No devices: double-click a plug-in or built-in device in the browser's Plug-ins to process {lane}'s sample.", Foreground = Look.MutedBrush, Width = 260, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(Fixed("Pan", "baked last"));
+        var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
+        if (chain.Active.Count > 0)
+        {
+            var hear = new Button { Content = "▶ Hear" };
+            ToolTip.SetTip(hear, "The lane's sample through its devices as they are set now (open windows included)");
+            hear.Click += (_, _) => Run(async () => { var notes = await Chains.Audition(p, studio.Plugins, studio.Engine, lane); if (notes.Count > 0) studio.Say(string.Join(" ", notes)); });
+            actions.Children.Add(hear);
+            var reroll = new Button { Content = chain.Roll > 0 ? $"Re-roll ({chain.Roll})" : "Re-roll" };
+            ToolTip.SetTip(reroll, "Render every sound of this lane anew on the next export");
+            reroll.Click += (_, _) => Run(() => { Chains.Reroll(p, lane); return Task.CompletedTask; });
+            actions.Children.Add(reroll);
+        }
+        row.Children.Add(actions);
+        Content = row;
+    }
+
+    private static Control Fixed(string name, string detail) => new Border
+    {
+        Width = 90, Background = Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
+        Child = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Look.Label(name, 12, FontWeight.SemiBold), Look.Dim(detail, 11) } },
+    };
+
+    /// <summary>A change to the chain, off the UI thread (the plug-in host may be asked), then the view is built again.</summary>
+    private void Run(Func<Task> work) => _ = Task.Run(async () =>
+    {
+        try { await work(); }
+        catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException or IOException or ArgumentException)
+        {
+            _studio.Say(e.Message);
+        }
+        Dispatcher.UIThread.Post(() => { _studio.Changed(); _refresh(); });
+    });
+
+    private Control Panel(ChainDevice d, int index, int count)
+    {
+        var p = _studio.Project!;
+        var power = new ToggleButton { Content = d.Bypass ? "○" : "●", IsChecked = !d.Bypass, Padding = new Thickness(6, 0) };
+        ToolTip.SetTip(power, d.Bypass ? "Off: click to turn on" : "On: click to turn off");
+        power.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, !d.Bypass, null, null); return Task.CompletedTask; });
+        var left = new Button { Content = "◀", IsEnabled = index > 0, Padding = new Thickness(6, 0) };
+        var right = new Button { Content = "▶", IsEnabled = index < count - 1, Padding = new Thickness(6, 0) };
+        var remove = new Button { Content = "✕", Padding = new Thickness(6, 0) };
+        left.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index - 1, null); return Task.CompletedTask; });
+        right.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index + 1, null); return Task.CompletedTask; });
+        remove.Click += (_, _) => Run(() => { Chains.RemoveDevice(p, _lane, d.Id); return Task.CompletedTask; });
+        var title = new DockPanel
+        {
+            Children =
+            {
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, [DockPanel.DockProperty] = Dock.Right, Children = { left, right, remove } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { power, new TextBlock { Text = d.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 130 } } },
+            },
+        };
+        var body = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
+        if (LaneChain.IsNative(d)) body.Children.Add(NativeSettings(d));
+        else if (!LaneChain.Installed(d)) body.Children.Add(new TextBlock { Text = "Not installed on this computer: the export skips it.", Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap });
+        else
+        {
+            bool open = _studio.Plugins.IsOpen(PluginService.EditorKey(p.OutDir, _lane, d.Id));
+            var window = new Button { Content = open ? "Window open" : "Open window" };
+            window.Click += (_, _) => Run(() => Chains.OpenEditor(p, _studio.Plugins, _studio.Engine, _lane, d.Id));
+            var parameters = new Button { Content = "Parameters…" };
+            parameters.Click += (_, _) => _ = ShowParameters(d);
+            var save = new Button { Content = "Save preset" };
+            save.Click += (_, _) => Run(async () => _studio.Say($"Preset saved: {await Chains.SavePreset(p, _studio.Plugins, _lane, d.Id, null)}", info: true));
+            var load = new Button { Content = "Load preset…" };
+            load.Click += async (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this) is not { } top) return;
+                var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Load a preset", FileTypeFilter = [new FilePickerFileType("VST3 preset") { Patterns = ["*.vstpreset"] }] });
+                if (files.Count > 0 && files[0].TryGetLocalPath() is { } file) Run(() => Chains.LoadPreset(p, _studio.Plugins, _lane, d.Id, file));
+            };
+            body.Children.Add(window);
+            body.Children.Add(parameters);
+            body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { save, load } });
+            body.Children.Add(Look.Dim(d.Vendor, 11));
+        }
+        return new Border
+        {
+            Width = 260, Background = d.Bypass ? Look.SunkenBrush : Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
+            BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1),
+            Child = new StackPanel { Children = { title, body } },
+        };
+    }
+
+    /// <summary>A built-in device's settings as fields (saved when one changes).</summary>
+    private Control NativeSettings(ChainDevice d)
+    {
+        var p = _studio.Project!;
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var panel = new StackPanel { Spacing = 4 };
+        void Save(object settings) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, null, System.Text.Json.JsonSerializer.Serialize(settings, json)); return Task.CompletedTask; });
+        NumericUpDown Field(string label, double value, double min, double max, double step, Action<double> set)
+        {
+            var box = new NumericUpDown { Minimum = (decimal)min, Maximum = (decimal)max, Increment = (decimal)step, Value = (decimal)value, FormatString = "0.##", Width = 120 };
+            box.ValueChanged += (_, _) => set((double)(box.Value ?? (decimal)value));
+            panel.Children.Add(new DockPanel { Children = { new Border { Child = box, [DockPanel.DockProperty] = Dock.Right }, Look.Dim(label) } });
+            return box;
+        }
+        if (d.Path == NativeDevices.UtilityPath)
+        {
+            var s = System.Text.Json.JsonSerializer.Deserialize<UtilitySettings>(d.State, json) ?? new UtilitySettings();
+            Field("Gain dB", s.GainDb, -60, 24, 0.5, v => Save(s = s with { GainDb = v }));
+            Field("Width", s.Width, 0, 2, 0.05, v => Save(s = s with { Width = v }));
+            var mono = new CheckBox { Content = "Mono", IsChecked = s.Mono };
+            mono.IsCheckedChanged += (_, _) => Save(s = s with { Mono = mono.IsChecked == true });
+            panel.Children.Add(mono);
+        }
+        else
+        {
+            var s = System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(d.State, json) ?? new LimiterSettings();
+            Field("Ceiling dB", s.CeilingDb, -24, 0, 0.1, v => Save(s = s with { CeilingDb = v }));
+            Field("Release ms", s.ReleaseMs, 1, 1000, 5, v => Save(s = s with { ReleaseMs = v }));
+            Field("Look-ahead ms", s.LookaheadMs, 0, 10, 0.1, v => Save(s = s with { LookaheadMs = v }));
+        }
+        return panel;
+    }
+
+    /// <summary>A plug-in's parameters in a window: search, set one (heard live), or A to automate it on the lane.</summary>
+    private async Task ShowParameters(ChainDevice d)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner || _studio.Project is not { } p) return;
+        DeviceParametersResult result;
+        try { result = await Task.Run(() => Chains.Parameters(p, _studio.Plugins, _studio.Engine, _lane, d.Id, null)); }
+        catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); return; }
+        var search = new TextBox { PlaceholderText = "Search parameters" };
+        var list = new StackPanel { Spacing = 2 };
+        var automation = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
+        void Fill()
+        {
+            list.Children.Clear();
+            string q = search.Text ?? "";
+            foreach (var parameter in result.Parameters.Where(x => q.Length == 0 || x.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(200))
+            {
+                var slider = new Slider { Minimum = 0, Maximum = 1, Value = parameter.Value, Width = 220 };
+                var shown = new TextBlock { Text = parameter.Display, Width = 90, FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+                slider.PointerCaptureLost += async (_, _) =>
+                {
+                    try
+                    {
+                        result = await Task.Run(() => Chains.Parameters(p, _studio.Plugins, null, _lane, d.Id, new() { [parameter.Id] = slider.Value }));
+                        shown.Text = result.Parameters.FirstOrDefault(x => x.Id == parameter.Id)?.Display ?? "";
+                        _studio.Changed();
+                    }
+                    catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); }
+                };
+                string key = $"{d.Id}:{parameter.Id}";
+                var automate = new ToggleButton { Content = "A", IsChecked = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true, IsEnabled = parameter.Automatable, Padding = new Thickness(6, 0) };
+                ToolTip.SetTip(automate, "Automate this parameter on the lane (its curve shows in the automation lanes, A)");
+                automate.Click += (_, _) =>
+                {
+                    var file = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
+                    if (file.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true) return;
+                    file.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, parameter.Value)], HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {parameter.Title}", parameter.Value));
+                    file.Save(AutomationEndpoints.PathOf(p));
+                    _studio.Changed();
+                    _timeline().Editing.ShowAutomation = true;
+                    _timeline().Rebuild();
+                };
+                list.Children.Add(new DockPanel
+                {
+                    Children =
+                    {
+                        new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, [DockPanel.DockProperty] = Dock.Right, Children = { slider, shown, automate } },
+                        new TextBlock { Text = parameter.Title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
+                    },
+                });
+            }
+        }
+        search.TextChanged += (_, _) => Fill();
+        Fill();
+        var dialog = new Window
+        {
+            Title = $"{d.Name} · {_lane}", Width = 620, Height = 560, Background = Look.SurfaceBrush, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new DockPanel
+            {
+                Margin = new Thickness(12),
+                Children =
+                {
+                    new StackPanel { [DockPanel.DockProperty] = Dock.Top, Spacing = 6, Children = { search, Look.Dim($"{result.Parameters.Count} parameters · latency {result.LatencySamples} samples{(result.Live ? " · the live instance" : "")}", 11) } },
+                    new ScrollViewer { Content = list, Margin = new Thickness(0, 8, 0, 0) },
+                },
+            },
+        };
+        await dialog.ShowDialog(owner);
+    }
+}

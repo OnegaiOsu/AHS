@@ -80,7 +80,8 @@ public sealed class LaneTrack : SkiaControl
 
     private sealed class Gesture
     {
-        public required string Kind;          // "hit", "selection", "select"
+        public required string Kind;          // "hit", "selection", "select", "draw"
+        public readonly SortedSet<double> Drawn = [];
         public required double DownX, DownTime;
         public DrumHit? Hit;
         public bool Moved;
@@ -120,6 +121,7 @@ public sealed class LaneTrack : SkiaControl
         // What changes without a new picture: the selection, a dragged selection or hit.
         var selection = _editing.Covers(Lane.Id) ? _editing.Selection : null;
         var dragging = _editing.Dragging;
+        var drawing = _editing.Drawing is { } dw && string.Equals(dw.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? dw.Times : null;
         var moving = _editing.MovingHit is { } m && string.Equals(m.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? m : ((string, double, double)?)null;
         return (canvas, w, h) =>
         {
@@ -158,6 +160,11 @@ public sealed class LaneTrack : SkiaControl
                         if (s.Contains(hit.OutputTime + 0.0005))
                             canvas.DrawRect((float)((hit.OutputTime + d.Offset - start) * pps), 4, width, h - 8, ghost);
                 }
+            }
+            if (drawing is { } dr)
+            {
+                using var ghost = new SKPaint { Color = colour.WithAlpha(150) };
+                foreach (double t in dr) canvas.DrawRect((float)((t - start) * pps), 4, width, h - 8, ghost);
             }
             if (moving is { } mv)
             {
@@ -223,7 +230,7 @@ public sealed class LaneTrack : SkiaControl
         e.Handled = true;
         if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Hit = near }; return; }
         if (_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(t)) { _gesture = new Gesture { Kind = "selection", DownX = x, DownTime = t }; return; }
-        _gesture = new Gesture { Kind = "select", DownX = x, DownTime = t };
+        _gesture = new Gesture { Kind = _editing.DrawMode ? "draw" : "select", DownX = x, DownTime = t };
     }
 
     protected override void OnPointerMoved(Avalonia.Input.PointerEventArgs e)
@@ -237,6 +244,19 @@ public sealed class LaneTrack : SkiaControl
         bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
         switch (g.Kind)
         {
+            case "draw":
+            {
+                // Every grid cell the pointer crosses gets a hit (shown as a ghost until release).
+                double a = Math.Min(g.DownTime, t), b = Math.Max(g.DownTime, t);
+                g.Drawn.Clear();
+                for (double c = _editing.SnapTime(a); c <= b + 1e-6; c = _editing.SnapTime(c + Math.Max(0.01, CellSeconds())))
+                {
+                    g.Drawn.Add(Math.Round(c, 4));
+                    if (g.Drawn.Count > 2000) break;
+                }
+                _editing.Drawing = (Lane.Id, [.. g.Drawn]);
+                break;
+            }
             case "hit":
                 _editing.MovingHit = (Lane.Id, g.Hit!.Time, _editing.SnapTime(g.Hit.OutputTime + (x - g.DownX) / _view.PxPerSec));
                 break;
@@ -267,6 +287,10 @@ public sealed class LaneTrack : SkiaControl
         bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
         switch (g.Kind)
         {
+            case "draw" when g.Moved:
+                _editing.Drawing = null;
+                Say(_editing.AddHits(Lane.Id, [.. g.Drawn]));
+                break;
             case "hit" when !g.Moved:
                 Say(_editing.RemoveHit(Lane.Id, g.Hit!.Time));
                 break;
@@ -284,7 +308,7 @@ public sealed class LaneTrack : SkiaControl
                 break;
             default:
                 // A click on empty space (or inside the selection) adds a hit there; a selection elsewhere is dropped.
-                if (g.Kind == "select") _editing.Select(null, null);
+                if (g.Kind is "select" or "draw") _editing.Select(null, null);
                 Say(_editing.AddHit(Lane.Id, g.DownTime));
                 break;
         }
@@ -292,6 +316,9 @@ public sealed class LaneTrack : SkiaControl
     }
 
     private void Invalidate() => InvalidateVisual();
+
+    /// <summary>One grid cell at the start point, in seconds.</summary>
+    private double CellSeconds() => _studio.Project is { } p ? BeatSeconds(p.Grid) / Math.Max(1, _editing.Division(p.Grid)) : 0.125;
 
     private void Say(string message) { if (message.Length > 0) _studio.Say(message, info: true); }
 }

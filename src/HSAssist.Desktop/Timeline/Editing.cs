@@ -23,6 +23,8 @@ public sealed class Editing(Studio studio, TimelineView view)
     public IReadOnlyList<string>? SelectionLanes { get; private set; }
     /// <summary>While a selection is dragged: how far (seconds), and whether it copies (Ctrl).</summary>
     public (double Offset, bool Copy)? Dragging { get; set; }
+    /// <summary>While drawing (B): the lane and the times hits would go.</summary>
+    public (string Lane, double[] Times)? Drawing { get; set; }
     /// <summary>While a hit is dragged: its lane, its time and where it would land.</summary>
     public (string Lane, double From, double To)? MovingHit { get; set; }
 
@@ -30,8 +32,19 @@ public sealed class Editing(Studio studio, TimelineView view)
     public bool LoopOn { get; private set; }
     public HashSet<string> Muted { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> Soloed { get; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>The lane last clicked (paste target, Ctrl+D with no selection, the detail view).</summary>
-    public string? SelectedLane { get; set; }
+    /// <summary>The lane last clicked (paste target, Ctrl+D with no selection, the detail view and the browser's target).</summary>
+    public string? SelectedLane
+    {
+        get => _selectedLane;
+        set { if (_selectedLane == value) return; _selectedLane = value; LaneSelected?.Invoke(); }
+    }
+    private string? _selectedLane;
+    public event Action? LaneSelected;
+
+    /// <summary>Draw mode (B): a drag on a lane places a hit on every grid cell it crosses.</summary>
+    public bool DrawMode { get; set; }
+    /// <summary>The automation lanes under the tracks (A).</summary>
+    public bool ShowAutomation { get; set; }
 
     /// <summary>Cells per beat when the grid is fixed (Ctrl+1/2 change it); 0 follows the zoom.</summary>
     public int FixedDivision { get; private set; }
@@ -170,6 +183,7 @@ public sealed class Editing(Studio studio, TimelineView view)
         return message;
     }
 
+    public string AddHits(string lane, IReadOnlyList<double> times) => Edit(p => { p.AddHits(lane, times); return $"Drew {times.Count} {lane} hits."; });
     public string AddHit(string lane, double t) => Edit(p => { p.AddHit(lane, SnapTime(t)); return ""; });
     public string RemoveHit(string lane, double time) => Edit(p => { p.RejectHit(lane, time); return ""; });
     public string MoveHit(string lane, double from, double to, bool copy) =>

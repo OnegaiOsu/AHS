@@ -1,0 +1,218 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using HSAssist.Core.Automation;
+using HSAssist.Server;
+using SkiaSharp;
+
+namespace HSAssist.Desktop.Timeline;
+
+/// <summary>What an automation lane edits: the lane's mixer parameter, or one automated plug-in parameter ("deviceId:parameterId").</summary>
+public sealed class AutomationTarget
+{
+    public AutomationParameter Parameter { get; set; } = AutomationParameter.Volume;
+    /// <summary>Null: the mixer; else a device curve's key.</summary>
+    public string? DeviceKey { get; set; }
+}
+
+/// <summary>
+/// An automation lane under a track (A shows them): the curve on the same timeline as the hits. Click
+/// adds a point (on the grid), drag moves it, Shift+drag draws, right-click deletes, double-click
+/// switches a point between a step and a slide. The dots are the value each hit takes, rounded to
+/// the curve's step. Saved to automation.json at once (live playback follows it).
+/// </summary>
+public sealed class AutomationTrack(Studio studio, TimelineView view, Editing editing, string lane, AutomationTarget target) : SkiaControl
+{
+    private int _drag = -1;
+    private bool _drawing;
+
+    private string FilePath => AutomationEndpoints.PathOf(studio.Project!);
+
+    /// <summary>The curve edited, its range and its default.</summary>
+    private (List<AutomationPoint> Points, double Step, double Min, double Max, double Default) Curve(AutomationFile file)
+    {
+        if (target.DeviceKey is { } key)
+        {
+            var c = file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(key);
+            return ([.. c?.Points ?? []], c?.Step ?? AutomationFile.DefaultDeviceStep, 0, 1, c?.Default ?? 0.5);
+        }
+        var (min, max, def, step) = AutomationFile.Range(target.Parameter);
+        var curve = file.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter);
+        return ([.. curve?.Points ?? []], curve?.Step ?? step, min, max, def);
+    }
+
+    private void Save(List<AutomationPoint> points, double? step = null)
+    {
+        var file = AutomationFile.Load(FilePath);
+        var (_, oldStep, _, _, def) = Curve(file);
+        points = [.. points.OrderBy(p => p.Time)];
+        if (target.DeviceKey is { } key)
+        {
+            var old = file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(key);
+            file.SetDevice(lane, key, new DeviceCurve(points, step ?? oldStep, old?.Label ?? key, old?.Default ?? def));
+        }
+        else file.Set(lane, target.Parameter, new AutomationCurve(points, step ?? oldStep));
+        file.Save(FilePath);
+        studio.Changed();
+        InvalidateVisual();
+    }
+
+    public void SetStep(double step) { var (points, _, _, _, _) = Curve(AutomationFile.Load(FilePath)); if (points.Count > 0) Save(points, Math.Max(0, step)); }
+    public void Clear() => Save([]);
+
+    protected override Action<SKCanvas, float, float>? Paint()
+    {
+        if (studio.Project is not { } p) return null;
+        var (points, step, min, max, def) = Curve(AutomationFile.Load(FilePath));
+        var grid = p.Grid;
+        double start = view.Start, pps = view.PxPerSec;
+        var hits = p.Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent).Select(h => h.OutputTime).ToArray();
+        var curve = new AutomationCurve(points, step);
+        bool device = target.DeviceKey is not null;
+        var parameter = target.Parameter;
+        return (c, w, h) =>
+        {
+            c.Clear(Paints.Sunken);
+            Paints.Grid(c, grid, start, pps, w, h, 1);
+            float Y(double v) => (float)(h - 6 - (v - min) / (max - min) * (h - 12));
+            float X(double t) => (float)((t - start) * pps);
+            using var line = new SKPaint { Color = Paints.LineStrong };
+            c.DrawRect(0, (float)Math.Round(Y(def)), w, 1, line);
+            using var stroke = new SKPaint { Color = Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
+            using var path = new SKPath();
+            if (points.Count == 0) { path.MoveTo(0, Y(def)); path.LineTo(w, Y(def)); }
+            else
+            {
+                path.MoveTo(0, Y(points[0].Value));
+                for (int i = 0; i < points.Count; i++)
+                {
+                    path.LineTo(X(points[i].Time), Y(i > 0 && points[i - 1].Hold ? points[i - 1].Value : points[i].Value));
+                    path.LineTo(X(points[i].Time), Y(points[i].Value));
+                }
+                path.LineTo(w, Y(points[^1].Value));
+            }
+            c.DrawPath(path, stroke);
+            using var dot = new SKPaint { Color = Paints.Accent, IsAntialias = true };
+            foreach (var pt in points)
+                if (pt.Hold) c.DrawRect(X(pt.Time) - 4, Y(pt.Value) - 4, 8, 8, dot);
+                else c.DrawCircle(X(pt.Time), Y(pt.Value), 4, dot);
+            using var value = new SKPaint { Color = Paints.Flag };
+            foreach (double t in hits)
+            {
+                float x = X(t);
+                if (x < -2 || x > w + 2) continue;
+                double raw = AutomationFile.Evaluate(curve, t, def);
+                double v = device ? Math.Clamp(step > 0 ? Math.Round(raw / step) * step : raw, 0, 1) : AutomationFile.Quantise(raw, step, parameter);
+                c.DrawRect((float)Math.Round(x) - 1, (float)Math.Round(Y(v)) - 1, 3, 3, value);
+            }
+        };
+    }
+
+    private (double Time, double Value) At(Point p, double min, double max)
+    {
+        double h = Bounds.Height;
+        double value = Math.Clamp(min + (h - 6 - p.Y) / (h - 12) * (max - min), min, max);
+        return (Math.Max(0, editing.SnapTime(view.Time(p.X))), value);
+    }
+
+    private int PointAt(List<AutomationPoint> points, Point at, double min, double max)
+    {
+        double h = Bounds.Height;
+        return points.FindIndex(pt => Math.Abs(view.X(pt.Time) - at.X) <= 6 && Math.Abs(h - 6 - (pt.Value - min) / (max - min) * (h - 12) - at.Y) <= 6);
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (studio.Project is null) return;
+        var (points, _, min, max, _) = Curve(AutomationFile.Load(FilePath));
+        var at = e.GetPosition(this);
+        int hit = PointAt(points, at, min, max);
+        var props = e.GetCurrentPoint(this).Properties;
+        e.Handled = true;
+        if (props.IsRightButtonPressed) { if (hit >= 0) { points.RemoveAt(hit); Save(points); } return; }
+        if (!props.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2 && hit >= 0) { points[hit] = points[hit] with { Hold = !points[hit].Hold }; Save(points); return; }
+        e.Pointer.Capture(this);
+        if (hit >= 0) { _drag = hit; _drawing = false; return; }
+        var (t, v) = At(at, min, max);
+        points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6);
+        points.Add(new AutomationPoint(t, v));
+        points.Sort((a, b) => a.Time.CompareTo(b.Time));
+        _drag = points.FindIndex(pt => pt.Time == t);
+        _drawing = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        Save(points);
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        if (_drag < 0 || studio.Project is null) return;
+        var (points, _, min, max, _) = Curve(AutomationFile.Load(FilePath));
+        var (t, v) = At(e.GetPosition(this), min, max);
+        if (_drawing) { points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6); points.Add(new AutomationPoint(t, v)); Save(points); return; }
+        if (_drag >= points.Count) return;
+        var moved = points[_drag] with { Time = t, Value = v };
+        points[_drag] = moved;
+        points.Sort((a, b) => a.Time.CompareTo(b.Time));
+        _drag = points.IndexOf(moved);
+        Save(points);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        _drag = -1;
+        e.Pointer.Capture(null);
+    }
+
+    /// <summary>The automation lane's head: what it edits (Mixer volume, pan or pitch, or an automated plug-in parameter), the step, Clear.</summary>
+    public static Control Head(Studio studio, string lane, AutomationTarget target, AutomationTrack track, SKColor colour)
+    {
+        var p = studio.Project!;
+        var file = AutomationFile.Load(AutomationEndpoints.PathOf(p));
+        var deviceCurves = file.Devices.GetValueOrDefault(lane)?.ToList() ?? [];
+        var choices = new List<(string Label, AutomationParameter? Parameter, string? Key)>();
+        foreach (var x in Enum.GetValues<AutomationParameter>())
+            choices.Add(($"Mixer: {x}{(file.Lanes.GetValueOrDefault(lane)?.ContainsKey(x) == true ? " •" : "")}", x, null));
+        foreach (var (key, curve) in deviceCurves) choices.Add((curve.Label, null, key));
+        var which = new ComboBox { ItemsSource = choices.Select(c => c.Label).ToList(), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 0, Height = 22, Padding = new Thickness(6, 0) };
+        which.SelectedIndex = Math.Max(0, choices.FindIndex(c => target.DeviceKey is { } k ? c.Key == k : c.Parameter == target.Parameter));
+        var step = new NumericUpDown { Minimum = 0, Maximum = 100, FormatString = "0.###", Width = 84, FontSize = 11, MinHeight = 0, Height = 22, ShowButtonSpinner = false, Padding = new Thickness(4, 0) };
+        void ShowStep()
+        {
+            var f = AutomationFile.Load(AutomationEndpoints.PathOf(p));
+            step.Value = (decimal)(target.DeviceKey is { } k ? f.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(k)?.Step ?? AutomationFile.DefaultDeviceStep
+                : f.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter)?.Step ?? AutomationFile.Range(target.Parameter).Step);
+            step.Increment = target.DeviceKey is not null ? 0.025m : target.Parameter == AutomationParameter.Volume ? 5 : target.Parameter == AutomationParameter.Pan ? 0.25m : 1;
+        }
+        ShowStep();
+        which.SelectionChanged += (_, _) =>
+        {
+            var c = choices[Math.Max(0, which.SelectedIndex)];
+            target.DeviceKey = c.Key;
+            if (c.Parameter is { } x) target.Parameter = x;
+            ShowStep();
+            track.InvalidateVisual();
+        };
+        step.ValueChanged += (_, _) => track.SetStep((double)(step.Value ?? 0));
+        ToolTip.SetTip(step, "Values round to this step (pan, pitch and plug-in values: every distinct value is another sample file)");
+        var clear = new Button { Content = "Clear", FontSize = 11, Padding = new Thickness(6, 0), Height = 22 };
+        clear.Click += (_, _) => track.Clear();
+        return new Border
+        {
+            Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1), ClipToBounds = true,
+            Child = new DockPanel
+            {
+                Children =
+                {
+                    new Border { Width = 4, Background = new SolidColorBrush(Color.FromArgb(120, colour.Red, colour.Green, colour.Blue)), [DockPanel.DockProperty] = Dock.Left },
+                    new StackPanel
+                    {
+                        Margin = new Thickness(8, 3), Spacing = 3,
+                        Children = { which, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { Look.Dim("step", 11), step, clear } } },
+                    },
+                },
+            },
+        };
+    }
+}

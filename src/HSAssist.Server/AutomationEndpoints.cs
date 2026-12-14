@@ -56,7 +56,7 @@ public static class AutomationEndpoints
         api.MapGet("/automation/budget", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(Budget(p), Json));
     }
 
-    private static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, AutomationFile.DefaultName);
+    public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, AutomationFile.DefaultName);
 
     private static object View(ProjectSession p) => new
     {
@@ -71,6 +71,8 @@ public static class AutomationEndpoints
     };
 
     /// <summary>The budget meter (D6): distinct sounds per lane, and what the export would need in all.</summary>
+    public static AutomationBudget BudgetOf(ProjectSession p) => (AutomationBudget)Budget(p);
+
     private static object Budget(ProjectSession p)
     {
         var automation = AutomationFile.Load(PathOf(p));
@@ -81,13 +83,8 @@ public static class AutomationEndpoints
             var values = hits.Select(h => automation.At(l.Id, h.OutputTime)).ToList();
             var deviceValues = hits.Select(h => string.Join(';', automation.DeviceValuesAt(l.Id, h.OutputTime).Select(kv => $"{kv.Key}={kv.Value}"))).ToList();
             int files = Math.Max(1, p.LaneSamples(l.Id).Files.Count);
-            return new
-            {
-                lane = l.Id,
-                hits = hits.Count,
-                sounds = values.Zip(deviceValues, (v, d) => (v.Pan, v.Pitch, d)).Distinct().Count() * files,
-                volumes = values.Select(v => v.Volume).Distinct().Count(),
-            };
+            return new LaneBudget(l.Id, hits.Count, values.Zip(deviceValues, (v, d) => (v.Pan, v.Pitch, d)).Distinct().Count() * files,
+                                  values.Select(v => v.Volume).Distinct().Count());
         }).ToList();
 
         var layers = OsuEndpoints.Layers(p, settings, render: false);
@@ -95,8 +92,13 @@ public static class AutomationEndpoints
         var warnings = new List<string>();
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");
         else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");
-        foreach (var lane in lanes.Where(l => l.sounds > 24))
-            warnings.Add($"{lane.lane}: {lane.sounds} distinct sounds; a coarser pan, pitch or plug-in parameter step would need fewer files");
-        return new { lanes, moments, indices, sampleFiles, layers = layers.Count, warnings };
+        foreach (var lane in lanes.Where(l => l.Sounds > 24))
+            warnings.Add($"{lane.Lane}: {lane.Sounds} distinct sounds; a coarser pan, pitch or plug-in parameter step would need fewer files");
+        return new AutomationBudget(lanes, moments, indices, sampleFiles, layers.Count, warnings);
     }
 }
+
+/// <summary>One lane's share of the budget: hits, distinct sounds (files), distinct volumes.</summary>
+public sealed record LaneBudget(string Lane, int Hits, int Sounds, int Volumes);
+/// <summary>What the osu! export would need: hit moments, custom indices, sample files, layers; and warnings.</summary>
+public sealed record AutomationBudget(List<LaneBudget> Lanes, int Moments, int Indices, int SampleFiles, int Layers, List<string> Warnings);

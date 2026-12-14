@@ -38,6 +38,7 @@ public sealed class MainWindow : Window
 
         _transport = new TransportBar(studio, () => _cursor, OpenSettings, ShowOpenScreen);
         _status = new StatusBar();
+        _transport.Undone += () => (_content.Content as ProjectView)?.Refresh();
         var root = new DockPanel();
         DockPanel.SetDock(_transport, Dock.Top);
         DockPanel.SetDock(_status, Dock.Bottom);
@@ -60,7 +61,8 @@ public sealed class MainWindow : Window
             _cursor = 0;
             ShowProject();
         };
-        studio.ProjectChanged += () => { if (_content.Content is ProjectView view) view.Refresh(); _transport.Refresh(); };
+        // An edit redraws (the tracks read the project as they draw); undo and redo rebuild, as lanes may come and go.
+        studio.ProjectChanged += () => { if (_content.Content is ProjectView view) view.Timeline.Redraw(); _transport.Refresh(); };
         Opened += (_, _) =>
         {
             // Plug-in windows float over this window while it is in front.
@@ -126,14 +128,14 @@ public sealed class MainWindow : Window
                 if (_studio.Status?.Playing == true) _studio.Background(() => _studio.Engine.Play(_studio.Project!, 0, _studio.Mix()), "Play");
                 _transport.ShowCursor(0);
                 break;
-            case Key.Z when ctrl && !shift: _studio.Undo(); break;
+            case Key.Z when ctrl && !shift: _studio.Undo(); (_content.Content as ProjectView)?.Refresh(); break;
             case Key.Y when ctrl:
-            case Key.Z when ctrl && shift: _studio.Redo(); break;
+            case Key.Z when ctrl && shift: _studio.Redo(); (_content.Content as ProjectView)?.Refresh(); break;
             case Key.S when ctrl: _studio.Save(); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;
             default:
-                if (_content.Content is ProjectView view && view.Timeline.Key(e)) break;
+                if (_content.Content is ProjectView view && view.Key(e)) break;
                 return;
         }
         e.Handled = true;
@@ -150,6 +152,8 @@ public sealed class TransportBar : Border
     private readonly TextBlock _tempo = Look.Dim("");
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
     private readonly TextBlock _live = Look.Dim("");
+    /// <summary>After Undo or Redo from the buttons.</summary>
+    public event Action? Undone;
 
     public TransportBar(Studio studio, Func<double> cursor, Action settings, Action openScreen)
     {
@@ -166,8 +170,8 @@ public sealed class TransportBar : Border
         toStart.Click += (_, _) => { if (studio.Project is { } p && studio.Status?.Playing == true) studio.Background(() => studio.Engine.Play(p, 0, studio.Mix()), "Play"); };
         _play.Click += (_, _) => studio.PlayStop(_cursor());
         ToolTip.SetTip(_play, "Play or stop (Space)");
-        _undo.Click += (_, _) => studio.Undo();
-        _redo.Click += (_, _) => studio.Redo();
+        _undo.Click += (_, _) => { studio.Undo(); Undone?.Invoke(); };
+        _redo.Click += (_, _) => { studio.Redo(); Undone?.Invoke(); };
         var gear = new Button { Content = "Settings" };
         ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
         gear.Click += (_, _) => settings();
