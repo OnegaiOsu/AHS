@@ -19,7 +19,7 @@ namespace HSAssist.Desktop.Midi;
 /// </summary>
 public sealed class PianoRollView : DockPanel
 {
-    public PianoRollView(Studio studio, MidiStore store, Editing editing, string trackId, Func<double> startPoint)
+    public PianoRollView(Studio studio, MidiStore store, Editing editing, string trackId, Func<double> startPoint, TimelinePanel? timeline = null)
     {
         var p = studio.Project!;
         var track = store.Track(trackId)!;
@@ -55,6 +55,12 @@ public sealed class PianoRollView : DockPanel
             return;
         }
         var roll = new PianoRoll(studio, store, editing, trackId, clip.Id);
+        if (timeline is not null)
+        {
+            // The playhead moves with every display frame while playing (it only moved on edits before).
+            roll.AttachedToVisualTree += (_, _) => timeline.PlayFrame += roll.ShowPlayhead;
+            roll.DetachedFromVisualTree += (_, _) => timeline.PlayFrame -= roll.ShowPlayhead;
+        }
         var clipName = new Button { Content = clip.Name ?? "Clip", FontWeight = FontWeight.SemiBold, Margin = new Thickness(2) };
         ToolTip.SetTip(clipName, "Rename the clip");
         clipName.Click += async (_, _) =>
@@ -190,7 +196,7 @@ public sealed class PianoRoll : SkiaControl
         var selected = _selected.ToHashSet();
         var marker = _marker;
         var band = _band;
-        double playhead = _studio.Status?.Position ?? 0;
+        double playhead = _playheadTime ?? _studio.Status?.Position ?? 0;
         return (c, w, h) =>
         {
             float X(double t) => (float)(Keys + (t - start) / (end - start) * (w - Keys));
@@ -244,6 +250,15 @@ public sealed class PianoRoll : SkiaControl
             float px = X(playhead);
             if (px >= Keys && px <= w) { using var ph = new SKPaint { Color = Paints.Flag }; c.DrawRect(px, 0, 1, h, ph); }
         };
+    }
+
+    private double? _playheadTime;
+
+    /// <summary>Every display frame while playing: where the playhead is now.</summary>
+    public void ShowPlayhead(double time)
+    {
+        _playheadTime = time;
+        if (time >= Start - 0.5 && time <= End + 0.5) InvalidateVisual();
     }
 
     private int NoteAt(Point at)

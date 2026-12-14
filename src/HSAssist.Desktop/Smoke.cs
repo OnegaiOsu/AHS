@@ -476,6 +476,86 @@ public static class Smoke
         timer.Start();
     }
 
+    /// <summary>
+    /// A MIDI track played live (the user's "laggy and quiet"): an instrument (path|classId), a clip of
+    /// 16th notes, played on the output in Settings with Main at -inf, a note added every 2 s while
+    /// playing; logs each arrangement load's time, dropouts, and the MIDI lane's and drum lanes' peaks.
+    /// The track is removed at the end.
+    /// </summary>
+    private static void MidiPlayCheck(Studio studio, string instrument, Action<string> line, Action done)
+    {
+        var p = studio.Project!;
+        var parts = instrument.Split('|');
+        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);
+        var track = studio.Midi.Add();
+        string lane = Midi.MidiStore.LaneOf(track.Id);
+        var clock = Stopwatch.StartNew();
+        HSAssist.Server.Chains.SetInstrument(p, studio.Plugins, lane, parts[0], parts[1]).GetAwaiter().GetResult();
+        line($"midi check: {Path.GetFileNameWithoutExtension(parts[0])} on {lane} in {clock.ElapsedMilliseconds} ms");
+        double start = p.Grid.TimeAt(4 * p.Grid.BeatsPerBar), beat = p.Grid.TimeAt(5 * p.Grid.BeatsPerBar) - start;    // bar 5
+        var notes = Enumerable.Range(0, 64).Select(i => new HSAssist.Server.MidiNote(i * beat / 4, beat / 8, 48 + i % 8 * 2, 100 / 127.0)).ToList();
+        var clip = new HSAssist.Server.MidiClip(Midi.MidiStore.NewId(studio.Midi.Track(track.Id)!), start, 16 * beat, notes);
+        studio.Midi.SetClips(track.Id, [clip]);
+        studio.Background(() => studio.Engine.Prepare(p), "prepare");
+        if (Environment.GetEnvironmentVariable("HSASSIST_MIDIBOUNCE") is { Length: > 0 } wav)
+        {
+            // Offline: the MIDI lane alone into a file, for note timing (each note's onset against its time).
+            DispatcherTimer.RunOnce(() =>
+            {
+                studio.Silenced = [.. p.Instruments];
+                studio.PreviewLevel("song", 0);
+                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+                studio.Engine.SetMix(p, studio.Mix());
+                studio.Engine.Bounce(start - 0.25, 16 * beat + 0.5, wav);
+                File.WriteAllText(Path.ChangeExtension(wav, ".json"), System.Text.Json.JsonSerializer.Serialize(new { from = start - 0.25, times = notes.Select(n => n.Time + 0.25).ToArray() }));
+                line($"  bounced {wav}: {notes.Count} notes from {start:0.000} s");
+                studio.Midi.Remove(track.Id);
+                DispatcherTimer.RunOnce(done, TimeSpan.FromSeconds(1));
+            }, TimeSpan.FromSeconds(8));
+            return;
+        }
+        DispatcherTimer.RunOnce(() =>
+        {
+            line($"  prepared: {studio.Engine.Loads} loads, last {studio.Engine.LastLoadMs:0} ms");
+            studio.PlayStop(start);
+            clock.Restart();
+            double midiPeak = 0, drumPeak = 0;
+            int loads = studio.Engine.Loads, edits = 0;
+            var last = (Late: 0, Overrun: 0);
+            var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            timer.Tick += (_, _) =>
+            {
+                if (studio.Status is { } s && s.Playing)
+                {
+                    midiPeak = Math.Max(midiPeak, s.Meters.GetValueOrDefault(lane));
+                    drumPeak = Math.Max(drumPeak, s.Meters.Where(kv => p.Instruments.Contains(kv.Key)).Select(kv => kv.Value).DefaultIfEmpty(0).Max());
+                    if (s.Late != last.Late || s.Overrun != last.Overrun) line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  dropout: late {s.Late} (longest {s.MaxGapMs:0} ms), overrun {s.Overrun}, CPU {s.Cpu:0}% peak {s.CpuPeak:0}%");
+                    last = (s.Late, s.Overrun);
+                }
+                if (studio.Engine.Loads != loads) { loads = studio.Engine.Loads; line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  arrangement sent again: {studio.Engine.LastLoadMs:0} ms"); }
+                if (clock.Elapsed.TotalSeconds >= 2 * (edits + 1) && edits < 4)
+                {
+                    edits++;
+                    var c = studio.Midi.Track(track.Id)!.Clips![0];
+                    var edited = c with { Notes = [.. c.Notes, new HSAssist.Server.MidiNote(edits * beat + beat / 8, beat / 8, 72, 0.8)] };
+                    var editClock = Stopwatch.StartNew();
+                    studio.Midi.SetClip(track.Id, edited);
+                    line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  edit {edits}: a note added ({editClock.ElapsedMilliseconds} ms on the UI thread)");
+                }
+                if (clock.Elapsed.TotalSeconds < 12) return;
+                timer.Stop();
+                var e = studio.Status;
+                line($"  peaks while playing: {lane} {20 * Math.Log10(Math.Max(1e-6, midiPeak)):0.0} dBFS, loudest drum lane {20 * Math.Log10(Math.Max(1e-6, drumPeak)):0.0} dBFS");
+                line($"  end: late {e?.Late}, overrun {e?.Overrun}, longest gap {e?.MaxGapMs:0} ms, CPU peak {e?.CpuPeak:0}%, plug-in latency {e?.PluginLatencyMs:0.0} ms, {studio.Engine.Loads} loads");
+                studio.Stop();
+                studio.Midi.Remove(track.Id);
+                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+                DispatcherTimer.RunOnce(done, TimeSpan.FromSeconds(1));
+            };
+            timer.Start();
+        }, TimeSpan.FromSeconds(8));
+    }
+
     public static void Run(Studio studio, MainWindow window, string folder, string log)
     {
         var lines = new List<string>();
@@ -491,6 +571,11 @@ public static class Smoke
                 Line(job.Error is null ? $"project open ({job.Seconds:0.0} s): {string.Join(", ", job.Stages.Select(s => $"{s.Name} {s.Seconds:0.0} s"))}" : $"open failed: {job.Error}");
                 if (studio.Project is { } p)
                     Line($"{p.Lanes.Count} lanes, {p.Hits.Count} hits, placedOnly={p.Refine.PlacedOnly}, {p.Mix.DurationSeconds:0.0} s song");
+                if (Environment.GetEnvironmentVariable("HSASSIST_MIDICHECK") is { Length: > 0 } instrumentPath)
+                {
+                    MidiPlayCheck(studio, instrumentPath, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    return;
+                }
                 if (Environment.GetEnvironmentVariable("HSASSIST_PLAYCHECK") is { Length: > 0 })
                 {
                     PlayCheck(studio, Line, () => { File.WriteAllLines(log, lines); window.Close(); });

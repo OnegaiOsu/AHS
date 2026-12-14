@@ -226,6 +226,9 @@ public sealed class NativeEngine : IDisposable
         }
     }
 
+    /// <summary>Now rather than at the next watch: an edit while playing is sent at once.</summary>
+    public void Sync() => Watch();
+
     /// <summary>
     /// While playing: a change to the project's files (hits, chains, automation, sample boxes, samples)
     /// sends a new arrangement, and a stopped host is restarted where it was.
@@ -280,7 +283,18 @@ public sealed class NativeEngine : IDisposable
         new(mix.Master, mix.Song, mix.Pattern, mix.Stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome);
 
     /// <summary>Builds the host's arrangement from the project and sends it (the host keeps instances that did not change).</summary>
+    /// <summary>Arrangements sent to the host, and how long the last one took (built here and loaded there), ms.</summary>
+    public int Loads { get; private set; }
+    public double LastLoadMs { get; private set; }
+
     private void Load(ProjectSession p, MixState mix)
+    {
+        var loadClock = System.Diagnostics.Stopwatch.StartNew();
+        try { LoadArrangement(p, mix); }
+        finally { Loads++; LastLoadMs = loadClock.Elapsed.TotalMilliseconds; }
+    }
+
+    private void LoadArrangement(ProjectSession p, MixState mix)
     {
         _fingerprint = Fingerprint(p);
         int rate = _rate;
@@ -368,7 +382,11 @@ public sealed class NativeEngine : IDisposable
             if (track.Muted) continue;
             int index = lanes.Count - 1;
             foreach (var n in MidiTracks.Played(track))
-                hits.Add(new(n.Time, index, null, 0, 0, 1, 1, 1, (float)n.Velocity, null, n.Pitch, n.Length));
+            {
+                // The track's pan (its box plus its and Main's curves), as a lane's.
+                double pan = MainTrack.Combine(automation.At(track.Lane, n.Time), automation.At(MainTrack.Id, n.Time)).Pan;
+                hits.Add(new(n.Time, index, null, 0, 0, (float)Math.Min(1, 1 - pan), (float)Math.Min(1, 1 + pan), 1, (float)n.Velocity, null, n.Pitch, n.Length));
+            }
         }
         Call(Ops.LiveLoad, new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds), Slow);
     }

@@ -137,7 +137,21 @@ public sealed class TimelinePanel : Grid
         _meters.Clear();
         Links.Clear();
         if (_studio.Project is not { } p) return;
-        if (_heightsFor != p.OutDir) { _heights = new RowHeights(p.OutDir); _heightsFor = p.OutDir; }
+        if (_heightsFor != p.OutDir)
+        {
+            // Another project: how it was listened to last time (mutes, solos, stems, automation rows).
+            _heights = new RowHeights(p.OutDir);
+            _heightsFor = p.OutDir;
+            Editing.Muted.Clear(); Editing.Muted.UnionWith(_heights.Muted);
+            Editing.Soloed.Clear(); Editing.Soloed.UnionWith(_heights.Soloed);
+            Editing.AutomationShown.Clear(); Editing.AutomationShown.UnionWith(_heights.Automation);
+            _studio.Stems.Clear();
+            foreach (string stem in _heights.StemsOn) _studio.Stems[stem] = _studio.LevelOf($"stem:{stem}", 1);
+            _studio.SongWithoutDrums = _heights.SongWithoutDrums;
+            if (_studio.Stems.Count > 0) _stemsOpen = true;
+            Dispatcher.UIThread.Post(OnEditingChanged);
+        }
+        else SaveHeightsSoon();      // a rebuild follows every switch on a head: keep what it shows
         int number = 0;
         _view.Duration = p.Mix.DurationSeconds;
         if (_wave is null)
@@ -246,7 +260,16 @@ public sealed class TimelinePanel : Grid
 
     private void SaveHeightsSoon()
     {
-        _saveHeights ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) => { _saveHeights!.Stop(); _heights.Save(); });
+        _saveHeights ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) =>
+        {
+            _saveHeights!.Stop();
+            _heights.Muted = [.. Editing.Muted];
+            _heights.Soloed = [.. Editing.Soloed];
+            _heights.Automation = [.. Editing.AutomationShown];
+            _heights.StemsOn = [.. _studio.Stems.Keys];
+            _heights.SongWithoutDrums = _studio.SongWithoutDrums;
+            _heights.Save();
+        });
         _saveHeights.Stop();
         _saveHeights.Start();
     }
@@ -293,9 +316,12 @@ public sealed class TimelinePanel : Grid
             if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } n) { _studio.Midi.Rename(track.Id, n); Rebuild(); }
         };
         var activator = Chip(number.ToString(), !track.Muted, Look.AccentBrush, "Track on (click: off, muted)", () => { _studio.Midi.Mute(track.Id); Rebuild(); });
+        var solo = Chip("S", Editing.Soloed.Contains(lane), new SolidColorBrush(Color.Parse("#6fb6e8")), "Solo in playback", () => { Editing.Toggle(Editing.Soloed, lane); Rebuild(); });
         var remove = Chip("✕", false, Look.AccentBrush, "Remove the MIDI track (Ctrl+Z with a MIDI track selected brings it back)", () => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); });
-        var head = HeadFrame(lane, Look.AccentBrush, null, Controls(activator, remove), name,
-            Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins"), Detail($"{track.Clips?.Count ?? 0} clips · {notes} notes"));
+        // As a lane's head: number, S; volume and pan beside the instrument; clips and notes under it.
+        var head = HeadFrame(lane, Look.AccentBrush, null, Controls(activator, solo, remove), name,
+            Line(Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins"), Volume(lane, 1), PanBox(lane)),
+            Detail($"{track.Clips?.Count ?? 0} clips · {notes} notes"));
         head.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == lane) return;
@@ -637,6 +663,7 @@ public sealed class TimelinePanel : Grid
 
     private void OnEditingChanged()
     {
+        if (_studio.Project is not null && _heightsFor is not null) SaveHeightsSoon();
         _studio.Loop = Editing.LoopOn && Editing.Loop is { } l ? [l.Start, l.End] : null;
         var silenced = Editing.Silenced();
         _studio.Silenced = silenced;

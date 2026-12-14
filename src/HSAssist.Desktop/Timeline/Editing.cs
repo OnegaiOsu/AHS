@@ -249,5 +249,6 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     /// <summary>What the engine leaves silent: muted lanes, and every lane not soloed when any is.</summary>
     public List<string> Silenced() =>
-        Soloed.Count == 0 ? [.. Muted] : [.. LaneIds.Where(id => !Soloed.Contains(id)).Concat(Muted).Distinct(StringComparer.OrdinalIgnoreCase)];
+        Soloed.Count == 0 ? [.. Muted]
+        : [.. LaneIds.Concat(studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))).Where(id => !Soloed.Contains(id)).Concat(Muted).Distinct(StringComparer.OrdinalIgnoreCase)];
 }

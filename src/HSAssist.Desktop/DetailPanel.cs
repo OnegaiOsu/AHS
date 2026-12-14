@@ -92,7 +92,7 @@ public sealed class DetailPanel : DockPanel
         {
             _title.Text = track.Name;
             _body.Content = _device ? new DeviceView(_studio, lane!, Refresh, _timeline)
-                : new Midi.PianoRollView(_studio, _studio.Midi, _timeline().Editing, trackId, _timeline().StartPoint);
+                : new Midi.PianoRollView(_studio, _studio.Midi, _timeline().Editing, trackId, _timeline().StartPoint, _timeline());
             return;
         }
         if (p is not null && lane == HSAssist.Server.Playback.MainTrack.Id)

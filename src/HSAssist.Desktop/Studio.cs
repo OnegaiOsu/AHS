@@ -23,6 +23,7 @@ public sealed class Studio : IDisposable
         Plugins = new PluginService();
         Engine = new NativeEngine(Plugins);
         Midi = new Midi.MidiStore(this);
+        Midi.Changed += SyncPlayback;       // a note edited while playing is heard at once
         _ = Task.Run(PollEngine);
     }
 
@@ -102,7 +103,8 @@ public sealed class Studio : IDisposable
         var levels = Project?.Refine.Levels ?? [];
         double Level(string key, double fallback) => _dragging.TryGetValue(key, out double d) ? d : levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
-        var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
+        var lanes = Project?.Instruments.Concat(Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id)))
+                        .ToDictionary(l => l, l => Gain(Level(l, 1)), StringComparer.OrdinalIgnoreCase) ?? [];
         // Main's volume is the master (everything heard); the pattern level is the lanes' own.
         return new MixState(Mode, Loop, Metronome, Gain(Level(MainTrack.Id, 1)), Gain(Level("song", 1)), Gain(Level("drums", 0.95)),
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial);
@@ -203,6 +205,16 @@ public sealed class Studio : IDisposable
     {
         Version++;
         ProjectChanged?.Invoke();
+        SyncPlayback();
+    }
+
+    /// <summary>
+    /// While playing, an edit is sent to the engine at once (it checks the project's files): a note or
+    /// hit added is heard within the arrangement's load time (about 50 ms) instead of the next 250 ms watch.
+    /// </summary>
+    public void SyncPlayback()
+    {
+        if (_status?.Playing == true && Project is not null) Background(Engine.Sync, "Sync");
     }
 
     public void Save()

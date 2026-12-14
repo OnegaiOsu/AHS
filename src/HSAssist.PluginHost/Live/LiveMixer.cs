@@ -40,6 +40,8 @@ internal sealed class LiveLaneState
     public float[] L = [], R = [];
     /// <summary>The level after the chain: the latest hit's (osu! volume), glided to over 2 ms.</summary>
     public float PostGain = 1, PostTarget = 1;
+    /// <summary>An instrument lane's pan (left and right gains, from its latest note), applied after its chain.</summary>
+    public float PanL = 1, PanR = 1;
     /// <summary>The lane's loudest sample since the status last read it (its meter), linear.</summary>
     public float Meter;
     /// <summary>For the instrument: the clock at which each pitch's latest note ends (so Stop can end it).</summary>
@@ -326,7 +328,7 @@ internal sealed class LiveMixer : ISampleProvider
             for (int i = 0; i < n; i++)
             {
                 lane.PostGain += Math.Clamp(lane.PostTarget - lane.PostGain, -glide, glide);
-                float left = lane.L[i] * gain * lane.PostGain, right = lane.R[i] * gain * lane.PostGain;
+                float left = lane.L[i] * gain * lane.PostGain * lane.PanL, right = lane.R[i] * gain * lane.PostGain * lane.PanR;
                 if (lane.Delay > 0)
                 {
                     int at = lane.DelayAt * 2;
@@ -367,6 +369,7 @@ internal sealed class LiveMixer : ISampleProvider
         if (lane.Instrument is { Bypass: false } instrument)
         {
             int note = h.Note >= 0 ? h.Note : lane.Note, frames = h.NoteFrames > 0 ? h.NoteFrames : lane.NoteFrames;
+            if (h.Note >= 0) { lane.PanL = h.Left; lane.PanR = h.Right; }      // a MIDI track's note carries its pan
             long on = instrument.Clock + offset, off = on + frames;
             instrument.Plugin!.ScheduleNoteOn(on, note, Math.Clamp(h.Velocity, 0.01f, 1f), 0);
             instrument.Plugin.ScheduleNoteOff(off, note, 0f, 0);

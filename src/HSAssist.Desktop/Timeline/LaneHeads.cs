@@ -251,8 +251,10 @@ public static class Swatches
 }
 
 /// <summary>
-/// Track heights (Alt+wheel over a track, or drag the bottom edge of its head), kept per project in
-/// view.json next to its refine.json (not an edit: not in the undo history).
+/// How a project is being listened to and looked at, kept per project in view.json next to its
+/// refine.json (not an edit: not in the undo history): track heights (Alt+wheel, or drag a head's
+/// bottom edge), mutes and solos, which stems are on, the song without its drums, and which
+/// automation rows are open.
 /// </summary>
 public sealed class RowHeights
 {
@@ -266,13 +268,29 @@ public sealed class RowHeights
         _path = Path.Combine(projectFolder, "view.json");
         try
         {
-            if (File.Exists(_path) && JsonSerializer.Deserialize<ViewFile>(File.ReadAllText(_path)) is { Heights: { } saved })
-                foreach (var (k, v) in saved) _heights[k] = Math.Clamp(v, Min, Max);
+            if (File.Exists(_path) && JsonSerializer.Deserialize<ViewFile>(File.ReadAllText(_path), Json) is { } saved)
+            {
+                foreach (var (k, v) in saved.Heights ?? []) _heights[k] = Math.Clamp(v, Min, Max);
+                Muted = saved.Muted ?? [];
+                Soloed = saved.Soloed ?? [];
+                StemsOn = saved.StemsOn ?? [];
+                Automation = saved.Automation ?? [];
+                SongWithoutDrums = saved.SongWithoutDrums;
+            }
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
     }
 
-    private sealed record ViewFile(Dictionary<string, double>? Heights);
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private sealed record ViewFile(Dictionary<string, double>? Heights, List<string>? Muted = null, List<string>? Soloed = null,
+                                   List<string>? StemsOn = null, List<string>? Automation = null, bool SongWithoutDrums = false);
+
+    public List<string> Muted { get; set; } = [];
+    public List<string> Soloed { get; set; } = [];
+    public List<string> StemsOn { get; set; } = [];
+    public List<string> Automation { get; set; } = [];
+    public bool SongWithoutDrums { get; set; }
 
     public double Of(string key, double fallback) => _heights.TryGetValue(key, out double h) ? h : fallback;
 
@@ -286,7 +304,7 @@ public sealed class RowHeights
     public void Save()
     {
         if (_path is null) return;
-        try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights)))); }
+        try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }
