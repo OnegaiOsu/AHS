@@ -75,8 +75,17 @@ public sealed class Studio : IDisposable
     public double[]? Loop { get; set; }
     /// <summary>Lanes left silent (muted, or not soloed).</summary>
     public List<string> Silenced { get; set; } = [];
-    /// <summary>What is heard: "original" (the song), "pattern" (the lanes only), "layered" (both), "replaced" (the lanes instead of the drums). Keys 1 to 4.</summary>
-    public string Mode { get; set; } = "layered";
+    /// <summary>The Song track plays the song with its drum stem taken out (its [Stem] switch).</summary>
+    public bool SongWithoutDrums { get; set; }
+
+    /// <summary>The song is silent while any stem is heard (stems are for hearing parts of the song on their own).</summary>
+    public bool SongSilenced => Stems.Count > 0;
+
+    /// <summary>
+    /// What the engine plays: the lanes always; the song (or the song without its drums) unless a stem
+    /// is on, then the stems that are on without the song.
+    /// </summary>
+    public string Mode => SongSilenced ? "pattern" : SongWithoutDrums ? "replaced" : "layered";
     /// <summary>The click on every beat (O).</summary>
     public bool Metronome { get; set; }
     /// <summary>Stems heard with the song ("drums", "kit_kick", ...) and their levels (slider positions); muted until unmuted.</summary>
@@ -167,7 +176,8 @@ public sealed class Studio : IDisposable
                 Dispatcher.UIThread.Post(() => StatusChanged?.Invoke(status));
             }
             catch (Exception e) when (e is not OutOfMemoryException) { /* the next poll tries again */ }
-            try { await Task.Delay(100, _stop.Token); } catch (TaskCanceledException) { break; }
+            // While playing, about 30 a second: the meters and the transport follow the sound closely.
+            try { await Task.Delay(_status?.Playing == true ? 30 : 100, _stop.Token); } catch (TaskCanceledException) { break; }
         }
     }
 

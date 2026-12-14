@@ -83,6 +83,16 @@ public sealed class MainWindow : Window
             if (TryGetPlatformHandle() is { } handle) studio.Plugins.Owner = handle.Handle.ToInt64();
         };
         KeyDown += OnKey;
+        // Space is play/stop only: caught before a focused button, toggle or list would take it
+        // (a clicked Loop or Follow kept the keyboard focus and Space toggled it). Text fields keep it.
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.Key != Key.Space || e.KeyModifiers != KeyModifiers.None || _studio.Project is null) return;
+            if (FocusManager?.GetFocusedElement() is TextBox) return;
+            _studio.PlayStop(_cursor);
+            e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, (_, e) => { if (e.Key == Key.Space && FocusManager?.GetFocusedElement() is not TextBox) e.Handled = true; }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ShowOpenScreen();
     }
 
@@ -245,7 +255,6 @@ public sealed class MainWindow : Window
             case Key.R when ctrl && shift: _ = ExportOsu(); break;
             case Key.OemQuestion when shift && !ctrl: _ = Shortcuts.Show(this); break;
             case Key.O when !ctrl && _studio.Project is not null: _transport.ToggleClick(); break;
-            case Key.D1 or Key.D2 or Key.D3 or Key.D4 when !ctrl && _studio.Project is not null: _transport.SetMode(e.Key - Key.D1); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.OemPlus or Key.Add when ctrl: StepScale(1); break;
             case Key.OemMinus or Key.Subtract when ctrl: StepScale(-1); break;
@@ -263,7 +272,6 @@ public sealed class MainWindow : Window
 /// <summary>Play and stop, the position (bars and time), tempo, Live state, undo and redo, settings.</summary>
 public sealed class TransportBar : Border
 {
-    private static readonly string[] Modes = ["original", "pattern", "layered", "replaced"];
     private readonly Studio _studio;
     private readonly Func<double> _cursor;
     private readonly Func<ProjectView?> _view;
@@ -272,7 +280,6 @@ public sealed class TransportBar : Border
     private readonly TextBlock _tempo = Look.Dim("");
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" };
-    private readonly ComboBox _mode = new() { ItemsSource = new[] { "1 Original", "2 Pattern only", "3 Layered", "4 Drums replaced" }, SelectedIndex = 2, Width = 160 };
     private readonly Slider _master = new() { Minimum = 0, Maximum = 1, Value = 0.85, Width = 100 };
     private readonly TextBlock _live = Look.Dim("");
     /// <summary>After Undo or Redo from the buttons.</summary>
@@ -302,8 +309,6 @@ public sealed class TransportBar : Border
         _follow.Click += (_, _) => { if (_view()?.Timeline.View is { } v) v.Follow = _follow.IsChecked == true; };
         ToolTip.SetTip(_click, "Metronome (O)");
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
-        ToolTip.SetTip(_mode, "What you hear: the song, the pattern only, both, or the pattern in place of the drums (1 to 4)");
-        _mode.SelectionChanged += (_, _) => { studio.Mode = Modes[Math.Max(0, _mode.SelectedIndex)]; studio.ApplyMix(); };
         ToolTip.SetTip(_master, "Listening level");
         _master.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty) { studio.Master = _master.Value; studio.ApplyMix(); } };
         var export = new Button { Content = "Export to osu!", Classes = { "primary" } };
@@ -313,7 +318,7 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
         gear.Click += (_, _) => settings();
         var bar = new DockPanel { LastChildFill = false };
-        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(10), _mode })
+        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click })
         {
             DockPanel.SetDock(c, Dock.Left);
             bar.Children.Add(c);
@@ -328,7 +333,6 @@ public sealed class TransportBar : Border
     }
 
     public void ToggleClick() { _click.IsChecked = !(_click.IsChecked == true); _studio.Metronome = _click.IsChecked == true; _studio.ApplyMix(); }
-    public void SetMode(int index) => _mode.SelectedIndex = Math.Clamp(index, 0, 3);
 
     private static Control Gap(double width) => new Border { Width = width };
 

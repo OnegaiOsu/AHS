@@ -283,6 +283,20 @@ public static class Smoke
             // Main: a Utility that every lane's chain then ends with in playback.
             HSAssist.Server.Chains.AddDevice(p, studio.Plugins, HSAssist.Server.Playback.MainTrack.Id, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
             Check($"Utility on Main ({HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count} device)", HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 1);
+            // What is heard: the song (or the song without drums), silent while a stem is on.
+            string plain = studio.Mode;
+            studio.Stems["kit_kick"] = 1;
+            string withStem = studio.Mode;
+            studio.Stems.Clear();
+            studio.SongWithoutDrums = true;
+            string noDrums = studio.Mode;
+            studio.SongWithoutDrums = false;
+            Check($"hearing: song + lanes '{plain}', a stem on '{withStem}' (song silent), [Stem] '{noDrums}'", plain == "layered" && withStem == "pattern" && noDrums == "replaced");
+            // The status call the meters ride on (about 30 a second while playing).
+            var times = new List<double>();
+            for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
+            times.Sort();
+            Check($"status call: median {times[30]:0.00} ms, p95 {times[56]:0.00} ms (budget at 30 a second: 33 ms)", times[56] < 10);
             var v = HSAssist.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
             Check($"Main automation on a lane: volume 80 x 50 % = {v.Volume}, pan 0.5 + 0.75 = {v.Pan}, pitch 2 - 1 = {v.Pitch}", v is { Volume: 40, Pan: 1, Pitch: 1 });
         }

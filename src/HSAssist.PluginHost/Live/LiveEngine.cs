@@ -315,12 +315,14 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         var deviceCpu = new Dictionary<string, double>();
         var meters = new Dictionary<string, double>();
         if (mixer?.Prepared is { } p)
-            foreach (var lane in p.Lanes)
-            {
-                // Read and reset: the next status shows the peak since this one.
-                meters[lane.Id] = Math.Round(lane.Meter, 4);
-                lane.Meter = 0;
-            }
+        {
+            // Read and reset: the next status shows the peak since this one.
+            foreach (var lane in p.Lanes) { meters[lane.Id] = Math.Round(lane.Meter, 4); lane.Meter = 0; }
+            meters["song"] = Math.Round(p.SongMeter, 4);
+            p.SongMeter = 0;
+            if (p.StemMeters is { } stems)
+                for (int s = 0; s < Math.Min(stems.Length, p.Stems.Length); s++) { meters[$"stem:{p.Stems[s].Name}"] = Math.Round(stems[s], 4); stems[s] = 0; }
+        }
         if (mixer?.Prepared is { } p2)
             foreach (var lane in p2.Lanes)
                 foreach (var d in lane.Devices.Append(lane.Instrument).OfType<LiveChainDevice>())

@@ -91,12 +91,27 @@ public sealed class MiniMeter : Control
 
     private static double Fraction(double linear) => linear <= 0 ? 0 : Math.Clamp((20 * Math.Log10(linear) + 60) / 66, 0, 1);   // -60..+6 dB
 
-    /// <summary>A new peak (linear), every status (about 10 a second); 0 while stopped makes it fall.</summary>
+    /// <summary>A new peak (linear) from a status: the meter jumps up to it at once.</summary>
     public void Push(double peak)
     {
         double f = Fraction(peak);
-        _level = Math.Max(f, _level - 0.06);
-        if (f >= _hold || (DateTime.UtcNow - _holdAt).TotalSeconds > 1.2) { _hold = f; _holdAt = DateTime.UtcNow; }
+        if (f <= _level && f < _hold) return;
+        if (f > _level) _level = f;
+        if (f >= _hold) { _hold = f; _holdAt = DateTime.UtcNow; }
+        InvalidateVisual();
+    }
+
+    /// <summary>
+    /// Every display frame (<paramref name="seconds"/> since the last): the bar falls smoothly at about
+    /// 30 dB a second, and the peak line after it has held 1.2 s.
+    /// </summary>
+    public void Tick(double seconds)
+    {
+        if (Quiet) return;
+        double fall = seconds * 30 / 66;
+        _level = Math.Max(0, _level - fall);
+        if ((DateTime.UtcNow - _holdAt).TotalSeconds > 1.2) _hold = Math.Max(_level, _hold - fall);
+        if (_hold < 0.01) _hold = 0;
         InvalidateVisual();
     }
 

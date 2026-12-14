@@ -10,7 +10,7 @@ public static class Shortcuts
 {
     public static readonly (string Keys, string What)[] All =
     [
-        ("Space", "Play or stop"), ("Home", "To the start"), ("1 2 3 4", "Hear the song, the pattern only, both, or the pattern in place of the drums"),
+        ("Space", "Play or stop"), ("Home", "To the start"),
         ("O", "Metronome"), ("F", "Follow the playhead"), ("+ - 0", "Zoom in, out, whole song"), ("Ctrl+wheel", "Zoom at the pointer"),
         ("Shift+wheel", "Scroll the song"), ("Ctrl+Z / Ctrl+Y", "Undo / redo (a MIDI track's own while one is selected)"),
         ("Ctrl+S / Ctrl+Shift+S", "Save / save as a copy"), ("Ctrl+Shift+R", "Export to osu!"), ("Ctrl+,", "Settings"), ("Ctrl+O", "Projects"),

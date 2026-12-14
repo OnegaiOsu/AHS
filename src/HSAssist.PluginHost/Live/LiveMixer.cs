@@ -62,6 +62,9 @@ internal sealed class LivePrepared
     public required int Rate { get; init; }
     public float[][]? Song { get; init; }
     public (string Name, float[][] Data)[] Stems { get; init; } = [];
+    /// <summary>The song's and each stem's loudest sample (at its level) since the status last read them.</summary>
+    public float SongMeter;
+    public float[]? StemMeters;
     public LiveLaneState[] Lanes { get; init; } = [];
     public LiveHitState[] Hits { get; init; } = [];
     public (long Frame, bool Downbeat)[] Clicks { get; init; } = [];
@@ -267,12 +270,25 @@ internal sealed class LiveMixer : ISampleProvider
                 }
                 if (heard >= 0)
                 {
-                    if (p.Song is { } song && heard < song[0].Length) { _busL[i] += song[0][heard] * g.Song; _busR[i] += song[1][heard] * g.Song; }
+                    if (p.Song is { } song && heard < song[0].Length)
+                    {
+                        float l = song[0][heard] * g.Song, r = song[1][heard] * g.Song;
+                        _busL[i] += l; _busR[i] += r;
+                        float level = Math.Max(Math.Abs(l), Math.Abs(r));
+                        if (level > p.SongMeter) p.SongMeter = level;
+                    }
+                    var stemMeters = p.StemMeters ??= new float[p.Stems.Length];
                     for (int s = 0; s < p.Stems.Length; s++)
                     {
                         float gain = s < g.Stems.Length ? g.Stems[s] : 0;
                         var stem = p.Stems[s].Data;
-                        if (gain > 0 && heard < stem[0].Length) { _busL[i] += stem[0][heard] * gain; _busR[i] += stem[1][heard] * gain; }
+                        if (gain > 0 && heard < stem[0].Length)
+                        {
+                            float l = stem[0][heard] * gain, r = stem[1][heard] * gain;
+                            _busL[i] += l; _busR[i] += r;
+                            float level = Math.Max(Math.Abs(l), Math.Abs(r));
+                            if (level > stemMeters[s]) stemMeters[s] = level;
+                        }
                     }
                 }
                 position++;

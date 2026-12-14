@@ -312,9 +312,9 @@ public sealed class TimelinePanel : Grid
     private void AddStems(HSAssist.Server.ProjectSession p)
     {
         var names = new[] { "drums" }.Concat(p.Kit.Names.Select(n => $"kit_{n}")).ToList();
-        var toggle = new Button { Content = $"{(_stemsOpen ? "▾" : "▸")} Stems ({names.Count})", Background = Brushes.Transparent, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+        var toggle = new Button { Content = $"{(_stemsOpen ? "▾" : "▸")} Stems ({names.Count}){(_studio.Stems.Count > 0 ? $" · {_studio.Stems.Count} on, song silent" : "")}", Background = Brushes.Transparent, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
         toggle.Click += (_, _) => { _stemsOpen = !_stemsOpen; Rebuild(); };
-        ToolTip.SetTip(toggle, "The drum stem and each kit stem as audio tracks: muted until you unmute one, then heard with the song");
+        ToolTip.SetTip(toggle, "The drum stem and each kit stem as audio tracks: off until you switch one on; while any is on, the song is silent");
         AddRow(null, toggle, new Border { Background = Look.SurfaceBrush }, 26);
         if (!_stemsOpen) return;
         foreach (string name in names)
@@ -326,7 +326,7 @@ public sealed class TimelinePanel : Grid
                 _ = Task.Run(() => { var w = new Waveform(audio); Dispatcher.UIThread.Post(() => { _stemWaves[name] = w; Redraw(); }); });
             }
             bool on = _studio.Stems.ContainsKey(name);
-            var unmute = Chip(on ? "On" : "Off", on, Look.AccentBrush, on ? "Heard with the song: click to mute" : "Muted: click to hear it with the song", () =>
+            var unmute = Chip(on ? "On" : "Off", on, Look.AccentBrush, on ? "Heard (the song is silent while a stem is on): click to mute" : "Muted: click to hear it (the song goes silent while a stem is on)", () =>
             {
                 if (!_studio.Stems.Remove(name)) _studio.Stems[name] = 1;
                 _studio.ApplyMix();
@@ -341,7 +341,27 @@ public sealed class TimelinePanel : Grid
         }
     }
 
-    private Control SongHead() => HeadFrame("song", Look.LineStrongBrush, null, null, HeadName("Song"), Fader("song", 1), null, selectable: false);
+    /// <summary>
+    /// The Song track: its fader, and [Stem] (the song with its drum stem taken out, to hear the lanes
+    /// in place of its drums). Silent while any stem is on.
+    /// </summary>
+    private Control SongHead()
+    {
+        var stem = Chip("Stem", _studio.SongWithoutDrums, Look.AccentBrush, _studio.SongWithoutDrums
+            ? "Playing the song without its drum stem: click for the whole song"
+            : "Click to play the song without its drum stem (your lanes in place of its drums)", () =>
+            {
+                _studio.SongWithoutDrums = !_studio.SongWithoutDrums;
+                _studio.ApplyMix();
+                Rebuild();
+            });
+        Control second = _studio.SongSilenced
+            ? Detail("silent while a stem is on")
+            : Fader("song", 1);
+        var head = HeadFrame("song", Look.LineStrongBrush, null, Controls(stem), HeadName(_studio.SongWithoutDrums ? "Song (no drums)" : "Song"), second, null, selectable: false);
+        if (_studio.SongSilenced) head.Opacity = 0.6;
+        return head;
+    }
 
     /// <summary>Main's head: its fader, its meter (the loudest lane), click to see its devices.</summary>
     private Control MainHead()
@@ -410,7 +430,7 @@ public sealed class TimelinePanel : Grid
         grid.Children.Add(strip);
         Grid.SetColumn(lines, 1);
         grid.Children.Add(lines);
-        if (selectable && key != "song")
+        // Every head has a meter: lanes and MIDI tracks, the song, the stems; Main shows the loudest lane.
         {
             var meter = new MiniMeter { Margin = new Thickness(0, 4, 3, 4) };
             _meters[key] = meter;
@@ -882,11 +902,13 @@ public sealed class TimelinePanel : Grid
 
     private void OnStatus(EngineStatus s)
     {
-        foreach (var (lane, meter) in _meters)
+        if (s.Playing)
         {
-            double peak = !s.Playing ? 0 : lane == MainTrack.Id ? (s.Meters.Count == 0 ? 0 : s.Meters.Values.Max()) : s.Meters.GetValueOrDefault(lane);
-            if (peak > 0 || !meter.Quiet) meter.Push(peak);
+            double loudestLane = s.Meters.Where(kv => kv.Key != "song" && !kv.Key.StartsWith("stem:", StringComparison.Ordinal)).Select(kv => kv.Value).DefaultIfEmpty(0).Max();
+            foreach (var (key, meter) in _meters)
+                meter.Push(key == MainTrack.Id ? loudestLane : s.Meters.GetValueOrDefault(key));
         }
+        if (!_animating && _meters.Values.Any(m => !m.Quiet)) Animate();
         if (_simulated) return;
         bool was = _clock.Playing;
         _clock = (s.Position, Stopwatch.GetTimestamp(), s.Playing);
@@ -895,16 +917,28 @@ public sealed class TimelinePanel : Grid
     }
 
     /// <summary>While playing: every display frame moves the playhead (and turns the page with Follow on).</summary>
+    private long _lastFrame;
+
+    /// <summary>Every display frame while playing (or while a meter still falls): the playhead, the page, the meters.</summary>
     private void Animate()
     {
         _animating = true;
         TopLevel.GetTopLevel(this)?.RequestAnimationFrame(_ =>
         {
             _animating = false;
-            if (!_clock.Playing || TopLevel.GetTopLevel(this) is null) return;
-            _view.Keep(PlayheadTime());
-            _playhead.InvalidateVisual();
-            Animate();
+            if (TopLevel.GetTopLevel(this) is null) return;
+            long now = Stopwatch.GetTimestamp();
+            double dt = _lastFrame == 0 ? 0.016 : Math.Min(0.1, Stopwatch.GetElapsedTime(_lastFrame, now).TotalSeconds);
+            _lastFrame = now;
+            bool falling = false;
+            foreach (var meter in _meters.Values) { meter.Tick(dt); falling |= !meter.Quiet; }
+            if (_clock.Playing)
+            {
+                _view.Keep(PlayheadTime());
+                _playhead.InvalidateVisual();
+            }
+            if (_clock.Playing || falling) Animate();
+            else _lastFrame = 0;
         });
     }
 
