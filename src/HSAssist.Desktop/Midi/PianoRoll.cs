@@ -55,6 +55,18 @@ public sealed class PianoRollView : DockPanel
             return;
         }
         var roll = new PianoRoll(studio, store, editing, trackId, clip.Id);
+        var clipName = new Button { Content = clip.Name ?? "Clip", FontWeight = FontWeight.SemiBold, Margin = new Thickness(2) };
+        ToolTip.SetTip(clipName, "Rename the clip");
+        clipName.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            var cl = store.SelectedClip ?? clip;
+            if (await Prompt.Ask(owner, "Name of the clip", cl.Name ?? "Clip") is not { } name) return;
+            store.Checkpoint();
+            store.SetClip(trackId, cl with { Name = name.Trim().Length == 0 ? null : name.Trim() });
+            clipName.Content = name.Trim().Length == 0 ? "Clip" : name.Trim();
+        };
+        bar.Children.Add(clipName);
         int Bars(double seconds) => Math.Max(1, (int)Math.Round((p.Grid.BeatPosition(clip.Start + seconds) - p.Grid.BeatPosition(clip.Start)) / p.Grid.BeatsPerBar));
         double Seconds(int bars) => p.Grid.TimeAt(p.Grid.BeatPosition(clip.Start) + bars * p.Grid.BeatsPerBar) - clip.Start;
         var length = new NumericUpDown { Minimum = 1, Maximum = 256, Value = Bars(clip.Length), Width = 100, Margin = new Thickness(2), FormatString = "0" };
