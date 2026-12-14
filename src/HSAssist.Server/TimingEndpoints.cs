@@ -30,13 +30,7 @@ public static class TimingEndpoints
             if (s.Session is not { } p) return Results.NotFound();
             if (!p.OsuTimingCandidates().Any(c => string.Equals(c.Path, request.Path, StringComparison.OrdinalIgnoreCase)))
                 return Results.BadRequest(new { error = "That difficulty is not one of the song's own mapset." });
-            return Guard(() =>
-            {
-                var lifted = OsuTimingSource.Lift(request.Path);
-                var fit = TimingScores.Fit(lifted, p.DetectedGrid, p.Mix.DurationSeconds);
-                p.SetTiming(fit.SuggestedOffsetMs is { } offset && Math.Abs(offset) <= 60 ? lifted with { AudioOffsetMs = offset } : lifted);
-                return View(p, p.Timing);
-            });
+            return Guard(() => { Lift(p, request.Path); return View(p, p.Timing); });
         });
 
         api.MapPost("/timing/detected", (AppState s) =>
@@ -67,7 +61,17 @@ public static class TimingEndpoints
         };
     }
 
+    /// <summary>Takes a difficulty's red lines, with the audio offset estimated from the detected beats (0 when unclear).</summary>
+    public static void Lift(ProjectSession p, string path)
+    {
+        var lifted = OsuTimingSource.Lift(path);
+        var fit = TimingScores.Fit(lifted, p.DetectedGrid, p.Mix.DurationSeconds);
+        p.SetTiming(fit.SuggestedOffsetMs is { } offset && Math.Abs(offset) <= 60 ? lifted with { AudioOffsetMs = offset } : lifted);
+    }
+
     /// <summary>How well a timing fits the detected beats, and how many of the project's hits land on the mapset's objects.</summary>
+    public static TimingScoreView ScoresOf(ProjectSession p, TimingMap timing) => (TimingScoreView)Scores(p, timing);
+
     private static object Scores(ProjectSession p, TimingMap timing)
     {
         var fit = TimingScores.Fit(timing, p.DetectedGrid, p.Mix.DurationSeconds);
@@ -80,11 +84,9 @@ public static class TimingEndpoints
             var snapped = HSAssist.Core.Drums.GridQuantizer.Snap(p.Hits.Where(h => !h.Silent).Select(h => h with { SnappedTime = null }).ToList(), grid);
             onObjects = TimingScores.OnObjects(snapped.Select(h => timing.ToOsuMs(h.OutputTime)).ToList(), OsuTimingSource.ObjectTimes(osuFile));
         }
-        return new
-        {
-            fit.Beats, fit.MedianErrorMs, fit.Within10Ms, fit.SuggestedOffsetMs,
-            onObjects,
-            objectsFile = osuFile is null ? null : Path.GetFileName(osuFile),
-        };
+        return new TimingScoreView(fit.Beats, fit.MedianErrorMs, fit.Within10Ms, fit.SuggestedOffsetMs, onObjects, osuFile is null ? null : Path.GetFileName(osuFile));
     }
 }
+
+/// <summary>A timing's scores: detected beats compared, their median error, the share within 10 ms, a suggested offset, hits on the beatmap's objects.</summary>
+public sealed record TimingScoreView(int Beats, double MedianErrorMs, double Within10Ms, double? SuggestedOffsetMs, double? OnObjects, string? ObjectsFile);

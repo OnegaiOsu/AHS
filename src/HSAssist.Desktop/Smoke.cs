@@ -48,7 +48,8 @@ public static class Smoke
                     line($"process after: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
                     EditCheck(timeline.Editing, studio, line);
                     DetailCheck(window, studio, line, Path.ChangeExtension(picture, ".detail.png"),
-                        () => MidiCheck(window, studio, line, Path.ChangeExtension(picture, ".midi.png"), done));
+                        () => MidiCheck(window, studio, line, Path.ChangeExtension(picture, ".midi.png"),
+                            () => TimingCheck(window, studio, line, Path.ChangeExtension(picture, ".timing.png"), done)));
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
@@ -181,6 +182,24 @@ public static class Smoke
             Check($"track removed again ({midi.Tracks.Count} tracks, {tracksBefore} before)", midi.Tracks.Count == tracksBefore);
             done();
         }, TimeSpan.FromSeconds(1.5));
+    }
+
+    /// <summary>The timing view: its scores against the detected beats and the mapset, and a picture.</summary>
+    private static void TimingCheck(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
+    {
+        var p = studio.Project!;
+        var timing = p.Timing ?? HSAssist.Core.Beats.TimingMap.FromBeatGrid(p.DetectedGrid);
+        var scores = HSAssist.Server.TimingEndpoints.ScoresOf(p, timing);
+        line($"timing check: {timing.RedLines.Count} red line(s), source {timing.Source}, offset {timing.AudioOffsetMs} ms; median beat error {scores.MedianErrorMs:0.#} ms, "
+             + $"{scores.Within10Ms * 100:0} % within 10 ms{(scores.OnObjects is { } o ? $", {o * 100:0} % of hits on objects" : "")}");
+        window.ProjectView!.Detail.ShowTiming();
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
+            line($"  picture: {picture}");
+            done();
+        }, TimeSpan.FromSeconds(1));
     }
 
     public static void Run(Studio studio, MainWindow window, string folder, string log)

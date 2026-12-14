@@ -68,6 +68,7 @@ public sealed class ProjectView : Grid
         bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
         if (e.Key == Avalonia.Input.Key.Q && !ctrl) { Browser.UseSelected(); return true; }
         if (e.Key == Avalonia.Input.Key.Tab && !ctrl) { Detail.Toggle(); return true; }
+        if (e.Key == Avalonia.Input.Key.T && !ctrl && Detail.Tap()) return true;
         return Timeline.Key(e);
     }
 }

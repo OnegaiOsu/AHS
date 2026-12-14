@@ -24,7 +24,7 @@ public sealed class DetailPanel : DockPanel
 {
     private readonly Studio _studio;
     private readonly Func<TimelinePanel> _timeline;
-    private readonly ToggleButton _clipTab = new() { Content = "Clip", IsChecked = true }, _deviceTab = new() { Content = "Device" };
+    private readonly ToggleButton _clipTab = new() { Content = "Clip", IsChecked = true }, _deviceTab = new() { Content = "Device" }, _timingTab = new() { Content = "Timing" };
     private readonly ContentControl _body = new();
     private readonly TextBlock _title = Look.Label("", 13, FontWeight.SemiBold);
 
@@ -36,6 +36,7 @@ public sealed class DetailPanel : DockPanel
         var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(8, 6) };
         bar.Children.Add(_clipTab);
         bar.Children.Add(_deviceTab);
+        bar.Children.Add(_timingTab);
         bar.Children.Add(new Border { Width = 10 });
         bar.Children.Add(_title);
         SetDock(bar, Dock.Top);
@@ -43,24 +44,48 @@ public sealed class DetailPanel : DockPanel
         Children.Add(_body);
         _clipTab.Click += (_, _) => Show(device: false);
         _deviceTab.Click += (_, _) => Show(device: true);
+        _timingTab.Click += (_, _) => ShowTiming();
     }
 
-    private bool _device;
+    private bool _device, _timing;
+    /// <summary>Tab: between the selected lane's clip and its devices.</summary>
     public void Toggle() => Show(!_device);
 
     public void Show(bool device)
     {
         _device = device;
-        _clipTab.IsChecked = !device;
-        _deviceTab.IsChecked = device;
+        _timing = false;
         Refresh();
+    }
+
+    public void ShowTiming()
+    {
+        _timing = true;
+        Refresh();
+    }
+
+    /// <summary>T while the timing view shows: a tap for tap-to-sync.</summary>
+    public bool Tap()
+    {
+        if (_body.Content is not TimingView timing) return false;
+        timing.Tap();
+        return true;
     }
 
     /// <summary>After the selected lane changed, or the project did.</summary>
     public void Refresh()
     {
+        _clipTab.IsChecked = !_device && !_timing;
+        _deviceTab.IsChecked = _device && !_timing;
+        _timingTab.IsChecked = _timing;
         var lane = _timeline().Editing.SelectedLane;
         var p = _studio.Project;
+        if (p is not null && _timing)
+        {
+            _title.Text = "";
+            _body.Content = new TimingView(_studio, () => _timeline().Rebuild());
+            return;
+        }
         if (p is not null && Midi.MidiStore.TrackOf(lane) is { } trackId && _studio.Midi.Track(trackId) is { } track)
         {
             _title.Text = track.Name;
