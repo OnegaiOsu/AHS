@@ -22,7 +22,10 @@ public static class Shortcuts
         ("Ctrl+L", "Loop the selection (with none: loop on or off)"), ("Ctrl+Shift+L", "Select what the loop brace holds"),
         ("Arrows (after clicking the brace)", "Move the loop: a grid cell, its length; Ctrl+Up/Down double or halve it"),
         ("Ctrl+1 / 2 / 3 / 4 / 5", "Grid narrower, wider, triplets, snap on or off, follow the zoom"),
-        ("Ctrl+E", "Split the selected MIDI clip at the start point"), ("A", "Automation lanes"), ("Tab", "Clip or device view"),
+        ("Ctrl+E", "Split the selected MIDI clip at the start point (none selected: the section)"), ("Ctrl+R", "Rename the selected lane"),
+        ("Z / X", "Zoom to the selection, loop brace or section / back"), ("Esc", "Clear the selection; with none, stop"),
+        ("Ctrl+Alt+B / 3 / 4", "Show or hide the browser, the clip view, the device view"), ("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI"),
+        ("Right-click a section", "Rename, split, merge, move its start"), ("A", "Automation lanes"), ("Tab", "Clip or device view"),
         ("Q", "Use the browser's sample on the selected lane"), ("T (timing view)", "Tap along to sync the tempo"),
         ("Piano roll", "Double-click adds a note, drag moves, Ctrl+drag copies, Up/Down a semitone (Shift: an octave), Left/Right a grid cell"),
     ];

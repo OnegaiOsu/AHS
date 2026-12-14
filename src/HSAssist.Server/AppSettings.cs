@@ -21,6 +21,8 @@ public sealed record AppSettings
     public int AudioLatencyMs { get; init; } = 30;
     /// <summary>Who plays the arrangement: "browser" (Web Audio, the system output) or "native" (this output: WASAPI or ASIO).</summary>
     public string Playback { get; init; } = "native";
+    /// <summary>The app's UI size (Ctrl+= and Ctrl+-): 1 is 100 %.</summary>
+    public double UiScale { get; init; } = 1;
 
     /// <summary>%LocalAppData%\HSAssist, or HSASSIST_SETTINGS_DIR (a test instance's own settings and caches).</summary>
     public static string Folder => Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own

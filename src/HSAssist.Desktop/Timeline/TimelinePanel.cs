@@ -528,6 +528,35 @@ public sealed class TimelinePanel : Grid
         menu.Open(_ruler);
     }
 
+    private (double Start, double PxPerSec)? _zoomBefore;
+
+    /// <summary>Z: the view onto the time selection, else the loop brace, else the section at the start point (X goes back).</summary>
+    private void ZoomToSelection()
+    {
+        Span? span = Editing.Selection ?? Editing.Loop;
+        if (span is null && _studio.Project?.Plan().FirstOrDefault(s => _cursor() >= s.Start && _cursor() < s.End) is { } section)
+            span = new Span(Math.Max(0, section.Start), Math.Min(_view.Duration, section.End));
+        if (span is not { } z || z.Length <= 0) return;
+        _zoomBefore ??= (_view.Start, _view.PxPerSec);
+        double pad = z.Length * 0.03;
+        _view.Set(z.Start - pad, _view.Width / (z.Length + 2 * pad));
+    }
+
+    /// <summary>Ctrl+E: the section at the start point split there (on a bar line).</summary>
+    private void SplitSection()
+    {
+        if (_studio.Project is not { } p || p.Refine.Sections is not { Count: > 0 } sections) return;
+        int bar = BarAt(p, StartPoint());
+        int index = sections.FindIndex(s => bar > s.FirstBar && bar <= s.LastBar);
+        if (index < 0) { Say("The start point is on a section's first bar: nothing to split."); return; }
+        var entries = sections.Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
+        var section = entries[index];
+        entries.Insert(index + 1, new SectionEntry { Name = $"{section.Name} b", FirstBar = bar, LastBar = section.LastBar });
+        section.LastBar = bar - 1;
+        try { p.SetSections(entries); _studio.Changed(); Rebuild(); Say($"{section.Name} split at bar {bar}."); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException) { _studio.Say(e.Message); }
+    }
+
     /// <summary>The bar (from 1) a time falls in.</summary>
     private static int BarAt(HSAssist.Server.ProjectSession p, double time)
     {
@@ -632,6 +661,14 @@ public sealed class TimelinePanel : Grid
                 return true;
             }
             case Avalonia.Input.Key.T when ctrl: _ = NewLane(); return true;
+            case Avalonia.Input.Key.E when ctrl: SplitSection(); return true;
+            case Avalonia.Input.Key.R when ctrl && !shift:
+                if (_studio.Project?.Lanes.FirstOrDefault(i => string.Equals(i.Id, Editing.SelectedLane, StringComparison.OrdinalIgnoreCase)) is { } lane) _ = Rename(lane);
+                return true;
+            case Avalonia.Input.Key.Z when !ctrl: ZoomToSelection(); return true;
+            case Avalonia.Input.Key.X when !ctrl:
+                if (_zoomBefore is { } before) { _view.Set(before.Start, before.PxPerSec); _zoomBefore = null; }
+                return true;
         }
         return false;
     }

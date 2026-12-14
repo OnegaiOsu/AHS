@@ -72,9 +72,18 @@ public sealed class BrowserPanel : DockPanel
             Margin = new Thickness(0, 1),
             Children = { new TextBlock { Text = e.Name, FontSize = 12 }, new TextBlock { Text = e.Folder, FontSize = 10, Foreground = Look.FaintBrush, TextTrimming = TextTrimming.CharacterEllipsis } },
         });
-        _samples.SelectionChanged += (_, _) => { if (_samples.SelectedItem is SampleEntry e) studio.Preview(e.Path); };
+        _samples.SelectionChanged += (_, _) => { if (_samples.SelectedItem is SampleEntry e) Audition(e); };
         _samples.DoubleTapped += (_, _) => UseSelected();
-        _samples.KeyDown += (_, e) => { if (e.Key == Key.Enter) { UseSelected(); e.Handled = true; } };
+        _samples.KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { UseSelected(); e.Handled = true; }
+            else if (e.Key == Key.Escape && studio.Trial is not null) { EndTrial(); e.Handled = true; }
+        };
+        var use = new MenuItem { Header = "Use on the selected lane (Enter)" };
+        use.Click += (_, _) => UseSelected();
+        var layer = new MenuItem { Header = "Add as a layer (e.g. a sub under a click)" };
+        layer.Click += (_, _) => UseSelected(addLayer: true);
+        _samples.ContextMenu = new ContextMenu { ItemsSource = new[] { use, layer } };
         _search.TextChanged += (_, _) =>
         {
             _searchDelay?.Stop();
@@ -108,15 +117,40 @@ public sealed class BrowserPanel : DockPanel
         });
     }
 
-    /// <summary>The highlighted sample becomes the selected lane's sample (also Q).</summary>
-    public void UseSelected()
+    /// <summary>
+    /// A highlighted sample: while the song plays, heard in place of the selected lane's own (in the
+    /// loop, Enter keeps it, Esc goes back); stopped, it plays once.
+    /// </summary>
+    private void Audition(SampleEntry e)
+    {
+        if (_studio.Status?.Playing == true && _lane() is { } lane && _studio.Project is { } p && p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase))
+        {
+            _studio.Trial = new HSAssist.Server.Playback.TrialRef(lane, e.Path);
+            _studio.ApplyMix();
+            _studio.Say($"In the song on {lane}: {e.Name}. Enter keeps it, Esc goes back.", info: true);
+            return;
+        }
+        _studio.Preview(e.Path);
+    }
+
+    private void EndTrial()
+    {
+        _studio.Trial = null;
+        _studio.ApplyMix();
+        _studio.Say("Back to the lane's own sample.", info: true);
+    }
+
+    /// <summary>The highlighted sample becomes the selected lane's sample (also Q), or one more layer of it.</summary>
+    public void UseSelected(bool addLayer = false)
     {
         if (_samples.SelectedItem is not SampleEntry e || _lane() is not { } lane || _studio.Project is not { } p) return;
         if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Pick a drum lane for a sample (a MIDI track plays an instrument).", info: true); return; }
-        p.SetLaneSamples(lane, [e.Path]);
+        var current = p.LaneSamples(lane).Files;
+        p.SetLaneSamples(lane, addLayer ? [.. current.Where(f => !string.Equals(f, e.Path, StringComparison.OrdinalIgnoreCase)), e.Path] : [e.Path]);
+        if (_studio.Trial is not null) { _studio.Trial = null; _studio.ApplyMix(); }
         _studio.Changed();
         _changed();
-        _studio.Say($"{e.Name} now plays {lane}.", info: true);
+        _studio.Say(addLayer ? $"{e.Name} added as a layer of {lane} ({current.Count + 1} samples)." : $"{e.Name} now plays {lane}.", info: true);
     }
 
     private void LoadPlugins()

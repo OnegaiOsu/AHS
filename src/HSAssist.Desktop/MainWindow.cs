@@ -45,7 +45,9 @@ public sealed class MainWindow : Window
         root.Children.Add(_transport);
         root.Children.Add(_status);
         root.Children.Add(_content);
-        Content = root;
+        _scale = new LayoutTransformControl { Child = root };
+        Content = _scale;
+        Scale(AppSettings.Load().UiScale, save: false);
 
         studio.Message += (text, info, reveal) => _status.Say(text, info, reveal);
         studio.StatusChanged += s =>
@@ -85,6 +87,28 @@ public sealed class MainWindow : Window
 
     /// <summary>The open project's view, if one is showing.</summary>
     public ProjectView? ProjectView => _content.Content as ProjectView;
+
+    private readonly LayoutTransformControl _scale;
+    private static readonly double[] Sizes = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+
+    /// <summary>The UI size (Ctrl+= larger, Ctrl+- smaller, Ctrl+0 100 %), kept in the settings.</summary>
+    private void Scale(double size, bool save = true)
+    {
+        size = Math.Clamp(size, Sizes[0], Sizes[^1]);
+        _scale.LayoutTransform = Math.Abs(size - 1) < 0.001 ? null : new ScaleTransform(size, size);
+        if (!save) return;
+        (AppSettings.Load() with { UiScale = size }).Save();
+        _status.Say($"UI size {size * 100:0} %", info: true);
+    }
+
+    private void StepScale(int dir)
+    {
+        double now = AppSettings.Load().UiScale;
+        int i = Array.FindIndex(Sizes, s => s >= now - 0.001);
+        if (i < 0) i = Sizes.Length - 1;
+        bool exact = Math.Abs(Sizes[i] - now) < 0.001;
+        Scale(Sizes[Math.Clamp(dir > 0 ? (exact ? i + 1 : i) : i - 1, 0, Sizes.Length - 1)]);
+    }
 
     /// <summary>The app menu (the HSAssist button): projects, saving, exports, settings, keys.</summary>
     private MenuItem[] Menu()
@@ -207,6 +231,10 @@ public sealed class MainWindow : Window
             case Key.O when !ctrl && _studio.Project is not null: _transport.ToggleClick(); break;
             case Key.D1 or Key.D2 or Key.D3 or Key.D4 when !ctrl && _studio.Project is not null: _transport.SetMode(e.Key - Key.D1); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
+            case Key.OemPlus or Key.Add when ctrl: StepScale(1); break;
+            case Key.OemMinus or Key.Subtract when ctrl: StepScale(-1); break;
+            case Key.D0 or Key.NumPad0 when ctrl: Scale(1); break;
+            case Key.Escape when _studio.Project is not null && _studio.Status?.Playing == true && _content.Content is ProjectView { Timeline.Editing.Selection: null }: _studio.Stop(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;
             default:
                 if (_content.Content is ProjectView view && view.Key(e)) break;

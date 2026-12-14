@@ -48,6 +48,8 @@ public sealed class DetailPanel : DockPanel
     }
 
     private bool _device, _timing;
+    public bool ShowingDevice => _device;
+    public bool ShowingTiming => _timing;
     /// <summary>Tab: between the selected lane's clip and its devices.</summary>
     public void Toggle() => Show(!_device);
 
@@ -136,13 +138,28 @@ public sealed class ClipView : DockPanel
         tools.Children.Add(Look.Dim(sample is null ? "No sample: drop a .wav on the lane, or use the browser." : Path.GetFileName(sample), 11));
 
         var box = new SampleBox(sample, trim);
+        var readout = new TextBlock { FontFamily = Look.Mono, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var reset = new Button { Content = "Reset", FontSize = 11, Padding = new Thickness(8, 1) };
+        ToolTip.SetTip(reset, "The whole sample at 0 dB");
+        var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(8, 0, 8, 6), Children = { readout, reset } };
+        SetDock(foot, Dock.Bottom);
+        Children.Add(foot);
+        void ShowReadout()
+        {
+            var (start, end, peak) = box.Readout();
+            readout.Text = $"{start:0.#}–{end:0.#} ms   peak +{peak:0.#} ms";
+            readout.Foreground = peak > 5 ? Look.FlagBrush : Look.MutedBrush;
+            ToolTip.SetTip(readout, peak > 5 ? "osu! wants the loudest point within 5 ms of the start: move the start later" : "The loudest point is within 5 ms of the start, as osu! wants");
+        }
+        ShowReadout();
         Children.Add(new Border { Margin = new Thickness(8, 0, 8, 8), Background = Look.SunkenBrush, Child = box });
         void Save(SampleTrim t)
         {
             try { ClipEndpoints.Save(p, lane, t); studio.Changed(); }
             catch (ArgumentException e) { studio.Say(e.Message); }
         }
-        box.Committed += t => Save(t with { GainDb = (double)(gain.Value ?? 0) });
+        box.Committed += t => { Save(t with { GainDb = (double)(gain.Value ?? 0) }); ShowReadout(); };
+        reset.Click += (_, _) => { var zero = new SampleTrim(); box.SetTrim(zero); gain.Value = 0; Save(zero); ShowReadout(); };
         gain.ValueChanged += (_, _) => Save(box.Trim with { GainDb = (double)(gain.Value ?? 0) });
         play.Click += (_, _) => { if (sample is not null) studio.Preview(sample, box.Trim.StartMs, box.Trim.EndMs, (double)(gain.Value ?? 0)); };
         swap.Click += async (_, _) =>
@@ -191,6 +208,20 @@ public sealed class SampleBox : SkiaControl
 
     public SampleTrim Trim { get; private set; }
     public event Action<SampleTrim>? Committed;
+
+    /// <summary>The box from outside (Reset).</summary>
+    public void SetTrim(SampleTrim trim) { Trim = trim; InvalidateVisual(); }
+
+    /// <summary>The box in ms, and where its loudest point is after its start (osu! wants it within 5 ms).</summary>
+    public (double StartMs, double EndMs, double PeakMs) Readout()
+    {
+        if (_peaks is null || _seconds <= 0) return (Trim.StartMs, Trim.EndMs, 0);
+        double total = _seconds * 1000, best = -1, at = 0;
+        int from = (int)(Trim.StartMs / total * _peaks.Length), to = (int)Math.Ceiling(EndMs / total * _peaks.Length);
+        for (int b = Math.Max(0, from); b < Math.Min(_peaks.Length, to); b++)
+            if (_peaks[b] > best) { best = _peaks[b]; at = (b + 0.5) / _peaks.Length * total - Trim.StartMs; }
+        return (Trim.StartMs, EndMs, Math.Max(0, at));
+    }
 
     private double EndMs => Trim.EndMs > 0 ? Trim.EndMs : _seconds * 1000;
 

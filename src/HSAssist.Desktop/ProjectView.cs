@@ -34,6 +34,8 @@ public sealed class ProjectView : Grid
         split.ResizeDirection = GridResizeDirection.Rows;
         Children.Add(split);
 
+        _detailRow = RowDefinitions[2];
+        _browserColumn = ColumnDefinitions[0];
         Detail = new DetailPanel(studio, () => Timeline);
         SetColumn(Detail, 2);
         SetRow(Detail, 2);
@@ -45,6 +47,35 @@ public sealed class ProjectView : Grid
     public Timeline.TimelinePanel Timeline { get; }
     public BrowserPanel Browser { get; }
     public DetailPanel Detail { get; }
+
+    private readonly RowDefinition _detailRow;
+    private readonly ColumnDefinition _browserColumn;
+    private GridLength _browserWidth = new(250), _detailHeight = new(230);
+
+    /// <summary>Ctrl+Alt+B: the browser shown or hidden (its width is kept).</summary>
+    public void ToggleBrowser()
+    {
+        bool shown = _browserColumn.Width.Value > 0;
+        if (shown) _browserWidth = _browserColumn.Width;
+        _browserColumn.Width = shown ? new GridLength(0) : _browserWidth;
+        Browser.IsVisible = !shown;
+    }
+
+    /// <summary>Ctrl+Alt+3 / Ctrl+Alt+4: the clip or device view; again (already showing it) hides the detail view.</summary>
+    public void ToggleDetail(bool device)
+    {
+        bool shown = _detailRow.Height.Value > 0;
+        if (shown && Detail.ShowingDevice == device && !Detail.ShowingTiming)
+        {
+            _detailHeight = _detailRow.Height;
+            _detailRow.Height = new GridLength(0);
+            Detail.IsVisible = false;
+            return;
+        }
+        _detailRow.Height = shown ? _detailRow.Height : _detailHeight;
+        Detail.IsVisible = true;
+        Detail.Show(device);
+    }
 
     private static GridSplitter Splitter(int column, int row, int rowSpan = 1)
     {
@@ -66,6 +97,9 @@ public sealed class ProjectView : Grid
     public bool Key(Avalonia.Input.KeyEventArgs e)
     {
         bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
+        bool alt = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Alt);
+        if (ctrl && alt && e.Key == Avalonia.Input.Key.B) { ToggleBrowser(); return true; }
+        if (ctrl && alt && e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4) { ToggleDetail(e.Key == Avalonia.Input.Key.D4); return true; }
         if (e.Key == Avalonia.Input.Key.Q && !ctrl) { Browser.UseSelected(); return true; }
         if (e.Key == Avalonia.Input.Key.Tab && !ctrl) { Detail.Toggle(); return true; }
         if (e.Key == Avalonia.Input.Key.T && !ctrl && Detail.Tap()) return true;

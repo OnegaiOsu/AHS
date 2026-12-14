@@ -82,6 +82,8 @@ public sealed class Studio : IDisposable
     public bool Metronome { get; set; }
     /// <summary>Stems heard with the song ("drums", "kit_kick", ...) and their levels (slider positions); muted until unmuted.</summary>
     public Dictionary<string, double> Stems { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>While playing, a browser sample heard in place of a lane's own (Enter keeps it, Esc goes back).</summary>
+    public TrialRef? Trial { get; set; }
     /// <summary>The listening level (the master fader).</summary>
     public double Master { get; set; } = 0.85;
 
@@ -93,7 +95,7 @@ public sealed class Studio : IDisposable
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
         return new MixState(Mode, Loop, Metronome, Gain(Master), Gain(Level("song", 1)), Gain(Level("drums", 0.95)),
-                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], null);
+                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial);
     }
 
     public void PlayStop(double from)
