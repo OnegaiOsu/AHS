@@ -198,7 +198,7 @@ public sealed class ExportDialog : Window
             try
             {
                 var result = OsuEndpoints.Write(P);
-                _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed; backup in {result.BackupFolder}.", info: true);
+                _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed. The backup can be restored here.", info: true, reveal: result.BackupFolder);
                 _planned = false;
                 Build();
             }

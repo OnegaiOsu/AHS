@@ -42,11 +42,12 @@ public sealed class Studio : IDisposable
     /// <summary>The engine's status, about ten times a second.</summary>
     public event Action<EngineStatus>? StatusChanged;
     /// <summary>A message for the status bar (an error unless <c>info</c>).</summary>
-    public event Action<string, bool>? Message;
+    public event Action<string, bool, string?>? Message;
     /// <summary>The open project changed (an edit, undo or redo).</summary>
     public event Action? ProjectChanged;
 
-    public void Say(string text, bool info = false) => Dispatcher.UIThread.Post(() => Message?.Invoke(text, info));
+    /// <summary>A message on the status bar; <paramref name="reveal"/>: a file it can show in its folder.</summary>
+    public void Say(string text, bool info = false, string? reveal = null) => Dispatcher.UIThread.Post(() => Message?.Invoke(text, info, reveal));
 
     // ---- Opening ---------------------------------------------------------------------------
 

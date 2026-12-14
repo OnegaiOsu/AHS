@@ -288,6 +288,17 @@ public sealed class DeviceView : ScrollViewer
             ToolTip.SetTip(hear, "The lane's sample through its devices as they are set now (open windows included)");
             hear.Click += (_, _) => Run(async () => { var notes = await Chains.Audition(p, studio.Plugins, studio.Engine, lane); if (notes.Count > 0) studio.Say(string.Join(" ", notes)); });
             actions.Children.Add(hear);
+            var compare = new Button { Content = "Live vs export" };
+            ToolTip.SetTip(compare, "Play 8 s from the start point both ways, live (one chain for all hits) and as the export renders it (each hit alone), and compare");
+            compare.Click += (_, _) => Run(async () =>
+            {
+                double start = Math.Max(0, _timeline().StartPoint() - 1);
+                var rows = await Task.Run(() => HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, start, 8));
+                var row = rows.FirstOrDefault(r => string.Equals(r.Lane, lane, StringComparison.OrdinalIgnoreCase));
+                studio.Say(row is null ? $"{lane} has no hits there."
+                    : $"Live vs export on {lane} ({row.Hits} hits, 8 s): level {row.LevelDifferenceDb:+0.0;-0.0} dB, difference {row.ResidualDb:0.0} dB under the export{(row.ResidualDb > -20 ? " (audibly different)" : row.ResidualDb > -40 ? " (slightly)" : " (the same)")}.", info: true);
+            });
+            actions.Children.Add(compare);
             var reroll = new Button { Content = chain.Roll > 0 ? $"Re-roll ({chain.Roll})" : "Re-roll" };
             ToolTip.SetTip(reroll, "Render every sound of this lane anew on the next export");
             reroll.Click += (_, _) => Run(() => { Chains.Reroll(p, lane); return Task.CompletedTask; });
@@ -373,7 +384,7 @@ public sealed class DeviceView : ScrollViewer
             var parameters = new Button { Content = "Parameters…" };
             parameters.Click += (_, _) => _ = ShowParameters(d);
             var save = new Button { Content = "Save preset" };
-            save.Click += (_, _) => Run(async () => _studio.Say($"Preset saved: {await Chains.SavePreset(p, _studio.Plugins, _lane, d.Id, null)}", info: true));
+            save.Click += (_, _) => Run(async () => { string file = await Chains.SavePreset(p, _studio.Plugins, _lane, d.Id, null); _studio.Say($"Preset saved: {Path.GetFileName(file)}", info: true, reveal: file); });
             var load = new Button { Content = "Load preset…" };
             load.Click += async (_, _) =>
             {

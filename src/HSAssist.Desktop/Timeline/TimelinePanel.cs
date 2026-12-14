@@ -448,6 +448,12 @@ public sealed class TimelinePanel : Grid
             e.Handled = true;
             return;
         }
+        if (point.Properties.IsRightButtonPressed && y < Ruler.SectionsHeight)
+        {
+            SectionMenu(t);
+            e.Handled = true;
+            return;
+        }
         if (!point.Properties.IsLeftButtonPressed) return;
         e.Pointer.Capture(_ruler);
         e.Handled = true;
@@ -469,6 +475,71 @@ public sealed class TimelinePanel : Grid
             return;
         }
         _rulerGesture = new RulerGesture { Kind = "seek", DownX = x, DownTime = t };
+    }
+
+    /// <summary>
+    /// A section's menu (right-click its strip): rename it, split it at the start point, merge it with
+    /// the next, or start it at the start point (moving the cut before it). Every lane's hits stay.
+    /// </summary>
+    private void SectionMenu(double t)
+    {
+        if (_studio.Project is not { } p || p.Refine.Sections is not { Count: > 0 } sections) return;
+        var plan = p.Plan();
+        int index = plan.FindIndex(s => t >= s.Start && t < s.End);
+        if (index < 0) return;
+        var entries = sections.Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
+        var section = entries[index];
+        int bar = BarAt(p, StartPoint());
+        void Save(List<SectionEntry> next, string what)
+        {
+            try { p.SetSections(next); _studio.Changed(); Rebuild(); Say(what); }
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException) { _studio.Say(e.Message); }
+        }
+        MenuItem Item(string header, bool enabled, Action action) { var m = new MenuItem { Header = header, IsEnabled = enabled }; m.Click += (_, _) => action(); return m; }
+        var menu = new ContextMenu
+        {
+            ItemsSource = new[]
+            {
+                Item($"Rename \"{section.Name}\"…", true, async () =>
+                {
+                    if (TopLevel.GetTopLevel(this) is not Window owner) return;
+                    if (await Prompt.Ask(owner, "Section name", section.Name) is { Length: > 0 } name) { section.Name = name; Save(entries, $"Section renamed {name}."); }
+                }),
+                Item($"Split at bar {bar} (the start point)", bar > section.FirstBar && bar <= section.LastBar, () =>
+                {
+                    entries.Insert(index + 1, new SectionEntry { Name = $"{section.Name} b", FirstBar = bar, LastBar = section.LastBar });
+                    section.LastBar = bar - 1;
+                    Save(entries, $"{section.Name} split at bar {bar}.");
+                }),
+                Item("Merge with the next section", index + 1 < entries.Count, () =>
+                {
+                    section.LastBar = entries[index + 1].LastBar;
+                    entries.RemoveAt(index + 1);
+                    Save(entries, $"Merged into {section.Name}.");
+                }),
+                Item($"Start this section at bar {bar} (the start point)", index > 0 && bar > entries[index - 1].FirstBar && bar <= section.LastBar && bar != section.FirstBar, () =>
+                {
+                    entries[index - 1].LastBar = bar - 1;
+                    section.FirstBar = bar;
+                    Save(entries, $"{section.Name} starts at bar {bar}.");
+                }),
+            },
+        };
+        menu.Open(_ruler);
+    }
+
+    /// <summary>The bar (from 1) a time falls in.</summary>
+    private static int BarAt(HSAssist.Server.ProjectSession p, double time)
+    {
+        var beats = p.Grid.BeatTimes;
+        int perBar = Math.Max(1, p.Grid.BeatsPerBar), bar = 1;
+        for (int b = 2; ; b++)
+        {
+            if ((b - 1) * perBar >= beats.Count) return bar;
+            var (start, _) = new Section(b, b, "").Span(p.Grid);
+            if (start > time + 1e-6) return bar;
+            bar = b;
+        }
     }
 
     private void OnRulerMoved(object? sender, PointerEventArgs e)

@@ -47,7 +47,7 @@ public sealed class MainWindow : Window
         root.Children.Add(_content);
         Content = root;
 
-        studio.Message += (text, info) => _status.Say(text, info);
+        studio.Message += (text, info, reveal) => _status.Say(text, info, reveal);
         studio.StatusChanged += s =>
         {
             if (!s.Playing && _wasPlaying) _cursor = s.Position;
@@ -128,7 +128,7 @@ public sealed class MainWindow : Window
 
     private void ExportMidi()
     {
-        try { _status.Say($"MIDI written: {_studio.ExportMidi()} (with song_aligned_to_midi.wav: put both at bar 1)", info: true); }
+        try { string file = _studio.ExportMidi(); _status.Say($"MIDI written: {Path.GetFileName(file)} (with song_aligned_to_midi.wav: put both at bar 1)", info: true, reveal: file); }
         catch (Exception e) when (e is InvalidOperationException or IOException) { _status.Say(e.Message); }
     }
 
@@ -140,7 +140,7 @@ public sealed class MainWindow : Window
             try
             {
                 var (path, limited) = _studio.ExportMp3();
-                _studio.Say($"MP3 written: {path}{(limited > 0 ? $" (peaks limited by up to {limited:0.#} dB so it does not clip)" : "")}", info: true);
+                _studio.Say($"MP3 written: {Path.GetFileName(path)}{(limited > 0 ? $" (peaks limited by up to {limited:0.#} dB so it does not clip)" : "")}", info: true, reveal: path);
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or System.Runtime.InteropServices.COMException) { _studio.Say(e.Message); }
         });
@@ -340,6 +340,8 @@ public sealed class StatusBar : Border
 {
     private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _right = Look.Dim("", 11);
+    private readonly Button _reveal = new() { Content = "Show in folder", FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
+    private string? _revealPath;
     private DateTime _infoUntil;
 
     public StatusBar()
@@ -351,7 +353,17 @@ public sealed class StatusBar : Border
         var bar = new DockPanel();
         DockPanel.SetDock(_right, Dock.Right);
         bar.Children.Add(_right);
+        DockPanel.SetDock(_reveal, Dock.Right);
+        bar.Children.Add(_reveal);
         bar.Children.Add(_message);
+        _reveal.Click += (_, _) =>
+        {
+            if (_revealPath is not { } path) return;
+            // Explorer with the file selected (a folder opens as itself).
+            var start = File.Exists(path) ? new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"")
+                                          : new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"");
+            try { System.Diagnostics.Process.Start(start)?.Dispose(); } catch (System.ComponentModel.Win32Exception) { }
+        };
         Child = bar;
         // The GPU (asked off the UI thread: it runs nvidia-smi).
         _ = Task.Run(() =>
@@ -361,8 +373,10 @@ public sealed class StatusBar : Border
         });
     }
 
-    public void Say(string text, bool info = false)
+    public void Say(string text, bool info = false, string? reveal = null)
     {
+        _revealPath = reveal;
+        _reveal.IsVisible = reveal is not null;
         _message.Text = text;
         _message.Foreground = info ? Look.MutedBrush : Look.ErrorBrush;
         _infoUntil = info ? DateTime.UtcNow.AddSeconds(8) : DateTime.MaxValue;
@@ -371,7 +385,7 @@ public sealed class StatusBar : Border
     public void Show(EngineStatus s)
     {
         if (s.Error is { } error && _message.Text != error) Say(error);
-        else if (_infoUntil < DateTime.UtcNow && _message.Foreground == Look.MutedBrush) _message.Text = "";
+        else if (_infoUntil < DateTime.UtcNow && _message.Foreground == Look.MutedBrush && _revealPath is null) _message.Text = "";
     }
 }
 

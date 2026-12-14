@@ -227,6 +227,24 @@ public static class Smoke
                           layers.Count > 0 && plan.Export.Moments > 0);
                 }
                 else line("  no mapset for this song: dry run skipped");
+                if (p.Refine.Sections is { Count: > 0 } sections)
+                {
+                    var first = sections[0];
+                    int before = sections.Count;
+                    if (first.LastBar > first.FirstBar)
+                    {
+                        var split = sections.Select(x => new HSAssist.Core.Refinement.SectionEntry { Name = x.Name, FirstBar = x.FirstBar, LastBar = x.LastBar }).ToList();
+                        split.Insert(1, new HSAssist.Core.Refinement.SectionEntry { Name = $"{first.Name} b", FirstBar = first.LastBar, LastBar = first.LastBar });
+                        split[0].LastBar = first.LastBar - 1;
+                        p.SetSections(split);
+                        int after = p.Refine.Sections!.Count;
+                        p.Undo();
+                        Check($"section split ({before} -> {after} sections) and undone ({p.Refine.Sections!.Count})", after == before + 1 && p.Refine.Sections!.Count == before);
+                    }
+                }
+                var compareClock = Stopwatch.StartNew();
+                var rows = HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, 20, 8);
+                Check($"live vs export in {compareClock.Elapsed.TotalSeconds:0.0} s: {string.Join(", ", rows.Select(r => $"{r.Lane} {r.Hits} hits, difference {r.ResidualDb:0.0} dB"))}", rows.Count > 0);
                 string midi = studio.ExportMidi();
                 Check($"MIDI: {midi} ({new FileInfo(midi).Length} bytes)", File.Exists(midi));
                 var clock2 = Stopwatch.StartNew();

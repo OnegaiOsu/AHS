@@ -41,7 +41,7 @@ public sealed class PianoRollView : DockPanel
         var export = new Button { Content = "Export .mid", Margin = new Thickness(2) };
         export.Click += (_, _) =>
         {
-            try { studio.Say($"Saved {MidiTracks.Export(p, trackId)}", info: true); }
+            try { string file = MidiTracks.Export(p, trackId); studio.Say($"Saved {Path.GetFileName(file)}", info: true, reveal: file); }
             catch (InvalidOperationException e) { studio.Say(e.Message); }
         };
         var instrument = Chains.Load(p).Of(MidiStore.LaneOf(trackId)).Instrument;
