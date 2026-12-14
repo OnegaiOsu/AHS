@@ -9,72 +9,118 @@ using Avalonia.Media;
 namespace HSAssist.Desktop.Timeline;
 
 /// <summary>
-/// A compact volume control for a track head (as in Live's header): a thin bar with its dB value.
-/// Drag sideways to set it (Shift for fine steps), double-click for its default. Value is the slider
-/// position (0..1); the gain is its square, so the dB shown is 40·log10(value).
+/// A Live-style number box (a track's volume or pan, a clip's gain): drag up or down to change it,
+/// as in Live the pointer hides while dragging and the value follows the mouse's own movement (it
+/// never runs into the screen's edge), then the pointer comes back where it was; Shift is finer;
+/// double-click for its default. Changed fires while dragging, Committed on release.
 /// </summary>
-public sealed class MiniFader : Control
+public sealed class DragBox : Control
 {
-    private readonly double _default;
-    private double _value;
-    private Point? _down;
-    private double _downValue;
+    private readonly Func<double, string> _format;
+    private readonly double _min, _max, _default, _perPixel;
+    private readonly IBrush _fill;
+    private double _value, _downValue, _exact;
+    private PixelPoint? _origin;
+    private bool _moved;
 
-    public MiniFader(double value, double fallback)
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool SetCursorPos(int x, int y);
+    private static readonly Cursor Hidden = new(StandardCursorType.None), Drag = new(StandardCursorType.SizeNorthSouth);
+
+    public DragBox(double value, double min, double max, double @default, double perPixel, Func<double, string> format, IBrush fill, string tip)
     {
-        _value = Math.Clamp(value, 0, 1);
-        _default = fallback;
-        Height = 16;
-        MinWidth = 60;
-        Cursor = new Cursor(StandardCursorType.SizeWestEast);
-        ToolTip.SetTip(this, "Volume: drag sideways (Shift: fine), double-click for full");
+        _min = min; _max = max; _default = @default; _perPixel = perPixel; _format = format; _fill = fill;
+        _value = Math.Clamp(value, min, max);
+        Width = 38;
+        Height = 17;
+        Cursor = Drag;
+        ToolTip.SetTip(this, tip);
     }
 
-    /// <summary>While dragging and on release.</summary>
-    public event Action<double>? ValueChanged;
+    public event Action<double>? Changed, Committed;
 
-    public double Value
+    public double Value => _value;
+
+    /// <summary>Shows a value set from outside (no events).</summary>
+    public void Show(double value) { _value = Math.Clamp(value, _min, _max); InvalidateVisual(); }
+
+    private void Set(double value)
     {
-        get => _value;
-        set { _value = Math.Clamp(value, 0, 1); InvalidateVisual(); }
+        value = Math.Clamp(value, _min, _max);
+        if (value == _value) return;
+        _value = value;
+        InvalidateVisual();
+        Changed?.Invoke(value);
     }
-
-    public static string Db(double value) => value <= 0.0005 ? "-inf dB" : $"{40 * Math.Log10(value):0.0} dB";
 
     public override void Render(DrawingContext context)
     {
         var r = new Rect(Bounds.Size);
-        context.FillRectangle(Look.SunkenBrush, r, 2);
-        context.FillRectangle(Look.AccentSoftBrush, new Rect(0, 0, r.Width * _value, r.Height), 2);
-        context.FillRectangle(Look.AccentBrush, new Rect(Math.Max(0, r.Width * _value - 2), 0, 2, r.Height));
-        var text = new FormattedText(Db(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Mono), 10, Look.InkBrush);
-        context.DrawText(text, new Point(4, (r.Height - text.Height) / 2));
+        context.FillRectangle(IsEnabled ? _fill : Look.SunkenBrush, r, 2);
+        var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Mono), 10, Brushes.Black);
+        context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        if (e.ClickCount == 2) { Value = _default; ValueChanged?.Invoke(_value); e.Handled = true; return; }
-        _down = e.GetPosition(this);
-        _downValue = _value;
-        e.Pointer.Capture(this);
         e.Handled = true;
+        if (e.ClickCount == 2) { Set(_default); Committed?.Invoke(_value); return; }
+        if (TopLevel.GetTopLevel(this) is not { } top) return;
+        _origin = top.PointToScreen(e.GetPosition(top));
+        _downValue = _exact = _value;
+        _moved = false;
+        e.Pointer.Capture(this);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        if (_down is not { } down) return;
-        double scale = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.1 : 1;
-        Value = _downValue + (e.GetPosition(this).X - down.X) / Math.Max(40, Bounds.Width) * scale;
-        ValueChanged?.Invoke(_value);
+        if (_origin is not { } origin || TopLevel.GetTopLevel(this) is not { } top) return;
+        var now = top.PointToScreen(e.GetPosition(top));
+        int dy = origin.Y - now.Y;
+        if (dy == 0) return;
+        if (!_moved) { _moved = true; Cursor = Hidden; }
+        // Live's feel: about 200 px for a box's whole range, Shift a fifth of that; the pointer is put
+        // back each time, so only the mouse's movement counts and the screen's edge never stops it.
+        double step = _perPixel * (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.2 : 1);
+        _exact = Math.Clamp(_exact + dy * step, _min, _max);
+        Set(_exact);
+        if (OperatingSystem.IsWindows()) SetCursorPos(origin.X, origin.Y);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        if (_down is null) return;
-        _down = null;
+        if (_origin is not { } origin) return;
+        _origin = null;
         e.Pointer.Capture(null);
+        Cursor = Drag;
+        if (OperatingSystem.IsWindows()) SetCursorPos(origin.X, origin.Y);
+        if (_value != _downValue) Committed?.Invoke(_value);
     }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        if (_origin is null) return;
+        _origin = null;
+        Cursor = Drag;
+        if (_value != _downValue) Committed?.Invoke(_value);
+    }
+
+    // ---- Volume and pan, as Live shows them --------------------------------------------------
+
+    /// <summary>Below this a volume box reads -inf (silent).</summary>
+    public const double Floor = -70;
+
+    /// <summary>A fader position (gain = its square; √2 is +6 dB) as dB, and back.</summary>
+    public static double DbOf(double level) => level <= 0 ? Floor : Math.Max(Floor, 40 * Math.Log10(level));
+    public static double LevelOf(double db) => db <= Floor ? 0 : Math.Pow(10, db / 40);
+
+    public static string Db(double db) => db <= Floor ? "-inf" : db > -10 ? db.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) : db.ToString("0", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>Pan in Live's units (-50..50): C, 14L, 30R.</summary>
+    public static string Pan(double v) => Math.Round(v) switch { 0 => "C", < 0 => $"{-Math.Round(v)}L", _ => $"{Math.Round(v)}R" };
+
+    public static readonly IBrush VolumeFill = new SolidColorBrush(Color.Parse("#3fb5b0")), PanFill = new SolidColorBrush(Color.Parse("#9aa4ad"));
 }
 
 /// <summary>

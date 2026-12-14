@@ -332,10 +332,10 @@ public sealed class TimelinePanel : Grid
                 _studio.ApplyMix();
                 Rebuild();
             });
-            var fader = new MiniFader(_studio.Stems.GetValueOrDefault(name, 1), 1) { IsEnabled = on, Opacity = on ? 1 : 0.5 };
-            fader.ValueChanged += v => { if (_studio.Stems.ContainsKey(name)) { _studio.Stems[name] = v; _studio.ApplyMix(); } };
+            var fader = new DragBox(DragBox.DbOf(_studio.Stems.GetValueOrDefault(name, 1)), DragBox.Floor, 6, 0, 0.4, DragBox.Db, DragBox.VolumeFill, "Volume of this stem, -inf to +6 dB") { IsEnabled = on };
+            fader.Changed += db => { if (_studio.Stems.ContainsKey(name)) { _studio.Stems[name] = DragBox.LevelOf(db); _studio.ApplyMix(); } };
             string label = name == "drums" ? "Drum stem" : $"{Capital(name[4..])} stem";
-            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, fader, null, selectable: false);
+            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader), null, selectable: false);
             head.Background = Look.SurfaceBrush;
             AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, () => _stemWaves.GetValueOrDefault(name), on ? Look.InkMuted : Look.LineStrong), 52);
         }
@@ -357,7 +357,7 @@ public sealed class TimelinePanel : Grid
             });
         Control second = _studio.SongSilenced
             ? Detail("silent while a stem is on")
-            : Fader("song", 1);
+            : Line(null, Volume("song", 1));
         var head = HeadFrame("song", Look.LineStrongBrush, null, Controls(stem), HeadName(_studio.SongWithoutDrums ? "Song (no drums)" : "Song"), second, null, selectable: false);
         if (_studio.SongSilenced) head.Opacity = 0.6;
         return head;
@@ -366,7 +366,7 @@ public sealed class TimelinePanel : Grid
     /// <summary>Main's head: its fader, its meter (the loudest lane), click to see its devices.</summary>
     private Control MainHead()
     {
-        var head = HeadFrame(MainTrack.Id, Look.InkBrush, null, null, HeadName("Main"), Fader(MainTrack.Id, 1), null);
+        var head = HeadFrame(MainTrack.Id, Look.InkBrush, null, null, HeadName("Main"), Line(Detail("every lane"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
         ToolTip.SetTip(head, "Main: one fader, device chain and automation over every lane (heard in playback; not in the export yet)");
         head.PointerPressed += (_, e) =>
         {
@@ -377,11 +377,43 @@ public sealed class TimelinePanel : Grid
         return head;
     }
 
-    private MiniFader Fader(string key, double fallback)
+    /// <summary>A track's volume as Live shows it: -inf to +6 dB, heard while dragging, saved on release.</summary>
+    private DragBox Volume(string key, double fallback)
     {
-        var fader = new MiniFader(_studio.LevelOf(key, fallback), fallback);
-        fader.ValueChanged += v => _studio.SetLevel(key, v);
-        return fader;
+        var box = new DragBox(DragBox.DbOf(_studio.LevelOf(key, fallback)), DragBox.Floor, 6, DragBox.DbOf(fallback), 0.4, DragBox.Db, DragBox.VolumeFill,
+                              "Volume, -inf to +6 dB: drag up or down (Shift: fine), double-click for its default");
+        box.Changed += db => _studio.PreviewLevel(key, DragBox.LevelOf(db));
+        box.Committed += db => _studio.SetLevel(key, DragBox.LevelOf(db));
+        return box;
+    }
+
+    /// <summary>A lane's (or Main's) pan as Live shows it: 50L to 50R; heard and exported once released.</summary>
+    private DragBox PanBox(string lane)
+    {
+        var p = _studio.Project!;
+        var box = new DragBox(HSAssist.Server.AutomationEndpoints.PanOf(p, lane) * 50, -50, 50, 0, 0.5, DragBox.Pan, DragBox.PanFill,
+                              "Pan, 50L to 50R: drag up or down, double-click for centre (baked into the exported sounds; adds to pan automation)");
+        box.Committed += v => { HSAssist.Server.AutomationEndpoints.SetPan(p, lane, Math.Round(v) / 50); _studio.Changed(); };
+        return box;
+    }
+
+    /// <summary>Record arm (as Live's): while playing, the lane's number key records a hit where you hear it.</summary>
+    private Border Arm(string lane, int number) => Chip("●", Editing.Armed.Contains(lane), new SolidColorBrush(Color.Parse("#e0564e")),
+        $"Arm recording: while playing, press {number} to record a {lane} hit where you hear it (quantise afterwards with Ctrl+U)", () =>
+        {
+            if (!Editing.Armed.Remove(lane)) Editing.Armed.Add(lane);
+            Rebuild();
+        });
+
+    /// <summary>A line under a head's name: something on the left, boxes on the right.</summary>
+    private static DockPanel Line(Control? left, params Control[] right)
+    {
+        var line = new DockPanel { Height = 17 };
+        var boxes = Controls(right);
+        DockPanel.SetDock(boxes, Dock.Right);
+        line.Children.Add(boxes);
+        if (left is not null) line.Children.Add(left);
+        return line;
     }
 
     // ---- Track heads (as in Live: colour, name, numbered activator, solo; meter on the right edge) ----
@@ -449,7 +481,7 @@ public sealed class TimelinePanel : Grid
             for (int i = 1; i < lines.Children.Count; i++)
             {
                 var line = lines.Children[i];
-                double need = line is MiniFader ? 19 : 17;
+                double need = 20;
                 line.IsVisible = room >= need;
                 room -= need;
             }
@@ -475,7 +507,9 @@ public sealed class TimelinePanel : Grid
         var detail = Detail(sample is null ? "no sample: drop one here" : Path.GetFileNameWithoutExtension(sample));
         ToolTip.SetTip(detail, sample ?? "Drop a .wav from the Explorer onto this lane, or right-click > Sample…");
         void PickColour(Control at) => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(at);
-        var head = HeadFrame(lane.Id, colour, PickColour, Controls(activator, solo), HeadName(lane.Name ?? Capital(lane.Id)), detail, Fader(lane.Id, 1));
+        // As Live's head: number, S and arm on the name's line; volume and pan under them, the sample beside.
+        var head = HeadFrame(lane.Id, colour, PickColour, Controls(activator, solo, Arm(lane.Id, number)), HeadName(lane.Name ?? Capital(lane.Id)),
+                             Line(detail, Volume(lane.Id, 1), PanBox(lane.Id)), null);
         head.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == lane.Id) return;
@@ -739,6 +773,20 @@ public sealed class TimelinePanel : Grid
         catch (ArgumentException e) { _studio.Say(e.Message); }
     }
 
+    /// <summary>
+    /// Recording (a draft): while playing, lane n's number key, when that lane is armed, places a hit
+    /// where it is heard now, as tapped (not snapped: Ctrl+U quantises the take afterwards).
+    /// </summary>
+    private void Record(int index)
+    {
+        if (_studio.Project is not { } p || index >= p.Lanes.Count) return;
+        string lane = p.Lanes[index].Id;
+        if (!Editing.Armed.Contains(lane)) { Say($"Arm {lane} (its ● button) to record it with {index + 1}."); return; }
+        double t = Math.Max(0, PlayheadTime());
+        try { p.AddHit(lane, t); _studio.Changed(); }
+        catch (ArgumentException e) { _studio.Say(e.Message); }
+    }
+
     /// <summary>Ctrl+E: the section at the start point split there (on a bar line).</summary>
     private void SplitSection()
     {
@@ -869,6 +917,9 @@ public sealed class TimelinePanel : Grid
             case Avalonia.Input.Key.T when ctrl: _ = NewLane(); return true;
             case Avalonia.Input.Key.E when ctrl: SplitSection(); return true;
             case Avalonia.Input.Key.U when ctrl: Quantise(); return true;
+            case >= Avalonia.Input.Key.D1 and <= Avalonia.Input.Key.D9 when !ctrl && _clock.Playing && Editing.Armed.Count > 0:
+                Record(e.Key - Avalonia.Input.Key.D1);
+                return true;
             case Avalonia.Input.Key.R when ctrl && !shift:
                 if (_studio.Project?.Lanes.FirstOrDefault(i => string.Equals(i.Id, Editing.SelectedLane, StringComparison.OrdinalIgnoreCase)) is { } lane) _ = Rename(lane);
                 return true;

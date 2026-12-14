@@ -48,6 +48,9 @@ public sealed class AutomationFile
     /// <summary>Lane id to its curves.</summary>
     public Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>> Lanes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Lane id to its pan knob (-1 left to 1 right; Live's 50L..50R), added to its pan curve.</summary>
+    public Dictionary<string, double> Pans { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Lane id to its plug-in parameter curves, by "deviceId:parameterId".</summary>
     public Dictionary<string, Dictionary<string, DeviceCurve>> Devices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -74,6 +77,7 @@ public sealed class AutomationFile
         var file = JsonSerializer.Deserialize<AutomationFile>(File.ReadAllText(path), Json) ?? new AutomationFile();
         file.Lanes = new Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>>(file.Lanes, StringComparer.OrdinalIgnoreCase);
         file.Devices = new Dictionary<string, Dictionary<string, DeviceCurve>>(file.Devices ?? [], StringComparer.OrdinalIgnoreCase);
+        file.Pans = new Dictionary<string, double>(file.Pans ?? [], StringComparer.OrdinalIgnoreCase);
         return file;
     }
 
@@ -123,13 +127,24 @@ public sealed class AutomationFile
         return values;
     }
 
-    /// <summary>A lane's volume, pan and pitch at <paramref name="time"/>, each rounded to its step.</summary>
+    /// <summary>
+    /// A lane's volume, pan and pitch at <paramref name="time"/>, each rounded to its step; the lane's
+    /// pan knob is added to its pan curve.
+    /// </summary>
     public AutomationValues At(string lane, double time)
     {
-        if (!Lanes.TryGetValue(lane, out var curves)) return AutomationValues.Neutral;
+        double knob = Pans.TryGetValue(lane, out double k) ? k : 0;
+        if (!Lanes.TryGetValue(lane, out var curves)) return knob == 0 ? AutomationValues.Neutral : AutomationValues.Neutral with { Pan = knob };
         double Value(AutomationParameter p) =>
             curves.TryGetValue(p, out var curve) ? Quantise(Evaluate(curve, time, Range(p).Default), curve.Step, p) : Range(p).Default;
-        return new AutomationValues(Value(AutomationParameter.Volume), Value(AutomationParameter.Pan), Value(AutomationParameter.Pitch));
+        return new AutomationValues(Value(AutomationParameter.Volume), Math.Clamp(Value(AutomationParameter.Pan) + knob, -1, 1), Value(AutomationParameter.Pitch));
+    }
+
+    /// <summary>A lane's pan knob (-1..1, rounded to Live's 1/50 steps; 0 removes it).</summary>
+    public void SetPan(string lane, double pan)
+    {
+        pan = Math.Round(Math.Clamp(double.IsFinite(pan) ? pan : 0, -1, 1) * 50) / 50;
+        if (pan == 0) Pans.Remove(lane); else Pans[lane] = pan;
     }
 
     /// <summary>The curve's raw value at a time: held before the first and after the last point.</summary>

@@ -21,6 +21,21 @@ public static class AutomationEndpoints
 
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, AutomationFile.DefaultName);
 
+    private static readonly object PanGate = new();
+
+    /// <summary>A lane's pan knob (-1..1), saved in automation.json: heard live and baked into the export's sounds.</summary>
+    public static void SetPan(ProjectSession p, string lane, double pan)
+    {
+        lock (PanGate)
+        {
+            var file = AutomationFile.Load(PathOf(p));
+            file.SetPan(lane, pan);
+            file.Save(PathOf(p));
+        }
+    }
+
+    public static double PanOf(ProjectSession p, string lane) => AutomationFile.Load(PathOf(p)).Pans.GetValueOrDefault(lane);
+
     private static object View(ProjectSession p) => new
     {
         lanes = AutomationFile.Load(PathOf(p)).Lanes,

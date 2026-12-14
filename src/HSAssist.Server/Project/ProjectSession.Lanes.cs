@@ -121,12 +121,18 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>Song, drum and lane levels: saved with the project, but not undo steps.</summary>
+    /// <summary>
+    /// The top of a fader (a level is a fader position; its gain is the square): √2, so +6 dB as in
+    /// Live, while 1 stays 0 dB (projects saved before keep their levels).
+    /// </summary>
+    public static readonly double MaxLevel = Math.Sqrt(2);
+
     public void SetLevels(Dictionary<string, double> levels)
     {
         lock (_gate)
         {
             Refine.Levels = levels.Where(kv => double.IsFinite(kv.Value))
-                .ToDictionary(kv => kv.Key, kv => Math.Clamp(kv.Value, 0, 1));
+                .ToDictionary(kv => kv.Key, kv => Math.Clamp(kv.Value, 0, MaxLevel));
             Refine.Save(RefinePath);
         }
     }

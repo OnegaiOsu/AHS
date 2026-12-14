@@ -131,7 +131,8 @@ public sealed class ClipView : DockPanel
         Children.Add(tools);
         var play = new Button { Content = "▶ Play", IsEnabled = sample is not null };
         var swap = new Button { Content = "Sample…" };
-        var gain = new NumericUpDown { Minimum = -60, Maximum = 24, Increment = 0.5m, Value = (decimal)trim.GainDb, FormatString = "0.0", Width = 110 };
+        var gain = new Timeline.DragBox(trim.GainDb, -60, 24, 0, 0.25, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), Timeline.DragBox.VolumeFill,
+                                        "The clip's gain in dB: drag up or down (Shift: fine), double-click for 0") { Width = 44, VerticalAlignment = VerticalAlignment.Center };
         var draw = new ToggleButton { Content = "Draw (B)", IsChecked = timeline.Editing.DrawMode };
         var quantise = new Button { Content = "Quantise section" };
         ToolTip.SetTip(quantise, "Move this lane's hits in the section at the start point onto the grid (one undo step)");
@@ -165,10 +166,10 @@ public sealed class ClipView : DockPanel
             try { ClipEndpoints.Save(p, lane, t); studio.Changed(); }
             catch (ArgumentException e) { studio.Say(e.Message); }
         }
-        box.Committed += t => { Save(t with { GainDb = (double)(gain.Value ?? 0) }); ShowReadout(); };
-        reset.Click += (_, _) => { var zero = new SampleTrim(); box.SetTrim(zero); gain.Value = 0; Save(zero); ShowReadout(); };
-        gain.ValueChanged += (_, _) => Save(box.Trim with { GainDb = (double)(gain.Value ?? 0) });
-        play.Click += (_, _) => { if (sample is not null) studio.Preview(sample, box.Trim.StartMs, box.Trim.EndMs, (double)(gain.Value ?? 0)); };
+        box.Committed += t => { Save(t with { GainDb = Math.Round(gain.Value, 1) }); ShowReadout(); };
+        reset.Click += (_, _) => { var zero = new SampleTrim(); box.SetTrim(zero); gain.Show(0); Save(zero); ShowReadout(); };
+        gain.Committed += v => Save(box.Trim with { GainDb = Math.Round(v, 1) });
+        play.Click += (_, _) => { if (sample is not null) studio.Preview(sample, box.Trim.StartMs, box.Trim.EndMs, Math.Round(gain.Value, 1)); };
         swap.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is not { } top) return;

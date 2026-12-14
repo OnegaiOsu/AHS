@@ -99,7 +99,7 @@ public sealed class Studio : IDisposable
     public MixState Mix()
     {
         var levels = Project?.Refine.Levels ?? [];
-        double Level(string key, double fallback) => levels.TryGetValue(key, out double v) ? v : fallback;
+        double Level(string key, double fallback) => _dragging.TryGetValue(key, out double d) ? d : levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
         return new MixState(Mode, Loop, Metronome, Gain(Master), Gain(Level("song", 1)), Gain(Level("drums", 0.95)) * Gain(Level(MainTrack.Id, 1)),
@@ -143,10 +143,20 @@ public sealed class Studio : IDisposable
     }
 
     /// <summary>A lane's (or the song's, "song") level as a slider position 0..1, saved with the project.</summary>
+    private readonly Dictionary<string, double> _dragging = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A level while its box is dragged: heard at once, saved by <see cref="SetLevel"/> on release.</summary>
+    public void PreviewLevel(string key, double level)
+    {
+        _dragging[key] = Math.Clamp(level, 0, ProjectSession.MaxLevel);
+        ApplyMix();
+    }
+
     public void SetLevel(string key, double level)
     {
+        _dragging.Remove(key);
         if (Project is not { } p) return;
-        var levels = new Dictionary<string, double>(p.Refine.Levels ?? []) { [key] = Math.Clamp(level, 0, 1) };
+        var levels = new Dictionary<string, double>(p.Refine.Levels ?? []) { [key] = Math.Clamp(level, 0, ProjectSession.MaxLevel) };
         p.SetLevels(levels);
         ApplyMix();
     }

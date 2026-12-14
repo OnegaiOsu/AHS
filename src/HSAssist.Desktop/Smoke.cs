@@ -295,6 +295,15 @@ public static class Smoke
             string noDrums = studio.Mode;
             studio.SongWithoutDrums = false;
             Check($"hearing: song + lanes '{plain}', a stem on '{withStem}' (song silent), [Stem] '{noDrums}'", plain == "layered" && withStem == "pattern" && noDrums == "replaced");
+            // Volume to +6 dB (a fader position of √2) and a pan knob, heard and exported through the automation values.
+            studio.SetLevel(lane, DragBox.LevelOf(6));
+            double saved = studio.LevelOf(lane);
+            studio.SetLevel(lane, 1);
+            HSAssist.Server.AutomationEndpoints.SetPan(p, lane, -14 / 50.0);
+            var at = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p)).At(lane, 10);
+            HSAssist.Server.AutomationEndpoints.SetPan(p, lane, 0);
+            Check($"volume +6 dB saved as {saved:0.0000} ({DragBox.Db(DragBox.DbOf(saved))} dB), pan {DragBox.Pan(at.Pan * 50)} reaches the hits' values ({at.Pan:0.00})",
+                  Math.Abs(DragBox.DbOf(saved) - 6) < 0.01 && Math.Abs(at.Pan + 0.28) < 1e-9);
             // The status call the meters ride on (about 30 a second while playing).
             var times = new List<double>();
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
