@@ -91,7 +91,7 @@ public sealed class NativeEngine : IDisposable
         _released = false;
         _idleSince = DateTime.MaxValue;
         var s = AppSettings.Load();
-        var opened = Call<LiveOpenResult>(Ops.LiveOpen, new LiveOutput(s.AudioDriver, s.AudioDevice, s.AudioLatencyMs), TimeSpan.FromSeconds(30));
+        var opened = Call<LiveOpenResult>(Ops.LiveOpen, new LiveOutput(s.AudioDriver, s.AudioDevice, s.AudioLatencyMs, s.AudioBufferFrames, s.AudioSampleRate), TimeSpan.FromSeconds(30));
         if (opened.SampleRate != _rate || _generation != Host.Generation) _fingerprint = "";
         _rate = opened.SampleRate;
         _generation = Host.Generation;
@@ -382,6 +382,12 @@ public sealed class NativeEngine : IDisposable
         File.Move(temp, file, overwrite: true);
         return file;
     }
+
+    /// <summary>An ASIO driver's sample rates and buffer sizes (asked of the plug-in host, which owns the driver).</summary>
+    public AsioInfo AsioInfo(string driver) => Call<AsioInfo>(Ops.AsioInfo, new AsioArgs(driver), TimeSpan.FromSeconds(15));
+
+    /// <summary>Opens the ASIO driver's own control panel.</summary>
+    public void ShowAsioPanel(string driver) => Call<object>(Ops.AsioPanel, new AsioArgs(driver), TimeSpan.FromSeconds(30));
 
     /// <summary>The outputs Settings offers: WASAPI endpoints (and the default) and ASIO drivers.</summary>
     public static OutputDevices Devices()

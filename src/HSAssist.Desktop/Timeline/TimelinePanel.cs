@@ -331,12 +331,14 @@ public sealed class TimelinePanel : Grid
             bool on = _studio.Stems.ContainsKey(name);
             var unmute = Chip(on ? "On" : "Off", on, Look.AccentBrush, on ? "Heard (the song is silent while a stem is on): click to mute" : "Muted: click to hear it (the song goes silent while a stem is on)", () =>
             {
-                if (!_studio.Stems.Remove(name)) _studio.Stems[name] = 1;
+                if (!_studio.Stems.Remove(name)) _studio.Stems[name] = _studio.LevelOf($"stem:{name}", 1);
                 _studio.ApplyMix();
                 Rebuild();
             });
-            var fader = new DragBox(DragBox.DbOf(_studio.Stems.GetValueOrDefault(name, 1)), DragBox.Floor, 6, 0, 0.4, DragBox.Db, DragBox.VolumeFill, "Volume of this stem, -inf to +6 dB") { IsEnabled = on };
+            // A stem's volume is kept with the project (levels "stem:name"); on or off is for now only.
+            var fader = new DragBox(DragBox.DbOf(_studio.LevelOf($"stem:{name}", 1)), DragBox.Floor, 6, 0, 0.4, DragBox.Db, DragBox.VolumeFill, "Volume of this stem, -inf to +6 dB") { IsEnabled = on };
             fader.Changed += db => { if (_studio.Stems.ContainsKey(name)) { _studio.Stems[name] = DragBox.LevelOf(db); _studio.ApplyMix(); } };
+            fader.Committed += db => _studio.SetLevel($"stem:{name}", DragBox.LevelOf(db));
             string label = name == "drums" ? "Drum stem" : $"{Capital(name[4..])} stem";
             var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader), null, selectable: false);
             head.Background = Look.SurfaceBrush;
@@ -369,8 +371,8 @@ public sealed class TimelinePanel : Grid
     /// <summary>Main's head: its fader, its meter (the loudest lane), click to see its devices.</summary>
     private Control MainHead()
     {
-        var head = HeadFrame(MainTrack.Id, Look.InkBrush, null, null, HeadName("Main"), Line(Detail("every lane"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
-        ToolTip.SetTip(head, "Main: one fader, device chain and automation over every lane (heard in playback; not in the export yet)");
+        var head = HeadFrame(MainTrack.Id, Look.InkBrush, null, null, HeadName("Main"), Line(Detail("master"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
+        ToolTip.SetTip(head, "Main: the master volume (everything you hear, kept with the project), and a device chain and automation over every lane (heard in playback; not in the export yet)");
         head.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == MainTrack.Id) return;

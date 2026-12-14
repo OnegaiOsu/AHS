@@ -19,6 +19,10 @@ public sealed record AppSettings
     /// <summary>The output device (WASAPI) or driver (ASIO) by name; empty for the default.</summary>
     public string AudioDevice { get; init; } = "";
     public int AudioLatencyMs { get; init; } = 30;
+    /// <summary>The output's buffer in frames (as DAWs set it); 0: from <see cref="AudioLatencyMs"/> (settings saved before).</summary>
+    public int AudioBufferFrames { get; init; }
+    /// <summary>The output's sample rate (ASIO); 0: 48 kHz where the driver takes it.</summary>
+    public int AudioSampleRate { get; init; }
     /// <summary>Who plays the arrangement: "browser" (Web Audio, the system output) or "native" (this output: WASAPI or ASIO).</summary>
     public string Playback { get; init; } = "native";
     /// <summary>The app's UI size (Ctrl+= and Ctrl+-): 1 is 100 %.</summary>

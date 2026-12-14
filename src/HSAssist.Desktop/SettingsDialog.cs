@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using HSAssist.Server;
+using HSAssist.Plugins;
 using HSAssist.Server.Playback;
 
 namespace HSAssist.Desktop;
@@ -29,16 +30,98 @@ public sealed class SettingsDialog : Window
         var driver = new ComboBox { ItemsSource = Drivers.Select(d => d.Label).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
         driver.SelectedIndex = Math.Max(0, Array.FindIndex(Drivers, d => d.Id == settings.AudioDriver));
         var device = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        var latency = new NumericUpDown { Minimum = 3, Maximum = 200, Increment = 1, Value = settings.AudioLatencyMs, FormatString = "0", HorizontalAlignment = HorizontalAlignment.Left, Width = 140 };
+        // Buffer size in frames, as DAWs set it (settings saved before had a latency in ms: 30 ms is 1440 at 48 kHz).
+        int bufferNow = settings.AudioBufferFrames > 0 ? settings.AudioBufferFrames : 1 << (int)Math.Round(Math.Log2(Math.Max(64, settings.AudioLatencyMs * 48)));
+        var buffer = new ComboBox { Width = 200 };
+        var rate = new ComboBox { Width = 200 };
+        var panel = new Button { Content = "ASIO control panel…" };
+        var asioInfo = Look.Dim("", 11);
+        var asioRow = new StackPanel { Spacing = 6 };
+        List<int> buffers = [], rates = [];
+        bool Asio() => Drivers[driver.SelectedIndex].Id == "asio";
+        string DeviceName()
+        {
+            var names = Asio() ? devices.Asio.ToList() : devices.Wasapi.Prepend("").ToList();
+            return device.SelectedIndex >= 0 && device.SelectedIndex < names.Count ? names[device.SelectedIndex] : "";
+        }
+        static string Ms(int frames, int hz) => $"{frames} samples ({frames * 1000.0 / hz:0.#} ms)";
+        void Fill(List<int> sizes, int preferred, List<int> hzs, int current)
+        {
+            buffers = sizes;
+            int hz = rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count ? rates[rate.SelectedIndex] : current > 0 ? current : 48000;
+            rates = hzs;
+            rate.ItemsSource = hzs.Select(r => $"{r / 1000.0:0.#} kHz").ToList();
+            int want = settings.AudioSampleRate > 0 ? settings.AudioSampleRate : current > 0 ? current : 48000;
+            rate.SelectedIndex = Math.Max(0, hzs.IndexOf(hzs.Contains(want) ? want : hzs.Contains(48000) ? 48000 : hzs.FirstOrDefault()));
+            hz = rates.Count > 0 ? rates[Math.Max(0, rate.SelectedIndex)] : 48000;
+            buffer.ItemsSource = sizes.Select(f => Ms(f, hz) + (f == preferred ? " · driver's choice" : "")).ToList();
+            int pick = sizes.Contains(bufferNow) ? bufferNow : sizes.Contains(preferred) ? preferred : sizes.OrderBy(f => Math.Abs(f - bufferNow)).FirstOrDefault();
+            buffer.SelectedIndex = Math.Max(0, sizes.IndexOf(pick));
+        }
+        void ReadDriver()
+        {
+            asioRow.IsVisible = Asio();
+            if (!Asio())
+            {
+                // WASAPI: its buffer is a request to Windows (shared mode rounds it to its own period).
+                Fill([64, 128, 256, 512, 1024, 2048, 4096], 0, [48000], 48000);
+                rate.IsEnabled = false;
+                return;
+            }
+            rate.IsEnabled = true;
+            string name = DeviceName();
+            if (name.Length == 0) { asioInfo.Text = "No ASIO driver installed."; return; }
+            asioInfo.Text = "Reading the driver…";
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var info = studio.Engine.AsioInfo(name);
+                    var sizes = new List<int>();
+                    if (info.BufferGranularity == -1) for (int f = info.BufferMin; f <= info.BufferMax; f *= 2) sizes.Add(f);
+                    else if (info.BufferGranularity > 0) for (int f = info.BufferMin; f <= info.BufferMax && sizes.Count < 64; f += info.BufferGranularity) sizes.Add(f);
+                    else sizes.Add(info.BufferPreferred);
+                    if (!sizes.Contains(info.BufferPreferred)) sizes.Add(info.BufferPreferred);
+                    sizes.Sort();
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        Fill(sizes, info.BufferPreferred, [.. info.SampleRates], info.CurrentRate);
+                        asioInfo.Text = $"{name}: buffers {info.BufferMin} to {info.BufferMax} samples, its choice {info.BufferPreferred}; now at {info.CurrentRate / 1000.0:0.#} kHz.";
+                    });
+                }
+                catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException or TimeoutException)
+                {
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() => asioInfo.Text = $"Could not read {name}: {e.Message}");
+                }
+            });
+        }
         void Devices()
         {
-            bool asio = Drivers[driver.SelectedIndex].Id == "asio";
-            var names = asio ? devices.Asio.ToList() : devices.Wasapi.Prepend("").ToList();
+            var names = Asio() ? devices.Asio.ToList() : devices.Wasapi.Prepend("").ToList();
             device.ItemsSource = names.Select(n => n == "" ? $"Default ({devices.DefaultWasapi})" : n).ToList();
             int at = names.IndexOf(settings.AudioDevice);
             device.SelectedIndex = at >= 0 ? at : 0;
+            ReadDriver();
         }
         driver.SelectionChanged += (_, _) => Devices();
+        device.SelectionChanged += (_, _) => { if (Asio()) ReadDriver(); };
+        rate.SelectionChanged += (_, _) =>
+        {
+            if (rate.SelectedIndex < 0 || rate.SelectedIndex >= rates.Count || buffers.Count == 0) return;
+            int keep = buffer.SelectedIndex;
+            buffer.ItemsSource = buffers.Select(f => Ms(f, rates[rate.SelectedIndex])).ToList();
+            buffer.SelectedIndex = keep;
+        };
+        panel.Click += (_, _) =>
+        {
+            string name = DeviceName();
+            asioInfo.Text = "The driver's panel is open: change its buffer or clock there, then come back.";
+            studio.Background(() => studio.Engine.ShowAsioPanel(name), "ASIO control panel");
+            Avalonia.Threading.DispatcherTimer.RunOnce(ReadDriver, TimeSpan.FromSeconds(2));
+        };
+        ToolTip.SetTip(panel, "The driver's own settings window (buffer size, clock source, routing)");
+        asioRow.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = "Sample rate", Width = 90, VerticalAlignment = VerticalAlignment.Center }, rate, panel } });
+        asioRow.Children.Add(asioInfo);
         Devices();
 
         var save = new Button { Content = "Save", Classes = { "primary" } };
@@ -59,7 +142,8 @@ public sealed class SettingsDialog : Window
             bool libraryChanged = !Lines(samples.Text).SequenceEqual(settings.SampleFolders);
             (settings with
             {
-                AudioDriver = Drivers[driver.SelectedIndex].Id, AudioDevice = chosen, AudioLatencyMs = (int)(latency.Value ?? 30), Playback = "native",
+                AudioDriver = Drivers[driver.SelectedIndex].Id, AudioDevice = chosen, AudioBufferFrames = buffer.SelectedIndex >= 0 && buffer.SelectedIndex < buffers.Count ? buffers[buffer.SelectedIndex] : bufferNow,
+                AudioSampleRate = Asio() && rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count ? rates[rate.SelectedIndex] : settings.AudioSampleRate, Playback = "native",
                 OsuSongsFolder = string.IsNullOrWhiteSpace(songs.Text) ? null : songs.Text.Trim(),
                 SampleFolders = Lines(samples.Text), Vst3Folders = Lines(vst3.Text), TailCapSeconds = (double)(tail.Value ?? 5),
             }).Save();
@@ -73,8 +157,9 @@ public sealed class SettingsDialog : Window
         form.Children.Add(driver);
         form.Children.Add(Look.Dim("Device"));
         form.Children.Add(device);
-        form.Children.Add(Look.Dim("Latency (ms; ASIO uses the driver's own buffer)"));
-        form.Children.Add(latency);
+        form.Children.Add(Look.Dim("Buffer size (smaller: less delay, more CPU)"));
+        form.Children.Add(buffer);
+        form.Children.Add(asioRow);
         form.Children.Add(Look.Label("Folders", 15, Avalonia.Media.FontWeight.SemiBold));
         form.Children.Add(Look.Dim("osu! Songs folder (the export's mapsets)"));
         form.Children.Add(songs);

@@ -285,7 +285,6 @@ public sealed class TransportBar : Border
     private readonly TextBlock _tempo = Look.Dim("");
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" };
-    private readonly Slider _master = new() { Minimum = 0, Maximum = 1, Value = 0.85, Width = 100 };
     private readonly TextBlock _live = Look.Dim("");
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
@@ -314,8 +313,6 @@ public sealed class TransportBar : Border
         _follow.Click += (_, _) => { if (_view()?.Timeline.View is { } v) v.Follow = _follow.IsChecked == true; };
         ToolTip.SetTip(_click, "Metronome (O)");
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
-        ToolTip.SetTip(_master, "Listening level");
-        _master.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty) { studio.Master = _master.Value; studio.ApplyMix(); } };
         var export = new Button { Content = "Export to osu!", Classes = { "primary" } };
         ToolTip.SetTip(export, "Export the hitsounds to an osu! mapset (Ctrl+Shift+R)");
         export.Click += (_, _) => (menu.First(m => m.Header as string == "Export to osu!…")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
@@ -328,7 +325,7 @@ public sealed class TransportBar : Border
             DockPanel.SetDock(c, Dock.Left);
             bar.Children.Add(c);
         }
-        foreach (var c in new Control[] { gear, Gap(8), export, Gap(8), _redo, Gap(4), _undo, Gap(12), _master, Gap(12), _live })
+        foreach (var c in new Control[] { gear, Gap(8), export, Gap(8), _redo, Gap(4), _undo, Gap(12), _live })
         {
             DockPanel.SetDock(c, Dock.Right);
             bar.Children.Add(c);

@@ -52,7 +52,7 @@ public static class Smoke
                             () => TimingCheck(window, studio, line, Path.ChangeExtension(picture, ".timing.png"),
                                 () => ExportCheck(studio, line, () => ExportPicture(window, studio, line, Path.ChangeExtension(picture, ".export.png"),
                                     () => HeadsCheck(window, studio, line, Path.ChangeExtension(picture, ".heads.png"),
-                                        () => StressCheck(window, line, done)))))));
+                                        () => StressCheck(window, line, () => SettingsPicture(window, studio, line, Path.ChangeExtension(picture, ".settings.png"), done))))))));
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
@@ -408,6 +408,21 @@ public static class Smoke
             }, TimeSpan.FromSeconds(1));
         };
         timer.Start();
+    }
+
+    /// <summary>A picture of Settings (buffer size; ASIO's rate and panel show only with ASIO chosen).</summary>
+    private static void SettingsPicture(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
+    {
+        var dialog = new SettingsDialog(studio);
+        dialog.Show(window);
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(dialog); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
+            line($"  picture: {picture}");
+            dialog.Close();
+            done();
+        }, TimeSpan.FromSeconds(1));
     }
 
     /// <summary>A picture of the Export to osu! dialog (shown, captured, closed).</summary>

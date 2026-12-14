@@ -32,7 +32,8 @@ public sealed class DragBox : Control
 
     public DragBox(double value, double min, double max, double @default, double perPixel, Func<double, string> format, IBrush fill, string tip)
     {
-        _min = min; _max = max; _default = @default; _perPixel = perPixel; _format = format; _fill = fill;
+        // Half the given step per pixel: small boxes want slow, fine drags (Shift is five times finer still).
+        _min = min; _max = max; _default = @default; _perPixel = perPixel * Sensitivity; _format = format; _fill = fill;
         _value = Math.Clamp(value, min, max);
         Width = 38;
         Height = 17;
@@ -41,6 +42,9 @@ public sealed class DragBox : Control
     }
 
     public event Action<double>? Changed, Committed;
+
+    /// <summary>How much of a box's step one pixel of mouse movement moves (all boxes).</summary>
+    public const double Sensitivity = 0.5;
 
     /// <summary>An on/off control (Utility's Mono): a click flips it; dragging works too.</summary>
     public bool Switch { get; init; }

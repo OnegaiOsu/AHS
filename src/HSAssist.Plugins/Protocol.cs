@@ -47,6 +47,8 @@ public static class Ops
     public const string RenderNote = "renderNote";
     public const string Benchmark = "benchmark";
     public const string LiveOpen = "liveOpen";
+    public const string AsioInfo = "asioInfo";
+    public const string AsioPanel = "asioPanel";
     public const string LiveClose = "liveClose";
     public const string LiveRelease = "liveRelease";
     public const string LiveLoad = "liveLoad";
@@ -157,7 +159,13 @@ public sealed record DeviceTiming(string Name, bool Instrument, double MeanMicro
 /// The output to open: "wasapi" (shared), "wasapi-exclusive" or "asio", a device or driver name (empty:
 /// default), and the buffer; or "offline": no device, the engine runs only for <see cref="Ops.LiveBounce"/>.
 /// </summary>
-public sealed record LiveOutput(string Driver = "wasapi", string Device = "", int LatencyMs = 10);
+/// <summary>The output: driver, device, buffer size in frames (0: the driver's own) and sample rate (0: the device's).</summary>
+public sealed record LiveOutput(string Driver = "wasapi", string Device = "", int LatencyMs = 10, int BufferFrames = 0, int SampleRate = 0);
+
+/// <summary>What an ASIO driver offers: the rates it takes, its buffer sizes, and what it runs at now.</summary>
+public sealed record AsioInfo(string Driver, int[] SampleRates, int CurrentRate, int BufferMin, int BufferMax, int BufferPreferred, int BufferGranularity);
+
+public sealed record AsioArgs(string Driver);
 
 public sealed record LiveOpenResult(int SampleRate, int LatencyFrames, string Name);
 

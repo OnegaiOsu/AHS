@@ -93,7 +93,8 @@ public sealed class Studio : IDisposable
     /// <summary>While playing, a browser sample heard in place of a lane's own (Enter keeps it, Esc goes back).</summary>
     public TrialRef? Trial { get; set; }
     /// <summary>The listening level (the master fader).</summary>
-    public double Master { get; set; } = 0.85;
+    /// <summary>The listening level: Main's volume box (per project, saved with its levels).</summary>
+    public double Master => LevelOf(MainTrack.Id, 1);
 
     /// <summary>What the engine plays: the project's saved levels, the loop and the silenced lanes, no stems.</summary>
     public MixState Mix()
@@ -102,7 +103,8 @@ public sealed class Studio : IDisposable
         double Level(string key, double fallback) => _dragging.TryGetValue(key, out double d) ? d : levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
-        return new MixState(Mode, Loop, Metronome, Gain(Master), Gain(Level("song", 1)), Gain(Level("drums", 0.95)) * Gain(Level(MainTrack.Id, 1)),
+        // Main's volume is the master (everything heard); the pattern level is the lanes' own.
+        return new MixState(Mode, Loop, Metronome, Gain(Level(MainTrack.Id, 1)), Gain(Level("song", 1)), Gain(Level("drums", 0.95)),
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial);
     }
 

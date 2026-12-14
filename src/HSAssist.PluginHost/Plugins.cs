@@ -33,6 +33,8 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.RenderNote => ChainRenderer.RenderNote(Parse<RenderNoteArgs>(args)),
         Ops.Benchmark => ChainRenderer.Benchmark(Parse<BenchmarkArgs>(args)),
         Ops.LiveOpen => Live.Open(Parse<LiveOutput>(args)),
+        Ops.AsioInfo => Live.AsioInfo(Parse<AsioArgs>(args).Driver),
+        Ops.AsioPanel => Live.AsioPanel(Parse<AsioArgs>(args).Driver),
         Ops.LiveClose => CloseLive(),
         Ops.LiveRelease => Live.ReleaseOutput(),
         Ops.LiveLoad => Live.Load(Parse<LiveArrangement>(args)),

@@ -65,16 +65,17 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             return new(48000, 0, _outputName);
         }
         ReleaseOutput();
-        int rate;
+        int rate, wasapiMs = 0;
         IWavePlayer player;
         if (choice.Driver == "asio")
         {
             var names = AsioOut.GetDriverNames();
             if (names.Length == 0) throw new InvalidOperationException("No ASIO driver is installed.");
             string name = names.FirstOrDefault(n => n == choice.Device) ?? names[0];
-            var asio = new AsioOut(name);
-            rate = asio.IsSampleRateSupported(48000) ? 48000 : 44100;
-            player = asio;
+            var asio = AsioDevice.Open(name);
+            rate = choice.SampleRate > 0 && asio.IsSampleRateSupported(choice.SampleRate) ? choice.SampleRate
+                 : asio.IsSampleRateSupported(48000) ? 48000 : 44100;
+            player = new AsioPlayer(asio, BufferFor(asio, choice.BufferFrames));
             _outputName = $"ASIO: {name}";
         }
         else
@@ -85,7 +86,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
                   ?? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             bool exclusive = choice.Driver == "wasapi-exclusive";
             using (var client = device.CreateAudioClient()) rate = exclusive ? 48000 : client.MixFormat.SampleRate;
-            var builder = new WasapiPlayerBuilder().WithDevice(device).WithEventSync().WithLatency(Math.Clamp(choice.LatencyMs, 3, 200))
+            wasapiMs = Math.Clamp(choice.BufferFrames > 0 ? (int)Math.Ceiling(choice.BufferFrames * 1000.0 / rate) : choice.LatencyMs, 3, 200);
+            var builder = new WasapiPlayerBuilder().WithDevice(device).WithEventSync().WithLatency(wasapiMs)
                 .WithMmcssThreadPriority("Pro Audio");
             builder = exclusive ? builder.WithExclusiveMode() : builder.WithSharedMode().WithLowLatency(true);
             player = builder.Build();
@@ -99,12 +101,51 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             _mixer = new LiveMixer(rate);
         }
         player.Init(_mixer);
-        _outputLatency = player is AsioOut a ? a.PlaybackLatency : (int)(Math.Clamp(choice.LatencyMs, 3, 200) / 1000.0 * rate);
+        _outputLatency = player is AsioPlayer a ? a.LatencyFrames : (int)(wasapiMs / 1000.0 * rate);
         _output = player;
         _output.PlaybackStopped += (_, e) => { if (e.Exception is not null) _error = e.Exception.Message; };
         _output.Play();
         _outputChoice = choice;
         return new(rate, _outputLatency, _outputName);
+    }
+
+    /// <summary>A buffer size the driver takes: the asked one within its range and granularity, else its preferred one.</summary>
+    private static int? BufferFor(AsioDevice asio, int asked)
+    {
+        var c = asio.Capabilities;
+        if (asked <= 0) return null;
+        int size = Math.Clamp(asked, c.BufferMinSize, c.BufferMaxSize);
+        if (c.BufferGranularity == -1)       // powers of two only
+            size = 1 << (int)Math.Round(Math.Log2(size));
+        else if (c.BufferGranularity > 0)
+            size = c.BufferMinSize + (size - c.BufferMinSize) / c.BufferGranularity * c.BufferGranularity;
+        return Math.Clamp(size, c.BufferMinSize, c.BufferMaxSize);
+    }
+
+    /// <summary>An ASIO driver's rates and buffer sizes (the one playing now is asked directly; another is opened briefly).</summary>
+    public global::HSAssist.Plugins.AsioInfo AsioInfo(string driver)
+    {
+        AsioDevice? own = (_output as AsioPlayer)?.Device;
+        bool borrowed = own is null || own.DriverName != driver;
+        var asio = borrowed ? AsioDevice.Open(driver) : own!;
+        try
+        {
+            var c = asio.Capabilities;
+            int[] rates = [.. new[] { 44100, 48000, 88200, 96000, 176400, 192000 }.Where(asio.IsSampleRateSupported)];
+            return new global::HSAssist.Plugins.AsioInfo(driver, rates, (int)asio.CurrentSampleRate, c.BufferMinSize, c.BufferMaxSize, c.BufferPreferredSize, c.BufferGranularity);
+        }
+        finally { if (borrowed) asio.Dispose(); }
+    }
+
+    /// <summary>The driver's own control panel (its buffer size, clock and routing live there).</summary>
+    public object AsioPanel(string driver)
+    {
+        AsioDevice? own = (_output as AsioPlayer)?.Device;
+        if (own is not null && own.DriverName == driver) { own.ShowControlPanel(); return new { shown = true }; }
+        var asio = AsioDevice.Open(driver);
+        try { asio.ShowControlPanel(); }
+        finally { asio.Dispose(); }
+        return new { shown = true };
     }
 
     /// <summary>Lets the audio device go (other programs can use it), keeping the arrangement and its plug-ins for the next Play.</summary>
