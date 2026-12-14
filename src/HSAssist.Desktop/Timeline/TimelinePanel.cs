@@ -110,6 +110,10 @@ public sealed class TimelinePanel : Grid
         _view.Changed += OnViewChanged;
         _tracks.SizeChanged += (_, e) => _view.SetWidth(e.NewSize.Width);
         studio.StatusChanged += OnStatus;
+        // Ghost hits: found again a moment after any edit (off the UI thread), accepted or dismissed on the lanes.
+        studio.ProjectChanged += FindGhostsSoon;
+        Editing.GhostAccepted += AcceptGhosts;
+        Editing.GhostDismissed += DismissGhost;
         Editing.Changed += OnEditingChanged;
         studio.Midi.Changed += Redraw;
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -191,6 +195,7 @@ public sealed class TimelinePanel : Grid
             var mainAuto = new AutomationTrack(_studio, _view, Editing, MainTrack.Id, mainTarget);
             AddRow($"auto:{MainTrack.Id}", AutomationTrack.Head(_studio, MainTrack.Id, mainTarget, mainAuto, Paints.Muted), mainAuto, 56, pinned: true);
         }
+        if (Editing.Ghosts is null) FindGhostsSoon();
         if (p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0)
             AddRow(null, new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes yet: Ctrl+T adds one.", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
                    new Border { Background = Look.BgBrush }, LaneHeight);
@@ -892,6 +897,66 @@ public sealed class TimelinePanel : Grid
         Redraw();
     }
 
+    // ---- Pattern ghost hits ------------------------------------------------------------------
+
+    private DispatcherTimer? _ghostTimer;
+    private int _ghostRun;
+
+    private void FindGhostsSoon()
+    {
+        _ghostTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => { _ghostTimer!.Stop(); FindGhosts(); });
+        _ghostTimer.Stop();
+        _ghostTimer.Start();
+    }
+
+    private void FindGhosts()
+    {
+        if (_studio.Project is not { } p || VisualRoot is null) return;      // a closed project's arrangement does nothing
+        int run = ++_ghostRun;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var clock = Stopwatch.StartNew();
+                var found = Ghosts.Find(p);
+                App.Trace($"ghosts: {found.Ghosts.Count} in {found.Runs.Count} runs, {clock.ElapsedMilliseconds} ms");
+                Dispatcher.UIThread.Post(() => { if (run == _ghostRun && _studio.Project == p) { Editing.Ghosts = found; GhostsFound?.Invoke(found); Redraw(); } });
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or KeyNotFoundException) { App.Trace($"ghosts: {e.Message}"); }
+        });
+    }
+
+    /// <summary>After ghosts are found (the unattended check).</summary>
+    public event Action<HSAssist.Core.Drums.GhostResult>? GhostsFound;
+
+    private IEnumerable<HSAssist.Core.Drums.GhostHit> GhostsIn(Span s) =>
+        (Editing.SelectionLanes ?? _studio.Project?.Instruments ?? []).SelectMany(Editing.GhostsOf).Where(g => s.Contains(g.Time));
+
+    /// <summary>Ghosts become hits (one undo step).</summary>
+    public void AcceptGhosts(IReadOnlyList<HSAssist.Core.Drums.GhostHit> ghosts)
+    {
+        if (_studio.Project is not { } p || ghosts.Count == 0) { if (ghosts.Count == 0) Say("No ghost hits there."); return; }
+        try
+        {
+            int n = Ghosts.Accept(p, ghosts);
+            _studio.Changed();
+            Say($"{n} ghost hit{(n == 1 ? "" : "s")} accepted (one undo step).");
+        }
+        catch (ArgumentException e) { _studio.Say(e.Message); }
+    }
+
+    private void DismissGhost(string lane, HSAssist.Core.Drums.GhostRun? run, HSAssist.Core.Drums.GhostHit? ghost)
+    {
+        if (_studio.Project is not { } p) return;
+        if (run is not null)
+        {
+            Ghosts.Dismiss(p, Enumerable.Range(run.FirstBar, run.LastBar - run.FirstBar + 1).Select(b => (lane, b)), []);
+            Say($"Ghosts dismissed on {lane}, bars {run.FirstBar + 1}–{run.LastBar + 1} (they won't be proposed there again).");
+        }
+        else if (ghost is not null) Ghosts.Dismiss(p, [], [(lane, ghost.Time)]);
+        FindGhostsSoon();
+    }
+
     /// <summary>Ctrl+E: the section at the start point split there (on a bar line).</summary>
     private void SplitSection()
     {
@@ -988,7 +1053,27 @@ public sealed class TimelinePanel : Grid
                 if (Editing.Selection is null) Rebuild();
                 return true;
             case Avalonia.Input.Key.A when ctrl: Editing.SelectAll(); return true;
-            case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back: Say(Editing.Delete()); return true;
+            case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back:
+                if (Editing.Selection is { } del && _studio.Project is { } dp)
+                {
+                    // Ghosts in the selection are dismissed with the hits deleted there.
+                    var gone = GhostsIn(del).ToList();
+                    if (gone.Count > 0) { Ghosts.Dismiss(dp, [], gone.Select(g => (g.Lane, g.Time))); FindGhostsSoon(); }
+                }
+                Say(Editing.Delete());
+                return true;
+            case Avalonia.Input.Key.G when !ctrl:
+                Editing.ShowGhosts = !Editing.ShowGhosts;
+                Say(Editing.ShowGhosts ? $"Ghost hits shown ({Editing.Ghosts?.Ghosts.Count ?? 0})." : "Ghost hits hidden (G shows them).");
+                Redraw();
+                return true;
+            case Avalonia.Input.Key.Enter when ctrl:
+                // Every ghost on the focused lane.
+                if (Editing.SelectedLane is { } gl) AcceptGhosts([.. Editing.GhostsOf(gl)]);
+                return true;
+            case Avalonia.Input.Key.Enter when Editing.Selection is { } acc:
+                AcceptGhosts([.. GhostsIn(acc)]);
+                return true;
             case Avalonia.Input.Key.Escape: Editing.Select(null, null); return true;
             case Avalonia.Input.Key.L when ctrl && shift: Editing.SelectLoop(); return true;
             case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection(_cursor()); return true;

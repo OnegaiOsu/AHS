@@ -377,6 +377,22 @@ public static class Smoke
                   dots.Any(d => d.Lane == autoLane && d.Parameter == "Volume") && overridden == 100 && back == played);
         }
         else line("  no volume automation on the copy: dots not checked");
+        // Pattern ghost hits: found from the lanes' own bars and the kit stems.
+        if (timeline.Editing.Ghosts is { } found)
+        {
+            var perLane = found.Ghosts.GroupBy(g => g.Lane).Select(g => $"{g.Key} {g.Count()}");
+            Check($"ghost hits: {found.Ghosts.Count} in {found.Runs.Count} runs ({string.Join(", ", perLane)}); first run {found.Runs.FirstOrDefault()}", found.Ghosts.Count > 0);
+            if (found.Ghosts.FirstOrDefault() is { } first)
+            {
+                int hitsThen = p.Hits.Count;
+                timeline.AcceptGhosts([first]);
+                bool added = p.Hits.Count == hitsThen + 1;
+                string label = p.UndoLabel ?? "";
+                p.Undo();
+                Check($"a ghost accepted as \"{label}\" and undone ({p.Hits.Count - hitsThen} left)", added && p.Hits.Count == hitsThen);
+            }
+        }
+        else line("  ghost hits not found yet");
         string viewFile = Path.Combine(p.OutDir, "view.json");
         Check($"{lane} track 110 px high, kept in view.json ({(File.Exists(viewFile) ? File.ReadAllText(viewFile).Length : 0)} bytes)", Math.Abs(h - 110) < 0.5 && File.Exists(viewFile));
         view.Detail.Show(device: true);

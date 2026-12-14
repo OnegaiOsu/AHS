@@ -100,6 +100,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             Close();
             _mixer = new LiveMixer(rate);
         }
+        _mixer.CountDropouts = true;
         player.Init(_mixer);
         _outputLatency = player is AsioPlayer a ? a.LatencyFrames : (int)(wasapiMs / 1000.0 * rate);
         _output = player;

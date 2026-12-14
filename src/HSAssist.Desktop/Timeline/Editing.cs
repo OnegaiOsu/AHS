@@ -47,6 +47,20 @@ public sealed class Editing(Studio studio, TimelineView view)
     /// <summary>Lanes armed for recording (their ● button): their number key records a hit while playing.</summary>
     public HashSet<string> Armed { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Pattern ghost hits (suggestions from the lanes' own bars and the kit stems); G shows or hides them.</summary>
+    public HSAssist.Core.Drums.GhostResult? Ghosts { get; set; }
+    public bool ShowGhosts { get; set; } = true;
+
+    /// <summary>A ghost clicked (accept it) or right-clicked (dismiss it, or its badge's whole run).</summary>
+    public event Action<IReadOnlyList<HSAssist.Core.Drums.GhostHit>>? GhostAccepted;
+    public event Action<string, HSAssist.Core.Drums.GhostRun?, HSAssist.Core.Drums.GhostHit?>? GhostDismissed;
+    public void AcceptGhosts(IReadOnlyList<HSAssist.Core.Drums.GhostHit> ghosts) => GhostAccepted?.Invoke(ghosts);
+    public void DismissGhosts(string lane, HSAssist.Core.Drums.GhostRun? run, HSAssist.Core.Drums.GhostHit? ghost) => GhostDismissed?.Invoke(lane, run, ghost);
+
+    /// <summary>The ghosts of a lane (none while hidden).</summary>
+    public IEnumerable<HSAssist.Core.Drums.GhostHit> GhostsOf(string lane) =>
+        ShowGhosts && Ghosts is { } g ? g.Ghosts.Where(x => string.Equals(x.Lane, lane, StringComparison.OrdinalIgnoreCase)) : [];
+
     /// <summary>The take being recorded: taps per lane, shown on the lanes and added as one undo step when the pass ends.</summary>
     public Dictionary<string, List<double>> Take { get; } = new(StringComparer.OrdinalIgnoreCase);
 

@@ -220,13 +220,15 @@ internal sealed class LiveMixer : ISampleProvider
     /// <summary>Callbacks that came late (a gap of about two buffers or more: the device ran dry) and the longest gap, ms; callbacks that took longer than their buffer.</summary>
     public int Late, Overrun;
     public double MaxGapMs;
+    /// <summary>Only a real device's callbacks count (an offline bounce reads in bursts).</summary>
+    public bool CountDropouts;
 
     public int Read(Span<float> buffer)
     {
         long started = Stopwatch.GetTimestamp();
         int frames = buffer.Length / 2;
         double period = frames / (double)Rate;
-        if (_playing && _lastRead != 0)
+        if (CountDropouts && _playing && _lastRead != 0)
         {
             double gap = (started - _lastRead) / (double)Stopwatch.Frequency;
             if (gap > period * 1.8 + 0.003) { Late++; if (gap * 1000 > MaxGapMs) MaxGapMs = gap * 1000; }
@@ -240,7 +242,7 @@ internal sealed class LiveMixer : ISampleProvider
         Interlocked.Add(ref _cpuFrames, frames);
         double cpu = spent / (double)Stopwatch.Frequency / (frames / (double)Rate) * 100;
         if (cpu > _peakCpu) _peakCpu = cpu;
-        if (_playing && cpu > 100) Overrun++;
+        if (CountDropouts && _playing && cpu > 100) Overrun++;
         return buffer.Length;
     }
 

@@ -126,6 +126,8 @@ public sealed class LaneTrack : SkiaControl
         var drawing = _editing.Drawing is { } dw && string.Equals(dw.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? dw.Times : null;
         var moving = _editing.MovingHit is { } m && string.Equals(m.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? m : ((string, double, double)?)null;
         var taken = _editing.Take.TryGetValue(Lane.Id, out var tk) ? tk.ToArray() : null;
+        var ghosts = _editing.GhostsOf(Lane.Id).ToArray();
+        var runs = _editing.ShowGhosts && _editing.Ghosts is { } gr ? gr.Runs.Where(r => string.Equals(r.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase)).ToArray() : [];
         return (canvas, w, h) =>
         {
             var key = (viewVersion, projectVersion, w, h, division);
@@ -168,6 +170,33 @@ public sealed class LaneTrack : SkiaControl
             {
                 using var ghost = new SKPaint { Color = colour.WithAlpha(150) };
                 foreach (double t in dr) canvas.DrawRect((float)((t - start) * pps), 4, width, h - 8, ghost);
+            }
+            if (ghosts.Length > 0)
+            {
+                // Ghost hits: a dashed outline in the lane's colour, fainter where the stem's evidence is weaker.
+                using var dash = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, PathEffect = SKPathEffect.CreateDash([3, 2], 0), IsAntialias = true };
+                foreach (var gh in ghosts)
+                {
+                    float gx = (float)((gh.Time - start) * pps);
+                    if (gx < -width || gx > w + 1) continue;
+                    dash.Color = colour.WithAlpha((byte)(70 + 170 * Math.Clamp(gh.Confidence, 0, 1)));
+                    canvas.DrawRect(gx + 0.75f, 4.75f, Math.Max(2, width - 1.5f), h - 9.5f, dash);
+                }
+                // Each run's badge on its first bar: where its pattern comes from.
+                using var badgeText = new SKPaint { Color = colour, IsAntialias = true };
+                using var badgeBack = new SKPaint { Color = Paints.Bg.WithAlpha(200) };
+                float free = float.MinValue;
+                foreach (var r in runs.OrderBy(r => r.FirstBar))
+                {
+                    float bx = (float)((grid.TimeAt(r.FirstBar * grid.BeatsPerBar) - start) * pps) + 2;
+                    if (bx > w || bx < -200) continue;
+                    string label = r.FirstBar == r.LastBar ? $"from bar {r.SeedBar + 1}" : $"from bar {r.SeedBar + 1} · {r.FirstBar + 1}–{r.LastBar + 1}";
+                    float tw = Paints.Small.MeasureText(label);
+                    if (bx < free) continue;          // no room after the previous badge: this run shows none
+                    free = bx + tw + 10;
+                    canvas.DrawRect(bx - 2, 0, tw + 6, 13, badgeBack);
+                    canvas.DrawText(label, bx + 1, 10, Paints.Small, badgeText);
+                }
             }
             if (taken is { Length: > 0 })
             {
@@ -213,6 +242,24 @@ public sealed class LaneTrack : SkiaControl
 
     // ---- Editing -----------------------------------------------------------------------------
 
+
+    private GhostHit? GhostAt(double x)
+    {
+        if (_studio.Project is not { } p) return null;
+        float width = HitWidth(_editing.Division(p.Grid), _view.PxPerSec, BeatSeconds(p.Grid));
+        double t = _view.Time(x);
+        return _editing.GhostsOf(Lane.Id).Where(g => (t - g.Time) * _view.PxPerSec is >= -3 and var dx && dx <= width + 3)
+                       .OrderBy(g => Math.Abs(g.Time - t)).FirstOrDefault();
+    }
+
+    private GhostRun? RunAt(double x)
+    {
+        if (_studio.Project is not { } p || !_editing.ShowGhosts || _editing.Ghosts is not { } g) return null;
+        double t = _view.Time(x);
+        int bar = (int)Math.Floor(p.Grid.BeatPosition(t) / p.Grid.BeatsPerBar);
+        return g.Runs.FirstOrDefault(r => string.Equals(r.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) && bar >= r.FirstBar && bar <= r.LastBar);
+    }
+
     private DrumHit? HitAt(double x)
     {
         if (_studio.Project is not { } p) return null;
@@ -231,6 +278,8 @@ public sealed class LaneTrack : SkiaControl
         if (point.Properties.IsRightButtonPressed)
         {
             if (HitAt(x) is { } hit) Say(_editing.RemoveHit(Lane.Id, hit.Time));
+            else if (point.Position.Y < 13 && RunAt(x) is { } run) _editing.DismissGhosts(Lane.Id, run, null);      // the badge: the whole run
+            else if (GhostAt(x) is { } ghost) _editing.DismissGhosts(Lane.Id, null, ghost);
             e.Handled = true;
             return;
         }
@@ -238,6 +287,7 @@ public sealed class LaneTrack : SkiaControl
         e.Pointer.Capture(this);
         e.Handled = true;
         if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Hit = near }; return; }
+        if (GhostAt(x) is { } accept) { e.Pointer.Capture(null); _editing.AcceptGhosts([accept]); return; }
         if (_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(t)) { _gesture = new Gesture { Kind = "selection", DownX = x, DownTime = t }; return; }
         _gesture = new Gesture { Kind = _editing.DrawMode ? "draw" : "select", DownX = x, DownTime = t };
     }
