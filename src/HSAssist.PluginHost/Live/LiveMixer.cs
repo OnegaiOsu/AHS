@@ -107,7 +107,14 @@ internal sealed class LiveMixer : ISampleProvider
         public void CopyFrom(Voice v) => Set(v.Data, v.Start, v.End, v.Left, v.Right, v.Step, v.Lane, v.Delay, v.Direct);
     }
 
-    private sealed record Gains(float Master, float Song, float Pattern, float[] Stems, float[] Lanes, bool[] Muted, long[]? Loop, bool Metronome);
+    private sealed record Gains(float Master, float Song, float Pattern, float[] Stems, float[] Lanes, bool[] Muted, long[]? Loop, bool Metronome)
+    {
+        /// <summary>The song's and each stem's pan as left and right gains (1, 1: centre).</summary>
+        public float SongL = 1, SongR = 1;
+        public float[] StemL = [], StemR = [];
+    }
+
+    private static (float L, float R) Balance(double pan) => ((float)Math.Min(1, 1 - Math.Clamp(pan, -1, 1)), (float)Math.Min(1, 1 + Math.Clamp(pan, -1, 1)));
 
     private readonly Voice[] _voices = Enumerable.Range(0, MaxVoices).Select(_ => new Voice()).ToArray();
     private readonly float[] _busL = new float[Chunk], _busR = new float[Chunk], _directL = new float[Chunk], _directR = new float[Chunk];
@@ -170,7 +177,13 @@ internal sealed class LiveMixer : ISampleProvider
             (p?.Stems ?? []).Select(s => (float)(mix.Stems.TryGetValue(s.Name, out double g) ? g : 0)).ToArray(),
             lanes.Select(l => (float)(mix.Lanes.TryGetValue(l.Id, out double g) ? g : 1)).ToArray(),
             lanes.Select(l => mix.MutedLanes.Contains(l.Id, StringComparer.OrdinalIgnoreCase)).ToArray(),
-            mix.Loop is [var a, var b] && b > a ? [(long)(a * Rate), (long)(b * Rate)] : null, mix.Metronome);
+            mix.Loop is [var a, var b] && b > a ? [(long)(a * Rate), (long)(b * Rate)] : null, mix.Metronome)
+        {
+            SongL = Balance(mix.Pans?.GetValueOrDefault("song") ?? 0).L,
+            SongR = Balance(mix.Pans?.GetValueOrDefault("song") ?? 0).R,
+            StemL = (p?.Stems ?? []).Select(s => Balance(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).L).ToArray(),
+            StemR = (p?.Stems ?? []).Select(s => Balance(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).R).ToArray(),
+        };
     }
 
     public void Play(double from)
@@ -288,7 +301,7 @@ internal sealed class LiveMixer : ISampleProvider
                 {
                     if (p.Song is { } song && heard < song[0].Length)
                     {
-                        float l = song[0][heard] * g.Song, r = song[1][heard] * g.Song;
+                        float l = song[0][heard] * g.Song * g.SongL, r = song[1][heard] * g.Song * g.SongR;
                         _busL[i] += l; _busR[i] += r;
                         float level = Math.Max(Math.Abs(l), Math.Abs(r));
                         if (level > p.SongMeter) p.SongMeter = level;
@@ -300,7 +313,7 @@ internal sealed class LiveMixer : ISampleProvider
                         var stem = p.Stems[s].Data;
                         if (gain > 0 && heard < stem[0].Length)
                         {
-                            float l = stem[0][heard] * gain, r = stem[1][heard] * gain;
+                            float l = stem[0][heard] * gain * (s < g.StemL.Length ? g.StemL[s] : 1), r = stem[1][heard] * gain * (s < g.StemR.Length ? g.StemR[s] : 1);
                             _busL[i] += l; _busR[i] += r;
                             float level = Math.Max(Math.Abs(l), Math.Abs(r));
                             if (level > stemMeters[s]) stemMeters[s] = level;

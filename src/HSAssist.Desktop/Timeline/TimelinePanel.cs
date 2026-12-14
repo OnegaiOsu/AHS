@@ -174,7 +174,15 @@ public sealed class TimelinePanel : Grid
             AddRow($"auto:{lane.Id}", AutomationTrack.Head(_studio, lane.Id, target, track, Paints.Of(lane)), track, 56);
         }
         foreach (var track in _studio.Midi.Tracks)
-            AddRow(Midi.MidiStore.LaneOf(track.Id), MidiHead(track, ++number), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, track.Id), LaneHeight);
+        {
+            string midiLane = Midi.MidiStore.LaneOf(track.Id);
+            AddRow(midiLane, MidiHead(track, ++number), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, track.Id), LaneHeight);
+            if (!Editing.AutomationShown.Contains(midiLane)) continue;
+            // A MIDI track's automation row: volume (after its instrument), pan, pitch (semitones), and its plug-ins' parameters.
+            if (!_automation.TryGetValue(midiLane, out var midiTarget)) _automation[midiLane] = midiTarget = new AutomationTarget();
+            var midiAuto = new AutomationTrack(_studio, _view, Editing, midiLane, midiTarget);
+            AddRow($"auto:{midiLane}", AutomationTrack.Head(_studio, midiLane, midiTarget, midiAuto, Paints.Accent), midiAuto, 56);
+        }
         // Main (as in Live): pinned under the tracks, always in view; its fader, devices and automation ride on every lane.
         AddRow(MainTrack.Id, MainHead(), new Border { Background = Look.SurfaceBrush, Child = new TextBlock { Text = "Main: its devices (Device tab) and automation (A) apply to every lane in playback", FontSize = 11, Foreground = Look.FaintBrush, Margin = new Thickness(8, 6) } }, 52, pinned: true);
         if (Editing.AutomationShown.Contains(MainTrack.Id))
@@ -366,7 +374,7 @@ public sealed class TimelinePanel : Grid
             fader.Changed += db => { if (_studio.Stems.ContainsKey(name)) { _studio.Stems[name] = DragBox.LevelOf(db); _studio.ApplyMix(); } };
             fader.Committed += db => _studio.SetLevel($"stem:{name}", DragBox.LevelOf(db));
             string label = name == "drums" ? "Drum stem" : $"{Capital(name[4..])} stem";
-            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader), null, selectable: false);
+            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
             head.Background = Look.SurfaceBrush;
             AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, () => _stemWaves.GetValueOrDefault(name), on ? Look.InkMuted : Look.LineStrong), 52);
         }
@@ -388,7 +396,7 @@ public sealed class TimelinePanel : Grid
             });
         Control second = _studio.SongSilenced
             ? Detail("silent while a stem is on")
-            : Line(null, Volume("song", 1));
+            : Line(null, Volume("song", 1), PanBox("song"));
         var head = HeadFrame("song", Look.LineStrongBrush, null, Controls(stem), HeadName(_studio.SongWithoutDrums ? "Song (no drums)" : "Song"), second, null, selectable: false);
         if (_studio.SongSilenced) head.Opacity = 0.6;
         return head;
@@ -461,7 +469,7 @@ public sealed class TimelinePanel : Grid
         var p = _studio.Project!;
         var box = new DragBox(HSAssist.Server.AutomationEndpoints.PanOf(p, lane) * 50, -50, 50, 0, 0.5, DragBox.Pan, DragBox.PanFill,
                               "Pan, 50L to 50R: drag up or down, double-click for centre (baked into the exported sounds; adds to pan automation)");
-        box.Committed += v => { HSAssist.Server.AutomationEndpoints.SetPan(p, lane, Math.Round(v) / 50); _studio.Changed(); };
+        box.Committed += v => { HSAssist.Server.AutomationEndpoints.SetPan(p, lane, Math.Round(v) / 50); _studio.Changed(); _studio.ApplyMix(); };
         Automate(box, lane, AutomationParameter.Pan);
         return box;
     }
@@ -964,9 +972,9 @@ public sealed class TimelinePanel : Grid
             {
                 // The focused lane's automation row (as Live's A shows the selected track's).
                 string? focused = Editing.SelectedLane;
-                if (focused is null || (focused != MainTrack.Id && _studio.Project?.Instruments.Contains(focused, StringComparer.OrdinalIgnoreCase) != true))
+                if (focused is null || (focused != MainTrack.Id && Midi.MidiStore.TrackOf(focused) is null && _studio.Project?.Instruments.Contains(focused, StringComparer.OrdinalIgnoreCase) != true))
                 {
-                    Say(Midi.MidiStore.TrackOf(focused) is not null ? "MIDI tracks have no automation yet." : "Click a lane (or Main), then A shows its automation.");
+                    Say("Click a lane, a MIDI track or Main, then A shows its automation.");
                     return true;
                 }
                 if (!Editing.AutomationShown.Remove(focused)) Editing.AutomationShown.Add(focused);

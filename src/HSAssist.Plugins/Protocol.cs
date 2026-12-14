@@ -195,7 +195,7 @@ public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<L
 
 /// <summary>Gains (linear, squared from the sliders), lane mutes, the loop and the click.</summary>
 public sealed record LiveMix(double Master, double Song, double Pattern, Dictionary<string, double> Stems, Dictionary<string, double> Lanes,
-                             List<string> MutedLanes, double[]? Loop, bool Metronome);
+                             List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null);
 
 public sealed record LivePlayArgs(double From);
 

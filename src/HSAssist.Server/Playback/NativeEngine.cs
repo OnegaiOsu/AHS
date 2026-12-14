@@ -16,7 +16,7 @@ public sealed record MixState(
     string Mode, double[]? Loop, bool Metronome,
     double Master, double Song, double Pattern,
     Dictionary<string, double> Stems, Dictionary<string, double> Lanes, List<string> MutedLanes,
-    TrialRef? Trial);
+    TrialRef? Trial, Dictionary<string, double>? Pans = null);
 
 /// <summary>What the engine is doing, for the transport and status bar (the /api/engine JSON).</summary>
 public sealed record EngineStatus(bool Playing, double Position, string? Now, string? NowTag, EngineOutput Output,
@@ -280,7 +280,7 @@ public sealed class NativeEngine : IDisposable
     }
 
     private LiveMix LiveMixOf(ProjectSession p, MixState mix) =>
-        new(mix.Master, mix.Song, mix.Pattern, mix.Stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome);
+        new(mix.Master, mix.Song, mix.Pattern, mix.Stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans);
 
     /// <summary>Builds the host's arrangement from the project and sends it (the host keeps instances that did not change).</summary>
     /// <summary>Arrangements sent to the host, and how long the last one took (built here and loaded there), ms.</summary>
@@ -381,11 +381,19 @@ public sealed class NativeEngine : IDisposable
             lanes.Add(new LiveLane(track.Lane, devices, new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, instrument.Bypass)));
             if (track.Muted) continue;
             int index = lanes.Count - 1;
+            var trackActive = chain.Active.Select(d => d.Id).Append(instrument.Id).ToHashSet();
             foreach (var n in MidiTracks.Played(track))
             {
-                // The track's pan (its box plus its and Main's curves), as a lane's.
-                double pan = MainTrack.Combine(automation.At(track.Lane, n.Time), automation.At(MainTrack.Id, n.Time)).Pan;
-                hits.Add(new(n.Time, index, null, 0, 0, (float)Math.Min(1, 1 - pan), (float)Math.Min(1, 1 + pan), 1, (float)n.Velocity, null, n.Pitch, n.Length));
+                // The track's automation as a lane's: volume after the instrument, pan (box plus curves),
+                // pitch in whole semitones, and its devices' and instrument's parameter curves; Main's on top.
+                var values = MainTrack.Combine(automation.At(track.Lane, n.Time), automation.At(MainTrack.Id, n.Time));
+                float volume = (float)(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005);
+                int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
+                var parameters = automation.DeviceValuesAt(track.Lane, n.Time).Where(kv => trackActive.Contains(kv.Key.Split(':')[0]))
+                    .Concat(automation.DeviceValuesAt(MainTrack.Id, n.Time).Where(kv => mainActive.Contains(kv.Key.Split(':')[0])))
+                    .ToDictionary(kv => kv.Key, kv => kv.Value);
+                hits.Add(new(n.Time, index, null, 0, 0, (float)Math.Min(1, 1 - values.Pan), (float)Math.Min(1, 1 + values.Pan), 1, (float)n.Velocity,
+                             parameters.Count > 0 ? parameters : null, pitch, n.Length, PostGain: volume));
             }
         }
         Call(Ops.LiveLoad, new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds), Slow);

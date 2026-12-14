@@ -304,6 +304,30 @@ public static class Smoke
             HSAssist.Server.AutomationEndpoints.SetPan(p, lane, 0);
             Check($"volume +6 dB saved as {saved:0.0000} ({DragBox.Db(DragBox.DbOf(saved))} dB), pan {DragBox.Pan(at.Pan * 50)} reaches the hits' values ({at.Pan:0.00})",
                   Math.Abs(DragBox.DbOf(saved) - 6) < 0.01 && Math.Abs(at.Pan + 0.28) < 1e-9);
+            // Song pan: hard left in the mix, bounced offline; the right channel goes quiet.
+            if (studio.Status?.Output.Name == "offline")
+            {
+                studio.Engine.Prepare(p);
+                double Rms(float[] c) => Math.Sqrt(c.Select(x => (double)x * x).DefaultIfEmpty(0).Average());
+                (double L, double R) BounceSong(string name)
+                {
+                    string wav = Path.Combine(Path.GetTempPath(), $"hsassist-pan-{name}.wav");
+                    studio.Engine.SetMix(p, studio.Mix());
+                    studio.Engine.Bounce(20, 2, wav);
+                    var a2 = HSAssist.Core.Audio.AudioFile.Read(wav);
+                    File.Delete(wav);
+                    return (Rms(a2.Channels[0]), Rms(a2.Channels[a2.Channels.Length - 1]));
+                }
+                var silenced = studio.Silenced;
+                studio.Silenced = [.. p.Instruments];           // the song alone
+                var centre = BounceSong("c");
+                HSAssist.Server.AutomationEndpoints.SetPan(p, "song", -1);
+                var left = BounceSong("l");
+                HSAssist.Server.AutomationEndpoints.SetPan(p, "song", 0);
+                studio.Silenced = silenced;
+                Check($"song pan: centre L/R {20 * Math.Log10(centre.L + 1e-9):0.0}/{20 * Math.Log10(centre.R + 1e-9):0.0} dB, 50L {20 * Math.Log10(left.L + 1e-9):0.0}/{20 * Math.Log10(left.R + 1e-9):0.0} dB",
+                      left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L) < centre.L * 0.05);
+            }
             // The status call the meters ride on (about 30 a second while playing).
             var times = new List<double>();
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
@@ -509,6 +533,19 @@ public static class Smoke
                 studio.Engine.Bounce(start - 0.25, 16 * beat + 0.5, wav);
                 File.WriteAllText(Path.ChangeExtension(wav, ".json"), System.Text.Json.JsonSerializer.Serialize(new { from = start - 0.25, times = notes.Select(n => n.Time + 0.25).ToArray() }));
                 line($"  bounced {wav}: {notes.Count} notes from {start:0.000} s");
+                // The track's volume curve at 50 % (as a lane's: after its instrument), bounced again.
+                static double Peak(string file) => HSAssist.Core.Audio.AudioFile.Read(file).Channels.SelectMany(c => c).Select(x => Math.Abs((double)x)).DefaultIfEmpty(0).Max();
+                var auto = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
+                auto.Set(lane, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([new(0, 50)], 0));
+                auto.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
+                studio.Engine.Prepare(p);
+                studio.Engine.SetMix(p, studio.Mix());
+                string wav2 = Path.ChangeExtension(wav, ".vol50.wav");
+                studio.Engine.Bounce(start - 0.25, 16 * beat + 0.5, wav2);
+                double expected = 20 * Math.Log10(0.995 * Math.Pow(0.5, 1.5) + 0.005);
+                line($"  volume curve 50 %: peak {20 * Math.Log10(Peak(wav)):0.0} -> {20 * Math.Log10(Peak(wav2)):0.0} dBFS (expected {expected:0.0} dB)");
+                auto.Set(lane, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([], 0));
+                auto.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
                 studio.Midi.Remove(track.Id);
                 DispatcherTimer.RunOnce(done, TimeSpan.FromSeconds(1));
             }, TimeSpan.FromSeconds(8));

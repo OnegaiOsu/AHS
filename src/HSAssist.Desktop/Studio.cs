@@ -79,6 +79,15 @@ public sealed class Studio : IDisposable
     /// <summary>The Song track plays the song with its drum stem taken out (its [Stem] switch).</summary>
     public bool SongWithoutDrums { get; set; }
 
+    /// <summary>The Song's and stems' pan boxes ("song", "stem:name" in automation.json's knobs).</summary>
+    private Dictionary<string, double>? SongAndStemPans()
+    {
+        if (Project is not { } p) return null;
+        var pans = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p)).Pans
+            .Where(kv => kv.Key == "song" || kv.Key.StartsWith("stem:", StringComparison.OrdinalIgnoreCase)).ToDictionary(kv => kv.Key, kv => kv.Value);
+        return pans.Count > 0 ? pans : null;
+    }
+
     /// <summary>The song is silent while any stem is heard (stems are for hearing parts of the song on their own).</summary>
     public bool SongSilenced => Stems.Count > 0;
 
@@ -107,7 +116,7 @@ public sealed class Studio : IDisposable
                         .ToDictionary(l => l, l => Gain(Level(l, 1)), StringComparer.OrdinalIgnoreCase) ?? [];
         // Main's volume is the master (everything heard); the pattern level is the lanes' own.
         return new MixState(Mode, Loop, Metronome, Gain(Level(MainTrack.Id, 1)), Gain(Level("song", 1)), Gain(Level("drums", 0.95)),
-                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial);
+                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans());
     }
 
     public void PlayStop(double from)
