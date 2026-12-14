@@ -53,12 +53,36 @@ public sealed class StemCache(string root)
             var gains = Load(hash).Gains;
             string dir = Folder(hash);
             AudioBuffer Read(string name) => FlacWriter.Read(Path.Combine(dir, name + ".flac"), gains.GetValueOrDefault(name, 1));
-            var kit = Directory.GetFiles(dir, "kit_*.flac").Select(Path.GetFileNameWithoutExtension).OfType<string>()
-                .ToDictionary(name => name["kit_".Length..], Read);
-            if (kit.Count < 4) return null;
+            var names = Directory.GetFiles(dir, "kit_*.flac").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToList();
+            if (names.Count < 4) return null;
+            // The FLAC files decode on all cores at once (7 files: about 7 times faster than one by one).
+            var read = names.Append("drums").AsParallel().Select(name => (name, Read(name))).ToDictionary(x => x.name, x => x.Item2);
+            var kit = names.ToDictionary(name => name["kit_".Length..], name => read[name]);
             string transcribed = Path.Combine(dir, TranscribedHitsFile.Name);
-            return new PrecomputedStems(Read("drums"), new StemSet(kit), File.Exists(transcribed) ? TranscribedHitsFile.Read(transcribed) : null);
+            return new PrecomputedStems(read["drums"], new StemSet(kit), File.Exists(transcribed) ? TranscribedHitsFile.Read(transcribed) : null, LoadGrid(hash));
         }
+    }
+
+    private sealed record GridFile(List<double> BeatTimes, int BeatsPerBar, List<HSAssist.Core.Beats.TempoSegment> Segments, double DurationSeconds);
+
+    private string GridPath(string hash) => Path.Combine(Folder(hash), "grid.json");
+
+    /// <summary>The checked beat grid saved with a song's stems, or null (then the beat tracker runs).</summary>
+    public HSAssist.Core.Beats.BeatGrid? LoadGrid(string hash)
+    {
+        try
+        {
+            if (!File.Exists(GridPath(hash))) return null;
+            var g = JsonSerializer.Deserialize<GridFile>(File.ReadAllText(GridPath(hash)));
+            return g is null ? null : new HSAssist.Core.Beats.BeatGrid(g.BeatTimes, g.BeatsPerBar, g.Segments, g.DurationSeconds);
+        }
+        catch (Exception e) when (e is JsonException or ArgumentException or IOException) { return null; }
+    }
+
+    public void SaveGrid(string hash, HSAssist.Core.Beats.BeatGrid grid)
+    {
+        lock (_gate)
+            File.WriteAllText(GridPath(hash), JsonSerializer.Serialize(new GridFile([.. grid.BeatTimes], grid.BeatsPerBar, [.. grid.Segments], grid.DurationSeconds)));
     }
 
     /// <summary>Stores a song's stems and transcription.</summary>

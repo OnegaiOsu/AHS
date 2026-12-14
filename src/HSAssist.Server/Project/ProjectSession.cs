@@ -49,7 +49,7 @@ public sealed partial class ProjectSession
         Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
         if (Timing is not null) SaveTiming();
         if (Refine.Sections is not { Count: > 0 })
-            Refine.Sections = result.SuggestedSections.Items
+            Refine.Sections = result.SuggestedSections.Value.Items
                 .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
         LoadHistory();
         UpgradeToPlacedHits();
@@ -87,18 +87,25 @@ public sealed partial class ProjectSession
                                       StemCache cache, CancellationToken ct)
     {
         Directory.CreateDirectory(outDir);
+        progress.Report(new PipelineProgress("Read the song", 0));
         var mix = AudioFile.Read(audioPath);
+        progress.Report(new PipelineProgress("Read the song", 1));
         string refinePath = Path.Combine(outDir, RefineFile.DefaultName);
         var refine = File.Exists(refinePath) ? RefineFile.Load(refinePath) : new RefineFile();
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
+        progress.Report(new PipelineProgress("Read the stems", 0));
         var stems = cache.TryLoad(hash);
+        progress.Report(new PipelineProgress("Read the stems", 1, stems is null ? "not separated yet" : null));
         var result = pipeline.Run(mix, progress, stems, ct);
         if (stems is null) cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits);
+        if (stems?.Grid is null) cache.SaveGrid(hash, result.Alignment.Grid);
         else if (stems.TranscribedHits is null)
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
+        progress.Report(new PipelineProgress("Project", 0));
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
         session.SaveFiles();
+        progress.Report(new PipelineProgress("Project", 1));
         return session;
     }
 

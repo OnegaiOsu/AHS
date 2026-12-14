@@ -31,6 +31,8 @@ public sealed class Studio : IDisposable
     public NativeEngine Engine { get; }
     public ProjectSession? Project => State.Session;
     public EngineStatus? Status => _status;
+    /// <summary>Goes up with every change to the open project (an edit, undo, redo, or another project), so drawings can be cached.</summary>
+    public int Version { get; private set; }
 
     /// <summary>A project finished opening (or failed: the job carries the error).</summary>
     public event Action<OpenJob>? Opened;
@@ -55,7 +57,10 @@ public sealed class Studio : IDisposable
         _ = Task.Run(async () =>
         {
             while (!job.Finished) await Task.Delay(100);
-            Dispatcher.UIThread.Post(() => Opened?.Invoke(job));
+            // Opening decodes the song and its stems through large temporary buffers: hand them back now.
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect();
+            Dispatcher.UIThread.Post(() => { Version++; Opened?.Invoke(job); });
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
         return job;
@@ -111,8 +116,15 @@ public sealed class Studio : IDisposable
 
     // ---- Edits ---------------------------------------------------------------------------
 
-    public void Undo() { if (Project?.Undo() == true) ProjectChanged?.Invoke(); }
-    public void Redo() { if (Project?.Redo() == true) ProjectChanged?.Invoke(); }
+    public void Undo() { if (Project?.Undo() == true) Changed(); }
+    public void Redo() { if (Project?.Redo() == true) Changed(); }
+
+    /// <summary>After an edit of the open project.</summary>
+    public void Changed()
+    {
+        Version++;
+        ProjectChanged?.Invoke();
+    }
 
     public void Save()
     {

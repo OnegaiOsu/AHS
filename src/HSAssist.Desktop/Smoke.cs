@@ -1,11 +1,58 @@
 using System.Diagnostics;
+using Avalonia;
+using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using HSAssist.Desktop.Timeline;
 
 namespace HSAssist.Desktop;
 
 /// <summary>An unattended check of a build: open a project, get live playback ready, report, close.</summary>
 public static class Smoke
 {
+    /// <summary>
+    /// The timeline's numbers: a picture of the window, then 8 s of playback-style scrolling (the
+    /// playhead moving, the page turning) and 5 s of zooming in and out, with frame and draw times.
+    /// </summary>
+    private static void Bench(MainWindow window, Action<string> line, Action done, string picture)
+    {
+        if (window.ProjectView?.Timeline is not { } timeline) { line("no timeline to measure"); done(); return; }
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size))
+            {
+                bitmap.Render(window);
+                bitmap.Save(picture, PngBitmapEncoderOptions.Default);
+            }
+            line($"picture: {picture}");
+            var view = timeline.View;
+            view.Follow = true;
+            view.Set(20, 60);
+            FrameStats.Start();
+            timeline.SimulatePlay(20, true);
+            DispatcherTimer.RunOnce(() =>
+            {
+                timeline.SimulatePlay(0, false);
+                line("scroll (playhead moving, page turns at 60 px/s):");
+                foreach (string l in FrameStats.Report()) line("  " + l);
+                FrameStats.Start();
+                var clock = Stopwatch.StartNew();
+                // One zoom step per display frame, as a Ctrl+wheel gesture would.
+                void Step(TimeSpan _)
+                {
+                    double e = clock.Elapsed.TotalSeconds;
+                    view.Set(view.Start, 40 * Math.Pow(2, 2 * Math.Sin(2 * Math.PI * e / 3)));
+                    if (e < 5) { window.RequestAnimationFrame(Step); return; }
+                    line("zoom (in and out 4x every 3 s, one step per frame):");
+                    foreach (string l in FrameStats.Report()) line("  " + l);
+                    line($"process after: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
+                    done();
+                }
+                window.RequestAnimationFrame(Step);
+            }, TimeSpan.FromSeconds(8));
+        }, TimeSpan.FromSeconds(1));
+    }
+
     public static void Run(Studio studio, MainWindow window, string folder, string log)
     {
         var lines = new List<string>();
@@ -29,10 +76,13 @@ public static class Smoke
                     timer.Stop();
                     Line(s is null ? "no engine status" : $"engine: output '{s.Output.Name}' {s.Output.Rate} Hz, plug-in latency {s.PluginLatencyMs:0.0} ms, error={s.Error ?? "none"}");
                     Line($"process: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private, {Process.GetCurrentProcess().WorkingSet64 / 1048576} MB working set");
-                    File.WriteAllLines(log, lines);
-                    App.Trace("smoke: closing the window");
-                    window.Close();
-                    App.Trace("smoke: window closed");
+                    Bench(window, Line, () =>
+                    {
+                        File.WriteAllLines(log, lines);
+                        App.Trace("smoke: closing the window");
+                        window.Close();
+                        App.Trace("smoke: window closed");
+                    }, Path.ChangeExtension(log, ".png"));
                 };
                 timer.Start();
             };

@@ -21,7 +21,8 @@ public sealed record StageTiming(string Stage, double Seconds);
 
 /// <summary>Drum and kit stems from an earlier run of the same song, to skip separation.</summary>
 /// <param name="TranscribedHits">The kit stems' onsets from that run too, if saved; then that stage is skipped as well.</param>
-public sealed record PrecomputedStems(AudioBuffer Drums, StemSet Kit, IReadOnlyList<DrumHit>? TranscribedHits = null);
+/// <param name="Grid">The checked beat grid from that run, if saved; then the beat tracker and the grid check are skipped too.</param>
+public sealed record PrecomputedStems(AudioBuffer Drums, StemSet Kit, IReadOnlyList<DrumHit>? TranscribedHits = null, BeatGrid? Grid = null);
 
 /// <summary>How far a pipeline stage is, from 0 to 1, with an optional detail line.</summary>
 public sealed record PipelineProgress(string Stage, double Fraction, string? Detail = null);
@@ -29,7 +30,8 @@ public sealed record PipelineProgress(string Stage, double Fraction, string? Det
 public sealed class DrumPipelineResult
 {
     public required AudioBuffer Mix { get; init; }
-    public required BeatAnalysis Beats { get; init; }
+    /// <summary>The beat tracker's analysis; null when the grid came from the stem cache.</summary>
+    public required BeatAnalysis? Beats { get; init; }
     public required IReadOnlyDictionary<string, AudioBuffer> MemberDrumStems { get; init; }
     public required AudioBuffer DrumStem { get; init; }
     public required StemSet Kit { get; init; }
@@ -38,7 +40,8 @@ public sealed class DrumPipelineResult
     public required GridAlignment Alignment { get; init; }
 
     /// <summary>Where the drum sounds seem to change: a starting point for the user's sections.</summary>
-    public required SongSections SuggestedSections { get; init; }
+    /// <remarks>Worked out on first use (about 10 s for a 2-minute song): only a project without sections asks.</remarks>
+    public required Lazy<SongSections> SuggestedSections { get; init; }
 
     /// <summary>
     /// The kit stems' onsets, as hits per drum lane. Not shown as hits: they check the beat grid and
@@ -92,8 +95,12 @@ public sealed class DrumPipeline : IDisposable
             return result;
         }
 
-        var beats = Stage(Stages[0], _ =>
-            BeatStage.Run(_beatTracker ??= _catalog.CreateBeatTracker(), mix, cancellationToken: cancellationToken));
+        // A song opened before has its checked grid saved with its stems: no beat tracker (and no GPU model) needed.
+        var beats = stems?.Grid is null
+            ? Stage(Stages[0], _ => BeatStage.Run(_beatTracker ??= _catalog.CreateBeatTracker(), mix, cancellationToken: cancellationToken))
+            : null;
+        if (beats is null) progress?.Report(new PipelineProgress(Stages[0], 1, "reused from the last run"));
+        var trackerGrid = beats?.Grid ?? stems!.Grid!;
 
         var members = new Dictionary<string, AudioBuffer>();
         var drums = Stage(Stages[1], stageProgress =>
@@ -126,10 +133,12 @@ public sealed class DrumPipeline : IDisposable
         if (stems?.TranscribedHits is not null)
             progress?.Report(new PipelineProgress(Stages[3], 1, "reused from the last run"));
 
-        var suggested = SectionSuggester.Suggest(beats.Grid, kit, v1Hits, mix.DurationSeconds);
+        var suggested = new Lazy<SongSections>(() => SectionSuggester.Suggest(trackerGrid, kit, v1Hits, mix.DurationSeconds));
 
         // The grid check uses the onsets: their attacks were found by the same rules on every song.
-        var alignment = Stage(Stages[4], _ => GridAligner.AlignToHits(beats.Grid, v1Hits));
+        var alignment = stems?.Grid is { } saved
+            ? new GridAlignment(saved, 0, 0, "reused from the last run")
+            : Stage(Stages[4], _ => GridAligner.AlignToHits(trackerGrid, v1Hits));
         progress?.Report(new PipelineProgress(Stages[4], 1, alignment.Note));
 
         return new DrumPipelineResult
@@ -144,6 +153,17 @@ public sealed class DrumPipeline : IDisposable
             TranscribedHits = v1Hits,
             Timings = timings,
         };
+    }
+
+    /// <summary>Lets go of the models (and their GPU memory) until the next song needs them.</summary>
+    public void ReleaseModels()
+    {
+        _beatTracker?.Dispose();
+        _drumSeparator?.Dispose();
+        _kitSeparator?.Dispose();
+        _beatTracker = null;
+        _drumSeparator = null;
+        _kitSeparator = null;
     }
 
     public void Dispose()

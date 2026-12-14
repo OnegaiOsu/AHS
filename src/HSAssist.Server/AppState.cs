@@ -236,6 +236,8 @@ public sealed class AppState
             }
             finally
             {
+                // The models (and their GPU memory) are only needed to open a song: let them go until the next one.
+                if (_pipeline.IsValueCreated) _pipeline.Value.ReleaseModels();
                 job.Finished = true;
             }
         });

@@ -72,6 +72,9 @@ public sealed class MainWindow : Window
 
     private bool _wasPlaying;
 
+    /// <summary>The open project's view, if one is showing.</summary>
+    public ProjectView? ProjectView => _content.Content as ProjectView;
+
     private void ShowOpenScreen()
     {
         if (_studio.Status?.Playing == true) _studio.Stop();
@@ -98,7 +101,7 @@ public sealed class MainWindow : Window
 
     private void ShowProject()
     {
-        _content.Content = new ProjectView(_studio);
+        _content.Content = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _transport.ShowCursor(t); });
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
     }
@@ -129,6 +132,9 @@ public sealed class MainWindow : Window
             case Key.S when ctrl: _studio.Save(); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;
+            case Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract or Key.D0 or Key.NumPad0 or Key.F when !ctrl && _content.Content is ProjectView view:
+                view.Timeline.Key(e.Key);
+                break;
             default: return;
         }
         e.Handled = true;

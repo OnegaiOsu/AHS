@@ -31,7 +31,7 @@ public sealed class ProjectSessionTests : IDisposable
         {
             Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
             Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(grid, 0, 0, "test"),
-            SuggestedSections = new SongSections([new Section(1, 8, "Song")]), TranscribedHits = onsets ?? [], Timings = [],
+            SuggestedSections = new(() => new SongSections([new Section(1, 8, "Song")])), TranscribedHits = onsets ?? [], Timings = [],
         };
         refine.AudioHash ??= "test";
         return ProjectSession.FromResult(Path.Combine(_folder, "song.wav"), _folder, result, refine, new StemCache(Path.Combine(_folder, "stems")));
