@@ -99,6 +99,7 @@ public sealed class TimelinePanel : Grid
         _tracks.SizeChanged += (_, e) => _view.SetWidth(e.NewSize.Width);
         studio.StatusChanged += OnStatus;
         Editing.Changed += OnEditingChanged;
+        studio.Midi.Changed += Redraw;
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, _) => _braceFocus = false, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _ruler.PointerPressed += OnRulerPressed;
@@ -138,7 +139,9 @@ public sealed class TimelinePanel : Grid
             var track = new AutomationTrack(_studio, _view, Editing, lane.Id, target);
             AddRow(AutomationTrack.Head(_studio, lane.Id, target, track, Paints.Lane(lane.Type)), track, Math.Round(LaneHeight * 0.8));
         }
-        if (p.Lanes.Count == 0)
+        foreach (var track in _studio.Midi.Tracks)
+            AddRow(MidiHead(track), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, track.Id), LaneHeight);
+        if (p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0)
             AddRow(new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes yet: Ctrl+T adds one.", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
                    new Border { Background = Look.BgBrush }, LaneHeight);
     }
@@ -163,6 +166,53 @@ public sealed class TimelinePanel : Grid
             top += h;
         }
         return null;
+    }
+
+    /// <summary>A MIDI track's head: name (double-click renames), its instrument, clips and notes, mute, remove.</summary>
+    private Control MidiHead(HSAssist.Server.MidiTrack track)
+    {
+        var p = _studio.Project!;
+        string lane = Midi.MidiStore.LaneOf(track.Id);
+        var instrument = HSAssist.Server.Chains.Load(p).Of(lane).Instrument;
+        int notes = (track.Clips ?? []).Sum(c => Midi.MidiStore.Played(c).Count());
+        var name = Look.Label(track.Name, 13, FontWeight.SemiBold);
+        name.DoubleTapped += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } n) { _studio.Midi.Rename(track.Id, n); Rebuild(); }
+        };
+        var mute = Toggle("M", "Mute this MIDI track", track.Muted, () => { _studio.Midi.Mute(track.Id); Rebuild(); });
+        var remove = new Button { Content = "✕", Padding = new Thickness(6, 0), FontSize = 11, Height = 20 };
+        ToolTip.SetTip(remove, "Remove the MIDI track (Ctrl+Z with a MIDI track selected brings it back)");
+        remove.Click += (_, _) => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); };
+        var head = new Border
+        {
+            Background = Editing.SelectedLane == lane ? Look.HoverBrush : Look.RaisedBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1),
+            Child = new DockPanel
+            {
+                Children =
+                {
+                    new Border { Width = 4, Background = Look.AccentBrush, [DockPanel.DockProperty] = Dock.Left },
+                    new StackPanel
+                    {
+                        Margin = new Thickness(10, 4, 6, 4), Spacing = 2,
+                        Children =
+                        {
+                            new DockPanel { Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, [DockPanel.DockProperty] = Dock.Right, Children = { mute, remove } }, name } },
+                            new TextBlock { Text = instrument?.Name ?? "no instrument: double-click one in Plug-ins", FontSize = 11, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis },
+                            Look.Dim($"{track.Clips?.Count ?? 0} clips · {notes} notes", 11),
+                        },
+                    },
+                },
+            },
+        };
+        head.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == lane) return;
+            Editing.SelectedLane = lane;
+            Rebuild();
+        };
+        return head;
     }
 
     private Control SongHead() => new Border
@@ -417,6 +467,8 @@ public sealed class TimelinePanel : Grid
     public bool Key(KeyEventArgs e)
     {
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        // A MIDI track selected: its selected clip takes the editing keys.
+        if (Editing.Selection is null && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
         if (_braceFocus && e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right or Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
         {
             int dir = e.Key is Avalonia.Input.Key.Right or Avalonia.Input.Key.Up ? 1 : -1;
@@ -454,7 +506,13 @@ public sealed class TimelinePanel : Grid
                 Editing.DrawMode = !Editing.DrawMode;
                 Say($"Draw mode {(Editing.DrawMode ? "on: drag on a lane to place a hit on every grid cell" : "off")}");
                 return true;
-            case Avalonia.Input.Key.T when ctrl && shift: Say("MIDI tracks come with the MIDI step (A5)."); return true;
+            case Avalonia.Input.Key.T when ctrl && shift:
+            {
+                var added = _studio.Midi.Add();
+                Editing.SelectedLane = Midi.MidiStore.LaneOf(added.Id);
+                Rebuild();
+                return true;
+            }
             case Avalonia.Input.Key.T when ctrl: _ = NewLane(); return true;
         }
         return false;

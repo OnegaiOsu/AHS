@@ -1,0 +1,410 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using HSAssist.Core.Beats;
+using HSAssist.Desktop.Timeline;
+using HSAssist.Server;
+using SkiaSharp;
+
+namespace HSAssist.Desktop.Midi;
+
+/// <summary>
+/// The detail view of a MIDI track: the selected clip in the piano roll, with its toolbar (name,
+/// length and loop in bars, the bars shown, Play, velocity of the selection, Import and Export .mid).
+/// With no clip selected: how to make one, and Import .mid.
+/// </summary>
+public sealed class PianoRollView : DockPanel
+{
+    public PianoRollView(Studio studio, MidiStore store, Editing editing, string trackId, Func<double> startPoint)
+    {
+        var p = studio.Project!;
+        var track = store.Track(trackId)!;
+        var clip = store.SelectedClip is { } c && store.Selected?.Track == trackId ? c : null;
+        var bar = new WrapPanel { Margin = new Thickness(8, 0, 8, 4) };
+        SetDock(bar, Dock.Top);
+        Children.Add(bar);
+        var import = new Button { Content = "Import .mid", Margin = new Thickness(2) };
+        ToolTip.SetTip(import, "A .mid file (all its tracks, its tempo map) as a new clip at the start point's bar");
+        import.Click += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not { } top) return;
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import a .mid", FileTypeFilter = [new FilePickerFileType("MIDI") { Patterns = ["*.mid", "*.midi"] }] });
+            if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+            double at = p.Grid.TimeAt(Math.Floor(p.Grid.BeatPosition(startPoint()) / p.Grid.BeatsPerBar) * p.Grid.BeatsPerBar);
+            try { store.Import(trackId, path, Math.Max(0, at)); studio.Say($"Imported {Path.GetFileName(path)} as a clip.", info: true); }
+            catch (InvalidOperationException e) { studio.Say(e.Message); }
+        };
+        var export = new Button { Content = "Export .mid", Margin = new Thickness(2) };
+        export.Click += (_, _) =>
+        {
+            try { studio.Say($"Saved {MidiTracks.Export(p, trackId)}", info: true); }
+            catch (InvalidOperationException e) { studio.Say(e.Message); }
+        };
+        var instrument = Chains.Load(p).Of(MidiStore.LaneOf(trackId)).Instrument;
+        bar.Children.Add(new TextBlock { Text = track.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0) });
+        bar.Children.Add(new TextBlock { Text = instrument?.Name ?? "no instrument: double-click one in Plug-ins", Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        if (clip is null)
+        {
+            bar.Children.Add(Look.Dim((track.Clips?.Count ?? 0) == 0 ? "No clips yet: double-click in the track (or drag over it) to make one." : "Click a clip in the track to edit its notes."));
+            bar.Children.Add(import);
+            bar.Children.Add(export);
+            return;
+        }
+        var roll = new PianoRoll(studio, store, editing, trackId, clip.Id);
+        int Bars(double seconds) => Math.Max(1, (int)Math.Round((p.Grid.BeatPosition(clip.Start + seconds) - p.Grid.BeatPosition(clip.Start)) / p.Grid.BeatsPerBar));
+        double Seconds(int bars) => p.Grid.TimeAt(p.Grid.BeatPosition(clip.Start) + bars * p.Grid.BeatsPerBar) - clip.Start;
+        var length = new NumericUpDown { Minimum = 1, Maximum = 256, Value = Bars(clip.Length), Width = 100, Margin = new Thickness(2), FormatString = "0" };
+        length.ValueChanged += (_, _) => { store.Checkpoint(); store.SetClips(trackId, MidiStore.Place(track, (store.SelectedClip ?? clip) with { Length = Seconds((int)(length.Value ?? 1)) })); };
+        var loop = new ToggleButton { Content = "Loop", IsChecked = clip.Loop > 0, Margin = new Thickness(2) };
+        var loopBars = new NumericUpDown { Minimum = 1, Maximum = 64, Value = clip.Loop > 0 ? Bars(clip.Loop) : 1, Width = 90, IsEnabled = clip.Loop > 0, Margin = new Thickness(2), FormatString = "0" };
+        loop.Click += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = cl.Loop > 0 ? 0 : cl.Length }); };
+        loopBars.ValueChanged += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = Seconds((int)(loopBars.Value ?? 1)) }); };
+        var earlier = new Button { Content = "◀", Margin = new Thickness(2) };
+        var later = new Button { Content = "▶", Margin = new Thickness(2) };
+        var fewer = new Button { Content = "+", Margin = new Thickness(2) };
+        var more = new Button { Content = "−", Margin = new Thickness(2) };
+        var fit = new Button { Content = "Fit", Margin = new Thickness(2) };
+        earlier.Click += (_, _) => roll.Scroll(-1);
+        later.Click += (_, _) => roll.Scroll(1);
+        fewer.Click += (_, _) => roll.ZoomBars(0.5);
+        more.Click += (_, _) => roll.ZoomBars(2);
+        fit.Click += (_, _) => roll.Fit();
+        var play = new Button { Content = "▶ Play", Margin = new Thickness(2) };
+        play.Click += (_, _) => studio.Background(() => studio.Engine.Play(p, clip.Start, studio.Mix()), "Play");
+        var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 100, Margin = new Thickness(2), FormatString = "0", IsEnabled = false };
+        ToolTip.SetTip(velocity, "Velocity of the selected notes (1-127)");
+        roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };
+        velocity.ValueChanged += (_, _) => { if (velocity.IsEnabled && velocity.IsFocused) roll.SetVelocity((double)(velocity.Value ?? 100) / 127); };
+        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, earlier, later, more, fewer, fit, play, Look.Dim("Vel"), velocity, import, export }) bar.Children.Add(x);
+        Children.Add(new ScrollViewer { Content = roll, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Name = "PianoScroll" });
+        AttachedToVisualTree += (_, _) => roll.CentreOnNotes();
+    }
+}
+
+/// <summary>
+/// The piano roll: a row per pitch over the clip's bars. As in Live: click empty space to deselect
+/// (and set the insert marker), drag over notes to select them, double-click to add a note (or click,
+/// in Draw mode, B), drag a note to move the selection, Ctrl+drag to copy it, drag a note's right edge
+/// to lengthen it, Shift+click adds to the selection, right-click deletes a note. Keys (when the roll
+/// was clicked last): Ctrl+A/C/X/V/D, Delete, Up/Down (Shift: an octave), Left/Right a grid cell.
+/// </summary>
+public sealed class PianoRoll : SkiaControl
+{
+    private const float Row = 12, Keys = 34;
+    private static readonly string[] Names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    private static (List<MidiNote> Notes, double Span)? _clipboard;
+    private readonly Studio _studio;
+    private readonly MidiStore _store;
+    private readonly Editing _editing;
+    private readonly string _track, _clip;
+    private int _bar, _bars;
+    private readonly HashSet<int> _selected = [];
+    private double? _marker;
+    private (Point A, Point B)? _band;
+    private (string Mode, int Anchor, double Grab, int Pitch, Dictionary<int, MidiNote> Originals, bool Moved, double DownX)? _drag;
+    private double _lastLength, _lastVelocity = 0.8;
+
+    public event Action<double?>? SelectionChanged;
+
+    public PianoRoll(Studio studio, MidiStore store, Editing editing, string track, string clip)
+    {
+        _studio = studio;
+        _store = store;
+        _editing = editing;
+        _track = track;
+        _clip = clip;
+        Height = 128 * Row;
+        Focusable = true;
+        Fit();
+        store.Changed += InvalidateVisual;
+    }
+
+    private BeatGrid Grid => _studio.Project!.Grid;
+    private MidiClip? Edited => _store.Clip(_track, _clip);
+    private double Start => Grid.TimeAt(_bar * Grid.BeatsPerBar);
+    private double End => Grid.TimeAt((_bar + _bars) * Grid.BeatsPerBar);
+    private int Division => Math.Max(1, _editing.Division(Grid));
+    private double Snap(double t) => Grid.TimeAt(Math.Round(Grid.BeatPosition(t) * Division) / Division);
+    private double Cell => Grid.TimeAt(Grid.BeatPosition(Start) + 1.0 / Division) - Start;
+    private double X(double t) => Keys + (t - Start) / (End - Start) * (Bounds.Width - Keys);
+    private double T(double x) => Start + (x - Keys) / Math.Max(1, Bounds.Width - Keys) * (End - Start);
+    private static int PitchAt(double y) => 127 - (int)Math.Floor(y / Row);
+
+    public void Fit()
+    {
+        if (Edited is not { } c) return;
+        _bar = (int)Math.Floor(Grid.BeatPosition(c.Start) / Grid.BeatsPerBar);
+        _bars = Math.Clamp((int)Math.Ceiling(Grid.BeatPosition(c.Start + c.Length - 0.001) / Grid.BeatsPerBar) - _bar, 1, 64);
+        InvalidateVisual();
+    }
+    public void Scroll(int direction) { _bar = Math.Max(0, _bar + direction * Math.Max(1, _bars / 2)); InvalidateVisual(); }
+    public void ZoomBars(double factor) { _bars = Math.Clamp((int)Math.Round(_bars * factor), 1, 64); InvalidateVisual(); }
+
+    public void CentreOnNotes()
+    {
+        if (Parent is not ScrollViewer scroll || Edited is not { } c) return;
+        double centre = c.Notes.Count > 0 ? (c.Notes.Min(n => n.Pitch) + c.Notes.Max(n => n.Pitch)) / 2.0 : 60;
+        scroll.Offset = new Vector(0, Math.Max(0, (127 - centre) * Row - scroll.Viewport.Height / 2));
+    }
+
+    private void SetNotes(List<MidiNote> notes, bool checkpoint, bool save = true)
+    {
+        if (Edited is not { } c) return;
+        if (checkpoint) _store.Checkpoint();
+        _store.SetClip(_track, c with { Notes = notes }, save);
+    }
+
+    public void SetVelocity(double v)
+    {
+        if (Edited is not { } c || _selected.Count == 0) return;
+        _lastVelocity = v;
+        SetNotes(c.Notes.Select((n, i) => _selected.Contains(i) ? n with { Velocity = v } : n).ToList(), true);
+    }
+
+    private void Selected() => SelectionChanged?.Invoke(_selected.Count > 0 && Edited is { } c ? c.Notes[_selected.First()].Velocity : null);
+
+    protected override Action<SKCanvas, float, float>? Paint()
+    {
+        if (Edited is not { } clip || _studio.Project is null) return null;
+        var grid = Grid;
+        double start = Start, end = End;
+        int division = Division;
+        var notes = clip.Notes.ToList();
+        var passes = MidiStore.Played(clip).Where(x => x.Pass > 0).Select(x => x.Note).ToList();
+        var selected = _selected.ToHashSet();
+        var marker = _marker;
+        var band = _band;
+        double playhead = _studio.Status?.Position ?? 0;
+        return (c, w, h) =>
+        {
+            float X(double t) => (float)(Keys + (t - start) / (end - start) * (w - Keys));
+            using var white = new SKPaint { Color = Paints.Bg };
+            using var black = new SKPaint { Color = Paints.Sunken };
+            using var keyWhite = new SKPaint { Color = Paints.Raised };
+            using var keyBlack = new SKPaint { Color = Paints.LineStrong };
+            using var line = new SKPaint { Color = Paints.Line };
+            using var label = new SKPaint { Color = Paints.Muted, IsAntialias = true };
+            for (int pitch = 0; pitch < 128; pitch++)
+            {
+                float y = (127 - pitch) * Row;
+                bool isBlack = (pitch % 12) is 1 or 3 or 6 or 8 or 10;
+                c.DrawRect(Keys, y, w - Keys, Row, isBlack ? black : white);
+                c.DrawRect(0, y, Keys - 2, Row - 1, isBlack ? keyBlack : keyWhite);
+                if (pitch % 12 == 0) { c.DrawText($"{Names[0]}{pitch / 12 - 1}", 3, y + Row - 3, Paints.Small, label); c.DrawRect(Keys, y + Row - 1, w - Keys, 1, line); }
+            }
+            c.Save();
+            c.ClipRect(new SKRect(Keys, 0, w, h));
+            c.Translate(Keys, 0);
+            Paints.Grid(c, grid, start, (w - Keys) / (end - start), w - Keys, h, division);
+            c.Restore();
+            // Outside the clip, or past its loop, is shaded: notes there do not play.
+            double playsTo = clip.Loop > 0 ? Math.Min(clip.Loop, clip.Length) : clip.Length;
+            using var shade = new SKPaint { Color = Paints.Bg.WithAlpha(150) };
+            c.DrawRect(Keys, 0, Math.Max(0, X(clip.Start) - Keys), h, shade);
+            c.DrawRect(X(clip.Start + playsTo), 0, w, h, shade);
+            using var accent = new SKPaint { Color = Paints.Accent };
+            if (clip.Loop > 0) c.DrawRect(X(clip.Start), 0, X(clip.Start + playsTo) - X(clip.Start), 3, accent);
+            using var ghost = new SKPaint { Color = Paints.Accent.WithAlpha(46) };
+            foreach (var n in passes) c.DrawRect(X(n.Time), (127 - n.Pitch) * Row + 1, Math.Max(3, X(n.Time + n.Length) - X(n.Time) - 1), Row - 2, ghost);
+            using var fill = new SKPaint();
+            using var outline = new SKPaint { Color = Paints.Ink, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+            for (int i = 0; i < notes.Count; i++)
+            {
+                var n = notes[i];
+                double t = clip.Start + n.Time;
+                if (t + n.Length < start || t > end) continue;
+                float x0 = X(t), x1 = X(t + n.Length), y = (127 - n.Pitch) * Row;
+                bool plays = n.Time >= 0 && n.Time < playsTo;
+                fill.Color = Paints.Accent.WithAlpha((byte)(255 * (plays ? 1 : 0.35) * (0.35 + 0.65 * n.Velocity)));
+                c.DrawRect(x0, y + 1, Math.Max(3, x1 - x0 - 1), Row - 2, fill);
+                if (selected.Contains(i)) c.DrawRect(x0 + 0.5f, y + 0.5f, Math.Max(3, x1 - x0 - 1), Row - 1, outline);
+            }
+            if (marker is { } m) { using var mk = new SKPaint { Color = Paints.Ink }; c.DrawRect(X(clip.Start + m), 0, 1, h, mk); }
+            if (band is { } b)
+            {
+                using var dash = new SKPaint { Color = Paints.Ink, Style = SKPaintStyle.Stroke, StrokeWidth = 1, PathEffect = SKPathEffect.CreateDash([3, 3], 0) };
+                c.DrawRect((float)Math.Min(b.A.X, b.B.X), (float)Math.Min(b.A.Y, b.B.Y), (float)Math.Abs(b.B.X - b.A.X), (float)Math.Abs(b.B.Y - b.A.Y), dash);
+            }
+            float px = X(playhead);
+            if (px >= Keys && px <= w) { using var ph = new SKPaint { Color = Paints.Flag }; c.DrawRect(px, 0, 1, h, ph); }
+        };
+    }
+
+    private int NoteAt(Point at)
+    {
+        if (Edited is not { } c) return -1;
+        int pitch = PitchAt(at.Y);
+        return c.Notes.FindIndex(n => n.Pitch == pitch && at.X >= X(c.Start + n.Time) - 1 && at.X <= X(c.Start + n.Time + n.Length) + 1);
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        if (Edited is not { } c) return;
+        Focus();
+        var at = e.GetPosition(this);
+        var props = e.GetCurrentPoint(this).Properties;
+        e.Handled = true;
+        if (at.X < Keys) return;
+        int i = NoteAt(at);
+        if (props.IsRightButtonPressed)
+        {
+            if (i >= 0) { SetNotes(c.Notes.Where((_, k) => k != i).ToList(), true); _selected.Clear(); Selected(); }
+            return;
+        }
+        if (!props.IsLeftButtonPressed) return;
+        e.Pointer.Capture(this);
+        if (i >= 0)
+        {
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) { if (!_selected.Remove(i)) _selected.Add(i); Selected(); InvalidateVisual(); return; }
+            if (!_selected.Contains(i)) { _selected.Clear(); _selected.Add(i); Selected(); }
+            var n = c.Notes[i];
+            _lastLength = n.Length;
+            _lastVelocity = n.Velocity;
+            bool nearEnd = X(c.Start + n.Time + n.Length) - at.X <= 6;
+            _drag = (nearEnd ? "resize" : "move", i, T(at.X) - (c.Start + n.Time), PitchAt(at.Y), _selected.ToDictionary(k => k, k => c.Notes[k]), false, at.X);
+            InvalidateVisual();
+            return;
+        }
+        if (_editing.DrawMode || e.ClickCount == 2) { AddNote(at); return; }
+        _marker = Snap(T(at.X)) - c.Start;
+        if (!e.KeyModifiers.HasFlag(KeyModifiers.Shift)) { _selected.Clear(); Selected(); }
+        _band = (at, at);
+        InvalidateVisual();
+    }
+
+    private void AddNote(Point at)
+    {
+        if (Edited is not { } c) return;
+        double t = T(at.X), s = Snap(t);
+        double time = Math.Max(0, s <= t ? s : Snap(t - Cell)) - c.Start;
+        var note = new MidiNote(time, _lastLength > 0 ? _lastLength : Cell, Math.Clamp(PitchAt(at.Y), 0, 127), _lastVelocity);
+        SetNotes([.. c.Notes, note], true);
+        int index = c.Notes.Count;
+        _selected.Clear();
+        _selected.Add(index);
+        Selected();
+        _drag = ("resize", index, 0, note.Pitch, new() { [index] = note }, true, at.X);
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        if (Edited is not { } c) return;
+        var at = e.GetPosition(this);
+        if (_band is { } b)
+        {
+            _band = (b.A, at);
+            double t0 = T(Math.Min(b.A.X, at.X)), t1 = T(Math.Max(b.A.X, at.X));
+            int p1 = PitchAt(Math.Min(b.A.Y, at.Y)), p0 = PitchAt(Math.Max(b.A.Y, at.Y));
+            _selected.Clear();
+            for (int k = 0; k < c.Notes.Count; k++)
+            {
+                var n = c.Notes[k];
+                if (n.Pitch >= p0 && n.Pitch <= p1 && c.Start + n.Time < t1 && c.Start + n.Time + n.Length > t0) _selected.Add(k);
+            }
+            Selected();
+            InvalidateVisual();
+            return;
+        }
+        if (_drag is not { } d) return;
+        if (!d.Moved && Math.Abs(at.X - d.DownX) < 3) return;
+        var notes = c.Notes.ToList();
+        var originals = d.Originals;
+        int anchorIndex = d.Anchor;
+        if (!d.Moved)
+        {
+            _store.Checkpoint();
+            if (d.Mode == "move" && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+            {
+                // Ctrl+drag copies: the copies move, the originals stay.
+                var copies = new Dictionary<int, MidiNote>();
+                foreach (var (k, n) in originals) { copies[notes.Count] = n; if (k == anchorIndex) anchorIndex = notes.Count; notes.Add(n); }
+                originals = copies;
+                _selected.Clear();
+                foreach (int k in copies.Keys) _selected.Add(k);
+            }
+        }
+        var anchor = originals[anchorIndex];
+        if (d.Mode == "resize")
+        {
+            double newEnd = Math.Max(c.Start + anchor.Time + Cell / 4, Snap(T(at.X)));
+            double dl = newEnd - (c.Start + anchor.Time + anchor.Length);
+            _lastLength = Math.Max(0.01, anchor.Length + dl);
+            foreach (var (k, o) in originals) notes[k] = notes[k] with { Length = Math.Max(0.01, o.Length + dl) };
+        }
+        else
+        {
+            double dt = Snap(T(at.X) - d.Grab) - (c.Start + anchor.Time);
+            int dp = PitchAt(at.Y) - d.Pitch;
+            foreach (var (k, o) in originals) notes[k] = notes[k] with { Time = o.Time + dt, Pitch = Math.Clamp(o.Pitch + dp, 0, 127) };
+        }
+        _drag = d with { Anchor = anchorIndex, Originals = originals, Moved = true };
+        SetNotes(notes, false, save: false);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        e.Pointer.Capture(null);
+        if (_drag is { Moved: true } && Edited is { } c) SetNotes([.. c.Notes], false);      // written once, at the end of a drag
+        _drag = null;
+        _band = null;
+        InvalidateVisual();
+    }
+
+    /// <summary>The roll's keys (when it has the focus). Returns whether the key was used.</summary>
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (Edited is not { } c) return;
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        var picked = _selected.Order().Select(k => c.Notes[k]).ToList();
+        bool Copy()
+        {
+            if (picked.Count == 0) return false;
+            double from = Grid.TimeAt(Math.Floor(Grid.BeatPosition(c.Start + picked.Min(n => n.Time)) * Division) / Division);
+            double to = Grid.TimeAt(Math.Ceiling(Grid.BeatPosition(c.Start + picked.Max(n => n.Time + n.Length)) * Division) / Division);
+            _clipboard = (picked.Select(n => n with { Time = c.Start + n.Time - from }).ToList(), Math.Max(Cell, to - from));
+            return true;
+        }
+        void Add(List<MidiNote> added)
+        {
+            SetNotes([.. c.Notes, .. added], true);
+            _selected.Clear();
+            for (int k = 0; k < added.Count; k++) _selected.Add(c.Notes.Count + k);
+            Selected();
+        }
+        switch (e.Key)
+        {
+            case Key.A when ctrl: _selected.Clear(); for (int k = 0; k < c.Notes.Count; k++) _selected.Add(k); Selected(); break;
+            case Key.C when ctrl: Copy(); break;
+            case Key.X when ctrl: if (Copy()) { SetNotes(c.Notes.Where((_, k) => !_selected.Contains(k)).ToList(), true); _selected.Clear(); } break;
+            case Key.Delete or Key.Back: if (_selected.Count > 0) { SetNotes(c.Notes.Where((_, k) => !_selected.Contains(k)).ToList(), true); _selected.Clear(); } break;
+            case Key.V when ctrl && _clipboard is { } clip:
+            {
+                double at = _marker ?? Math.Max(0, Snap(_studio.Status?.Position ?? 0) - c.Start);
+                Add(clip.Notes.Select(n => n with { Time = at + n.Time }).ToList());
+                _marker = at + clip.Span;
+                break;
+            }
+            case Key.D when ctrl:
+            {
+                if (!Copy() || _clipboard is not { } clip) break;
+                double from = Grid.TimeAt(Math.Floor(Grid.BeatPosition(c.Start + picked.Min(n => n.Time)) * Division) / Division) - c.Start;
+                Add(clip.Notes.Select(n => n with { Time = from + clip.Span + n.Time }).ToList());
+                break;
+            }
+            case Key.Up or Key.Down or Key.Left or Key.Right when _selected.Count > 0:
+            {
+                int dp = e.Key == Key.Up ? (shift ? 12 : 1) : e.Key == Key.Down ? (shift ? -12 : -1) : 0;
+                double dt = e.Key == Key.Right ? Cell : e.Key == Key.Left ? -Cell : 0;
+                SetNotes(c.Notes.Select((n, k) => _selected.Contains(k) ? n with { Pitch = Math.Clamp(n.Pitch + dp, 0, 127), Time = n.Time + dt } : n).ToList(), true);
+                break;
+            }
+            default: return;
+        }
+        e.Handled = true;
+        InvalidateVisual();
+    }
+}

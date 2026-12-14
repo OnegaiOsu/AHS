@@ -136,16 +136,7 @@ public static class MidiTracks
         api.MapGet("/midi", (AppState s) => s.Session is { } p ? Results.Json(Load(p), Json) : Results.NotFound());
 
         api.MapPost("/midi", (AppState s, NewTrack request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            return Change(p, tracks =>
-            {
-                int n = 1;
-                while (tracks.Any(t => t.Id == $"m{n}")) n++;
-                tracks.Add(new($"m{n}", string.IsNullOrWhiteSpace(request.Name) ? $"MIDI {n}" : request.Name.Trim(), []));
-                return tracks;
-            });
-        });
+            s.Session is { } p ? Change(p, tracks => AddTo(tracks, request.Name).Tracks) : Results.NotFound());
 
         api.MapPut("/midi/{id}", (AppState s, string id, TrackChange request) =>
         {
@@ -161,45 +152,77 @@ public static class MidiTracks
         api.MapDelete("/midi/{id}", (AppState s, string id) =>
             s.Session is { } p ? Change(p, tracks => tracks.Where(t => t.Id != id).ToList()) : Results.NotFound());
 
-        // A .mid file's notes (every track of it, its tempo map applied) onto this track.
+        // A .mid file's notes (every track of it, its tempo map applied) as a new clip on this track.
         api.MapPost("/midi/{id}/import", (AppState s, string id, ImportRequest request) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
-            if (!File.Exists(request.Path)) return Results.BadRequest(new { error = "No such MIDI file." });
-            List<MidiNote> notes;
-            try { notes = Read(request.Path); }
-            catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException)
-            {
-                return Results.BadRequest(new { error = $"Could not read it as a MIDI file: {e.Message}" });
-            }
-            if (notes.Count == 0) return Results.BadRequest(new { error = "The MIDI file has no notes." });
-            // As Live drops a .mid: a clip from the place given, its notes from the file's start, whole bars long.
-            double at = Math.Max(0, request.At);
-            double end = BarTime(p.Grid, at + notes.Max(n => n.Time + n.Length), up: true);
-            string name = System.IO.Path.GetFileNameWithoutExtension(request.Path);
-            return Change(p, tracks => tracks.Select(t =>
-            {
-                if (t.Id != id) return t;
-                var clips = t.Clips ?? [];
-                int k = 1;
-                while (clips.Any(c => c.Id == $"c{k}")) k++;
-                var clip = new MidiClip($"c{k}", at, Math.Max(0.01, end - at), Clean(notes), 0, name);
-                // It takes its place: clips under it are cut back, as in Live.
-                return t with { Clips = Clean([.. clips.SelectMany(c => Carve(c, clip.Start, clip.Start + clip.Length)), clip]) };
-            }).ToList());
+            try { return Results.Json(Import(p, id, request.Path, request.At), Json); }
+            catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
         });
 
         // The track as a .mid (480 ticks per beat at 120 BPM, so note times are kept in seconds).
         api.MapPost("/midi/{id}/export", (AppState s, string id) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
-            var track = Load(p).Tracks.FirstOrDefault(t => t.Id == id);
-            if (track is null) return Results.NotFound(new { error = "No such track." });
-            string name = string.Concat(track.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
-            string file = Path.Combine(p.OutDir, "midi", $"{name}.mid");
-            Write(file, track);
-            return Results.Json(new { file });
+            try { return Results.Json(new { file = Export(p, id) }); }
+            catch (InvalidOperationException e) { return Results.NotFound(new { error = e.Message }); }
         });
+    }
+
+    /// <summary>Writes every track (the app keeps its own undo history and saves the whole file).</summary>
+    public static void SaveAll(ProjectSession p, List<MidiTrack> tracks)
+    {
+        lock (Gate) Save(p, new MidiFileModel(tracks.Select(t => t with { Clips = Clean(t.Clips ?? []) }).ToList()));
+    }
+
+    /// <summary>A new, empty track ("MIDI n") at the end; returns the tracks and the new one.</summary>
+    public static (List<MidiTrack> Tracks, MidiTrack Added) AddTo(List<MidiTrack> tracks, string? name = null)
+    {
+        int n = 1;
+        while (tracks.Any(t => t.Id == $"m{n}")) n++;
+        var added = new MidiTrack($"m{n}", string.IsNullOrWhiteSpace(name) ? $"MIDI {n}" : name.Trim(), []);
+        tracks.Add(added);
+        return (tracks, added);
+    }
+
+    /// <summary>A .mid as a new clip at <paramref name="at"/>, whole bars long; clips under it are cut back, as in Live.</summary>
+    public static MidiFileModel Import(ProjectSession p, string id, string path, double at)
+    {
+        if (!File.Exists(path)) throw new InvalidOperationException("No such MIDI file.");
+        List<MidiNote> notes;
+        try { notes = Read(path); }
+        catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException)
+        {
+            throw new InvalidOperationException($"Could not read it as a MIDI file: {e.Message}", e);
+        }
+        if (notes.Count == 0) throw new InvalidOperationException("The MIDI file has no notes.");
+        at = Math.Max(0, at);
+        double end = BarTime(p.Grid, at + notes.Max(n => n.Time + n.Length), up: true);
+        string name = System.IO.Path.GetFileNameWithoutExtension(path);
+        lock (Gate)
+        {
+            var model = new MidiFileModel(Load(p).Tracks.Select(t =>
+            {
+                if (t.Id != id) return t;
+                var clips = t.Clips ?? [];
+                int k = 1;
+                while (clips.Any(c => c.Id == $"c{k}")) k++;
+                var clip = new MidiClip($"c{k}", at, Math.Max(0.01, end - at), Clean(notes), 0, name);
+                return t with { Clips = Clean([.. clips.SelectMany(c => Carve(c, clip.Start, clip.Start + clip.Length)), clip]) };
+            }).ToList());
+            Save(p, model);
+            return model;
+        }
+    }
+
+    /// <summary>What the track plays, as a .mid in the project's midi folder; returns the file.</summary>
+    public static string Export(ProjectSession p, string id)
+    {
+        var track = Load(p).Tracks.FirstOrDefault(t => t.Id == id) ?? throw new InvalidOperationException("No such track.");
+        string name = string.Concat(track.Name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+        string file = Path.Combine(p.OutDir, "midi", $"{name}.mid");
+        Write(file, track);
+        return file;
     }
 
     /// <summary>

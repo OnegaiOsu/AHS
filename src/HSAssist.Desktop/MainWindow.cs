@@ -74,6 +74,15 @@ public sealed class MainWindow : Window
 
     private bool _wasPlaying;
 
+    /// <summary>Undo or redo: of the MIDI tracks while one is selected (they keep their own history), else of the project.</summary>
+    private void Step(bool undo)
+    {
+        var view = _content.Content as ProjectView;
+        if (Midi.MidiStore.TrackOf(view?.Timeline.Editing.SelectedLane) is not null && (undo ? _studio.Midi.Undo() : _studio.Midi.Redo())) { view?.Refresh(); return; }
+        if (undo) _studio.Undo(); else _studio.Redo();
+        view?.Refresh();
+    }
+
     /// <summary>The open project's view, if one is showing.</summary>
     public ProjectView? ProjectView => _content.Content as ProjectView;
 
@@ -128,9 +137,9 @@ public sealed class MainWindow : Window
                 if (_studio.Status?.Playing == true) _studio.Background(() => _studio.Engine.Play(_studio.Project!, 0, _studio.Mix()), "Play");
                 _transport.ShowCursor(0);
                 break;
-            case Key.Z when ctrl && !shift: _studio.Undo(); (_content.Content as ProjectView)?.Refresh(); break;
+            case Key.Z when ctrl && !shift: Step(undo: true); break;
             case Key.Y when ctrl:
-            case Key.Z when ctrl && shift: _studio.Redo(); (_content.Content as ProjectView)?.Refresh(); break;
+            case Key.Z when ctrl && shift: Step(undo: false); break;
             case Key.S when ctrl: _studio.Save(); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;

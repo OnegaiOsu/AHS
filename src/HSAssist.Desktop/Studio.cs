@@ -23,12 +23,15 @@ public sealed class Studio : IDisposable
         State = new AppState(repo, library);
         Plugins = new PluginService(new ConfigurationBuilder().Build());
         Engine = new NativeEngine(Plugins);
+        Midi = new Midi.MidiStore(this);
         _ = Task.Run(PollEngine);
     }
 
     public AppState State { get; }
     public PluginService Plugins { get; }
     public NativeEngine Engine { get; }
+    /// <summary>The open project's MIDI tracks (clips, notes), with their own undo history.</summary>
+    public Midi.MidiStore Midi { get; }
     public ProjectSession? Project => State.Session;
     public EngineStatus? Status => _status;
     /// <summary>Goes up with every change to the open project (an edit, undo, redo, or another project), so drawings can be cached.</summary>
@@ -60,7 +63,7 @@ public sealed class Studio : IDisposable
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
-            Dispatcher.UIThread.Post(() => { Version++; Opened?.Invoke(job); });
+            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); Opened?.Invoke(job); });
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
         return job;

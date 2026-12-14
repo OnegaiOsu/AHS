@@ -1,0 +1,151 @@
+using HSAssist.Server;
+using HSAssist.Server.Playback;
+
+namespace HSAssist.Desktop.Midi;
+
+/// <summary>
+/// The project's MIDI tracks (midi.json) as the app edits them: kept in memory, written after each
+/// edit (live playback follows the file), with their own undo history (Ctrl+Z while a MIDI track is
+/// selected steps through it), the selected clip, and a version for redrawing.
+/// </summary>
+public sealed class MidiStore(Studio studio)
+{
+    private readonly List<List<MidiTrack>> _undo = [], _redo = [];
+    public List<MidiTrack> Tracks { get; private set; } = [];
+    /// <summary>The selected clip: its track and id.</summary>
+    public (string Track, string Clip)? Selected { get; set; }
+    public int Version { get; private set; }
+    public event Action? Changed;
+
+    public static string LaneOf(string trackId) => $"midi:{trackId}";
+    public static string? TrackOf(string? lane) => lane is not null && lane.StartsWith("midi:", StringComparison.Ordinal) ? lane[5..] : null;
+
+    public void Load()
+    {
+        Tracks = studio.Project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
+        _undo.Clear();
+        _redo.Clear();
+        Selected = null;
+        Bump();
+    }
+
+    private void Bump() { Version++; Changed?.Invoke(); }
+
+    private void Write()
+    {
+        if (studio.Project is { } p) MidiTracks.SaveAll(p, Tracks);
+        Bump();
+    }
+
+    /// <summary>One undo step: the tracks as they are now, before an edit (or a drag).</summary>
+    public void Checkpoint()
+    {
+        _undo.Add([.. Tracks]);
+        if (_undo.Count > 200) _undo.RemoveAt(0);
+        _redo.Clear();
+    }
+
+    public MidiTrack? Track(string id) => Tracks.FirstOrDefault(t => t.Id == id);
+    public MidiClip? Clip(string track, string clip) => Track(track)?.Clips?.FirstOrDefault(c => c.Id == clip);
+    public MidiClip? SelectedClip => Selected is { } s ? Clip(s.Track, s.Clip) : null;
+
+    /// <summary>A track's clips (no undo step: call <see cref="Checkpoint"/> first).</summary>
+    public void SetClips(string track, List<MidiClip> clips, bool save = true)
+    {
+        Tracks = Tracks.Select(t => t.Id == track ? t with { Clips = [.. clips.OrderBy(c => c.Start)] } : t).ToList();
+        if (save) Write(); else Bump();
+    }
+
+    public void SetClip(string track, MidiClip clip, bool save = true) =>
+        SetClips(track, [.. (Track(track)?.Clips ?? []).Select(c => c.Id == clip.Id ? clip : c)], save);
+
+    public MidiTrack Add()
+    {
+        Checkpoint();
+        var (tracks, added) = MidiTracks.AddTo([.. Tracks]);
+        Tracks = tracks;
+        Write();
+        return added;
+    }
+
+    public void Remove(string id) { Checkpoint(); Tracks = Tracks.Where(t => t.Id != id).ToList(); Write(); }
+    public void Rename(string id, string name) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Name = name } : t).ToList(); Write(); }
+    public void Mute(string id) { Tracks = Tracks.Select(t => t.Id == id ? t with { Muted = !t.Muted } : t).ToList(); Write(); }
+
+    public bool Undo() => Step(_undo, _redo);
+    public bool Redo() => Step(_redo, _undo);
+
+    private bool Step(List<List<MidiTrack>> from, List<List<MidiTrack>> to)
+    {
+        if (from.Count == 0) return false;
+        to.Add([.. Tracks]);
+        Tracks = from[^1];
+        from.RemoveAt(from.Count - 1);
+        if (Selected is { } s && Clip(s.Track, s.Clip) is null) Selected = null;
+        Write();
+        return true;
+    }
+
+    /// <summary>A .mid as a new clip at <paramref name="at"/> (an undo step).</summary>
+    public void Import(string track, string path, double at)
+    {
+        if (studio.Project is not { } p) return;
+        Checkpoint();
+        Tracks = MidiTracks.Import(p, track, path, at).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList();
+        var added = Track(track)?.Clips?.FirstOrDefault(c => Math.Abs(c.Start - Math.Max(0, at)) < 0.001);
+        if (added is not null) Selected = (track, added.Id);
+        Bump();
+    }
+
+    // ---- Clip arithmetic (as Live: a clip that lands on others cuts them back) ------------------
+
+    public static string NewId(MidiTrack track)
+    {
+        int n = 1;
+        while ((track.Clips ?? []).Any(c => c.Id == $"c{n}")) n++;
+        return $"c{n}";
+    }
+
+    /// <summary>The track's clips with <paramref name="clip"/> placed: others under it are cut back.</summary>
+    public static List<MidiClip> Place(MidiTrack track, MidiClip clip, IEnumerable<MidiClip>? others = null)
+    {
+        var result = new List<MidiClip>();
+        int next = 1;
+        string Fresh()
+        {
+            string id;
+            do id = $"c{next++}"; while ((track.Clips ?? []).Any(c => c.Id == id) || result.Any(c => c.Id == id) || id == clip.Id);
+            return id;
+        }
+        foreach (var c in others ?? (track.Clips ?? []).Where(c => c.Id != clip.Id))
+            foreach (var part in MidiTracks.Carve(c, clip.Start, clip.Start + clip.Length))
+                result.Add(result.Any(r => r.Id == part.Id) || part.Id == clip.Id ? part with { Id = Fresh() } : part);
+        result.Add(clip);
+        return result;
+    }
+
+    /// <summary>Splits a clip at song time <paramref name="at"/> into two that play as before.</summary>
+    public static List<MidiClip> Split(MidiTrack track, MidiClip clip, double at)
+    {
+        if (at <= clip.Start + 0.005 || at >= clip.Start + clip.Length - 0.005) return [.. track.Clips ?? []];
+        var right = MidiTracks.Shift(clip, at - clip.Start) with { Id = NewId(track), Start = at, Length = clip.Start + clip.Length - at };
+        return (track.Clips ?? []).SelectMany(c => c.Id == clip.Id ? new[] { clip with { Length = at - clip.Start }, right } : [c]).ToList();
+    }
+
+    /// <summary>The notes a clip plays in song time, with which loop pass each is (0: the first).</summary>
+    public static IEnumerable<(MidiNote Note, int Pass)> Played(MidiClip c)
+    {
+        double span = c.Loop > 0 ? Math.Min(c.Loop, c.Length) : c.Length;
+        var notes = c.Notes.Where(n => n.Time >= 0 && n.Time < span).ToList();
+        for (int pass = 0; ; pass++)
+        {
+            double offset = pass * (c.Loop > 0 ? c.Loop : 0);
+            if (offset >= c.Length - 1e-9 || (pass > 0 && c.Loop <= 0)) yield break;
+            foreach (var n in notes)
+            {
+                double at = offset + n.Time;
+                if (at < c.Length) yield return (n with { Time = c.Start + at, Length = Math.Max(0.01, Math.Min(n.Length, c.Length - at)) }, pass);
+            }
+        }
+    }
+}

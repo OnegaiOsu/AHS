@@ -61,6 +61,13 @@ public sealed class DetailPanel : DockPanel
     {
         var lane = _timeline().Editing.SelectedLane;
         var p = _studio.Project;
+        if (p is not null && Midi.MidiStore.TrackOf(lane) is { } trackId && _studio.Midi.Track(trackId) is { } track)
+        {
+            _title.Text = track.Name;
+            _body.Content = _device ? new DeviceView(_studio, lane!, Refresh, _timeline)
+                : new Midi.PianoRollView(_studio, _studio.Midi, _timeline().Editing, trackId, _timeline().StartPoint);
+            return;
+        }
         var entry = p?.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase));
         if (p is null || entry is null)
         {
@@ -243,7 +250,8 @@ public sealed class DeviceView : ScrollViewer
         var p = studio.Project!;
         var chain = Chains.Load(p).Of(lane);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
-        row.Children.Add(Fixed("Sample", "box · pitch"));
+        if (chain.Instrument is { } instrument) row.Children.Add(InstrumentPanel(instrument));
+        else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "Instrument", Midi.MidiStore.TrackOf(lane) is null ? "box · pitch" : "double-click one in Plug-ins"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
         if (chain.Devices.Count == 0)
             row.Children.Add(new TextBlock { Text = $"No devices: double-click a plug-in or built-in device in the browser's Plug-ins to process {lane}'s sample.", Foreground = Look.MutedBrush, Width = 260, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
@@ -262,6 +270,34 @@ public sealed class DeviceView : ScrollViewer
         }
         row.Children.Add(actions);
         Content = row;
+    }
+
+    /// <summary>The lane's instrument (a MIDI track's, or a drum lane playing a note): on/off, its window, remove.</summary>
+    private Control InstrumentPanel(ChainDevice i)
+    {
+        var p = _studio.Project!;
+        bool open = _studio.Plugins.IsOpen(PluginService.EditorKey(p.OutDir, _lane, i.Id));
+        var window = new Button { Content = open ? "Window open" : "Open window", IsEnabled = LaneChain.Installed(i) };
+        ToolTip.SetTip(window, "The instrument's window: choose its sound; it is kept when you close it");
+        window.Click += (_, _) => Run(() => Chains.OpenEditor(p, _studio.Plugins, _studio.Engine, _lane, i.Id));
+        var remove = new Button { Content = "✕", Padding = new Thickness(6, 0) };
+        remove.Click += (_, _) => Run(() => { Chains.RemoveInstrument(p, _lane); return Task.CompletedTask; });
+        var power = new ToggleButton { Content = i.Bypass ? "○" : "●", IsChecked = !i.Bypass, Padding = new Thickness(6, 0) };
+        power.Click += (_, _) => Run(() => { Chains.InstrumentSettings(p, _lane, new ChainEndpoints.InstrumentSettings(null, null, null, null, !i.Bypass)); return Task.CompletedTask; });
+        return new Border
+        {
+            Width = 240, Background = Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8), BorderBrush = Look.AccentBrush, BorderThickness = new Thickness(1),
+            Child = new StackPanel
+            {
+                Spacing = 6,
+                Children =
+                {
+                    new DockPanel { Children = { new Border { Child = remove, [DockPanel.DockProperty] = Dock.Right }, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { power, new TextBlock { Text = i.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } } } },
+                    window,
+                    Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed on this computer", 11),
+                },
+            },
+        };
     }
 
     private static Control Fixed(string name, string detail) => new Border

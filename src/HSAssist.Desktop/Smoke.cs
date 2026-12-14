@@ -47,7 +47,8 @@ public static class Smoke
                     foreach (string l in FrameStats.Report()) line("  " + l);
                     line($"process after: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
                     EditCheck(timeline.Editing, studio, line);
-                    DetailCheck(window, studio, line, Path.ChangeExtension(picture, ".detail.png"), done);
+                    DetailCheck(window, studio, line, Path.ChangeExtension(picture, ".detail.png"),
+                        () => MidiCheck(window, studio, line, Path.ChangeExtension(picture, ".midi.png"), done));
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
@@ -136,6 +137,48 @@ public static class Smoke
             var added = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Last();
             HSAssist.Server.Chains.RemoveDevice(p, lane, added.Id);
             line($"  {(HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count == before ? "ok  " : "FAIL")} removed again");
+            done();
+        }, TimeSpan.FromSeconds(1.5));
+    }
+
+    /// <summary>A MIDI track: a clip, notes, loop, duplicate, split, undo; a picture of the piano roll; then it is removed again.</summary>
+    private static void MidiCheck(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
+    {
+        var view = window.ProjectView!;
+        var midi = studio.Midi;
+        var p = studio.Project!;
+        void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+        line("midi check:");
+        int tracksBefore = midi.Tracks.Count;
+        var track = midi.Add();
+        double barStart = p.Grid.TimeAt(4 * p.Grid.BeatsPerBar), bar = p.Grid.TimeAt(5 * p.Grid.BeatsPerBar) - barStart;
+        var clip = new HSAssist.Server.MidiClip("c1", barStart, bar, [new(0, 0.1, 60, 0.8), new(bar / 2, 0.1, 64, 0.8)]);
+        midi.Checkpoint();
+        midi.SetClips(track.Id, [clip]);
+        midi.Selected = (track.Id, "c1");
+        Check($"a one-bar clip with 2 notes on {track.Name}", HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 2);
+        midi.Checkpoint();
+        midi.SetClip(track.Id, clip with { Length = bar * 4, Loop = bar });
+        Check($"looped over 4 bars: {HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count} notes play", HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
+        var t = midi.Track(track.Id)!;
+        midi.Checkpoint();
+        midi.SetClips(track.Id, Midi.MidiStore.Split(t, t.Clips![0], barStart + bar * 1.5));
+        Check($"split in the middle: {midi.Track(track.Id)!.Clips!.Count} clips, still {HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count} notes",
+              midi.Track(track.Id)!.Clips!.Count == 2 && HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
+        midi.Undo();
+        Check("undo the split: one clip", midi.Track(track.Id)!.Clips!.Count == 1);
+        var saved = HSAssist.Server.MidiTracks.Load(p).Tracks.FirstOrDefault(x => x.Id == track.Id);
+        Check($"midi.json has the track with {saved?.Clips?.Count ?? 0} clip(s)", saved?.Clips?.Count == 1);
+        view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);
+        view.Timeline.Rebuild();
+        view.Detail.Show(device: false);
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
+            line($"  picture: {picture}");
+            midi.Remove(track.Id);
+            Check($"track removed again ({midi.Tracks.Count} tracks, {tracksBefore} before)", midi.Tracks.Count == tracksBefore);
             done();
         }, TimeSpan.FromSeconds(1.5));
     }
