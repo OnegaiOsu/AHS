@@ -63,42 +63,112 @@ public static class Paints
 /// <summary>
 /// One lane's track: a clip box per section in the lane's colour, the grid, and its hits (fill height
 /// by velocity). The drawing is recorded once per view and project state and replayed when only the
-/// playhead moved, so the playhead's frames cost a picture replay here.
+/// playhead or the selection changed. Editing as in the web editor and Live: click empty space to add
+/// a hit (on the grid), click a hit (or right-click it) to remove it, drag a hit to move it (Ctrl:
+/// copy), drag empty space to select time (across lanes too), drag inside the selection to move what
+/// it holds (Ctrl: copy).
 /// </summary>
-public sealed class LaneTrack(Studio studio, TimelineView view, InstrumentEntry lane) : SkiaControl
+public sealed class LaneTrack : SkiaControl
 {
+    private readonly Studio _studio;
+    private readonly TimelineView _view;
+    private readonly Editing _editing;
+    private readonly Func<Avalonia.Input.PointerEventArgs, string?> _laneUnder;
     private SKPicture? _picture;
-    private (int View, int Project, float W, float H) _key;
+    private (int View, int Project, float W, float H, int Division) _key;
+    private Gesture? _gesture;
 
-    public InstrumentEntry Lane { get; } = lane;
+    private sealed class Gesture
+    {
+        public required string Kind;          // "hit", "selection", "select"
+        public required double DownX, DownTime;
+        public DrumHit? Hit;
+        public bool Moved;
+    }
+
+    public LaneTrack(Studio studio, TimelineView view, Editing editing, InstrumentEntry lane, Func<Avalonia.Input.PointerEventArgs, string?> laneUnder)
+    {
+        _studio = studio;
+        _view = view;
+        _editing = editing;
+        _laneUnder = laneUnder;
+        Lane = lane;
+        Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+    }
+
+    public InstrumentEntry Lane { get; }
+
+    /// <summary>A hit's box: a grid cell wide (between 4 and 14 px).</summary>
+    public static float HitWidth(int division, double pps, double beatSeconds) =>
+        (float)Math.Clamp(beatSeconds / Math.Max(1, division) * pps * 0.8, 4, 14);
+
+    private static double BeatSeconds(BeatGrid g) => g.BeatTimes.Count > 1 ? (g.BeatTimes[^1] - g.BeatTimes[0]) / (g.BeatTimes.Count - 1) : 0.5;
+
+    private DrumHit[] Hits() => _studio.Project?.Hits.Where(h => string.Equals(h.Instrument, Lane.Id, StringComparison.OrdinalIgnoreCase)).ToArray() ?? [];
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
-        if (studio.Project is not { } p) return null;
-        var hits = p.Hits.Where(h => string.Equals(h.Instrument, Lane.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (_studio.Project is not { } p) return null;
+        var hits = Hits();
         var plan = p.Plan();
         var grid = p.Grid;
-        double start = view.Start, pps = view.PxPerSec;
-        int division = view.Division(grid), viewVersion = view.Version, projectVersion = studio.Version;
+        double start = _view.Start, pps = _view.PxPerSec;
+        int division = _editing.Division(grid), viewVersion = _view.Version, projectVersion = _studio.Version;
         var colour = Paints.Lane(Lane.Type);
+        float width = HitWidth(division, pps, BeatSeconds(grid));
+        bool muted = _editing.Silenced().Contains(Lane.Id, StringComparer.OrdinalIgnoreCase);
+        // What changes without a new picture: the selection, a dragged selection or hit.
+        var selection = _editing.Covers(Lane.Id) ? _editing.Selection : null;
+        var dragging = _editing.Dragging;
+        var moving = _editing.MovingHit is { } m && string.Equals(m.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? m : ((string, double, double)?)null;
         return (canvas, w, h) =>
         {
-            var key = (viewVersion, projectVersion, w, h);
+            var key = (viewVersion, projectVersion, w, h, division);
             if (_picture is null || key != _key)
             {
                 _picture?.Dispose();
                 using var recorder = new SKPictureRecorder();
                 var c = recorder.BeginRecording(new SKRect(0, 0, w, h));
-                Draw(c, w, h, hits, plan, grid, start, pps, division, colour);
+                Draw(c, w, h, hits, plan, grid, start, pps, division, colour, width);
                 _picture = recorder.EndRecording();
                 _key = key;
             }
-            canvas.DrawPicture(_picture);
+            if (muted)
+            {
+                // A silenced lane (muted, or not soloed while others are) is drawn faded.
+                using var layer = new SKPaint { Color = SKColors.White.WithAlpha(110) };
+                canvas.SaveLayer(layer);
+                canvas.DrawPicture(_picture);
+                canvas.Restore();
+            }
+            else canvas.DrawPicture(_picture);
+            if (selection is { } s)
+            {
+                double offset = dragging?.Offset ?? 0;
+                float x0 = (float)((s.Start + offset - start) * pps), x1 = (float)((s.End + offset - start) * pps);
+                using var fill = new SKPaint { Color = Paints.Accent.WithAlpha(36) };
+                using var edge = new SKPaint { Color = Paints.Accent };
+                canvas.DrawRect(x0, 0, x1 - x0, h, fill);
+                canvas.DrawRect((float)Math.Round(x0), 0, 2, h, edge);
+                canvas.DrawRect((float)Math.Round(x1) - 2, 0, 2, h, edge);
+                if (dragging is { } d)
+                {
+                    using var ghost = new SKPaint { Color = colour.WithAlpha(140) };
+                    foreach (var hit in hits)
+                        if (s.Contains(hit.OutputTime + 0.0005))
+                            canvas.DrawRect((float)((hit.OutputTime + d.Offset - start) * pps), 4, width, h - 8, ghost);
+                }
+            }
+            if (moving is { } mv)
+            {
+                using var ghost = new SKPaint { Color = colour.WithAlpha(150) };
+                canvas.DrawRect((float)((mv.Item3 - start) * pps), 4, width, h - 8, ghost);
+            }
         };
     }
 
-    private static void Draw(SKCanvas c, float w, float h, DrumHit[] hits, List<HSAssist.Core.Refinement.SectionPlan> plan, BeatGrid grid,
-                             double start, double pps, int division, SKColor colour)
+    private static void Draw(SKCanvas c, float w, float h, DrumHit[] hits, List<SectionPlan> plan, BeatGrid grid,
+                             double start, double pps, int division, SKColor colour, float width)
     {
         c.Clear(Paints.Bg);
         using var box = new SKPaint { Color = colour.WithAlpha(22) };
@@ -111,10 +181,8 @@ public sealed class LaneTrack(Studio studio, TimelineView view, InstrumentEntry 
             c.DrawRect(x0 + 0.5f, 0.5f, x1 - x0 - 1, h - 1, edge);
         }
         Paints.Grid(c, grid, start, pps, w, h, division);
-        // A hit is a box a grid cell wide (at least 4 px), as tall as its velocity (40 % to full).
-        double cell = division > 0 ? 0.5 / division * pps : 6;
-        float width = (float)Math.Clamp(cell * 0.8, 4, 14);
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
+        using var gap = new SKPaint { Color = Paints.Bg, IsAntialias = false };
         float full = h - 8;
         foreach (var hit in hits)
         {
@@ -123,8 +191,109 @@ public sealed class LaneTrack(Studio studio, TimelineView view, InstrumentEntry 
             fill.Color = hit.Silent ? colour.WithAlpha(70) : colour;
             float height = Math.Max(4, full * (float)(0.4 + 0.6 * hit.Velocity));
             c.DrawRect(x, 4 + full - height, width, height, fill);
+            c.DrawRect(x + width - 1, 4 + full - height, 1, height, gap);      // neighbours stay apart
         }
     }
+
+    // ---- Editing -----------------------------------------------------------------------------
+
+    private DrumHit? HitAt(double x)
+    {
+        if (_studio.Project is not { } p) return null;
+        float width = HitWidth(_editing.Division(p.Grid), _view.PxPerSec, BeatSeconds(p.Grid));
+        double t = _view.Time(x);
+        return Hits().Where(h => !h.Silent && (t - h.OutputTime) * _view.PxPerSec is >= -3 and var dx && dx <= width + 3)
+                     .OrderBy(h => Math.Abs(h.OutputTime - t)).FirstOrDefault();
+    }
+
+    protected override void OnPointerPressed(Avalonia.Input.PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var point = e.GetCurrentPoint(this);
+        double x = point.Position.X, t = _view.Time(x);
+        _editing.SelectedLane = Lane.Id;
+        if (point.Properties.IsRightButtonPressed)
+        {
+            if (HitAt(x) is { } hit) Say(_editing.RemoveHit(Lane.Id, hit.Time));
+            e.Handled = true;
+            return;
+        }
+        if (!point.Properties.IsLeftButtonPressed) return;
+        e.Pointer.Capture(this);
+        e.Handled = true;
+        if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Hit = near }; return; }
+        if (_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(t)) { _gesture = new Gesture { Kind = "selection", DownX = x, DownTime = t }; return; }
+        _gesture = new Gesture { Kind = "select", DownX = x, DownTime = t };
+    }
+
+    protected override void OnPointerMoved(Avalonia.Input.PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (_gesture is not { } g) return;
+        double x = e.GetPosition(this).X;
+        if (!g.Moved && Math.Abs(x - g.DownX) < 4) return;
+        g.Moved = true;
+        double t = _view.Time(x);
+        bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
+        switch (g.Kind)
+        {
+            case "hit":
+                _editing.MovingHit = (Lane.Id, g.Hit!.Time, _editing.SnapTime(g.Hit.OutputTime + (x - g.DownX) / _view.PxPerSec));
+                break;
+            case "selection" when _editing.Selection is { } s:
+                _editing.Dragging = (_editing.SnapTime(s.Start + t - g.DownTime) - s.Start, ctrl);
+                break;
+            case "select":
+            {
+                double a = _editing.SnapTime(g.DownTime), b = _editing.SnapTime(Math.Clamp(t, 0, _view.Duration));
+                var order = (_studio.Project?.Instruments ?? []).ToList();
+                string? over = _laneUnder(e);
+                int i = order.IndexOf(Lane.Id), j = over is null ? i : order.IndexOf(over);
+                if (j < 0) j = i;
+                var lanes = order.Skip(Math.Min(i, j)).Take(Math.Abs(i - j) + 1).ToList();
+                _editing.Select(new Span(Math.Min(a, b), Math.Max(a, b)), lanes);
+                break;
+            }
+        }
+        Invalidate();
+    }
+
+    protected override void OnPointerReleased(Avalonia.Input.PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_gesture is not { } g) return;
+        _gesture = null;
+        e.Pointer.Capture(null);
+        bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
+        switch (g.Kind)
+        {
+            case "hit" when !g.Moved:
+                Say(_editing.RemoveHit(Lane.Id, g.Hit!.Time));
+                break;
+            case "hit":
+                var to = _editing.MovingHit?.To ?? g.Hit!.OutputTime;
+                _editing.MovingHit = null;
+                if (Math.Abs(to - g.Hit!.OutputTime) > 0.002) Say(_editing.MoveHit(Lane.Id, g.Hit.Time, to, ctrl));
+                break;
+            case "selection" when g.Moved:
+                double offset = _editing.Dragging?.Offset ?? 0;
+                _editing.Dragging = null;
+                Say(_editing.Drop(offset, ctrl));
+                break;
+            case "select" when g.Moved:
+                break;
+            default:
+                // A click on empty space (or inside the selection) adds a hit there; a selection elsewhere is dropped.
+                if (g.Kind == "select") _editing.Select(null, null);
+                Say(_editing.AddHit(Lane.Id, g.DownTime));
+                break;
+        }
+        Invalidate();
+    }
+
+    private void Invalidate() => InvalidateVisual();
+
+    private void Say(string message) { if (message.Length > 0) _studio.Say(message, info: true); }
 }
 
 /// <summary>An audio track (the song, or a stem): its waveform from cached tiles over the grid.</summary>

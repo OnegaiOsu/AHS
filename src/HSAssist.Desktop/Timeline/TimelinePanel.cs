@@ -5,7 +5,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using HSAssist.Core.Refinement;
 using HSAssist.Server.Playback;
 
 namespace HSAssist.Desktop.Timeline;
@@ -14,11 +16,13 @@ namespace HSAssist.Desktop.Timeline;
 /// The arrangement: the ruler, the song's waveform, one track per lane (heads on the left), the
 /// playhead over them and a scrollbar under them. Ctrl+wheel zooms around the pointer, Shift+wheel
 /// (or a sideways swipe, or a plain wheel over the ruler) scrolls the song, a plain wheel scrolls
-/// the lanes; + and - zoom, 0 fits the song, F follows the playhead. A click sets where Play starts.
+/// the lanes; + and - zoom, 0 fits the song, F follows the playhead. In the ruler: click to set
+/// where Play starts, drag to select time on every lane, click a section to select it; the loop
+/// brace as in Live (drag its middle or ends, drag the empty strip for a new one, click to select it).
 /// </summary>
 public sealed class TimelinePanel : Grid
 {
-    public const double HeadWidth = 200, RulerHeight = 46, SongHeight = 70, LaneHeight = 64;
+    public const double HeadWidth = 220, RulerHeight = 46, SongHeight = 70, LaneHeight = 64;
     private readonly Studio _studio;
     private readonly Func<double> _cursor;
     private readonly Action<double> _setCursor;
@@ -31,19 +35,31 @@ public sealed class TimelinePanel : Grid
     private Waveform? _wave;
     private (double Position, long At, bool Playing) _clock;
     private bool _animating, _syncingScroll, _simulated;
+    /// <summary>The brace was clicked last: the arrows move it.</summary>
+    private bool _braceFocus;
+    private RulerGesture? _rulerGesture;
+
+    private sealed class RulerGesture
+    {
+        public required string Kind;          // "start", "end", "move", "draw", "select", "seek"
+        public required double DownX, DownTime;
+        public Span? Original;
+        public bool Moved;
+    }
 
     public TimelinePanel(Studio studio, Func<double> cursor, Action<double> setCursor)
     {
         _studio = studio;
         _cursor = cursor;
         _setCursor = setCursor;
+        Editing = new Editing(studio, _view);
         RowDefinitions = new RowDefinitions($"{RulerHeight},*,Auto");
         ColumnDefinitions = new ColumnDefinitions($"{HeadWidth},*");
         ClipToBounds = true;
 
         var rulerHead = new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1), Child = Look.Dim("  Arrangement", 12) };
         Children.Add(rulerHead);
-        _ruler = new Ruler(studio, _view, () => null);
+        _ruler = new Ruler(studio, _view, () => Editing.Loop is { } l ? (l.Start, l.End, Editing.LoopOn) : null);
         SetColumn(_ruler, 1);
         Children.Add(_ruler);
 
@@ -82,13 +98,17 @@ public sealed class TimelinePanel : Grid
         _view.Changed += OnViewChanged;
         _tracks.SizeChanged += (_, e) => _view.SetWidth(e.NewSize.Width);
         studio.StatusChanged += OnStatus;
+        Editing.Changed += OnEditingChanged;
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        _ruler.PointerPressed += (_, e) => Seek(e);
-        _tracks.PointerPressed += (_, e) => Seek(e);
+        AddHandler(PointerPressedEvent, (_, _) => _braceFocus = false, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        _ruler.PointerPressed += OnRulerPressed;
+        _ruler.PointerMoved += OnRulerMoved;
+        _ruler.PointerReleased += OnRulerReleased;
         Rebuild();
     }
 
     public TimelineView View => _view;
+    public Editing Editing { get; }
 
     /// <summary>After opening a project, or an edit that adds or removes lanes.</summary>
     public void Rebuild()
@@ -97,48 +117,160 @@ public sealed class TimelinePanel : Grid
         _tracks.Children.Clear();
         if (_studio.Project is not { } p) return;
         _view.Duration = p.Mix.DurationSeconds;
-        var mix = p.Mix;
-        _ = Task.Run(() =>
+        if (_wave is null)
         {
-            var wave = new Waveform(mix);
-            Dispatcher.UIThread.Post(() => { _wave = wave; Redraw(); });
-        });
-        AddRow(Head("Song", "the mix", Look.LineStrong), new WaveTrack(_studio, _view, () => _wave, Look.InkMuted), SongHeight);
-        foreach (var lane in p.Lanes)
-        {
-            var sample = p.LaneSamples(lane.Id).Files.FirstOrDefault();
-            var colour = Paints.Lane(lane.Type);
-            AddRow(Head(lane.Name ?? Capital(lane.Id), sample is null ? "no sample" : Path.GetFileNameWithoutExtension(sample), Color.FromRgb(colour.Red, colour.Green, colour.Blue)),
-                   new LaneTrack(_studio, _view, lane), LaneHeight);
+            var mix = p.Mix;
+            _ = Task.Run(() =>
+            {
+                var wave = new Waveform(mix);
+                Dispatcher.UIThread.Post(() => { _wave = wave; Redraw(); });
+            });
         }
-        if (p.Lanes.Count == 0) AddRow(Head("No lanes yet", "Ctrl+T adds one (next build)", Look.LineStrong), new Border { Background = Look.BgBrush }, LaneHeight);
+        AddRow(SongHead(), new WaveTrack(_studio, _view, () => _wave, Look.InkMuted), SongHeight);
+        foreach (var lane in p.Lanes)
+            AddRow(LaneHead(lane), new LaneTrack(_studio, _view, Editing, lane, LaneUnder), LaneHeight);
+        if (p.Lanes.Count == 0)
+            AddRow(new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes yet: Ctrl+T adds one.", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
+                   new Border { Background = Look.BgBrush }, LaneHeight);
     }
 
     private static string Capital(string id) => id.Length == 0 ? id : char.ToUpperInvariant(id[0]) + id[1..];
 
     private void AddRow(Control head, Control track, double height)
     {
-        head.Height = track.Height = height;
+        head.Height = height;
         _heads.Children.Add(head);
         _tracks.Children.Add(new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1), Child = track, Height = height });
     }
 
-    private static Control Head(string name, string detail, Color colour) => new Border
+    /// <summary>The lane whose row is under the pointer (a selection dragged across lanes).</summary>
+    private string? LaneUnder(PointerEventArgs e)
+    {
+        double y = e.GetPosition(_tracks).Y, top = 0;
+        foreach (var child in _tracks.Children)
+        {
+            double h = child.Bounds.Height;
+            if (y >= top && y < top + h) return child is Border { Child: LaneTrack t } ? t.Lane.Id : null;
+            top += h;
+        }
+        return null;
+    }
+
+    private Control SongHead() => new Border
     {
         Background = Look.RaisedBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1),
         Child = new DockPanel
         {
             Children =
             {
-                new Border { Width = 4, Background = new SolidColorBrush(colour), [DockPanel.DockProperty] = Dock.Left },
-                new StackPanel
-                {
-                    Margin = new Thickness(10, 6), Spacing = 2,
-                    Children = { Look.Label(name, 13, FontWeight.SemiBold), new TextBlock { Text = detail, Foreground = Look.MutedBrush, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis } },
-                },
+                new Border { Width = 4, Background = Look.LineStrongBrush, [DockPanel.DockProperty] = Dock.Left },
+                new StackPanel { Margin = new Thickness(10, 6), Spacing = 4, Children = { Look.Label("Song", 13, FontWeight.SemiBold), Fader("song", 1) } },
             },
         },
     };
+
+    private Slider Fader(string key, double fallback)
+    {
+        var fader = new Slider { Minimum = 0, Maximum = 1, Value = _studio.LevelOf(key, fallback), Height = 22, MinHeight = 22, Width = 120, HorizontalAlignment = HorizontalAlignment.Left };
+        ToolTip.SetTip(fader, "Volume (double-click: back to full)");
+        fader.PropertyChanged += (_, e) => { if (e.Property == RangeBase.ValueProperty) _studio.SetLevel(key, fader.Value); };
+        fader.DoubleTapped += (_, _) => fader.Value = fallback;
+        return fader;
+    }
+
+    /// <summary>A lane's head: colour, name, sample, mute and solo, volume; right-click for more; drop a sample file on it.</summary>
+    private Control LaneHead(InstrumentEntry lane)
+    {
+        var p = _studio.Project!;
+        var sample = p.LaneSamples(lane.Id).Files.FirstOrDefault();
+        var sk = Paints.Lane(lane.Type);
+        var colour = Color.FromRgb(sk.Red, sk.Green, sk.Blue);
+        var mute = Toggle("M", "Mute in playback", Editing.Muted.Contains(lane.Id), () => Editing.Toggle(Editing.Muted, lane.Id));
+        var solo = Toggle("S", "Solo in playback", Editing.Soloed.Contains(lane.Id), () => Editing.Toggle(Editing.Soloed, lane.Id));
+        var name = Look.Label(lane.Name ?? Capital(lane.Id), 13, FontWeight.SemiBold);
+        var top = new DockPanel { Children = { new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, [DockPanel.DockProperty] = Dock.Right, Children = { mute, solo } }, name } };
+        var detail = new TextBlock { Text = sample is null ? "no sample: drop one here" : Path.GetFileNameWithoutExtension(sample), Foreground = Look.MutedBrush, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis };
+        ToolTip.SetTip(detail, sample ?? "Drop a .wav from the Explorer onto this lane, or right-click > Sample…");
+        var head = new Border
+        {
+            Background = Editing.SelectedLane == lane.Id ? Look.HoverBrush : Look.RaisedBrush,
+            BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1),
+            Child = new DockPanel
+            {
+                Children =
+                {
+                    new Border { Width = 4, Background = new SolidColorBrush(colour), [DockPanel.DockProperty] = Dock.Left },
+                    new StackPanel { Margin = new Thickness(10, 4, 6, 4), Spacing = 2, Children = { top, detail, Fader(lane.Id, 1) } },
+                },
+            },
+        };
+        head.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == lane.Id) return;
+            Editing.SelectedLane = lane.Id;
+            Rebuild();
+        };
+        head.ContextMenu = new ContextMenu
+        {
+            ItemsSource = new[]
+            {
+                Item("Rename…", () => _ = Rename(lane)),
+                Item("Sample…", () => _ = PickSample(lane.Id)),
+                Item("Duplicate the lane", () => Run(p2 => Editing.SelectedLane = p2.DuplicateInstrument(lane.Id))),
+                Item("Remove the lane", () => Run(p2 => p2.RemoveInstrument(lane.Id))),
+            },
+        };
+        DragDrop.SetAllowDrop(head, true);
+        head.AddHandler(DragDrop.DropEvent, (_, e) =>
+        {
+            var path = e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).FirstOrDefault(f => f is not null && f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase));
+            if (path is not null) Run(p2 => p2.SetLaneSamples(lane.Id, [path]));
+        });
+        return head;
+    }
+
+    private static MenuItem Item(string header, Action action)
+    {
+        var item = new MenuItem { Header = header };
+        item.Click += (_, _) => action();
+        return item;
+    }
+
+    private static ToggleButton Toggle(string label, string tip, bool on, Action toggle)
+    {
+        var b = new ToggleButton { Content = label, IsChecked = on, Padding = new Thickness(6, 0), FontSize = 11, MinWidth = 22, Height = 20 };
+        ToolTip.SetTip(b, tip);
+        b.Click += (_, _) => toggle();
+        return b;
+    }
+
+    /// <summary>A lane edit (one undo step), then the lanes are built again.</summary>
+    private void Run(Action<HSAssist.Server.ProjectSession> change)
+    {
+        if (_studio.Project is not { } p) return;
+        try { change(p); _studio.Changed(); Rebuild(); }
+        catch (Exception e) when (e is ArgumentException or IOException) { _studio.Say(e.Message); }
+    }
+
+    private void Say(string message) { if (message.Length > 0) _studio.Say(message, info: true); }
+
+    private async Task Rename(InstrumentEntry lane)
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner) return;
+        string? name = await Prompt.Ask(owner, $"Name for this {lane.Type} lane (empty: the type's name)", lane.Name ?? "");
+        if (name is not null) Run(p => p.SetInstrument(lane.Id, string.IsNullOrWhiteSpace(name) ? null : name, lane.Note));
+    }
+
+    private async Task PickSample(string lane)
+    {
+        if (TopLevel.GetTopLevel(this) is not { } top) return;
+        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"Sample for {lane}", AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }],
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Run(p => p.SetLaneSamples(lane, [path]));
+    }
 
     // ---- View --------------------------------------------------------------------------------
 
@@ -150,6 +282,15 @@ public sealed class TimelinePanel : Grid
         _scroll.ViewportSize = _view.Visible;
         _scroll.Value = _view.Start;
         _syncingScroll = false;
+        Redraw();
+    }
+
+    private void OnEditingChanged()
+    {
+        _studio.Loop = Editing.LoopOn && Editing.Loop is { } l ? [l.Start, l.End] : null;
+        var silenced = Editing.Silenced();
+        _studio.Silenced = silenced;
+        _studio.ApplyMix();
         Redraw();
     }
 
@@ -180,29 +321,147 @@ public sealed class TimelinePanel : Grid
 
     private double PlayheadX() => Math.Clamp(_view.X(PlayheadTime()), 0, _view.Width);
 
-    private void Seek(PointerPressedEventArgs e)
+    private void SeekTo(double t)
     {
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        double t = Math.Clamp(_view.Time(e.GetPosition(_tracks).X), 0, _view.Duration);
+        t = Math.Clamp(t, 0, _view.Duration);
         _setCursor(t);
         if (_clock.Playing && _studio.Project is { } p) _studio.Background(() => _studio.Engine.Play(p, t, _studio.Mix()), "Play");
         _playhead.InvalidateVisual();
     }
 
-    public void Key(Key key)
+    // ---- Ruler: seek, select time, sections, loop brace --------------------------------------
+
+    private void OnRulerPressed(object? sender, PointerPressedEventArgs e)
     {
-        switch (key)
+        var point = e.GetCurrentPoint(_ruler);
+        double x = point.Position.X, y = point.Position.Y, t = _view.Time(x);
+        bool inBrace = y >= Ruler.BraceTop && y < Ruler.BraceTop + Ruler.BraceHeight;
+        if (point.Properties.IsRightButtonPressed && inBrace)
         {
-            case Avalonia.Input.Key.OemPlus or Avalonia.Input.Key.Add: _view.ZoomBy(1.5, PlayheadX()); break;
-            case Avalonia.Input.Key.OemMinus or Avalonia.Input.Key.Subtract: _view.ZoomBy(1 / 1.5, PlayheadX()); break;
-            case Avalonia.Input.Key.D0 or Avalonia.Input.Key.NumPad0: _view.Fit(); break;
-            case Avalonia.Input.Key.F: _view.Follow = !_view.Follow; break;
+            Editing.SetLoop(null);
+            e.Handled = true;
+            return;
         }
+        if (!point.Properties.IsLeftButtonPressed) return;
+        e.Pointer.Capture(_ruler);
+        e.Handled = true;
+        if (y < Ruler.SectionsHeight)
+        {
+            // A section's strip selects the section on every lane.
+            if (_studio.Project?.Plan().FirstOrDefault(s => t >= s.Start && t < s.End) is { } section)
+                Editing.Select(new Span(Math.Max(0, section.Start), Math.Min(_view.Duration, section.End)), null);
+            return;
+        }
+        if (inBrace)
+        {
+            _braceFocus = true;
+            var loop = Editing.Loop;
+            string kind = loop is { } l && Math.Abs(_view.X(l.Start) - x) < 6 ? "start"
+                : loop is { } l2 && Math.Abs(_view.X(l2.End) - x) < 6 ? "end"
+                : loop is { } l3 && l3.Contains(t) ? "move" : "draw";
+            _rulerGesture = new RulerGesture { Kind = kind, DownX = x, DownTime = t, Original = loop };
+            return;
+        }
+        _rulerGesture = new RulerGesture { Kind = "seek", DownX = x, DownTime = t };
+    }
+
+    private void OnRulerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_rulerGesture is not { } g) return;
+        double x = e.GetPosition(_ruler).X, t = Math.Clamp(_view.Time(x), 0, _view.Duration);
+        if (!g.Moved && Math.Abs(x - g.DownX) < 4) return;
+        g.Moved = true;
+        double snapped = Editing.SnapTime(t);
+        switch (g.Kind)
+        {
+            case "move" when g.Original is { } o:
+                double d = Editing.SnapTime(o.Start + t - g.DownTime) - o.Start;
+                Editing.SetLoop(new Span(Math.Max(0, o.Start + d), o.End + d));
+                break;
+            case "start" when g.Original is { } o: Editing.SetLoop(new Span(Math.Min(snapped, o.End - 0.05), o.End)); break;
+            case "end" when g.Original is { } o: Editing.SetLoop(new Span(o.Start, Math.Max(snapped, o.Start + 0.05))); break;
+            case "draw":
+                double a = Editing.SnapTime(g.DownTime);
+                Editing.SetLoop(new Span(Math.Min(a, snapped), Math.Max(a, snapped)), on: true);
+                break;
+            case "seek" or "select":
+                g.Kind = "select";
+                double a2 = Editing.SnapTime(g.DownTime);
+                Editing.Select(new Span(Math.Min(a2, snapped), Math.Max(a2, snapped)), null);
+                break;
+        }
+    }
+
+    private void OnRulerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_rulerGesture is not { } g) return;
+        _rulerGesture = null;
+        e.Pointer.Capture(null);
+        if (g.Moved) return;
+        if (g.Kind is "move" or "start" or "end") Editing.SelectLoop();      // a click on the brace selects what it holds
+        else if (g.Kind == "seek") SeekTo(g.DownTime);
+    }
+
+    // ---- Keys ----------------------------------------------------------------------------------
+
+    /// <summary>The arrangement's keys (Live's where it has them). Returns false for a key it does not use.</summary>
+    public bool Key(KeyEventArgs e)
+    {
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (_braceFocus && e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right or Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
+        {
+            int dir = e.Key is Avalonia.Input.Key.Right or Avalonia.Input.Key.Up ? 1 : -1;
+            if (e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right) Editing.NudgeLoop(dir, 0, 0);
+            else if (ctrl) Editing.NudgeLoop(0, 0, dir);
+            else Editing.NudgeLoop(0, dir, 0);
+            return true;
+        }
+        switch (e.Key)
+        {
+            case Avalonia.Input.Key.OemPlus or Avalonia.Input.Key.Add when !ctrl: _view.ZoomBy(1.5, PlayheadX()); return true;
+            case Avalonia.Input.Key.OemMinus or Avalonia.Input.Key.Subtract when !ctrl: _view.ZoomBy(1 / 1.5, PlayheadX()); return true;
+            case Avalonia.Input.Key.D0 or Avalonia.Input.Key.NumPad0 when !ctrl: _view.Fit(); return true;
+            case Avalonia.Input.Key.F when !ctrl: _view.Follow = !_view.Follow; Say($"Follow {(_view.Follow ? "on" : "off")}"); return true;
+            case Avalonia.Input.Key.C when ctrl: Say(Editing.Copy()); return true;
+            case Avalonia.Input.Key.X when ctrl: Say(Editing.Cut()); return true;
+            case Avalonia.Input.Key.V when ctrl: Say(Editing.Paste(_cursor())); return true;
+            case Avalonia.Input.Key.D when ctrl:
+                Say(Editing.Duplicate());
+                if (Editing.Selection is null) Rebuild();
+                return true;
+            case Avalonia.Input.Key.A when ctrl: Editing.SelectAll(); return true;
+            case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back: Say(Editing.Delete()); return true;
+            case Avalonia.Input.Key.Escape: Editing.Select(null, null); return true;
+            case Avalonia.Input.Key.L when ctrl && shift: Editing.SelectLoop(); return true;
+            case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection(_cursor()); return true;
+            case Avalonia.Input.Key.D1 or Avalonia.Input.Key.D2 or Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4 or Avalonia.Input.Key.D5 when ctrl:
+                Say(Editing.GridKey(e.Key - Avalonia.Input.Key.D0));
+                return true;
+            case Avalonia.Input.Key.T when ctrl && shift: Say("MIDI tracks come with the MIDI step (A5)."); return true;
+            case Avalonia.Input.Key.T when ctrl: _ = NewLane(); return true;
+        }
+        return false;
+    }
+
+    /// <summary>Ctrl+T: pick the new lane's sound type (or another sound, by name).</summary>
+    private async Task NewLane()
+    {
+        if (TopLevel.GetTopLevel(this) is not Window owner || _studio.Project is null) return;
+        var choice = await NewLaneDialog.Ask(owner, _studio.Project);
+        if (choice is not { } c) return;
+        Run(p => Editing.SelectedLane = c.Type == "perc" ? p.AddInstrument("perc", c.Name) : p.AddInstrument(c.Type));
     }
 
     // ---- Playhead ----------------------------------------------------------------------------
 
-    private double PlayheadTime() => _clock.Playing ? _clock.Position + Stopwatch.GetElapsedTime(_clock.At).TotalSeconds : _cursor();
+    private double PlayheadTime()
+    {
+        if (!_clock.Playing) return _cursor();
+        double t = _clock.Position + Stopwatch.GetElapsedTime(_clock.At).TotalSeconds;
+        // While looping the engine jumps back at the loop's end: between its reports the playhead does too.
+        if (Editing.LoopOn && Editing.Loop is { } l && t >= l.End) t = l.Start + (t - l.Start) % Math.Max(0.05, l.Length);
+        return t;
+    }
 
     private void OnStatus(EngineStatus s)
     {
@@ -220,14 +479,12 @@ public sealed class TimelinePanel : Grid
         TopLevel.GetTopLevel(this)?.RequestAnimationFrame(_ =>
         {
             _animating = false;
-            if (!_clock.Playing || !IsAttachedToVisualTree()) return;
+            if (!_clock.Playing || TopLevel.GetTopLevel(this) is null) return;
             _view.Keep(PlayheadTime());
             _playhead.InvalidateVisual();
             Animate();
         });
     }
-
-    private bool IsAttachedToVisualTree() => TopLevel.GetTopLevel(this) is not null;
 
     /// <summary>For the bench: animate as if playing from <paramref name="from"/> (no sound), for scroll and zoom numbers.</summary>
     public void SimulatePlay(double from, bool on)

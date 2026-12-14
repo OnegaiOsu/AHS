@@ -1,0 +1,235 @@
+using HSAssist.Core.Beats;
+using HSAssist.Server;
+
+namespace HSAssist.Desktop.Timeline;
+
+/// <summary>A time range in song seconds.</summary>
+public readonly record struct Span(double Start, double End)
+{
+    public double Length => End - Start;
+    public bool Contains(double t) => t >= Start && t < End;
+}
+
+/// <summary>
+/// The arrangement's editing state, as in Live: the time selection (over some lanes, or all), the
+/// clipboard, the loop brace and switch, mutes and solos, and the grid (division, triplets, snap).
+/// Edits go to the project as one undo step each; <see cref="Changed"/> asks for a redraw.
+/// </summary>
+public sealed class Editing(Studio studio, TimelineView view)
+{
+    /// <summary>The time selection, or null.</summary>
+    public Span? Selection { get; private set; }
+    /// <summary>The lanes the selection covers; null: every lane.</summary>
+    public IReadOnlyList<string>? SelectionLanes { get; private set; }
+    /// <summary>While a selection is dragged: how far (seconds), and whether it copies (Ctrl).</summary>
+    public (double Offset, bool Copy)? Dragging { get; set; }
+    /// <summary>While a hit is dragged: its lane, its time and where it would land.</summary>
+    public (string Lane, double From, double To)? MovingHit { get; set; }
+
+    public Span? Loop { get; private set; }
+    public bool LoopOn { get; private set; }
+    public HashSet<string> Muted { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public HashSet<string> Soloed { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The lane last clicked (paste target, Ctrl+D with no selection, the detail view).</summary>
+    public string? SelectedLane { get; set; }
+
+    /// <summary>Cells per beat when the grid is fixed (Ctrl+1/2 change it); 0 follows the zoom.</summary>
+    public int FixedDivision { get; private set; }
+    public bool Triplets { get; private set; }
+    public bool Snap { get; private set; } = true;
+
+    private (double Length, Dictionary<string, List<double>> Lanes)? _clipboard;
+
+    public event Action? Changed;
+
+    private ProjectSession? Project => studio.Project;
+    private IReadOnlyList<string> LaneIds => Project?.Instruments ?? [];
+    private IReadOnlyList<string> Lanes => SelectionLanes ?? LaneIds;
+
+    // ---- Grid ------------------------------------------------------------------------------
+
+    public int Division(BeatGrid grid)
+    {
+        int d = FixedDivision > 0 ? FixedDivision : Math.Max(1, view.Division(grid));
+        return Triplets ? d * 3 / 2 : d;
+    }
+
+    public double SnapTime(double t)
+    {
+        if (!Snap || Project is not { } p) return t;
+        int d = Division(p.Grid);
+        return p.Grid.TimeAt(Math.Round(p.Grid.BeatPosition(t) * d) / d);
+    }
+
+    /// <summary>Ctrl+1 narrower, Ctrl+2 wider, Ctrl+3 triplets, Ctrl+4 snap on or off, Ctrl+5 back to following the zoom.</summary>
+    public string GridKey(int key)
+    {
+        int current = FixedDivision > 0 ? FixedDivision : Math.Max(1, Project is { } p ? view.Division(p.Grid) : 4);
+        switch (key)
+        {
+            case 1: FixedDivision = Math.Min(16, current * 2); break;
+            case 2: FixedDivision = Math.Max(1, current / 2); break;
+            case 3: Triplets = !Triplets; break;
+            case 4: Snap = !Snap; break;
+            case 5: FixedDivision = 0; break;
+        }
+        Changed?.Invoke();
+        string cells = FixedDivision > 0 ? $"1/{FixedDivision * 4}{(Triplets ? "T" : "")}" : $"follows the zoom{(Triplets ? ", triplets" : "")}";
+        return $"Grid {cells}, snap {(Snap ? "on" : "off")}";
+    }
+
+    // ---- Selection ---------------------------------------------------------------------------
+
+    public void Select(Span? span, IReadOnlyList<string>? lanes)
+    {
+        Selection = span is { Length: > 0.001 } s ? s : null;
+        SelectionLanes = Selection is null ? null : lanes;
+        Changed?.Invoke();
+    }
+
+    public bool Covers(string lane) => Selection is not null && (SelectionLanes is null || SelectionLanes.Contains(lane, StringComparer.OrdinalIgnoreCase));
+
+    public void SelectAll() { if (Project is { } p) Select(new Span(0, p.Mix.DurationSeconds), null); }
+
+    private Dictionary<string, List<double>> HitsIn(IEnumerable<string> lanes, Span s, double at) =>
+        lanes.ToDictionary(id => id, id => (Project?.Hits ?? [])
+            .Where(h => string.Equals(h.Instrument, id, StringComparison.OrdinalIgnoreCase) && !h.Silent
+                        && h.OutputTime >= s.Start - 0.0005 && h.OutputTime < s.End - 0.0005)
+            .Select(h => h.OutputTime - s.Start + at).ToList(), StringComparer.OrdinalIgnoreCase);
+
+    private static int Count(Dictionary<string, List<double>> lanes) => lanes.Values.Sum(l => l.Count);
+
+    /// <summary>Applies an edit as one undo step, then redraws. Returns a message for the status bar.</summary>
+    private string Edit(Func<ProjectSession, string> change)
+    {
+        if (Project is not { } p) return "";
+        try
+        {
+            string message = change(p);
+            studio.Changed();
+            Changed?.Invoke();
+            return message;
+        }
+        catch (ArgumentException e) { return e.Message; }
+    }
+
+    public string Copy()
+    {
+        if (Selection is not { } s) return "Select a time range first: drag over a lane (or the ruler for every lane).";
+        _clipboard = (s.Length, HitsIn(Lanes, s, 0));
+        return $"Copied {Count(_clipboard.Value.Lanes)} hits from {_clipboard.Value.Lanes.Count} lane(s).";
+    }
+
+    public string Cut()
+    {
+        string copied = Copy();
+        return Selection is null ? copied : Delete("Cut");
+    }
+
+    public string Delete(string verb = "Deleted")
+    {
+        if (Selection is not { } s) return "";
+        var lanes = Lanes.ToList();
+        return Edit(p => $"{verb} {p.DeleteHits(lanes, s.Start, s.End)} hits.");
+    }
+
+    /// <summary>At the selection's start, else at <paramref name="playhead"/>; one lane copied goes into the selected lane, several into the same lanes.</summary>
+    public string Paste(double playhead)
+    {
+        if (_clipboard is not { } clip) return "Nothing copied yet: select a time range and press Ctrl+C.";
+        double at = Selection?.Start ?? SnapTime(playhead);
+        var copied = clip.Lanes.ToList();
+        var targets = copied.Count == 1 && SelectedLane is { } lane && LaneIds.Contains(lane, StringComparer.OrdinalIgnoreCase)
+            ? [new KeyValuePair<string, List<double>>(lane, copied[0].Value)]
+            : copied.Where(c => LaneIds.Contains(c.Key, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (targets.Count == 0) return "The copied lanes are gone: select a lane to paste into.";
+        var lanes = targets.ToDictionary(t => t.Key, t => t.Value.Select(x => x + at).ToList());
+        string message = Edit(p => $"Pasted {p.PasteHits(lanes, at, at + clip.Length)} hits.");
+        Select(new Span(at, at + clip.Length), lanes.Keys.ToList());
+        return message;
+    }
+
+    /// <summary>The selection after itself (the selection moves onto the copy); with no selection, the selected lane.</summary>
+    public string Duplicate()
+    {
+        if (Selection is not { } s)
+            return SelectedLane is { } lane ? Edit(p => $"Duplicated {lane} as {p.DuplicateInstrument(lane)}.") : "";
+        var copy = HitsIn(Lanes, s, s.End);
+        string message = Edit(p => $"Duplicated {p.PasteHits(copy, s.End, s.End + s.Length)} hits.");
+        Select(new Span(s.End, s.End + s.Length), SelectionLanes);
+        return message;
+    }
+
+    /// <summary>Drops a dragged selection: moves its hits by <paramref name="offset"/>, or copies them.</summary>
+    public string Drop(double offset, bool copy)
+    {
+        if (Selection is not { } s || Math.Abs(offset) < 0.002) return "";
+        var moved = HitsIn(Lanes, s, s.Start + offset);
+        string message = Edit(p => $"{(copy ? "Copied" : "Moved")} {p.PasteHits(moved, s.Start + offset, s.End + offset, copy ? null : s.Start, copy ? null : s.End)} hits.");
+        Select(new Span(s.Start + offset, s.End + offset), SelectionLanes);
+        return message;
+    }
+
+    public string AddHit(string lane, double t) => Edit(p => { p.AddHit(lane, SnapTime(t)); return ""; });
+    public string RemoveHit(string lane, double time) => Edit(p => { p.RejectHit(lane, time); return ""; });
+    public string MoveHit(string lane, double from, double to, bool copy) =>
+        Edit(p => { if (copy) p.AddHit(lane, to); else p.MoveHit(lane, from, to); return ""; });
+
+    // ---- Loop (Live's conventions) ---------------------------------------------------------
+
+    /// <summary>Ctrl+L: loops the selection (the brace moves onto it, loop on); otherwise switches looping; with no brace yet, the section at the playhead.</summary>
+    public void LoopSelection(double playhead)
+    {
+        if (Selection is { } s && (Loop is not { } l || Math.Abs(l.Start - s.Start) > 0.002 || Math.Abs(l.End - s.End) > 0.002))
+        {
+            Loop = s;
+            LoopOn = true;
+        }
+        else if (Loop is null && Project is { } p && p.Plan().FirstOrDefault(x => playhead >= x.Start && playhead < x.End) is { } section)
+        {
+            Loop = new Span(Math.Max(0, section.Start), Math.Min(p.Mix.DurationSeconds, section.End));
+            LoopOn = true;
+        }
+        else LoopOn = !LoopOn;
+        Changed?.Invoke();
+    }
+
+    public void SetLoop(Span? loop, bool? on = null)
+    {
+        Loop = loop is { Length: > 0.02 } l ? l : null;
+        if (on is { } value) LoopOn = value;
+        if (Loop is null) LoopOn = false;
+        Changed?.Invoke();
+    }
+
+    public void SwitchLoop() { if (Loop is not null) { LoopOn = !LoopOn; Changed?.Invoke(); } }
+
+    /// <summary>Ctrl+Shift+L, or a click on the brace: selects what the loop holds.</summary>
+    public void SelectLoop() { if (Loop is { } l) Select(l, null); }
+
+    /// <summary>After clicking the brace: Left/Right by a grid cell, Up/Down by its length, Ctrl+Up/Down double or halve it.</summary>
+    public void NudgeLoop(int cells, int lengths, int scale)
+    {
+        if (Loop is not { } l || Project is not { } p) return;
+        int d = Division(p.Grid);
+        double Cell(double t, int by) => p.Grid.TimeAt(Math.Round(p.Grid.BeatPosition(t) * d + by) / d);
+        Span next = scale > 0 ? new(l.Start, l.Start + l.Length * 2)
+            : scale < 0 ? new(l.Start, l.Start + Math.Max(0.05, l.Length / 2))
+            : lengths != 0 ? new(l.Start + lengths * l.Length, l.End + lengths * l.Length)
+            : new(Cell(l.Start, cells), Cell(l.End, cells));
+        if (next.Start < 0 || next.End > p.Mix.DurationSeconds + 0.01) return;
+        SetLoop(next);
+    }
+
+    // ---- Mutes and solos -----------------------------------------------------------------------
+
+    public void Toggle(HashSet<string> set, string lane)
+    {
+        if (!set.Remove(lane)) set.Add(lane);
+        Changed?.Invoke();
+    }
+
+    /// <summary>What the engine leaves silent: muted lanes, and every lane not soloed when any is.</summary>
+    public List<string> Silenced() =>
+        Soloed.Count == 0 ? [.. Muted] : [.. LaneIds.Where(id => !Soloed.Contains(id)).Concat(Muted).Distinct(StringComparer.OrdinalIgnoreCase)];
+}

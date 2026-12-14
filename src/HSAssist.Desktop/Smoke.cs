@@ -13,7 +13,7 @@ public static class Smoke
     /// The timeline's numbers: a picture of the window, then 8 s of playback-style scrolling (the
     /// playhead moving, the page turning) and 5 s of zooming in and out, with frame and draw times.
     /// </summary>
-    private static void Bench(MainWindow window, Action<string> line, Action done, string picture)
+    private static void Bench(MainWindow window, Studio studio, Action<string> line, Action done, string picture)
     {
         if (window.ProjectView?.Timeline is not { } timeline) { line("no timeline to measure"); done(); return; }
         DispatcherTimer.RunOnce(() =>
@@ -46,11 +46,69 @@ public static class Smoke
                     line("zoom (in and out 4x every 3 s, one step per frame):");
                     foreach (string l in FrameStats.Report()) line("  " + l);
                     line($"process after: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
+                    EditCheck(timeline.Editing, studio, line);
                     done();
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
         }, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>The editing commands on the copy, through the same calls the mouse and keys use, each checked.</summary>
+    private static void EditCheck(Editing editing, Studio studio, Action<string> line)
+    {
+        var p = studio.Project!;
+        var lanes = p.Instruments.ToList();
+        if (lanes.Count < 2) { line("edit check: needs two lanes"); return; }
+        string a = lanes[0], b = lanes[1];
+        List<double> On(string lane, double from, double to) => p.Hits
+            .Where(h => h.Instrument == lane && !h.Silent && h.OutputTime >= from - 0.0005 && h.OutputTime < to - 0.0005).Select(h => Math.Round(h.OutputTime, 3)).ToList();
+        int all = p.Hits.Count;
+        void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+        line("edit check:");
+        // A range with hits on the first lane.
+        var first = p.Hits.First(h => h.Instrument == a).OutputTime;
+        var span = new Span(editing.SnapTime(first), editing.SnapTime(editing.SnapTime(first) + 2));     // on the grid, as a dragged selection is
+        var source = On(a, span.Start, span.End);
+        editing.Select(span, [a]);
+        line($"  {editing.Copy()}");
+        editing.SelectedLane = b;
+        editing.Select(null, null);
+        double at = editing.SnapTime(span.Start + 20);
+        line($"  {editing.Paste(at)}");
+        var pasted = On(b, at, at + span.Length);
+        Check($"paste: {source.Count} {a} hits copied into {b} at {at:0.00} s", pasted.Count == source.Count && pasted.Zip(source).All(x => Math.Abs(x.First - x.Second - (at - span.Start)) < 0.002));
+        studio.Undo();
+        Check($"undo of the paste: {p.Hits.Count} hits again ({all} before)", p.Hits.Count == all);
+        editing.Select(span, [a]);
+        line($"  {editing.Duplicate()}");
+        var copy = On(a, span.End, span.End + span.Length);
+        Check($"duplicate: {copy.Count} hits after the selection, selection moved onto them", copy.Count >= source.Count && editing.Selection is { } s2 && Math.Abs(s2.Start - span.End) < 0.001);
+        line($"  {editing.Delete()}");
+        Check("delete: the copy's range is empty", On(a, span.End, span.End + span.Length).Count == 0);
+        studio.Undo();
+        studio.Undo();
+        Check($"two undos: {p.Hits.Count} hits again", p.Hits.Count == all);
+        double empty = editing.SnapTime(p.Mix.DurationSeconds - 1.5);
+        editing.AddHit(b, empty);
+        Check("add a hit", On(b, empty - 0.01, empty + 0.01).Count == 1);
+        var added = p.Hits.First(h => h.Instrument == b && Math.Abs(h.OutputTime - empty) < 0.01);
+        editing.MoveHit(b, added.Time, editing.SnapTime(empty + 0.5), copy: false);
+        Check("move it half a second", On(b, empty - 0.01, empty + 0.01).Count == 0 && On(b, empty + 0.4, empty + 0.6).Count == 1);
+        studio.Undo();
+        studio.Undo();
+        Check($"undo both: {p.Hits.Count} hits", p.Hits.Count == all);
+        editing.Select(span, null);
+        editing.LoopSelection(0);
+        Check($"Ctrl+L loops the selection: engine loop {(studio.Loop is { } l ? $"{l[0]:0.00}-{l[1]:0.00}" : "none")}", studio.Loop is { } lp && Math.Abs(lp[0] - span.Start) < 0.001);
+        editing.LoopSelection(0);
+        Check("Ctrl+L again switches looping off", studio.Loop is null);
+        editing.Toggle(editing.Soloed, a);
+        Check($"solo {a}: silenced {string.Join(",", studio.Silenced)}", studio.Silenced.Count == lanes.Count - 1 && !studio.Silenced.Contains(a));
+        editing.Toggle(editing.Soloed, a);
+        line($"  {editing.GridKey(1)}");
+        editing.GridKey(5);
+        Check($"the project's hits at the end: {p.Hits.Count} ({all} at the start)", p.Hits.Count == all);
     }
 
     public static void Run(Studio studio, MainWindow window, string folder, string log)
@@ -76,7 +134,7 @@ public static class Smoke
                     timer.Stop();
                     Line(s is null ? "no engine status" : $"engine: output '{s.Output.Name}' {s.Output.Rate} Hz, plug-in latency {s.PluginLatencyMs:0.0} ms, error={s.Error ?? "none"}");
                     Line($"process: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private, {Process.GetCurrentProcess().WorkingSet64 / 1048576} MB working set");
-                    Bench(window, Line, () =>
+                    Bench(window, studio, Line, () =>
                     {
                         File.WriteAllLines(log, lines);
                         App.Trace("smoke: closing the window");

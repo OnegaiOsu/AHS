@@ -68,14 +68,19 @@ public sealed class Studio : IDisposable
 
     // ---- Playback --------------------------------------------------------------------------
 
-    /// <summary>What the engine plays: the project's saved levels, every lane audible, no stems, no loop.</summary>
+    /// <summary>The loop the engine plays while looping is on (null: no loop).</summary>
+    public double[]? Loop { get; set; }
+    /// <summary>Lanes left silent (muted, or not soloed).</summary>
+    public List<string> Silenced { get; set; } = [];
+
+    /// <summary>What the engine plays: the project's saved levels, the loop and the silenced lanes, no stems.</summary>
     public MixState Mix()
     {
         var levels = Project?.Refine.Levels ?? [];
         double Level(string key, double fallback) => levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
-        return new MixState("layered", null, false, Gain(0.85), Gain(Level("song", 1)), Gain(Level("drums", 0.95)), [], lanes, [], null);
+        return new MixState("layered", Loop, false, Gain(0.85), Gain(Level("song", 1)), Gain(Level("drums", 0.95)), [], lanes, [.. Silenced], null);
     }
 
     public void PlayStop(double from)
@@ -86,6 +91,23 @@ public sealed class Studio : IDisposable
     }
 
     public void Stop() => Background(Engine.Stop, "Stop");
+
+    /// <summary>Levels, mutes and the loop changed: heard at once while playing.</summary>
+    public void ApplyMix()
+    {
+        if (Project is { } p && _status?.Playing == true) Background(() => Engine.SetMix(p, Mix()), "Mix");
+    }
+
+    /// <summary>A lane's (or the song's, "song") level as a slider position 0..1, saved with the project.</summary>
+    public void SetLevel(string key, double level)
+    {
+        if (Project is not { } p) return;
+        var levels = new Dictionary<string, double>(p.Refine.Levels ?? []) { [key] = Math.Clamp(level, 0, 1) };
+        p.SetLevels(levels);
+        ApplyMix();
+    }
+
+    public double LevelOf(string key, double fallback = 1) => Project?.Refine.Levels?.TryGetValue(key, out double v) == true ? v : fallback;
 
     /// <summary>Engine calls block on the plug-in host, so they run off the UI thread; failures go to the status bar.</summary>
     public void Background(Action action, string what) => _ = Task.Run(() =>

@@ -132,10 +132,9 @@ public sealed class MainWindow : Window
             case Key.S when ctrl: _studio.Save(); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;
-            case Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract or Key.D0 or Key.NumPad0 or Key.F when !ctrl && _content.Content is ProjectView view:
-                view.Timeline.Key(e.Key);
-                break;
-            default: return;
+            default:
+                if (_content.Content is ProjectView view && view.Timeline.Key(e)) break;
+                return;
         }
         e.Handled = true;
     }
