@@ -18,6 +18,13 @@ public sealed record MixState(
     Dictionary<string, double> Stems, Dictionary<string, double> Lanes, List<string> MutedLanes,
     TrialRef? Trial);
 
+/// <summary>What the engine is doing, for the transport and status bar (the /api/engine JSON).</summary>
+public sealed record EngineStatus(bool Playing, double Position, string? Now, string? NowTag, EngineOutput Output,
+                                  double PluginLatencyMs, double Cpu, double CpuPeak, Dictionary<string, double> DeviceCpu, string? Error);
+public sealed record EngineOutput(string Name, int Rate, double LatencyMs);
+/// <summary>The outputs Settings offers.</summary>
+public sealed record OutputDevices(List<string> Wasapi, string[] Asio, string DefaultWasapi);
+
 /// <summary>A sample heard in place of a lane's own (the picker's live audition).</summary>
 public sealed record TrialRef(string Lane, string Path);
 
@@ -86,7 +93,7 @@ public sealed class NativeEngine : IDisposable
         _generation = Host.Generation;
     }
 
-    public object State()
+    public EngineStatus State()
     {
         LiveState? state = null;
         try { if (Host.Running) state = Call<LiveState>(Ops.LiveState, null); }
@@ -99,19 +106,17 @@ public sealed class NativeEngine : IDisposable
             if (state.Playing) _lastPosition = state.Position;
         }
         var s = _last;
-        return new
-        {
-            playing = state?.Playing == true,
-            position = state?.Position ?? _lastPosition,
-            now = _now,
-            nowTag = _nowTag,
-            output = new { name = s?.Output ?? "", rate = s?.SampleRate ?? 0, latencyMs = s is { SampleRate: > 0 } ? s.OutputLatencyFrames * 1000.0 / s.SampleRate : 0 },
-            pluginLatencyMs = s is { SampleRate: > 0 } ? s.PluginLatencyFrames * 1000.0 / s.SampleRate : 0,
-            cpu = s?.CpuPercent ?? 0,
-            cpuPeak = s?.PeakCpuPercent ?? 0,
-            deviceCpu = s?.DeviceCpu ?? [],
-            error = Error ?? s?.Error,
-        };
+        return new EngineStatus(
+            Playing: state?.Playing == true,
+            Position: state?.Position ?? _lastPosition,
+            Now: _now,
+            NowTag: _nowTag,
+            Output: new EngineOutput(s?.Output ?? "", s?.SampleRate ?? 0, s is { SampleRate: > 0 } ? s.OutputLatencyFrames * 1000.0 / s.SampleRate : 0),
+            PluginLatencyMs: s is { SampleRate: > 0 } ? s.PluginLatencyFrames * 1000.0 / s.SampleRate : 0,
+            Cpu: s?.CpuPercent ?? 0,
+            CpuPeak: s?.PeakCpuPercent ?? 0,
+            DeviceCpu: s?.DeviceCpu ?? [],
+            Error: Error ?? s?.Error);
     }
 
     public void Play(ProjectSession p, double from, MixState mix)
@@ -393,7 +398,7 @@ public sealed class NativeEngine : IDisposable
     }
 
     /// <summary>The outputs Settings offers: WASAPI endpoints (and the default) and ASIO drivers.</summary>
-    public static object Devices()
+    public static OutputDevices Devices()
     {
         using var devices = new MMDeviceEnumerator();
         var wasapi = devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).Select(d => d.FriendlyName).ToList();
@@ -403,7 +408,7 @@ public sealed class NativeEngine : IDisposable
         string[] asio;
         try { asio = AsioOut.GetDriverNames(); }
         catch (Exception e) when (e is not OutOfMemoryException) { asio = []; }
-        return new { wasapi, asio, defaultWasapi = fallback };
+        return new OutputDevices(wasapi, asio, fallback);
     }
 
     public void Dispose()

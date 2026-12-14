@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The native HSAssist app (Avalonia): the window and editor, calling the project and engine code
+       directly. Live audio runs in the plug-in host process, as before. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>HSAssist</AssemblyName>
+    <RootNamespace>HSAssist.Desktop</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The project, engine and export code. Until the web UI is gone it still lives in the server
+         project, whose HTTP routes the app does not use. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\HSAssist.Server\HSAssist.Server.csproj" />
+    <ProjectReference Include="..\HSAssist.PluginHost\HSAssist.PluginHost.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+  <!-- The plug-in host goes in pluginhost\ next to the app (its own NAudio version and the plug-ins stay out of this process). -->
+  <Target Name="CopyPluginHost" AfterTargets="Build">
+    <ItemGroup>
+      <PluginHostFiles Include="..\HSAssist.PluginHost\bin\$(Configuration)\net10.0-windows\win-x64\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PluginHostFiles)" DestinationFiles="@(PluginHostFiles->'$(OutDir)pluginhost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HSAssist.Tests" />
+  </ItemGroup>
+
+</Project>

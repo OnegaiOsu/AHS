@@ -1,0 +1,302 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using HSAssist.Server;
+using HSAssist.Server.Playback;
+
+namespace HSAssist.Desktop;
+
+/// <summary>
+/// The window: the transport bar on top, the status bar at the bottom, and in between the open
+/// screen, the opening progress or the project (Live's fixed layout: browser left, arrangement in the
+/// middle, detail view below).
+/// </summary>
+public sealed class MainWindow : Window
+{
+    private readonly Studio _studio;
+    private readonly TransportBar _transport;
+    private readonly StatusBar _status;
+    private readonly ContentControl _content = new();
+    /// <summary>Where Play starts: where playback last stopped (Home: the song's start).</summary>
+    private double _cursor;
+
+    public MainWindow(Studio studio)
+    {
+        _studio = studio;
+        Title = "HSAssist";
+        Width = 1500;
+        Height = 900;
+        MinWidth = 900;
+        MinHeight = 560;
+        Background = Look.BgBrush;
+        FontFamily = Look.Ui;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        _transport = new TransportBar(studio, () => _cursor, OpenSettings, ShowOpenScreen);
+        _status = new StatusBar();
+        var root = new DockPanel();
+        DockPanel.SetDock(_transport, Dock.Top);
+        DockPanel.SetDock(_status, Dock.Bottom);
+        root.Children.Add(_transport);
+        root.Children.Add(_status);
+        root.Children.Add(_content);
+        Content = root;
+
+        studio.Message += (text, info) => _status.Say(text, info);
+        studio.StatusChanged += s =>
+        {
+            if (!s.Playing && _wasPlaying) _cursor = s.Position;
+            _wasPlaying = s.Playing;
+            _transport.Show(s);
+            _status.Show(s);
+        };
+        studio.Opened += job =>
+        {
+            if (job.Error is { } error) { _status.Say($"Could not open the project: {error}"); ShowOpenScreen(); return; }
+            _cursor = 0;
+            ShowProject();
+        };
+        studio.ProjectChanged += () => { if (_content.Content is ProjectView view) view.Refresh(); _transport.Refresh(); };
+        Opened += (_, _) =>
+        {
+            // Plug-in windows float over this window while it is in front.
+            if (TryGetPlatformHandle() is { } handle) studio.Plugins.Owner = handle.Handle.ToInt64();
+        };
+        KeyDown += OnKey;
+        ShowOpenScreen();
+    }
+
+    private bool _wasPlaying;
+
+    private void ShowOpenScreen()
+    {
+        if (_studio.Status?.Playing == true) _studio.Stop();
+        _content.Content = new OpenScreen(_studio, OpenFolder, Import);
+        _transport.Refresh();
+    }
+
+    private void OpenFolder(string folder) => ShowJob(_studio.OpenProject(folder));
+
+    private async void Import()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import a song",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("Audio") { Patterns = ["*.mp3", "*.ogg", "*.wav", "*.flac", "*.m4a"] }],
+        });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+        try { ShowJob(_studio.ImportSong(path)); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _status.Say(e.Message); }
+    }
+
+    private void ShowJob(OpenJob job) => _content.Content = new ProcessingView(job);
+
+    private void ShowProject()
+    {
+        _content.Content = new ProjectView(_studio);
+        _transport.Refresh();
+        Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
+    }
+
+    private async void OpenSettings()
+    {
+        await new SettingsDialog(_studio).ShowDialog(this);
+        _transport.Refresh();
+    }
+
+    private void OnKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Source is TextBox) return;
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        switch (e.Key)
+        {
+            case Key.Space when _studio.Project is not null:
+                _studio.PlayStop(_cursor);
+                break;
+            case Key.Home when _studio.Project is not null:
+                _cursor = 0;
+                if (_studio.Status?.Playing == true) _studio.Background(() => _studio.Engine.Play(_studio.Project!, 0, _studio.Mix()), "Play");
+                _transport.ShowCursor(0);
+                break;
+            case Key.Z when ctrl && !shift: _studio.Undo(); break;
+            case Key.Y when ctrl:
+            case Key.Z when ctrl && shift: _studio.Redo(); break;
+            case Key.S when ctrl: _studio.Save(); break;
+            case Key.OemComma when ctrl: OpenSettings(); break;
+            case Key.O when ctrl: ShowOpenScreen(); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+}
+
+/// <summary>Play and stop, the position (bars and time), tempo, Live state, undo and redo, settings.</summary>
+public sealed class TransportBar : Border
+{
+    private readonly Studio _studio;
+    private readonly Func<double> _cursor;
+    private readonly Button _play = new() { Content = "▶ Play", Classes = { "primary" }, MinWidth = 84 };
+    private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, MinWidth = 190 };
+    private readonly TextBlock _tempo = Look.Dim("");
+    private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
+    private readonly TextBlock _live = Look.Dim("");
+
+    public TransportBar(Studio studio, Func<double> cursor, Action settings, Action openScreen)
+    {
+        _studio = studio;
+        _cursor = cursor;
+        Background = Look.SurfaceBrush;
+        BorderBrush = Look.LineBrush;
+        BorderThickness = new Thickness(0, 0, 0, 1);
+        Padding = new Thickness(10, 6);
+        var home = new Button { Content = "HSAssist ▾" };
+        home.Click += (_, _) => openScreen();
+        var toStart = new Button { Content = "⏮" };
+        ToolTip.SetTip(toStart, "To the start (Home)");
+        toStart.Click += (_, _) => { if (studio.Project is { } p && studio.Status?.Playing == true) studio.Background(() => studio.Engine.Play(p, 0, studio.Mix()), "Play"); };
+        _play.Click += (_, _) => studio.PlayStop(_cursor());
+        ToolTip.SetTip(_play, "Play or stop (Space)");
+        _undo.Click += (_, _) => studio.Undo();
+        _redo.Click += (_, _) => studio.Redo();
+        var gear = new Button { Content = "Settings" };
+        ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
+        gear.Click += (_, _) => settings();
+        var bar = new DockPanel { LastChildFill = false };
+        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo })
+        {
+            DockPanel.SetDock(c, Dock.Left);
+            bar.Children.Add(c);
+        }
+        foreach (var c in new Control[] { gear, Gap(8), _redo, Gap(4), _undo, Gap(16), _live })
+        {
+            DockPanel.SetDock(c, Dock.Right);
+            bar.Children.Add(c);
+        }
+        Child = bar;
+        Refresh();
+    }
+
+    private static Control Gap(double width) => new Border { Width = width };
+
+    /// <summary>After opening a project, an edit or an undo: what can be undone, and the tempo.</summary>
+    public void Refresh()
+    {
+        var p = _studio.Project;
+        _play.IsEnabled = p is not null;
+        _undo.IsEnabled = p?.UndoLabel is not null;
+        _redo.IsEnabled = p?.RedoLabel is not null;
+        ToolTip.SetTip(_undo, p?.UndoLabel is { } u ? $"Undo: {u} (Ctrl+Z)" : "Nothing to undo");
+        ToolTip.SetTip(_redo, p?.RedoLabel is { } r ? $"Redo: {r} (Ctrl+Y)" : "Nothing to redo");
+        _tempo.Text = p is null ? "" : $"{Tempo(p):0.##} BPM  {p.Grid.BeatsPerBar}/4";
+        ShowCursor(_cursor());
+    }
+
+    public void Show(EngineStatus s)
+    {
+        _play.Content = s.Playing ? "■ Stop" : "▶ Play";
+        if (s.Playing || _studio.Project is not null) ShowCursor(s.Playing ? s.Position : _cursor());
+        _live.Text = s.Output.Rate > 0 ? $"Live · {s.Output.Name} · {s.Output.Rate / 1000.0:0.#} kHz · {s.Output.LatencyMs:0} ms · CPU {s.Cpu:0}%" : "Live · idle";
+    }
+
+    public void ShowCursor(double seconds)
+    {
+        var p = _studio.Project;
+        if (p is null) { _position.Text = ""; return; }
+        double beat = p.Grid.BeatPosition(Math.Max(0, seconds));
+        int bar = (int)Math.Floor(beat / p.Grid.BeatsPerBar) + 1, inBar = (int)Math.Floor(beat % p.Grid.BeatsPerBar) + 1;
+        int sixteenth = (int)Math.Floor((beat - Math.Floor(beat)) * 4) + 1;
+        _position.Text = $"{bar,3}.{inBar}.{sixteenth}   {Clock(seconds)}";
+    }
+
+    private static double Tempo(ProjectSession p)
+    {
+        var t = p.Grid.BeatTimes;
+        if (t.Count < 2) return 0;
+        var gaps = t.Zip(t.Skip(1), (a, b) => b - a).Order().ToList();
+        return 60 / gaps[gaps.Count / 2];
+    }
+
+    public static string Clock(double seconds)
+    {
+        seconds = Math.Max(0, seconds);
+        int m = (int)(seconds / 60);
+        return $"{m}:{seconds - m * 60:00.00}";
+    }
+}
+
+/// <summary>Messages (errors stay until the next one), the output and the GPU.</summary>
+public sealed class StatusBar : Border
+{
+    private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _right = Look.Dim("", 11);
+    private DateTime _infoUntil;
+
+    public StatusBar()
+    {
+        Background = Look.SurfaceBrush;
+        BorderBrush = Look.LineBrush;
+        BorderThickness = new Thickness(0, 1, 0, 0);
+        Padding = new Thickness(10, 3);
+        var bar = new DockPanel();
+        DockPanel.SetDock(_right, Dock.Right);
+        bar.Children.Add(_right);
+        bar.Children.Add(_message);
+        Child = bar;
+        // The GPU (asked off the UI thread: it runs nvidia-smi).
+        _ = Task.Run(() =>
+        {
+            var g = HSAssist.Core.Inference.Gpu.Query();
+            Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No NVIDIA GPU found" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
+        });
+    }
+
+    public void Say(string text, bool info = false)
+    {
+        _message.Text = text;
+        _message.Foreground = info ? Look.MutedBrush : Look.ErrorBrush;
+        _infoUntil = info ? DateTime.UtcNow.AddSeconds(8) : DateTime.MaxValue;
+    }
+
+    public void Show(EngineStatus s)
+    {
+        if (s.Error is { } error && _message.Text != error) Say(error);
+        else if (_infoUntil < DateTime.UtcNow && _message.Foreground == Look.MutedBrush) _message.Text = "";
+    }
+}
+
+/// <summary>The opening job's stages and how far each one is.</summary>
+public sealed class ProcessingView : Border
+{
+    public ProcessingView(OpenJob job)
+    {
+        Padding = new Thickness(40);
+        var list = new StackPanel { Spacing = 10, Width = 520, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        Child = list;
+        var title = Look.Label($"Opening {Path.GetFileName(job.AudioPath)}", 18, FontWeight.SemiBold);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
+        void Update()
+        {
+            list.Children.Clear();
+            list.Children.Add(title);
+            foreach (var stage in job.Stages)
+            {
+                var row = new DockPanel();
+                var detail = Look.Dim(stage.Done ? $"{stage.Seconds:0.0} s{(stage.Detail is { } d ? " · " + d : "")}" : stage.Detail ?? "", 11);
+                DockPanel.SetDock(detail, Dock.Right);
+                row.Children.Add(detail);
+                row.Children.Add(Look.Label(stage.Name));
+                list.Children.Add(row);
+                list.Children.Add(new ProgressBar { Value = stage.Fraction * 100, Height = 4, MinHeight = 4, Foreground = stage.Done ? Look.PositiveBrush : Look.AccentBrush });
+            }
+            list.Children.Add(Look.Dim($"{job.Seconds:0} s"));
+        }
+        timer.Tick += (_, _) => { Update(); if (job.Finished) timer.Stop(); };
+        AttachedToVisualTree += (_, _) => { Update(); timer.Start(); };
+        DetachedFromVisualTree += (_, _) => timer.Stop();
+    }
+}

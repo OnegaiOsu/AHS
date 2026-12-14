@@ -105,24 +105,7 @@ api.MapPut("/levels", (AppState s, Dictionary<string, double> levels) =>
     return Results.NoContent();
 });
 // Saved projects, most recently changed first.
-api.MapGet("/projects", (AppState s) => Results.Json(
-    s.ProjectFolders()
-        .Select(dir =>
-        {
-            string file = Path.Combine(dir, RefineFile.DefaultName);
-            try { return (Folder: dir, File: file, Project: RefineFile.Parse(File.ReadAllText(file))); }
-            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException) { return (Folder: dir, File: file, Project: (RefineFile?)null); }
-        })
-        .Where(x => x.Project?.SongPath is { } song && File.Exists(song))
-        .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
-        .Select(x => new
-        {
-            folder = x.Folder, song = x.Project!.SongPath,
-            // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
-            name = AppState.DisplayName(x.Folder, x.Project.SourcePath ?? x.Project.SongPath),
-            source = x.Project.SourcePath, instruments = x.Project.InstrumentLanes?.Select(l => l.Id).ToList() ?? x.Project.Instruments,
-            saved = File.GetLastWriteTimeUtc(x.File),
-        })));
+api.MapGet("/projects", (AppState s) => Results.Json(s.SavedProjects()));
 api.MapPost("/hits/add", (AppState s, HitRequest request) => Mutate(s, p => p.AddHit(request.Lane, request.Time)));
 api.MapPost("/hits/reject", (AppState s, HitRequest request) => Mutate(s, p => p.RejectHit(request.Lane, request.Time)));
 api.MapPost("/hits/move", (AppState s, MoveRequest request) => Mutate(s, p => p.MoveHit(request.Lane, request.From, request.To)));

@@ -26,8 +26,8 @@ public sealed class PluginService : IDisposable
 
     public string CachePath { get; } = PluginScanner.DefaultCachePath;
     public string? HostExe { get; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
-    /// <summary>The desktop app's main window (--owner), so plug-in windows float over it.</summary>
-    public long Owner { get; }
+    /// <summary>The desktop app's main window (--owner, or set by the app), so plug-in windows float over it.</summary>
+    public long Owner { get; set; }
     /// <summary>Set when the host stopped with editors open (their unsaved edits are gone).</summary>
     public string? LostEditors { get; private set; }
 

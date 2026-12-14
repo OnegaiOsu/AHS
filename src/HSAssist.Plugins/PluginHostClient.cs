@@ -53,24 +53,25 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     }
 
     /// <summary>Sends one request and waits for its answer, starting the host first if needed.</summary>
+    /// <remarks>Never resumes on the caller's context: the engine waits on these calls from the app's UI thread.</remarks>
     public async Task<JsonNode?> CallAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel = default)
     {
-        await EnsureStartedAsync(cancel);
+        await EnsureStartedAsync(cancel).ConfigureAwait(false);
         int id = Interlocked.Increment(ref _nextId);
         var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = answer;
         try
         {
-            await _write.WaitAsync(cancel);
+            await _write.WaitAsync(cancel).ConfigureAwait(false);
             try
             {
-                await _writer!.WriteLineAsync(Protocol.Request(id, op, args).AsMemory(), cancel);
-                await _writer.FlushAsync(cancel);
+                await _writer!.WriteLineAsync(Protocol.Request(id, op, args).AsMemory(), cancel).ConfigureAwait(false);
+                await _writer.FlushAsync(cancel).ConfigureAwait(false);
             }
             catch (IOException e) { throw Crashed(op, e); }
             catch (ObjectDisposedException e) { throw Crashed(op, e); }
             finally { _write.Release(); }
-            try { return await answer.Task.WaitAsync(timeout, cancel); }
+            try { return await answer.Task.WaitAsync(timeout, cancel).ConfigureAwait(false); }
             catch (TimeoutException)
             {
                 Kill();
@@ -85,7 +86,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
 
     public async Task<T> CallAsync<T>(string op, object? args, TimeSpan timeout, CancellationToken cancel = default)
     {
-        var node = await CallAsync(op, args, timeout, cancel);
+        var node = await CallAsync(op, args, timeout, cancel).ConfigureAwait(false);
         return node.Deserialize<T>(Protocol.Json) ?? throw new PluginHostException($"The plug-in host's answer to {op} was empty.");
     }
 
@@ -95,7 +96,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     private async Task EnsureStartedAsync(CancellationToken cancel)
     {
         if (Running) return;
-        await _start.WaitAsync(cancel);
+        await _start.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
             if (Running) return;
@@ -122,7 +123,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel))
             {
                 limit.CancelAfter(TimeSpan.FromSeconds(15));
-                try { await pipe.WaitForConnectionAsync(limit.Token); }
+                try { await pipe.WaitForConnectionAsync(limit.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
                 {
                     Kill();
@@ -140,7 +141,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             _start.Release();
         }
         // Both sides must speak the same protocol.
-        var hello = await CallAsync<HelloResult>(Ops.Hello, null, TimeSpan.FromSeconds(15), cancel);
+        var hello = await CallAsync<HelloResult>(Ops.Hello, null, TimeSpan.FromSeconds(15), cancel).ConfigureAwait(false);
         if (hello.Version != Protocol.Version)
         {
             Kill();
@@ -152,7 +153,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     {
         try
         {
-            while (await reader.ReadLineAsync() is { } line)
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 JsonObject message;
                 try { message = JsonNode.Parse(line)!.AsObject(); }

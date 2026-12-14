@@ -1,0 +1,143 @@
+using Avalonia.Threading;
+using HSAssist.Server;
+using HSAssist.Server.Playback;
+using Microsoft.Extensions.Configuration;
+
+namespace HSAssist.Desktop;
+
+/// <summary>
+/// The app's model: the project state, the plug-in service and the live engine (the same classes the
+/// web server used, called directly), plus what the screens show: the open project, the opening job,
+/// and the engine's status, polled off the UI thread. Every event is raised on the UI thread.
+/// </summary>
+public sealed class Studio : IDisposable
+{
+    private readonly CancellationTokenSource _stop = new();
+    private EngineStatus? _status;
+
+    public Studio()
+    {
+        string repo = FindRepositoryRoot();
+        var settings = AppSettings.Load();
+        var library = settings.SampleFolders.Count > 0 ? settings.SampleFolders : [@"D:\Users\Mao\Documents\Splice\Samples"];
+        State = new AppState(repo, library);
+        Plugins = new PluginService(new ConfigurationBuilder().Build());
+        Engine = new NativeEngine(Plugins);
+        _ = Task.Run(PollEngine);
+    }
+
+    public AppState State { get; }
+    public PluginService Plugins { get; }
+    public NativeEngine Engine { get; }
+    public ProjectSession? Project => State.Session;
+    public EngineStatus? Status => _status;
+
+    /// <summary>A project finished opening (or failed: the job carries the error).</summary>
+    public event Action<OpenJob>? Opened;
+    /// <summary>The engine's status, about ten times a second.</summary>
+    public event Action<EngineStatus>? StatusChanged;
+    /// <summary>A message for the status bar (an error unless <c>info</c>).</summary>
+    public event Action<string, bool>? Message;
+    /// <summary>The open project changed (an edit, undo or redo).</summary>
+    public event Action? ProjectChanged;
+
+    public void Say(string text, bool info = false) => Dispatcher.UIThread.Post(() => Message?.Invoke(text, info));
+
+    // ---- Opening ---------------------------------------------------------------------------
+
+    public OpenJob OpenProject(string folder) => Watch(State.OpenProject(folder));
+
+    public OpenJob ImportSong(string path) => Watch(State.NewProject(path));
+
+    /// <summary>Waits for the job off the UI thread; then readies live playback in the background, so the first Play starts at once.</summary>
+    private OpenJob Watch(OpenJob job)
+    {
+        _ = Task.Run(async () =>
+        {
+            while (!job.Finished) await Task.Delay(100);
+            Dispatcher.UIThread.Post(() => Opened?.Invoke(job));
+            if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
+        });
+        return job;
+    }
+
+    // ---- Playback --------------------------------------------------------------------------
+
+    /// <summary>What the engine plays: the project's saved levels, every lane audible, no stems, no loop.</summary>
+    public MixState Mix()
+    {
+        var levels = Project?.Refine.Levels ?? [];
+        double Level(string key, double fallback) => levels.TryGetValue(key, out double v) ? v : fallback;
+        static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
+        var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
+        return new MixState("layered", null, false, Gain(0.85), Gain(Level("song", 1)), Gain(Level("drums", 0.95)), [], lanes, [], null);
+    }
+
+    public void PlayStop(double from)
+    {
+        if (Project is not { } p) return;
+        bool playing = _status?.Playing == true;
+        Background(() => { if (playing) Engine.Stop(); else Engine.Play(p, from, Mix()); }, playing ? "Stop" : "Play");
+    }
+
+    public void Stop() => Background(Engine.Stop, "Stop");
+
+    /// <summary>Engine calls block on the plug-in host, so they run off the UI thread; failures go to the status bar.</summary>
+    public void Background(Action action, string what) => _ = Task.Run(() =>
+    {
+        try { action(); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or TimeoutException
+                                   or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException
+                                   or HSAssist.Plugins.PluginHostCrashedException)
+        {
+            Say($"{what}: {e.Message}");
+        }
+    });
+
+    private async Task PollEngine()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                var status = Engine.State();
+                _status = status;
+                Dispatcher.UIThread.Post(() => StatusChanged?.Invoke(status));
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { /* the next poll tries again */ }
+            try { await Task.Delay(100, _stop.Token); } catch (TaskCanceledException) { break; }
+        }
+    }
+
+    // ---- Edits ---------------------------------------------------------------------------
+
+    public void Undo() { if (Project?.Undo() == true) ProjectChanged?.Invoke(); }
+    public void Redo() { if (Project?.Redo() == true) ProjectChanged?.Invoke(); }
+
+    public void Save()
+    {
+        if (Project is null) return;
+        Project.Flush();
+        Say("Project saved.", info: true);
+    }
+
+    /// <summary>The repository holding models\ and out\: up from the app's folder to HSAssist.sln, else the current folder.</summary>
+    private static string FindRepositoryRoot()
+    {
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+            if (File.Exists(Path.Combine(dir.FullName, "HSAssist.sln"))) return dir.FullName;
+        return Directory.GetCurrentDirectory();
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        App.Trace("stop");
+        try { Engine.Stop(); } catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
+        App.Trace("engine dispose");
+        Engine.Dispose();
+        App.Trace("plugins dispose");
+        Plugins.Dispose();
+        App.Trace("done");
+    }
+}

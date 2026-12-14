@@ -41,6 +41,9 @@ public sealed class OpenJob
 }
 
 /// <summary>The app's single-user state: models, the sample library, the open song and the running job.</summary>
+/// <summary>A saved project in the open screen's list.</summary>
+public sealed record SavedProject(string Folder, string Song, string Name, string? Source, List<string>? Instruments, DateTime Saved);
+
 public sealed class AppState
 {
     private readonly Lazy<DrumPipeline> _pipeline;
@@ -65,7 +68,8 @@ public sealed class AppState
     public OpenJob? Job { get; private set; }
 
     /// <summary>Where projects live: one folder each, holding the song's copy, its stems and the project files.</summary>
-    public string ProjectsRoot => Path.Combine(OutputRoot, "projects");
+    /// <summary>out\app\projects, or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>
+    public string ProjectsRoot => Environment.GetEnvironmentVariable("HSASSIST_PROJECTS_DIR") is { Length: > 0 } own ? own : Path.Combine(OutputRoot, "projects");
 
     private static readonly string[] SongExtensions = [".flac", ".mp3", ".wav", ".ogg", ".m4a", ".aac"];
 
@@ -127,6 +131,23 @@ public sealed class AppState
                       ?? throw new InvalidOperationException("The project does not say which song it belongs to.");
         return StartOpen(song, folder);
     }
+
+    /// <summary>Saved projects whose song is still there, most recently changed first.</summary>
+    public List<SavedProject> SavedProjects() =>
+        ProjectFolders()
+            .Select(dir =>
+            {
+                string file = Path.Combine(dir, HSAssist.Core.Refinement.RefineFile.DefaultName);
+                try { return (Folder: dir, File: file, Project: HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file))); }
+                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException)
+                { return (Folder: dir, File: file, Project: (HSAssist.Core.Refinement.RefineFile?)null); }
+            })
+            .Where(x => x.Project?.SongPath is { } song && File.Exists(song))
+            .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
+            // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
+            .Select(x => new SavedProject(x.Folder, x.Project!.SongPath!, DisplayName(x.Folder, x.Project.SourcePath ?? x.Project.SongPath),
+                x.Project.SourcePath, x.Project.InstrumentLanes?.Select(l => l.Id).ToList() ?? x.Project.Instruments, File.GetLastWriteTimeUtc(x.File)))
+            .ToList();
 
     /// <summary>Every folder holding a project (under projects\).</summary>
     public IEnumerable<string> ProjectFolders() =>
