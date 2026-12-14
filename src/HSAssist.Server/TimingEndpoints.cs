@@ -12,39 +12,6 @@ public static class TimingEndpoints
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    public sealed record LiftRequest(string Path);
-
-    public static void MapTiming(this RouteGroupBuilder api)
-    {
-        api.MapGet("/timing", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(View(p, p.Timing), Json));
-
-        // Scores for a timing that is being edited, without saving it.
-        api.MapPost("/timing/score", (AppState s, TimingMap timing) =>
-            s.Session is not { } p ? Results.NotFound() : Guard(() => Scores(p, timing)));
-
-        api.MapPut("/timing", (AppState s, TimingMap timing) =>
-            s.Session is not { } p ? Results.NotFound() : Guard(() => { p.SetTiming(timing); return View(p, p.Timing); }));
-
-        api.MapPost("/timing/lift", (AppState s, LiftRequest request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            if (!p.OsuTimingCandidates().Any(c => string.Equals(c.Path, request.Path, StringComparison.OrdinalIgnoreCase)))
-                return Results.BadRequest(new { error = "That difficulty is not one of the song's own mapset." });
-            return Guard(() => { Lift(p, request.Path); return View(p, p.Timing); });
-        });
-
-        api.MapPost("/timing/detected", (AppState s) =>
-            s.Session is not { } p ? Results.NotFound() : Guard(() => { p.SetTiming(null); return View(p, p.Timing); }));
-    }
-
-    private static IResult Guard(Func<object> action)
-    {
-        try { return Results.Json(action(), Json); }
-        catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or IOException)
-        {
-            return Results.BadRequest(new { error = ex.Message });
-        }
-    }
 
     private static object View(ProjectSession p, TimingMap? timing)
     {

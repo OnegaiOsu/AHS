@@ -1,7 +1,6 @@
 using Avalonia.Threading;
 using HSAssist.Server;
 using HSAssist.Server.Playback;
-using Microsoft.Extensions.Configuration;
 
 namespace HSAssist.Desktop;
 
@@ -21,7 +20,7 @@ public sealed class Studio : IDisposable
         var settings = AppSettings.Load();
         var library = settings.SampleFolders.Count > 0 ? settings.SampleFolders : [@"D:\Users\Mao\Documents\Splice\Samples"];
         State = new AppState(repo, library);
-        Plugins = new PluginService(new ConfigurationBuilder().Build());
+        Plugins = new PluginService();
         Engine = new NativeEngine(Plugins);
         Midi = new Midi.MidiStore(this);
         _ = Task.Run(PollEngine);

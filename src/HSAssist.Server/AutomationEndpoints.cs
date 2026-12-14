@@ -19,43 +19,6 @@ public static class AutomationEndpoints
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public static void MapAutomation(this RouteGroupBuilder api)
-    {
-        api.MapGet("/automation", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(View(p), Json));
-
-        api.MapPut("/automation/{lane}/{parameter}", async (AppState s, string lane, string parameter, HttpRequest http) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            if (!Enum.TryParse<AutomationParameter>(parameter, ignoreCase: true, out var which))
-                return Results.BadRequest(new { error = $"No automation parameter {parameter}." });
-            if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase))
-                return Results.BadRequest(new { error = $"No lane {lane}." });
-            var curve = await JsonSerializer.DeserializeAsync<AutomationCurve>(http.Body, Json);
-            if (curve is null) return Results.BadRequest(new { error = "No curve sent." });
-            var file = AutomationFile.Load(PathOf(p));
-            file.Set(lane, which, curve);
-            file.Save(PathOf(p));
-            return Results.Json(View(p), Json);
-        });
-
-        // A plug-in parameter's curve on a lane; key is "deviceId:parameterId", values normalised 0..1.
-        api.MapPut("/automation/{lane}/device/{key}", async (AppState s, string lane, string key, HttpRequest http) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) return Results.BadRequest(new { error = $"No lane {lane}." });
-            if (key.Split(':') is not [var device, var parameter] || device.Length == 0 || !uint.TryParse(parameter, out _))
-                return Results.BadRequest(new { error = "The key is deviceId:parameterId." });
-            var curve = await JsonSerializer.DeserializeAsync<DeviceCurve>(http.Body, Json);
-            if (curve is null) return Results.BadRequest(new { error = "No curve sent." });
-            var file = AutomationFile.Load(PathOf(p));
-            file.SetDevice(lane, key, curve);
-            file.Save(PathOf(p));
-            return Results.Json(View(p), Json);
-        });
-
-        api.MapGet("/automation/budget", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(Budget(p), Json));
-    }
-
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, AutomationFile.DefaultName);
 
     private static object View(ProjectSession p) => new

@@ -62,9 +62,21 @@ public sealed class MainWindow : Window
             if (job.Error is { } error) { _status.Say($"Could not open the project: {error}"); ShowOpenScreen(); return; }
             _cursor = 0;
             ShowProject();
+            CountBudget();
         };
         // An edit redraws (the tracks read the project as they draw); undo and redo rebuild, as lanes may come and go.
-        studio.ProjectChanged += () => { if (_content.Content is ProjectView view) view.Timeline.Redraw(); _transport.Refresh(); };
+        studio.ProjectChanged += () => { if (_content.Content is ProjectView view) view.Timeline.Redraw(); _transport.Refresh(); CountBudget(); };
+        _status.ExportClicked += () => _ = ExportOsu();
+        _budgetTimer.Tick += (_, _) =>
+        {
+            _budgetTimer.Stop();
+            if (_studio.Project is not { } p) { _status.ShowBudget(null); return; }
+            _ = Task.Run(() =>
+            {
+                try { var b = AutomationEndpoints.BudgetOf(p); Dispatcher.UIThread.Post(() => { if (_studio.Project == p) _status.ShowBudget(b); }); }
+                catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException) { App.Trace($"budget: {e.Message}"); }
+            });
+        };
         Opened += (_, _) =>
         {
             // Plug-in windows float over this window while it is in front.
@@ -75,6 +87,10 @@ public sealed class MainWindow : Window
     }
 
     private bool _wasPlaying;
+    private readonly DispatcherTimer _budgetTimer = new() { Interval = TimeSpan.FromMilliseconds(600) };
+
+    /// <summary>The status bar's export count, a moment after the last edit (counted off the UI thread).</summary>
+    private void CountBudget() { _budgetTimer.Stop(); _budgetTimer.Start(); }
 
     /// <summary>Undo or redo: of the MIDI tracks while one is selected (they keep their own history), else of the project.</summary>
     private void Step(bool undo)
@@ -368,6 +384,9 @@ public sealed class StatusBar : Border
 {
     private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _right = Look.Dim("", 11);
+    private readonly Button _budget = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
+    /// <summary>The export count was clicked: open the export.</summary>
+    public event Action? ExportClicked;
     private readonly Button _reveal = new() { Content = "Show in folder", FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
     private string? _revealPath;
     private DateTime _infoUntil;
@@ -381,6 +400,9 @@ public sealed class StatusBar : Border
         var bar = new DockPanel();
         DockPanel.SetDock(_right, Dock.Right);
         bar.Children.Add(_right);
+        DockPanel.SetDock(_budget, Dock.Right);
+        bar.Children.Add(_budget);
+        _budget.Click += (_, _) => ExportClicked?.Invoke();
         DockPanel.SetDock(_reveal, Dock.Right);
         bar.Children.Add(_reveal);
         bar.Children.Add(_message);
@@ -399,6 +421,16 @@ public sealed class StatusBar : Border
             var g = HSAssist.Core.Inference.Gpu.Query();
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No NVIDIA GPU found" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
+    }
+
+    /// <summary>What the osu! export needs, counted as it counts them (as the web build's status bar showed).</summary>
+    public void ShowBudget(AutomationBudget? b)
+    {
+        _budget.IsVisible = b is not null;
+        if (b is null) return;
+        _budget.Content = $"Export: {b.Indices} custom indices, {b.SampleFiles} hitsound files, {b.Moments} moments{(b.Warnings.Count > 0 ? $" · {b.Warnings.Count} warning{(b.Warnings.Count == 1 ? "" : "s")}" : "")}";
+        _budget.Foreground = b.Warnings.Count > 0 ? Look.FlagBrush : Look.MutedBrush;
+        ToolTip.SetTip(_budget, string.Join("\n", ["What the osu! export needs, counted as it counts them. Click to open the export.", .. b.Warnings]));
     }
 
     public void Say(string text, bool info = false, string? reveal = null)

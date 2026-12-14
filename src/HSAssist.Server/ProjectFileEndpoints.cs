@@ -9,33 +9,8 @@ namespace HSAssist.Server;
 /// </summary>
 public static class ProjectFileEndpoints
 {
-    public sealed record SaveAsRequest(string Name);
 
     private static readonly string[] Skipped = [Path.Combine("osu", "staging"), Path.Combine("osu", "bounce"), Path.Combine("osu", "backups")];
-
-    public static void MapProjectFiles(this RouteGroupBuilder api)
-    {
-        api.MapPost("/project/save", (AppState s) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            p.Flush();
-            return Results.Json(new { saved = DateTime.Now, folder = p.OutDir });
-        });
-
-        api.MapPost("/projects/save-as", (AppState s, SaveAsRequest request) =>
-        {
-            if (s.Session is null) return Results.NotFound();
-            try
-            {
-                var job = SaveAs(s, request.Name);
-                return Results.Json(new { job.AudioPath, stages = job.Stages, job.Finished, job.Error, job.Seconds });
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
-    }
 
     /// <summary>
     /// Save as: a copy of the open project (its song copy, files and folders, not the export's staging,

@@ -19,10 +19,6 @@ public sealed class PluginService : IDisposable
     /// <summary>Open editors by key: which project, lane and device each one edits.</summary>
     private readonly ConcurrentDictionary<string, (string OutDir, string Lane, string Device)> _editors = new();
 
-    public PluginService(IConfiguration configuration)
-    {
-        if (long.TryParse(configuration["owner"], out long owner)) Owner = owner;
-    }
 
     public string CachePath { get; } = PluginScanner.DefaultCachePath;
     public string? HostExe { get; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
@@ -131,38 +127,4 @@ public sealed class PluginService : IDisposable
     {
         lock (_lock) { _host?.Dispose(); _host = null; }
     }
-}
-
-public static class PluginEndpoints
-{
-    public static void MapPlugins(this RouteGroupBuilder api)
-    {
-        api.MapGet("/plugins", (PluginService plugins) => Results.Json(plugins.View()));
-        api.MapPost("/plugins/scan", (PluginService plugins, bool? full) =>
-        {
-            plugins.StartScan(full == true);
-            return Results.Json(plugins.View());
-        });
-        // Output devices for the Settings dialog: WASAPI endpoints and ASIO drivers.
-        api.MapGet("/audio-devices", () => Results.Json(HSAssist.Server.Playback.NativeEngine.Devices()));
-        // Loads a plug-in, reads what it reports, and unloads it: the first check that it runs in the host.
-        api.MapPost("/plugins/probe", async (PluginService plugins, ProbeRequest request) =>
-        {
-            try
-            {
-                var host = plugins.Host;
-                var loaded = await host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(request.Path, request.ClassId, 44100, 512), TimeSpan.FromSeconds(30));
-                var parameters = await host.CallAsync<List<ParameterInfo>>(Ops.Parameters, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10));
-                var state = await host.CallAsync<StateBlob>(Ops.GetState, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10));
-                await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10));
-                return Results.Json(new { loaded, parameters = parameters.Take(40), parameterCount = parameters.Count, stateBytes = Convert.FromBase64String(state.State).Length, host.Generation });
-            }
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or FileNotFoundException or InvalidOperationException)
-            {
-                return Results.BadRequest(new { error = e.Message });
-            }
-        });
-    }
-
-    public sealed record ProbeRequest(string Path, string ClassId);
 }

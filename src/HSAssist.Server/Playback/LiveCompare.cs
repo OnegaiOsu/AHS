@@ -15,25 +15,10 @@ namespace HSAssist.Server.Playback;
 /// </summary>
 public static class LiveCompare
 {
-    public sealed record CompareRequest(double Start, double Seconds);
 
     public sealed record LaneResult(string Lane, int Hits, double LiveDb, double ExportDb, double LevelDifferenceDb, double ResidualDb);
 
     private const int Rate = 48000;
-
-    public static void MapCompare(this RouteGroupBuilder api)
-    {
-        api.MapPost("/engine/compare", async (AppState s, PluginService plugins, CompareRequest request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            double seconds = Math.Clamp(request.Seconds, 1, 60), start = Math.Max(0, request.Start);
-            try { return Results.Json(new { start, seconds, lanes = await Task.Run(() => Compare(p, plugins, start, seconds)) }); }
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException)
-            {
-                return Results.BadRequest(new { error = e.Message });
-            }
-        });
-    }
 
     public static List<LaneResult> Compare(ProjectSession p, PluginService plugins, double start, double seconds)
     {

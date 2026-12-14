@@ -56,81 +56,6 @@ public static class OsuEndpoints
     private static readonly Dictionary<string, ApplyPlan> LastPlans = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Lock Gate = new();
 
-    public static void MapOsu(this RouteGroupBuilder api)
-    {
-        api.MapGet("/osu", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(View(p, Load(p)), Json));
-
-        api.MapPut("/osu/settings", async (AppState s, HttpRequest http) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            var settings = await JsonSerializer.DeserializeAsync<OsuSettings>(http.Body, Json);
-            if (settings is null) return Results.BadRequest(new { error = "No settings sent." });
-            Save(p, settings);
-            lock (Gate) LastPlans.Remove(p.OutDir);   // a dry run no longer matches what would be written
-            return Results.Json(View(p, settings), Json);
-        });
-
-        api.MapGet("/osu/mapsets", (AppState s, string? q) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            string? songs = SongsFolder(p, Load(p));
-            if (songs is null) return Results.Json(Array.Empty<object>(), Json);
-            var words = (q ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            var found = Directory.EnumerateDirectories(songs)
-                .Select(d => new { folder = d, name = Path.GetFileName(d) })
-                .Where(m => words.All(w => m.name.Contains(w, StringComparison.OrdinalIgnoreCase)))
-                .OrderBy(m => m.name, StringComparer.OrdinalIgnoreCase)
-                .Take(40);
-            return Results.Json(found, Json);
-        });
-
-        api.MapGet("/osu/difficulties", (string folder) =>
-            Directory.Exists(folder) ? Results.Json(OsuFiles.ListDifficulties(folder), Json) : Results.BadRequest(new { error = $"No such folder: {folder}" }));
-
-        api.MapPost("/osu/dry-run", (AppState s, PluginService plugins) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            try
-            {
-                var (plan, layers) = DryRun(p, plugins);
-                return Results.Json(PlanView(plan, layers), Json);
-            }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
-
-        api.MapPost("/osu/write", (AppState s) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            try { return Results.Json(Write(p), Json); }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        });
-
-        api.MapGet("/osu/backups", (AppState s) => s.Session is not { } p ? Results.NotFound() :
-            Results.Json(MapsetApply.Backups(WorkFolder(p)).Select(b => new
-            {
-                folder = b.Folder, name = Path.GetFileName(b.Folder), mapset = Path.GetFileName(b.Manifest.MapsetFolder),
-                time = b.Manifest.Time, created = b.Manifest.Created.Count, replaced = b.Manifest.Replaced.Count,
-                removed = b.Manifest.Removed.Count, complete = b.Manifest.Complete, restored = b.Manifest.Restored,
-            }), Json));
-
-        api.MapPost("/osu/restore", (AppState s, RestoreRequest request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            string folder = Path.GetFullPath(request.Folder);
-            if (!folder.StartsWith(Path.GetFullPath(Path.Combine(WorkFolder(p), "backups")), StringComparison.OrdinalIgnoreCase))
-                return Results.BadRequest(new { error = "Not one of this project's backups." });
-            try { return Results.Json(MapsetApply.Restore(folder), Json); }
-            catch (Exception ex) when (ex is InvalidOperationException or IOException) { return Results.BadRequest(new { error = ex.Message }); }
-        });
-    }
-
-    public sealed record RestoreRequest(string Folder);
 
     /// <summary>
     /// The dry run: every hit rendered and named, exported into copies in the project's staging folder,
@@ -226,10 +151,6 @@ public static class OsuEndpoints
         : DefaultSlots["perc"];
 
     /// <summary>
-    /// The project's hits as layers: one per lane, sample file and volume step. Every sample a lane
-    /// plays is its own layer at the lane's slot, as the editor layers them. Lane order is priority.
-    /// </summary>
-    /// <summary>
     /// The project's hits as layers: one per lane, sound and volume. A hit's sound is its sample
     /// with the lane's pan and pitch automation at the hit baked in (bounced when
     /// <paramref name="render"/>, else only named, for the budget meter); its volume is the lane's
@@ -285,42 +206,6 @@ public static class OsuEndpoints
     private static double Step(double velocity, int steps) =>
         steps <= 0 ? 1 : Math.Clamp(Math.Ceiling(Math.Clamp(velocity, 0, 1) * steps - 1e-9) / steps, 1.0 / steps, 1);
 
-    private static object View(ProjectSession p, OsuSettings settings) => new
-    {
-        settings,
-        songsFolder = SongsFolder(p, settings),
-        suggestedMapset = SuggestedMapset(p),
-        lanes = p.Lanes.Select(l =>
-        {
-            var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
-            return new
-            {
-                l.Id, l.Type, l.Name,
-                hits = hits.Count,
-                samples = p.LaneSamples(l.Id).Files,
-                slot = SlotOf(p, settings, l.Id),
-                customSlot = settings.Slots.ContainsKey(l.Id),
-            };
-        }),
-        backups = MapsetApply.Backups(WorkFolder(p)).Count,
-    };
-
-    private static object PlanView(ApplyPlan plan, IReadOnlyList<OsuLayer> layers) => new
-    {
-        layers = layers.Select(l => new { l.Name, l.SampleSet, l.Hitsound, l.Volume, hits = l.TimesMs.Count, sample = Path.GetFileName(l.SamplePath) }),
-        export = new
-        {
-            plan.Export.Moments, plan.Export.CustomIndices, plan.Export.IndexChanges, plan.Export.SampleFiles,
-            hitsPlaced = plan.Check.HitsPlaced, hits = plan.Check.Hits, lookups = plan.Check.Lookups, lookupsFound = plan.Check.LookupsFound,
-            skinFallbacks = plan.Check.MissingFiles, minVolume = plan.Check.MinVolume, maxIndex = plan.Check.MaxIndex,
-        },
-        preview = plan.Preview is { } pv ? new { file = Path.GetFileName(pv.BeatmapPath), pv.Objects, samples = pv.SampleFiles.Count } : null,
-        difficulties = plan.Difficulties,
-        files = plan.Files.Select(f => new { f.Name, f.Action, f.Kind }),
-        plan.Warnings,
-        plan.TickSamples,
-        mapset = plan.Options.MapsetFolder,
-    };
 }
 
 /// <summary>

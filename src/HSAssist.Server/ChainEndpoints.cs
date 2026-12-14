@@ -79,32 +79,9 @@ public static class ChainEndpoints
         }
     }
 
-    private static PluginService? Plugins;
-
-    private static object View(ChainFile chains, string outDir) => new
-    {
-        lanes = chains.Lanes.ToDictionary(kv => kv.Key, kv => kv.Value.Devices.Select(d => new
-        {
-            d.Id, d.Path, d.ClassId, d.Name, d.Vendor, d.Bypass, stateBytes = (d.State.Length * 3) / 4,
-            open = Plugins?.IsOpen(PluginService.EditorKey(outDir, kv.Key, d.Id)) == true,
-            missing = !LaneChain.Installed(d),
-            state = LaneChain.IsNative(d) ? d.State : null,     // a built-in device's settings (JSON)
-        })),
-        rolls = chains.Lanes.ToDictionary(kv => kv.Key, kv => kv.Value.Roll),
-        instruments = chains.Lanes.Where(kv => kv.Value.Instrument is not null).ToDictionary(kv => kv.Key, kv => new
-        {
-            kv.Value.Instrument!.Id, kv.Value.Instrument.Path, kv.Value.Instrument.ClassId, kv.Value.Instrument.Name, kv.Value.Instrument.Vendor,
-            kv.Value.Instrument.Bypass, missing = !LaneChain.Installed(kv.Value.Instrument),
-            open = Plugins?.IsOpen(PluginService.EditorKey(outDir, kv.Key, kv.Value.Instrument.Id)) == true,
-            kv.Value.Note, kv.Value.Velocity, kv.Value.LengthSeconds, kv.Value.WarmupMs,
-        }),
-        lostEditors = Plugins?.LostEditors,
-    };
-
     /// <summary>One lock for every change to chains.json (the routes, the app, and states from closing windows).</summary>
     internal static readonly object Gate = new();
 
-    /// <summary>A device's state from its editor (when the window closes, or before an export).</summary>
     /// <summary>A device of the lane by id: one of its effects, or its instrument.</summary>
     public static ChainDevice? Find(LaneChain chain, string id) =>
         chain.Devices.FirstOrDefault(d => d.Id == id) ?? (chain.Instrument?.Id == id ? chain.Instrument : null);
@@ -182,80 +159,9 @@ public static class ChainEndpoints
         return path;
     }
 
-    /// <summary>The chains as the web UI reads them (with which windows are open and which plug-ins are missing).</summary>
-    public static object ViewOf(ProjectSession p, PluginService plugins) { Plugins = plugins; return View(Load(p), p.OutDir); }
-
-    private static async Task<IResult> Json(ProjectSession p, PluginService plugins, Func<Task> action)
-    {
-        Plugins = plugins;
-        try { await action(); return Results.Json(View(Load(p), p.OutDir)); }
-        catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException or FileNotFoundException or IOException)
-        {
-            return Results.BadRequest(new { error = e.Message });
-        }
-    }
-
-    public static void MapChains(this RouteGroupBuilder api)
-    {
-        api.MapGet("/chains", (AppState s, PluginService plugins) => s.Session is { } p ? Results.Json(ViewOf(p, plugins)) : Results.NotFound());
-        api.MapPost("/chains/{lane}/devices/{id}/editor", (AppState s, PluginService plugins, Playback.NativeEngine engine, string lane, string id) =>
-            s.Session is { } p ? Json(p, plugins, () => Chains.OpenEditor(p, plugins, engine, lane, id)) : Task.FromResult(Results.NotFound()));
-        api.MapDelete("/chains/{lane}/devices/{id}/editor", (AppState s, PluginService plugins, string lane, string id) =>
-            s.Session is { } p ? Json(p, plugins, () => Chains.CloseEditor(p, plugins, lane, id)) : Task.FromResult(Results.NotFound()));
-        api.MapPost("/chains/{lane}/devices/{id}/audition", async (AppState s, PluginService plugins, Playback.NativeEngine engine, string lane, string id) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            try { var notes = await Chains.Audition(p, plugins, engine, lane); return Results.Json(new { notes, engine = engine.State() }); }
-            catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException or IOException or System.Runtime.InteropServices.COMException)
-            { return Results.BadRequest(new { error = e.Message }); }
-        });
-        api.MapPost("/chains/{lane}/devices", (AppState s, PluginService plugins, string lane, AddDevice request) =>
-            s.Session is { } p ? Json(p, plugins, () => Chains.AddDevice(p, plugins, lane, request.Path, request.ClassId, request.Index)) : Task.FromResult(Results.NotFound()));
-        api.MapPut("/chains/{lane}/devices/{id}", (AppState s, PluginService plugins, string lane, string id, DeviceChange request) =>
-            s.Session is { } p ? Json(p, plugins, () => { Chains.ChangeDevice(p, lane, id, request.Bypass, request.Index, request.State); return Task.CompletedTask; }) : Task.FromResult(Results.NotFound()));
-        api.MapGet("/chains/{lane}/devices/{id}/parameters", (AppState s, PluginService plugins, Playback.NativeEngine engine, string lane, string id) =>
-            Parameters(s, plugins, engine, lane, id, null));
-        api.MapPut("/chains/{lane}/devices/{id}/parameters", (AppState s, PluginService plugins, string lane, string id, Dictionary<uint, double> values) =>
-            Parameters(s, plugins, null, lane, id, values));
-        api.MapPut("/chains/{lane}/instrument", (AppState s, PluginService plugins, string lane, AddDevice request) =>
-            s.Session is { } p ? Json(p, plugins, () => Chains.SetInstrument(p, plugins, lane, request.Path, request.ClassId)) : Task.FromResult(Results.NotFound()));
-        api.MapPut("/chains/{lane}/instrument/settings", (AppState s, PluginService plugins, string lane, InstrumentSettings request) =>
-            s.Session is { } p ? Json(p, plugins, () => { Chains.InstrumentSettings(p, lane, request); return Task.CompletedTask; }) : Task.FromResult(Results.NotFound()));
-        api.MapDelete("/chains/{lane}/instrument", (AppState s, PluginService plugins, string lane) =>
-            s.Session is { } p ? Json(p, plugins, () => { Chains.RemoveInstrument(p, lane); return Task.CompletedTask; }) : Task.FromResult(Results.NotFound()));
-        api.MapPost("/chains/{lane}/reroll", (AppState s, PluginService plugins, string lane) =>
-            s.Session is { } p ? Json(p, plugins, () => { Chains.Reroll(p, lane); return Task.CompletedTask; }) : Task.FromResult(Results.NotFound()));
-        api.MapPost("/chains/{lane}/devices/{id}/preset", async (AppState s, PluginService plugins, string lane, string id, PresetFile request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            try { return Results.Json(new { file = await Chains.SavePreset(p, plugins, lane, id, request.File) }); }
-            catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { return Results.BadRequest(new { error = e.Message }); }
-        });
-        api.MapPut("/chains/{lane}/devices/{id}/preset", (AppState s, PluginService plugins, string lane, string id, PresetFile request) =>
-            s.Session is { } p ? Json(p, plugins, () => Chains.LoadPreset(p, plugins, lane, id, request.File)) : Task.FromResult(Results.NotFound()));
-        api.MapDelete("/chains/{lane}/devices/{id}", (AppState s, PluginService plugins, string lane, string id) =>
-            s.Session is { } p ? Json(p, plugins, () => { Chains.RemoveDevice(p, lane, id); return Task.CompletedTask; }) : Task.FromResult(Results.NotFound()));
-    }
-
-    private static async Task<IResult> Parameters(AppState s, PluginService plugins, Playback.NativeEngine? engine, string lane, string id, Dictionary<uint, double>? values)
-    {
-        if (s.Session is not { } p) return Results.NotFound();
-        try
-        {
-            var result = await Chains.Parameters(p, plugins, engine, lane, id, values);
-            return Results.Json(new
-            {
-                result.Parameters, result.LatencySamples, result.TailSamples, result.Inputs, result.Outputs, result.Live,
-                stateBytes = (result.State.Length * 3) / 4,
-            });
-        }
-        catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { return Results.BadRequest(new { error = e.Message }); }
-    }
 
     public sealed record AddDevice(string Path, string ClassId, int? Index);
-    public sealed record PresetFile(string? File);
     public sealed record InstrumentSettings(int? Note, double? Velocity, double? LengthSeconds, int? WarmupMs, bool? Bypass);
-    public sealed record DeviceChange(bool? Bypass, int? Index, string? State);
 }
 
 /// <summary>

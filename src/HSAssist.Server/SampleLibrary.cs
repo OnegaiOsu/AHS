@@ -62,14 +62,6 @@ public sealed class SampleLibrary
         return _roots.Any(root => full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>True when the path is a WAV inside the library or one of the allowed extra folders.</summary>
-    public bool IsAllowed(string path, IEnumerable<string> extraFolders)
-    {
-        string full = Path.GetFullPath(path);
-        return full.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)
-               && _roots.Concat(extraFolders).Any(root => full.StartsWith(Path.GetFullPath(root).TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase));
-    }
-
     /// <summary>
     /// Every WAV under the roots in File Explorer's order, each sample once: a file whose bytes match
     /// one listed earlier (the same sample in two packs or folders) is left out. Only files of equal
@@ -147,8 +139,6 @@ public sealed class SampleLibrary
         if (word.EndsWith("es", StringComparison.Ordinal) && word.Length > 3) yield return word[..^2];
     }
 
-    /// <summary>The tags a WAV gets from its file and folder names (for samples outside the library too).</summary>
-    public static string[] TagsOf(string path) => ToEntry(path).Tags;
 
     private static SampleEntry ToEntry(string path)
     {

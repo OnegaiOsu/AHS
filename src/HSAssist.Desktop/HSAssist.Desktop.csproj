@@ -20,7 +20,6 @@
   <ItemGroup>
     <!-- The project, engine and export code. Until the web UI is gone it still lives in the server
          project, whose HTTP routes the app does not use. -->
-    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\HSAssist.Server\HSAssist.Server.csproj" />
     <ProjectReference Include="..\HSAssist.PluginHost\HSAssist.PluginHost.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
   </ItemGroup>

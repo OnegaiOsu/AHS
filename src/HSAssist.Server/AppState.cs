@@ -40,10 +40,10 @@ public sealed class OpenJob
     }
 }
 
-/// <summary>The app's single-user state: models, the sample library, the open song and the running job.</summary>
 /// <summary>A saved project in the open screen's list.</summary>
 public sealed record SavedProject(string Folder, string Song, string Name, string? Source, List<string>? Instruments, DateTime Saved);
 
+/// <summary>The app's single-user state: models, the sample library, the open song and the running job.</summary>
 public sealed class AppState
 {
     private readonly Lazy<DrumPipeline> _pipeline;
@@ -67,8 +67,7 @@ public sealed class AppState
     public ProjectSession? Session { get; private set; }
     public OpenJob? Job { get; private set; }
 
-    /// <summary>Where projects live: one folder each, holding the song's copy, its stems and the project files.</summary>
-    /// <summary>out\app\projects, or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>
+    /// <summary>Where projects live, one folder each (the song's copy, its stems, the project files): out\app\projects, or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>
     public string ProjectsRoot => Environment.GetEnvironmentVariable("HSASSIST_PROJECTS_DIR") is { Length: > 0 } own ? own : Path.Combine(OutputRoot, "projects");
 
     private static readonly string[] SongExtensions = [".flac", ".mp3", ".wav", ".ogg", ".m4a", ".aac"];
@@ -95,29 +94,6 @@ public sealed class AppState
         new HSAssist.Core.Refinement.RefineFile
         {
             SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, InstrumentLanes = [], PlacedOnly = true,
-        }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
-        return StartOpen(song, folder);
-    }
-
-    /// <summary>
-    /// A new project from a song's bytes (Browse or drag and drop in a plain browser, which does not
-    /// reveal the file's path): written straight into the new project's folder as its copy.
-    /// </summary>
-    public async Task<OpenJob> NewProjectFromUpload(string fileName, Stream body)
-    {
-        if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
-        fileName = Path.GetFileName(fileName);
-        if (!SongExtensions.Contains(Path.GetExtension(fileName).ToLowerInvariant()))
-            throw new InvalidOperationException($"HSAssist opens {string.Join(", ", SongExtensions)} files.");
-        string name = Safe(Path.GetFileNameWithoutExtension(fileName));
-        string folder = Path.Combine(ProjectsRoot, name);
-        for (int n = 2; Directory.Exists(folder); n++) folder = Path.Combine(ProjectsRoot, $"{name} ({n})");
-        Directory.CreateDirectory(folder);
-        string song = Path.Combine(folder, fileName);
-        await using (var file = File.Create(song)) await body.CopyToAsync(file);
-        new HSAssist.Core.Refinement.RefineFile
-        {
-            SongPath = song, AudioHash = ProjectSession.HashOf(song), Instruments = [], AutoDetect = null,
         }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
         return StartOpen(song, folder);
     }
@@ -154,10 +130,6 @@ public sealed class AppState
         new[] { ProjectsRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
             .Where(d => File.Exists(Path.Combine(d, HSAssist.Core.Refinement.RefineFile.DefaultName)));
 
-    /// <summary>
-    /// What a project is called: the song file's name, unless it is a generic one in an osu! beatmap folder
-    /// (they all call their song audio.mp3 or audio.ogg): then the folder's, without the beatmap number in front.
-    /// </summary>
     /// <summary>
     /// A new project's name: "Artist - Title - Mapper" for a song from an osu! mapset, else the
     /// song's file name (or its folder's, for a generic name such as audio.mp3).

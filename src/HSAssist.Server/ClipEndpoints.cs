@@ -20,18 +20,6 @@ public static class ClipEndpoints
         return new Dictionary<string, SampleTrim>(saved ?? [], StringComparer.OrdinalIgnoreCase);
     }
 
-    public static void MapClips(this RouteGroupBuilder api)
-    {
-        api.MapGet("/clips", (AppState s) => s.Session is not { } p ? Results.NotFound() : Results.Json(Load(p), Json));
-
-        api.MapPut("/clips/{lane}", (AppState s, string lane, SampleTrim trim) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            try { return Results.Json(Save(p, lane, trim), Json); }
-            catch (ArgumentException e) { return Results.BadRequest(new { error = e.Message }); }
-        });
-    }
-
     /// <summary>A lane's sample box (start and end in ms, 0 = the sample's end; gain in dB); a neutral box is removed.</summary>
     public static Dictionary<string, SampleTrim> Save(ProjectSession p, string lane, SampleTrim trim)
     {

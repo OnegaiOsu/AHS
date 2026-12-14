@@ -116,58 +116,6 @@ public static class MidiTracks
              })
              .OrderBy(c => c.Start).ToList();
 
-    private static IResult Change(ProjectSession p, Func<List<MidiTrack>, List<MidiTrack>> change)
-    {
-        lock (Gate)
-        {
-            var model = new MidiFileModel(change([.. Load(p).Tracks]));
-            Save(p, model);
-            return Results.Json(model, Json);
-        }
-    }
-
-    public sealed record NewTrack(string? Name);
-    public sealed record TrackChange(string? Name, List<MidiClip>? Clips, bool? Muted);
-    /// <summary>A .mid becomes a new clip at <see cref="At"/> (song seconds), whole bars long.</summary>
-    public sealed record ImportRequest(string Path, double At = 0);
-
-    public static void MapMidi(this RouteGroupBuilder api)
-    {
-        api.MapGet("/midi", (AppState s) => s.Session is { } p ? Results.Json(Load(p), Json) : Results.NotFound());
-
-        api.MapPost("/midi", (AppState s, NewTrack request) =>
-            s.Session is { } p ? Change(p, tracks => AddTo(tracks, request.Name).Tracks) : Results.NotFound());
-
-        api.MapPut("/midi/{id}", (AppState s, string id, TrackChange request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            return Change(p, tracks => tracks.Select(t => t.Id != id ? t : t with
-            {
-                Name = string.IsNullOrWhiteSpace(request.Name) ? t.Name : request.Name.Trim(),
-                Clips = request.Clips is { } clips ? Clean(clips) : t.Clips,
-                Muted = request.Muted ?? t.Muted,
-            }).ToList());
-        });
-
-        api.MapDelete("/midi/{id}", (AppState s, string id) =>
-            s.Session is { } p ? Change(p, tracks => tracks.Where(t => t.Id != id).ToList()) : Results.NotFound());
-
-        // A .mid file's notes (every track of it, its tempo map applied) as a new clip on this track.
-        api.MapPost("/midi/{id}/import", (AppState s, string id, ImportRequest request) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            try { return Results.Json(Import(p, id, request.Path, request.At), Json); }
-            catch (InvalidOperationException e) { return Results.BadRequest(new { error = e.Message }); }
-        });
-
-        // The track as a .mid (480 ticks per beat at 120 BPM, so note times are kept in seconds).
-        api.MapPost("/midi/{id}/export", (AppState s, string id) =>
-        {
-            if (s.Session is not { } p) return Results.NotFound();
-            try { return Results.Json(new { file = Export(p, id) }); }
-            catch (InvalidOperationException e) { return Results.NotFound(new { error = e.Message }); }
-        });
-    }
 
     /// <summary>Writes every track (the app keeps its own undo history and saves the whole file).</summary>
     public static void SaveAll(ProjectSession p, List<MidiTrack> tracks)

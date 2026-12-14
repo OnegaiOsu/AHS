@@ -212,32 +212,6 @@ public sealed class NativeEngine : IDisposable
         }
     }
 
-    /// <summary>Short cuts of the drum stem one after another (a sound group's audition), as one file.</summary>
-    public void PlayClips(ProjectSession p, double[] times, double length, double gap, string tag)
-    {
-        lock (_gate)
-        {
-            if (p.PlaybackAudio("drums") is not { } drums) return;
-            var audio = AudioFile.Read(drums.Path).ToStereo();
-            int rate = audio.SampleRate, len = (int)(length * rate), pause = (int)(gap * rate), fade = rate / 100;
-            var l = new List<float>(); var r = new List<float>();
-            foreach (double t in times)
-            {
-                int start = Math.Max(0, (int)((t - 0.005) * rate));
-                for (int i = 0; i < len && start + i < audio.Length; i++)
-                {
-                    float g = (float)drums.Gain * (i > len - fade ? (len - i) / (float)fade : 1);
-                    l.Add(audio.Channels[0][start + i] * g); r.Add(audio.Channels[1][start + i] * g);
-                }
-                l.AddRange(new float[pause]); r.AddRange(new float[pause]);
-            }
-            string file = Path.Combine(OsuEndpoints.WorkFolder(p), "live", "clips.wav");
-            AudioFile.WriteWav(file, new AudioBuffer(rate, [l.ToArray(), r.ToArray()]));
-            Preview(file, 0, 0, 0, tag);
-            _now = "clips";
-        }
-    }
-
     /// <summary>
     /// While playing: a change to the project's files (hits, chains, automation, sample boxes, samples)
     /// sends a new arrangement, and a stopped host is restarted where it was.

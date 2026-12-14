@@ -47,20 +47,4 @@ public sealed record AppSettings
         new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonProgramFiles), "VST3") }
             .Concat(Vst3Folders).Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-    public static void MapSettings(RouteGroupBuilder api)
-    {
-        api.MapGet("/settings", () => Results.Json(new { settings = Load(), file = FilePath, vst3Search = Load().Vst3SearchFolders() }, Json));
-        api.MapPut("/settings", (AppSettings settings) =>
-        {
-            if (settings.TailCapSeconds is < 0.25 or > 30) return Results.BadRequest(new { error = "The tail cap is 0.25 to 30 seconds." });
-            if (settings.AudioDriver is not ("wasapi" or "wasapi-exclusive" or "asio")) return Results.BadRequest(new { error = "The driver is wasapi, wasapi-exclusive or asio." });
-            if (settings.Playback is not ("browser" or "native")) return Results.BadRequest(new { error = "Playback is browser or native." });
-            if (settings.AudioLatencyMs is < 3 or > 200) return Results.BadRequest(new { error = "The output latency is 3 to 200 ms." });
-            var missing = settings.SampleFolders.Concat(settings.Vst3Folders).Append(settings.OsuSongsFolder ?? "")
-                .Where(f => f.Length > 0 && !Directory.Exists(f)).ToList();
-            if (missing.Count > 0) return Results.BadRequest(new { error = $"No such folder: {string.Join(", ", missing)}" });
-            settings.Save();
-            return Results.Json(new { settings, file = FilePath, vst3Search = settings.Vst3SearchFolders() }, Json);
-        });
-    }
 }
