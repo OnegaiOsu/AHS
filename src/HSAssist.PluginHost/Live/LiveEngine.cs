@@ -377,7 +377,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
                     deviceCpu[$"{lane.Id}/{d.Id}"] = Math.Round(Interlocked.Exchange(ref d.Ticks, 0) / (double)Stopwatch.Frequency / seconds * 100, 2);
         var (cpu, peak) = mixer?.TakeCpu() ?? (0, 0);
         return new(mixer is not null, mixer?.Playing == true, mixer?.Position(_outputLatency) ?? 0, Math.Round(cpu, 1), Math.Round(peak, 1),
-                   mixer?.Rate ?? 0, _outputLatency, mixer?.Prepared?.MaxLatency ?? 0, _outputName, _error, mixer?.Previewing == true, deviceCpu, meters);
+                   mixer?.Rate ?? 0, _outputLatency, mixer?.Prepared?.MaxLatency ?? 0, _outputName, _error, mixer?.Previewing == true, deviceCpu, meters,
+                   mixer?.Late ?? 0, mixer?.Overrun ?? 0, Math.Round(mixer?.MaxGapMs ?? 0, 1), GC.CollectionCount(0), GC.CollectionCount(2));
     }
 
     public void Dispose() => Close();

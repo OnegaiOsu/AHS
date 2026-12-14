@@ -197,10 +197,22 @@ internal sealed class LiveMixer : ISampleProvider
         _pendingPreview = [new Voice { Data = data, Start = start, End = end, Left = gain, Right = gain, Step = 1, Lane = -2, Direct = true, Active = true }];
     }
 
+    private long _lastRead;
+    /// <summary>Callbacks that came late (a gap of about two buffers or more: the device ran dry) and the longest gap, ms; callbacks that took longer than their buffer.</summary>
+    public int Late, Overrun;
+    public double MaxGapMs;
+
     public int Read(Span<float> buffer)
     {
         long started = Stopwatch.GetTimestamp();
         int frames = buffer.Length / 2;
+        double period = frames / (double)Rate;
+        if (_playing && _lastRead != 0)
+        {
+            double gap = (started - _lastRead) / (double)Stopwatch.Frequency;
+            if (gap > period * 1.8 + 0.003) { Late++; if (gap * 1000 > MaxGapMs) MaxGapMs = gap * 1000; }
+        }
+        _lastRead = started;
         buffer.Clear();
         for (int at = 0; at < frames; at += Chunk)
             Mix(buffer.Slice(at * 2, Math.Min(Chunk, frames - at) * 2), Math.Min(Chunk, frames - at));
@@ -209,6 +221,7 @@ internal sealed class LiveMixer : ISampleProvider
         Interlocked.Add(ref _cpuFrames, frames);
         double cpu = spent / (double)Stopwatch.Frequency / (frames / (double)Rate) * 100;
         if (cpu > _peakCpu) _peakCpu = cpu;
+        if (_playing && cpu > 100) Overrun++;
         return buffer.Length;
     }
 

@@ -24,6 +24,12 @@ public sealed record EngineStatus(bool Playing, double Position, string? Now, st
 {
     /// <summary>Each lane's peak since the last status (linear; lane id, or midi:id for a MIDI track).</summary>
     public Dictionary<string, double> Meters { get; init; } = [];
+    /// <summary>Dropouts since the output opened: late callbacks (and the longest gap, ms), callbacks over their time; the host's garbage collections.</summary>
+    public int Late { get; init; }
+    public int Overrun { get; init; }
+    public double MaxGapMs { get; init; }
+    public int Gc0 { get; init; }
+    public int Gc2 { get; init; }
 }
 public sealed record EngineOutput(string Name, int Rate, double LatencyMs);
 /// <summary>The outputs Settings offers.</summary>
@@ -120,7 +126,11 @@ public sealed class NativeEngine : IDisposable
             Cpu: s?.CpuPercent ?? 0,
             CpuPeak: s?.PeakCpuPercent ?? 0,
             DeviceCpu: s?.DeviceCpu ?? [],
-            Error: Error ?? s?.Error) { Meters = state?.Meters ?? [] };
+            Error: Error ?? s?.Error)
+        {
+            Meters = state?.Meters ?? [], Late = state?.Late ?? 0, Overrun = state?.Overrun ?? 0, MaxGapMs = state?.MaxGapMs ?? 0,
+            Gc0 = state?.Gc0 ?? 0, Gc2 = state?.Gc2 ?? 0,
+        };
     }
 
     public void Play(ProjectSession p, double from, MixState mix)

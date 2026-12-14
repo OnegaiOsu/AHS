@@ -440,6 +440,42 @@ public static class Smoke
         }, TimeSpan.FromSeconds(1.5));
     }
 
+    /// <summary>
+    /// First play right after opening (the dropout the user hears when hopping into a project): plays
+    /// from the start at once, as a user would, on the output in Settings (for this check a silent one
+    /// with Main at -inf), and logs every late callback, overrun and the host's garbage collections for 20 s.
+    /// </summary>
+    private static void PlayCheck(Studio studio, Action<string> line, Action done)
+    {
+        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);      // silent, whatever the output
+        line("play check: Play right after opening, 20 s");
+        var clock = Stopwatch.StartNew();
+        studio.PlayStop(0);
+        var last = (Late: 0, Overrun: 0, Gc0: -1, Gc2: -1);
+        bool sounding = false;
+        int second = -1;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) =>
+        {
+            if (studio.Status is { } s)
+            {
+                if (s.Playing && !sounding) { sounding = true; line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  playing (first sound): at {s.Position:0.00} s"); }
+                if (s.Playing && (int)clock.Elapsed.TotalSeconds != second) { second = (int)clock.Elapsed.TotalSeconds; line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  at {s.Position:0.00} s, late {s.Late}, overrun {s.Overrun}, CPU {s.Cpu:0}%"); }
+                if (s.Late != last.Late || s.Overrun != last.Overrun || s.Gc2 != last.Gc2 || (s.Gc0 != last.Gc0 && last.Gc0 >= 0))
+                    line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  playing={s.Playing} at {s.Position:0.00} s: late {s.Late} (longest {s.MaxGapMs:0} ms), overrun {s.Overrun}, host GC gen0 {s.Gc0} gen2 {s.Gc2}, CPU {s.Cpu:0}% peak {s.CpuPeak:0}%");
+                last = (s.Late, s.Overrun, s.Gc0, s.Gc2);
+            }
+            if (clock.Elapsed.TotalSeconds < 20) return;
+            timer.Stop();
+            var e = studio.Status;
+            line($"  end: output {e?.Output.Name} {e?.Output.Rate} Hz {e?.Output.LatencyMs:0} ms; late {e?.Late}, overrun {e?.Overrun}, longest gap {e?.MaxGapMs:0} ms");
+            studio.Stop();
+            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+            DispatcherTimer.RunOnce(done, TimeSpan.FromSeconds(1));
+        };
+        timer.Start();
+    }
+
     public static void Run(Studio studio, MainWindow window, string folder, string log)
     {
         var lines = new List<string>();
@@ -455,6 +491,11 @@ public static class Smoke
                 Line(job.Error is null ? $"project open ({job.Seconds:0.0} s): {string.Join(", ", job.Stages.Select(s => $"{s.Name} {s.Seconds:0.0} s"))}" : $"open failed: {job.Error}");
                 if (studio.Project is { } p)
                     Line($"{p.Lanes.Count} lanes, {p.Hits.Count} hits, placedOnly={p.Refine.PlacedOnly}, {p.Mix.DurationSeconds:0.0} s song");
+                if (Environment.GetEnvironmentVariable("HSASSIST_PLAYCHECK") is { Length: > 0 })
+                {
+                    PlayCheck(studio, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    return;
+                }
                 var started = clock.Elapsed;
                 var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
                 timer.Tick += (_, _) =>

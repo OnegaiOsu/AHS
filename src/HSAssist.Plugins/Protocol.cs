@@ -204,7 +204,8 @@ public sealed record LivePreviewArgs(string Path, int Start = 0, int End = 0, fl
 /// <summary>The engine now: transport, CPU (share of the buffer's time the callback took), latencies, errors, per-device CPU.</summary>
 public sealed record LiveState(bool Open, bool Playing, double Position, double CpuPercent, double PeakCpuPercent, int SampleRate,
                                int OutputLatencyFrames, int PluginLatencyFrames, string Output, string? Error, bool Previewing,
-                               Dictionary<string, double> DeviceCpu, Dictionary<string, double>? Meters = null);
+                               Dictionary<string, double> DeviceCpu, Dictionary<string, double>? Meters = null,
+                               int Late = 0, int Overrun = 0, double MaxGapMs = 0, int Gc0 = 0, int Gc2 = 0);
 
 /// <summary>Plays the loaded arrangement from <see cref="From"/> for <see cref="Seconds"/> into a float WAV, as the output would hear it, in callbacks of <see cref="BlockFrames"/>.</summary>
 public sealed record LiveBounceArgs(double From, double Seconds, string Output, int BlockFrames = 256);

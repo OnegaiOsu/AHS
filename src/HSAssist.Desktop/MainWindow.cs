@@ -356,7 +356,8 @@ public sealed class TransportBar : Border
     {
         _play.Content = s.Playing ? "■ Stop" : "▶ Play";
         if (s.Playing || _studio.Project is not null) ShowCursor(s.Playing ? s.Position : _cursor());
-        _live.Text = s.Output.Rate > 0 ? $"Live · {s.Output.Name} · {s.Output.Rate / 1000.0:0.#} kHz · {s.Output.LatencyMs:0} ms · CPU {s.Cpu:0}%" : "Live · idle";
+        _live.Text = s.Output.Rate > 0 ? $"Live · {s.Output.Name} · {s.Output.Rate / 1000.0:0.#} kHz · {s.Output.LatencyMs:0} ms · CPU {s.Cpu:0}%{(s.Late + s.Overrun > 0 ? $" · {s.Late + s.Overrun} dropouts" : "")}" : "Live · idle";
+        ToolTip.SetTip(_live, s.Late + s.Overrun > 0 ? $"Since the output opened: {s.Late} late callbacks (longest gap {s.MaxGapMs:0} ms), {s.Overrun} callbacks over their time" : "Live playback output");
     }
 
     public void ShowCursor(double seconds)
