@@ -7,7 +7,9 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using HSAssist.Core.Automation;
 using HSAssist.Core.Refinement;
+using HSAssist.Server;
 using HSAssist.Server.Playback;
 
 namespace HSAssist.Desktop.Timeline;
@@ -133,6 +135,7 @@ public sealed class TimelinePanel : Grid
         _pinnedTracks.Children.Clear();
         _rows.Clear();
         _meters.Clear();
+        _automatedBoxes.Clear();
         if (_studio.Project is not { } p) return;
         if (_heightsFor != p.OutDir) { _heights = new RowHeights(p.OutDir); _heightsFor = p.OutDir; }
         int number = 0;
@@ -384,7 +387,80 @@ public sealed class TimelinePanel : Grid
                               "Volume, -inf to +6 dB: drag up or down (Shift: fine), double-click for its default");
         box.Changed += db => _studio.PreviewLevel(key, DragBox.LevelOf(db));
         box.Committed += db => _studio.SetLevel(key, DragBox.LevelOf(db));
+        Automate(box, key, AutomationParameter.Volume);
         return box;
+    }
+
+    // ---- Automation on the controls (Live's dot and override) ----------------------------------
+
+    private sealed record AutomatedBox(DragBox Box, string Lane, AutomationParameter Parameter);
+    private readonly List<AutomatedBox> _automatedBoxes = [];
+    /// <summary>Controls showing automation (the unattended check).</summary>
+    public IReadOnlyList<(string Lane, string Parameter, string State)> AutomatedControls =>
+        _automatedBoxes.Select(b => (b.Lane, b.Parameter.ToString(), b.Box.Automation.ToString())).ToList();
+    private AutomationFile? _automationFile;
+    private DateTime _automationRead;
+    private long _automationChecked;
+
+    /// <summary>The project's automation, read again when the file changed.</summary>
+    private AutomationFile Automations()
+    {
+        if (_automationFile is not null && Stopwatch.GetElapsedTime(_automationChecked).TotalMilliseconds < 250) return _automationFile;
+        _automationChecked = Stopwatch.GetTimestamp();
+        string path = AutomationEndpoints.PathOf(_studio.Project!);
+        var written = File.Exists(path) ? File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
+        if (_automationFile is null || written != _automationRead) { _automationFile = AutomationFile.Load(path); _automationRead = written; }
+        return _automationFile;
+    }
+
+    /// <summary>
+    /// A control whose lane has this automation shows Live's dot and follows the curve while playing.
+    /// Moving it by hand overrides the curve (grey dot: not played or exported) until right-click >
+    /// Re-enable Automation. The override is saved with the project (automation.json).
+    /// </summary>
+    private void Automate(DragBox box, string lane, AutomationParameter parameter)
+    {
+        if (_studio.Project is not { } p) return;
+        var file = Automations();
+        if (!file.Has(lane, parameter)) return;
+        box.Automation = file.IsOverridden(lane, parameter) ? DragBox.Automated.Overridden : DragBox.Automated.On;
+        _automatedBoxes.Add(new(box, lane, parameter));
+        box.Overriding += () =>
+        {
+            AutomationEndpoints.SetOverride(p, lane, parameter, true);
+            _studio.Changed();
+            Say($"{Capital(lane)} {parameter.ToString().ToLowerInvariant()} automation overridden: right-click the box to re-enable it.");
+        };
+        var reenable = new MenuItem { Header = "Re-enable Automation" };
+        reenable.Click += (_, _) =>
+        {
+            AutomationEndpoints.SetOverride(p, lane, parameter, false);
+            box.Automation = DragBox.Automated.On;
+            _studio.Changed();
+            Say($"{Capital(lane)} {parameter.ToString().ToLowerInvariant()} follows its automation again.");
+        };
+        var menu = new ContextMenu { ItemsSource = new[] { reenable } };
+        menu.Opening += (_, _) => reenable.IsEnabled = box.Automation == DragBox.Automated.Overridden;
+        box.ContextMenu = menu;
+    }
+
+    /// <summary>While playing, automated controls show the value they play now (as Live's do).</summary>
+    private void FollowAutomation(double time)
+    {
+        if (_automatedBoxes.Count == 0 || _studio.Project is not { } p) return;
+        var file = Automations();
+        foreach (var (box, lane, parameter) in _automatedBoxes)
+        {
+            if (box.Automation != DragBox.Automated.On) continue;
+            var values = file.At(lane, time);
+            if (parameter == AutomationParameter.Volume)
+            {
+                // The fader times the curve's hit volume (as the engine plays it), in dB.
+                double curve = 0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005;
+                box.Show(DragBox.DbOf(_studio.LevelOf(lane)) + 20 * Math.Log10(curve));
+            }
+            else if (parameter == AutomationParameter.Pan) box.Show(values.Pan * 50);
+        }
     }
 
     /// <summary>A lane's (or Main's) pan as Live shows it: 50L to 50R; heard and exported once released.</summary>
@@ -394,6 +470,7 @@ public sealed class TimelinePanel : Grid
         var box = new DragBox(HSAssist.Server.AutomationEndpoints.PanOf(p, lane) * 50, -50, 50, 0, 0.5, DragBox.Pan, DragBox.PanFill,
                               "Pan, 50L to 50R: drag up or down, double-click for centre (baked into the exported sounds; adds to pan automation)");
         box.Committed += v => { HSAssist.Server.AutomationEndpoints.SetPan(p, lane, Math.Round(v) / 50); _studio.Changed(); };
+        Automate(box, lane, AutomationParameter.Pan);
         return box;
     }
 
@@ -985,6 +1062,7 @@ public sealed class TimelinePanel : Grid
             foreach (var meter in _meters.Values) { meter.Tick(dt); falling |= !meter.Quiet; }
             if (_clock.Playing)
             {
+                FollowAutomation(PlayheadTime());
                 _view.Keep(PlayheadTime());
                 _playhead.InvalidateVisual();
             }

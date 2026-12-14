@@ -39,7 +39,25 @@ public sealed class DragBox : Control
 
     public event Action<double>? Changed, Committed;
 
+    /// <summary>Automation on this control (Live's dot): none, playing it, or overridden by hand (a grey dot).</summary>
+    public enum Automated { None, On, Overridden }
+
+    private Automated _automated;
+    public Automated Automation { get => _automated; set { _automated = value; InvalidateVisual(); } }
+
+    /// <summary>The first move of an automated control: from now on the hand wins (the dot goes grey).</summary>
+    public event Action? Overriding;
+
+    private static readonly IBrush Dot = new SolidColorBrush(Color.Parse("#e0564e")), GreyDot = new SolidColorBrush(Color.Parse("#7b7b7b"));
+
     public double Value => _value;
+
+    private void TakeOver()
+    {
+        if (_automated != Automated.On) return;
+        Automation = Automated.Overridden;
+        Overriding?.Invoke();
+    }
 
     /// <summary>Shows a value set from outside (no events).</summary>
     public void Show(double value) { _value = Math.Clamp(value, _min, _max); InvalidateVisual(); }
@@ -59,13 +77,15 @@ public sealed class DragBox : Control
         context.FillRectangle(IsEnabled ? _fill : Look.SunkenBrush, r, 2);
         var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Mono), 10, Brushes.Black);
         context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
+        if (_automated != Automated.None)
+            context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Brushes.Black, 0.8), new Point(4, 4), 2.6, 2.6);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         e.Handled = true;
-        if (e.ClickCount == 2) { Set(_default); Committed?.Invoke(_value); return; }
+        if (e.ClickCount == 2) { TakeOver(); Set(_default); Committed?.Invoke(_value); return; }
         if (TopLevel.GetTopLevel(this) is not { } top) return;
         _origin = top.PointToScreen(e.GetPosition(top));
         _downValue = _exact = _value;
@@ -79,7 +99,7 @@ public sealed class DragBox : Control
         var now = top.PointToScreen(e.GetPosition(top));
         int dy = origin.Y - now.Y;
         if (dy == 0) return;
-        if (!_moved) { _moved = true; Cursor = Hidden; }
+        if (!_moved) { _moved = true; Cursor = Hidden; TakeOver(); }
         // Live's feel: about 200 px for a box's whole range, Shift a fifth of that; the pointer is put
         // back each time, so only the mouse's movement counts and the screen's edge never stops it.
         double step = _perPixel * (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.2 : 1);

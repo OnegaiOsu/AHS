@@ -37,6 +37,30 @@ public sealed class AutomationTests : IDisposable
     }
 
     [Fact]
+    public void Pan_knob_adds_to_the_curve_and_an_override_silences_the_curve_until_re_enabled()
+    {
+        var file = new AutomationFile();
+        file.SetPan("kick", -14 / 50.0);
+        Assert.Equal(-0.28, file.At("kick", 1).Pan, 6);                  // a knob alone
+        file.Set("kick", AutomationParameter.Pan, new AutomationCurve([new(0, 0.5)], 0.5));
+        file.Set("kick", AutomationParameter.Volume, new AutomationCurve([new(0, 40)], 0));
+        Assert.Equal(0.22, file.At("kick", 1).Pan, 6);                   // knob + curve
+        Assert.Equal(40, file.At("kick", 1).Volume);
+
+        file.SetOverride("kick", AutomationParameter.Volume, true);      // a hand on the volume box
+        Assert.Equal(100, file.At("kick", 1).Volume);                    // the curve is kept but not played
+        Assert.True(file.Has("kick", AutomationParameter.Volume));
+        Assert.Equal(0.22, file.At("kick", 1).Pan, 6);                   // the other curve plays on
+
+        string path = Path.Combine(_folder, AutomationFile.DefaultName);
+        file.Save(path);
+        var loaded = AutomationFile.Load(path);
+        Assert.True(loaded.IsOverridden("KICK", AutomationParameter.Volume));    // saved with the project
+        loaded.SetOverride("kick", AutomationParameter.Volume, false);    // right-click > Re-enable Automation
+        Assert.Equal(40, loaded.At("kick", 1).Volume);
+    }
+
+    [Fact]
     public void Bounce_bakes_pitch_and_pan_once_per_sound()
     {
         string source = Path.Combine(_folder, "hat.wav");

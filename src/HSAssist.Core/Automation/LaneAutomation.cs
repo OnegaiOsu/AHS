@@ -51,6 +51,25 @@ public sealed class AutomationFile
     /// <summary>Lane id to its pan knob (-1 left to 1 right; Live's 50L..50R), added to its pan curve.</summary>
     public Dictionary<string, double> Pans { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Curves the user overrode by hand ("lane/Volume"), as Live does when an automated control is
+    /// moved: kept, but not played or exported until re-enabled.
+    /// </summary>
+    public HashSet<string> Overridden { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public static string KeyOf(string lane, AutomationParameter parameter) => $"{lane}/{parameter}";
+
+    /// <summary>Whether a lane has a curve for this parameter (overridden or not).</summary>
+    public bool Has(string lane, AutomationParameter parameter) => Lanes.TryGetValue(lane, out var c) && c.ContainsKey(parameter);
+
+    public bool IsOverridden(string lane, AutomationParameter parameter) => Overridden.Contains(KeyOf(lane, parameter));
+
+    /// <summary>Overrides a curve (true) or re-enables it (false).</summary>
+    public void SetOverride(string lane, AutomationParameter parameter, bool overridden)
+    {
+        if (overridden) Overridden.Add(KeyOf(lane, parameter)); else Overridden.Remove(KeyOf(lane, parameter));
+    }
+
     /// <summary>Lane id to its plug-in parameter curves, by "deviceId:parameterId".</summary>
     public Dictionary<string, Dictionary<string, DeviceCurve>> Devices { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -78,6 +97,7 @@ public sealed class AutomationFile
         file.Lanes = new Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>>(file.Lanes, StringComparer.OrdinalIgnoreCase);
         file.Devices = new Dictionary<string, Dictionary<string, DeviceCurve>>(file.Devices ?? [], StringComparer.OrdinalIgnoreCase);
         file.Pans = new Dictionary<string, double>(file.Pans ?? [], StringComparer.OrdinalIgnoreCase);
+        file.Overridden = new HashSet<string>(file.Overridden ?? [], StringComparer.OrdinalIgnoreCase);
         return file;
     }
 
@@ -136,7 +156,7 @@ public sealed class AutomationFile
         double knob = Pans.TryGetValue(lane, out double k) ? k : 0;
         if (!Lanes.TryGetValue(lane, out var curves)) return knob == 0 ? AutomationValues.Neutral : AutomationValues.Neutral with { Pan = knob };
         double Value(AutomationParameter p) =>
-            curves.TryGetValue(p, out var curve) ? Quantise(Evaluate(curve, time, Range(p).Default), curve.Step, p) : Range(p).Default;
+            curves.TryGetValue(p, out var curve) && !Overridden.Contains(KeyOf(lane, p)) ? Quantise(Evaluate(curve, time, Range(p).Default), curve.Step, p) : Range(p).Default;
         return new AutomationValues(Value(AutomationParameter.Volume), Math.Clamp(Value(AutomationParameter.Pan) + knob, -1, 1), Value(AutomationParameter.Pitch));
     }
 

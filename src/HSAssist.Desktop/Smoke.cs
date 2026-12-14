@@ -320,6 +320,21 @@ public static class Smoke
         timeline.Rebuild();
         double before = 64;
         double h = timeline.SetRowHeight(lane, 110);
+        // Automation on the controls: a dot where a lane has a volume or pan curve; an override keeps the curve but stops it.
+        var dots = timeline.AutomatedControls;
+        var auto = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
+        string? autoLane = auto.Lanes.Keys.FirstOrDefault(l => auto.Has(l, HSAssist.Core.Automation.AutomationParameter.Volume));
+        if (autoLane is not null)
+        {
+            double played = auto.At(autoLane, 30).Volume;
+            HSAssist.Server.AutomationEndpoints.SetOverride(p, autoLane, HSAssist.Core.Automation.AutomationParameter.Volume, true);
+            double overridden = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p)).At(autoLane, 30).Volume;
+            HSAssist.Server.AutomationEndpoints.SetOverride(p, autoLane, HSAssist.Core.Automation.AutomationParameter.Volume, false);
+            double back = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p)).At(autoLane, 30).Volume;
+            Check($"automation dots on {dots.Count} controls ({string.Join(", ", dots.Select(d => $"{d.Lane} {d.Parameter} {d.State}"))}); {autoLane} volume plays {played:0}, overridden {overridden:0}, re-enabled {back:0}",
+                  dots.Any(d => d.Lane == autoLane && d.Parameter == "Volume") && overridden == 100 && back == played);
+        }
+        else line("  no volume automation on the copy: dots not checked");
         string viewFile = Path.Combine(p.OutDir, "view.json");
         Check($"{lane} track 110 px high, kept in view.json ({(File.Exists(viewFile) ? File.ReadAllText(viewFile).Length : 0)} bytes)", Math.Abs(h - 110) < 0.5 && File.Exists(viewFile));
         view.Detail.Show(device: true);
