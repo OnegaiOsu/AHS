@@ -26,7 +26,7 @@ public static class Shortcuts
         ("Z / X", "Zoom to the selection, loop brace or section / back"), ("Esc", "Clear the selection; with none, stop"),
         ("Ctrl+Alt+B / 3 / 4", "Show or hide the browser, the clip view, the device view"), ("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI"),
         ("Right-click a section", "Rename, split, merge, move its start"),
-        ("G", "Show or hide ghost hits (suggested where a bar you filled repeats in the stems)"), ("Click / right-click a ghost", "Accept it / dismiss it (right-click its badge: the whole run)"),
+        ("G", "Show or hide ghost hits (the transport's Ghosts switch; suggested where a bar you filled repeats in the stems)"), ("Drag a lane's head", "Move the lane up or down (one undo step)"), ("Click / right-click a ghost", "Accept it / dismiss it (right-click its badge: the whole run)"),
         ("Enter / Ctrl+Enter", "Accept the ghosts in the selection / every ghost on the focused lane"),
         ("Ctrl+U", "Quantise the hits in the time selection (none: the focused lane, whole song)"), ("Alt+wheel", "Height of the track under the pointer (or drag a head's bottom edge)"),
         ("Click a lane's number / colour strip", "Track on or off (mute) / its colour"), ("A", "The focused lane's (or Main's) automation row"), ("Tab", "Clip or device view"),

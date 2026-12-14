@@ -333,6 +333,21 @@ public static class Smoke
             var closest = HSAssist.Server.SoundProximity.Rank(studio.State, p, lane, 20);
             Check($"closest sounds to {lane}: {closest.Count} in {proximityClock.ElapsedMilliseconds} ms, best {(closest.Count > 0 ? $"{Path.GetFileName(closest[0].Sample.Path)} ({closest[0].Distance:0.000})" : "none")}, 20th {(closest.Count > 19 ? closest[19].Distance.ToString("0.000") : "-")}",
                   closest.Count > 0);
+            // Reordering: the first lane dragged to the end, one undo step back.
+            var order = p.Instruments.ToList();
+            timeline.MoveLane(order[0], order.Count - 1);
+            var reordered = p.Instruments.ToList();
+            string moveLabel = p.UndoLabel ?? "";
+            p.Undo();
+            studio.Changed();
+            timeline.Rebuild();
+            Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"), undone -> {string.Join(",", p.Instruments)}",
+                  reordered[^1] == order[0] && p.Instruments.SequenceEqual(order));
+            // The master: Main's level is everything's (the mix's master gain).
+            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
+            double master = studio.Mix().Master;
+            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+            Check($"master at -6 dB: mix master gain {master:0.000} ({20 * Math.Log10(master):0.0} dB)", Math.Abs(20 * Math.Log10(master) + 6) < 0.05);
             // The status call the meters ride on (about 30 a second while playing).
             var times = new List<double>();
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
@@ -410,8 +425,9 @@ public static class Smoke
             timeline.SetRowHeight(lane, before);
             var main = HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id);
             foreach (var d in main.Devices.ToList()) HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);
+            string lastEdit = p.UndoLabel ?? "";
             p.Undo();      // the colour
-            Check($"colour undone ({p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour is null && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
+            Check($"colour undone (last edit \"{lastEdit}\"; {p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour is null && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
             timeline.Editing.AutomationShown.Clear();
             timeline.Rebuild();
             done();

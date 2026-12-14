@@ -276,6 +276,7 @@ public sealed class RowHeights
                 StemsOn = saved.StemsOn ?? [];
                 Automation = saved.Automation ?? [];
                 SongWithoutDrums = saved.SongWithoutDrums;
+                ShowGhosts = saved.ShowGhosts ?? true;
             }
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
@@ -284,13 +285,15 @@ public sealed class RowHeights
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private sealed record ViewFile(Dictionary<string, double>? Heights, List<string>? Muted = null, List<string>? Soloed = null,
-                                   List<string>? StemsOn = null, List<string>? Automation = null, bool SongWithoutDrums = false);
+                                   List<string>? StemsOn = null, List<string>? Automation = null, bool SongWithoutDrums = false, bool? ShowGhosts = null);
 
     public List<string> Muted { get; set; } = [];
     public List<string> Soloed { get; set; } = [];
     public List<string> StemsOn { get; set; } = [];
     public List<string> Automation { get; set; } = [];
     public bool SongWithoutDrums { get; set; }
+    /// <summary>Pattern ghost hits (predictions) shown: G, or the transport's Ghosts switch.</summary>
+    public bool ShowGhosts { get; set; } = true;
 
     public double Of(string key, double fallback) => _heights.TryGetValue(key, out double h) ? h : fallback;
 
@@ -304,7 +307,7 @@ public sealed class RowHeights
     public void Save()
     {
         if (_path is null) return;
-        try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums), Json)); }
+        try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowGhosts), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

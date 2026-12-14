@@ -227,7 +227,9 @@ public sealed class MainWindow : Window
 
     private void ShowProject()
     {
-        _content.Content = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _transport.ShowCursor(t); });
+        var view = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _transport.ShowCursor(t); });
+        view.Timeline.GhostsToggled += _ => _transport.Refresh();
+        _content.Content = view;
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
     }
@@ -285,7 +287,11 @@ public sealed class TransportBar : Border
     private readonly TextBlock _tempo = Look.Dim("");
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" },
-        _countIn = new() { Content = "Count-in" };
+        _countIn = new() { Content = "Count-in" }, _ghosts = new() { Content = "Ghosts", IsChecked = true };
+    /// <summary>The master volume (Main's volume box, kept with the project), as a lane's box.</summary>
+    private readonly ContentControl _masterBox = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _masterLabel = Look.Dim("Master", 12);
+
     /// <summary>Live's Re-Enable Automation: lit while any automated control is overridden by hand.</summary>
     private readonly Button _reenable = new() { Content = "Re-enable automation", IsVisible = false };
     private readonly TextBlock _live = Look.Dim("");
@@ -317,6 +323,8 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_click, "Metronome (O)");
         ToolTip.SetTip(_countIn, "Count-in: with a lane armed (●), Play starts one bar early with the click");
         _countIn.Click += (_, _) => studio.CountIn = _countIn.IsChecked == true;
+        ToolTip.SetTip(_ghosts, "Predictions: ghost hits where a bar you filled repeats in the stems (G). Kept with the project");
+        _ghosts.Click += (_, _) => _view()?.Timeline.SetGhostsShown(_ghosts.IsChecked == true);
         _reenable.Background = new SolidColorBrush(Color.Parse("#e0564e"));
         _reenable.Foreground = Brushes.Black;
         _reenable.Click += (_, _) =>
@@ -335,12 +343,12 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
         gear.Click += (_, _) => settings();
         var bar = new DockPanel { LastChildFill = false };
-        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn, Gap(10), _reenable })
+        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn, Gap(4), _ghosts, Gap(10), _reenable })
         {
             DockPanel.SetDock(c, Dock.Left);
             bar.Children.Add(c);
         }
-        foreach (var c in new Control[] { gear, Gap(8), export, Gap(8), _redo, Gap(4), _undo, Gap(12), _live })
+        foreach (var c in new Control[] { gear, Gap(8), export, Gap(8), _redo, Gap(4), _undo, Gap(12), _masterBox, Gap(4), _masterLabel, Gap(12), _live })
         {
             DockPanel.SetDock(c, Dock.Right);
             bar.Children.Add(c);
@@ -363,6 +371,18 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_undo, p?.UndoLabel is { } u ? $"Undo: {u} (Ctrl+Z)" : "Nothing to undo");
         ToolTip.SetTip(_redo, p?.RedoLabel is { } r ? $"Redo: {r} (Ctrl+Y)" : "Nothing to redo");
         _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
+        _ghosts.IsChecked = _view()?.Timeline.Editing.ShowGhosts != false;
+        // The master box shows the project's own level (built again, so it follows Main's box and undo).
+        if (p is null) _masterBox.Content = null;
+        else
+        {
+            const string key = HSAssist.Server.Playback.MainTrack.Id;
+            var box = new Timeline.DragBox(Timeline.DragBox.DbOf(_studio.LevelOf(key, 1)), Timeline.DragBox.Floor, 6, 0, 0.4, Timeline.DragBox.Db, Timeline.DragBox.VolumeFill,
+                                           "Master volume, -inf to +6 dB (everything you hear; the same as Main's box): drag up or down, double-click for 0 dB") { Width = 44 };
+            box.Changed += db => _studio.PreviewLevel(key, Timeline.DragBox.LevelOf(db));
+            box.Committed += db => { _studio.SetLevel(key, Timeline.DragBox.LevelOf(db)); Undone?.Invoke(); };      // Main's head shows it too
+            _masterBox.Content = box;
+        }
         int overridden = p is null ? 0 : AutomationEndpoints.OverriddenCount(p);
         _reenable.IsVisible = overridden > 0;
         ToolTip.SetTip(_reenable, $"{overridden} automated control{(overridden == 1 ? " is" : "s are")} overridden by hand: click to make every one follow its automation again (one control: right-click it)");

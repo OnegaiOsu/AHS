@@ -67,6 +67,23 @@ public sealed partial class ProjectSession
     }
 
     /// <summary>A second lane of the same type, named after the first ("Kick 2").</summary>
+    /// <summary>A lane moved to another place in the arrangement (drag its head); one undo step.</summary>
+    public void MoveLane(string id, int index)
+    {
+        var entry = Entry(id);
+        var lanes = Lanes.ToList();
+        int from = lanes.FindIndex(l => l.Id == entry.Id);
+        index = Math.Clamp(index, 0, lanes.Count - 1);
+        if (from == index) return;
+        Edit($"Move {entry.Name ?? id}", () =>
+        {
+            lanes.RemoveAt(from);
+            lanes.Insert(index, entry);
+            Refine.InstrumentLanes = lanes;
+            Refine.Instruments = null;
+        });
+    }
+
     public string DuplicateInstrument(string id)
     {
         var entry = Entry(id);

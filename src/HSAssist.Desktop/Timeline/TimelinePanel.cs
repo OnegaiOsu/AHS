@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HSAssist.Core.Automation;
 using HSAssist.Core.Refinement;
 using HSAssist.Server;
@@ -69,6 +70,12 @@ public sealed class TimelinePanel : Grid
         rows.Children.Add(_heads);
         SetColumn(_tracks, 1);
         rows.Children.Add(_tracks);
+        SetColumnSpan(_dropLine, 2);
+        rows.Children.Add(_dropLine);
+        // Lanes reorder by dragging a head up or down (as in Live): a line shows where it goes.
+        _heads.AddHandler(PointerPressedEvent, OnHeadsPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        _heads.AddHandler(PointerMovedEvent, OnHeadsMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        _heads.AddHandler(PointerReleasedEvent, OnHeadsReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         _vertical = new ScrollViewer { Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         SetRow(_vertical, 1);
         SetColumnSpan(_vertical, 2);
@@ -152,6 +159,7 @@ public sealed class TimelinePanel : Grid
             _studio.Stems.Clear();
             foreach (string stem in _heights.StemsOn) _studio.Stems[stem] = _studio.LevelOf($"stem:{stem}", 1);
             _studio.SongWithoutDrums = _heights.SongWithoutDrums;
+            Editing.ShowGhosts = _heights.ShowGhosts;
             if (_studio.Stems.Count > 0) _stemsOpen = true;
             Dispatcher.UIThread.Post(OnEditingChanged);
         }
@@ -262,6 +270,84 @@ public sealed class TimelinePanel : Grid
     /// <summary>The tracks scrolled to the last (Main), for the unattended check's picture.</summary>
     public void ScrollToEnd() => _vertical.ScrollToEnd();
 
+    // ---- Reordering lanes (drag a head) ----------------------------------------------------------
+
+    private readonly Border _dropLine = new() { Height = 3, Background = Look.AccentBrush, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, IsVisible = false };
+    private (string Lane, double DownY, bool Dragging)? _laneDrag;
+
+    /// <summary>The lanes' blocks (a lane's row and its automation row) from the top: lane, top, bottom.</summary>
+    private List<(string Lane, double Top, double Bottom)> LaneBlocks()
+    {
+        var blocks = new List<(string, double, double)>();
+        var lanes = _studio.Project?.Instruments ?? [];
+        double y = 0;
+        foreach (var row in _rows.Where(r => !r.Pinned))
+        {
+            double h = row.Track.Bounds.Height;
+            if (row.Key is { } k && lanes.Contains(k, StringComparer.OrdinalIgnoreCase)) blocks.Add((k, y, y + h));
+            else if (row.Key is { } a && a.StartsWith("auto:") && blocks.Count > 0 && string.Equals(blocks[^1].Item1, a[5..], StringComparison.OrdinalIgnoreCase))
+                blocks[^1] = (blocks[^1].Item1, blocks[^1].Item2, y + h);
+            y += h;
+        }
+        return blocks;
+    }
+
+    private void OnHeadsPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(_heads).Properties.IsLeftButtonPressed) return;
+        // A head's own controls (boxes, buttons, the colour strip, its resize edge) keep their drags.
+        for (var v = e.Source as Avalonia.Visual; v is not null && v != _heads; v = v.GetVisualParent())
+            if (v is DragBox or Button or ToggleButton or ComboBox or TextBox or NumericUpDown or Slider || (v is InputElement { Cursor: not null } && v is Border)) return;
+        double y = e.GetPosition(_heads).Y;
+        var block = LaneBlocks().FirstOrDefault(b => y >= b.Top && y < b.Bottom);
+        _laneDrag = block.Lane is null ? null : (block.Lane, y, false);
+    }
+
+    private int DropIndex(double y, string lane, out double lineY)
+    {
+        var others = LaneBlocks().Where(b => !string.Equals(b.Lane, lane, StringComparison.OrdinalIgnoreCase)).ToList();
+        int index = others.Count(b => (b.Top + b.Bottom) / 2 < y);
+        lineY = others.Count == 0 ? 0 : index < others.Count ? others[index].Top : others[^1].Bottom;
+        return index;
+    }
+
+    private void OnHeadsMoved(object? sender, PointerEventArgs e)
+    {
+        if (_laneDrag is not { } d || _resizing is not null) return;
+        double y = e.GetPosition(_heads).Y;
+        if (!d.Dragging)
+        {
+            if (Math.Abs(y - d.DownY) < 6) return;
+            _laneDrag = d with { Dragging = true };
+            e.Pointer.Capture(_heads);
+            _heads.Cursor = new Cursor(StandardCursorType.DragMove);
+        }
+        DropIndex(y, d.Lane, out double lineY);
+        _dropLine.Margin = new Thickness(0, Math.Max(0, lineY - 1.5), 0, 0);
+        _dropLine.IsVisible = true;
+    }
+
+    private void OnHeadsReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (_laneDrag is not { } d) return;
+        _laneDrag = null;
+        _dropLine.IsVisible = false;
+        _heads.Cursor = null;
+        if (!d.Dragging) return;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+        int index = DropIndex(e.GetPosition(_heads).Y, d.Lane, out _);
+        MoveLane(d.Lane, index);
+    }
+
+    /// <summary>A lane moved to a place among the lanes (one undo step; the order is the project's).</summary>
+    public void MoveLane(string lane, int index)
+    {
+        if (_studio.Project is not { } p) return;
+        try { p.MoveLane(lane, index); _studio.Changed(); Rebuild(); }
+        catch (ArgumentException e) { _studio.Say(e.Message); }
+    }
+
     /// <summary>A track's height by its key (the unattended check); returns the height it got.</summary>
     public double SetRowHeight(string key, double height)
     {
@@ -281,6 +367,7 @@ public sealed class TimelinePanel : Grid
             _heights.Automation = [.. Editing.AutomationShown];
             _heights.StemsOn = [.. _studio.Stems.Keys];
             _heights.SongWithoutDrums = _studio.SongWithoutDrums;
+            _heights.ShowGhosts = Editing.ShowGhosts;
             _heights.Save();
         });
         _saveHeights.Stop();
@@ -427,7 +514,11 @@ public sealed class TimelinePanel : Grid
         var box = new DragBox(DragBox.DbOf(_studio.LevelOf(key, fallback)), DragBox.Floor, 6, DragBox.DbOf(fallback), 0.4, DragBox.Db, DragBox.VolumeFill,
                               "Volume, -inf to +6 dB: drag up or down (Shift: fine), double-click for its default");
         box.Changed += db => _studio.PreviewLevel(key, DragBox.LevelOf(db));
-        box.Committed += db => _studio.SetLevel(key, DragBox.LevelOf(db));
+        box.Committed += db =>
+        {
+            _studio.SetLevel(key, DragBox.LevelOf(db));
+            if (key == MainTrack.Id) _studio.Changed();     // the transport's master box follows
+        };
         Automate(box, key, AutomationParameter.Volume);
         return box;
     }
@@ -926,6 +1017,18 @@ public sealed class TimelinePanel : Grid
         });
     }
 
+    /// <summary>Predictions (ghost hits) on or off: G, or the transport's Ghosts switch; kept with the project.</summary>
+    public void SetGhostsShown(bool shown)
+    {
+        Editing.ShowGhosts = shown;
+        Say(shown ? $"Ghost hits shown ({Editing.Ghosts?.Ghosts.Count ?? 0})." : "Ghost hits hidden (G shows them).");
+        GhostsToggled?.Invoke(shown);
+        SaveHeightsSoon();
+        Redraw();
+    }
+
+    public event Action<bool>? GhostsToggled;
+
     /// <summary>After ghosts are found (the unattended check).</summary>
     public event Action<HSAssist.Core.Drums.GhostResult>? GhostsFound;
 
@@ -1063,9 +1166,7 @@ public sealed class TimelinePanel : Grid
                 Say(Editing.Delete());
                 return true;
             case Avalonia.Input.Key.G when !ctrl:
-                Editing.ShowGhosts = !Editing.ShowGhosts;
-                Say(Editing.ShowGhosts ? $"Ghost hits shown ({Editing.Ghosts?.Ghosts.Count ?? 0})." : "Ghost hits hidden (G shows them).");
-                Redraw();
+                SetGhostsShown(!Editing.ShowGhosts);
                 return true;
             case Avalonia.Input.Key.Enter when ctrl:
                 // Every ghost on the focused lane.
