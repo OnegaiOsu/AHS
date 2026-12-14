@@ -23,7 +23,11 @@ public sealed class BrowserPanel : DockPanel
     private readonly Action _changed;
     private readonly TextBox _search = new() { PlaceholderText = "Search samples (kick, snare 808…)" };
     private readonly ListBox _samples = new() { Background = Brushes.Transparent };
-    private readonly ListBox _plugins = new() { Background = Brushes.Transparent };
+    private readonly ListBox _plugins = new() { Background = Brushes.Transparent, IsVisible = false };
+    private readonly TreeView _pluginTree = new() { Background = Brushes.Transparent };
+    private readonly TextBox _pluginSearch = new() { PlaceholderText = "Search plug-ins (name, maker, kind)" };
+    private readonly CheckBox _closest = new() { Content = "Closest sound to the lane first", IsChecked = true, FontSize = 12 };
+    private List<PluginItem> _pluginItems = [];
     private readonly TextBlock _hint = Look.Dim("", 11);
     private readonly Button _scan = new() { Content = "Scan", FontSize = 12 };
     private readonly ToggleButton _samplesTab = new() { Content = "Samples", IsChecked = true }, _pluginsTab = new() { Content = "Plug-ins" };
@@ -53,12 +57,18 @@ public sealed class BrowserPanel : DockPanel
         var samples = new DockPanel { Margin = new Thickness(8, 0) };
         SetDock(_search, Dock.Top);
         samples.Children.Add(_search);
+        SetDock(_closest, Dock.Top);
+        ToolTip.SetTip(_closest, "With a kit lane (kick, snare, hats, toms, ride, crash) selected and nothing searched: the library's one-shots closest in sound to that lane's hits in its kit stem come first");
+        samples.Children.Add(_closest);
         samples.Children.Add(_samples);
         var plugins = new DockPanel { Margin = new Thickness(8, 0), IsVisible = false };
-        SetDock(_scan, Dock.Top);
-        _scan.HorizontalAlignment = HorizontalAlignment.Right;
-        plugins.Children.Add(_scan);
-        plugins.Children.Add(_plugins);
+        var pluginTop = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        SetDock(_scan, Dock.Right);
+        pluginTop.Children.Add(_scan);
+        pluginTop.Children.Add(_pluginSearch);
+        SetDock(pluginTop, Dock.Top);
+        plugins.Children.Add(pluginTop);
+        plugins.Children.Add(new Grid { Children = { _pluginTree, _plugins } });
         var body = new Grid();
         body.Children.Add(samples);
         body.Children.Add(plugins);
@@ -107,6 +117,10 @@ public sealed class BrowserPanel : DockPanel
             Children = { new TextBlock { Text = p.Name, FontSize = 12, Foreground = p.Instrument ? Look.AccentBrush : Look.InkBrush }, new TextBlock { Text = p.Detail, FontSize = 10, Foreground = Look.FaintBrush } },
         });
         _plugins.DoubleTapped += (_, _) => AddSelectedPlugin();
+        _pluginTree.DoubleTapped += (_, _) => { if (_pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem }) AddSelectedPlugin(); };
+        _pluginTree.KeyDown += (_, e) => { if (e.Key == Key.Enter && _pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem }) { AddSelectedPlugin(); e.Handled = true; } };
+        _pluginSearch.TextChanged += (_, _) => ShowPlugins();
+        _closest.IsCheckedChanged += (_, _) => Search();
         _plugins.KeyDown += (_, e) => { if (e.Key == Key.Enter) { AddSelectedPlugin(); e.Handled = true; } };
         _scan.Click += (_, _) => { studio.Plugins.StartScan(full: false); WatchScan(); };
         ToolTip.SetTip(_scan, "Find new and changed VST3 plug-ins (Settings lists the folders)");
@@ -122,18 +136,42 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>The search text (the unattended stress check).</summary>
     public void SetSearch(string text) => _search.Text = text;
 
-    public void UpdateHint() => _hint.Text = _lane() is { } lane ? $"Double-click (or Q) to use on {lane}." : "Click a lane, then double-click here to use a sample or a plug-in on it.";
+    public void UpdateHint()
+    {
+        _hint.Text = _lane() is { } lane ? $"Double-click (or Q) to use on {lane}." : "Click a lane, then double-click here to use a sample or a plug-in on it.";
+        if (string.IsNullOrWhiteSpace(_search.Text) && _closest.IsChecked == true) Search();      // another lane: its closest sounds
+    }
+
+    private int _searchRun;
 
     private void Search()
     {
         string query = _search.Text ?? "";
         var extra = _studio.State.ExtraSampleFolders().ToList();
+        string? lane = _lane();
+        var p = _studio.Project;
+        bool closest = query.Trim().Length == 0 && _closest.IsChecked == true && lane is not null && p is not null && SoundProximity.Applies(p, lane);
+        int run = ++_searchRun;
+        if (closest) _hint.Text = $"Finding the one-shots closest in sound to {lane}…";
         _ = Task.Run(() =>
         {
-            var found = _studio.State.Library.Search(query, extra, 300).ToList();
-            Dispatcher.UIThread.Post(() => _samples.ItemsSource = found);
+            List<SampleEntry> found;
+            if (closest)
+            {
+                // Sound proximity: closest to the lane's typical hit in its kit stem first.
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                found = SoundProximity.Rank(_studio.State, p!, lane!, 300)
+                    .Select(r => new SampleEntry(r.Sample.Path, Path.GetFileNameWithoutExtension(r.Sample.Path),
+                                                 $"distance {r.Distance:0.000} · {r.Sample.Seconds:0.00} s · {Path.GetFileName(Path.GetDirectoryName(r.Sample.Path))}", [])).ToList();
+                App.Trace($"closest to {lane}: {found.Count} in {clock.ElapsedMilliseconds} ms");
+                Dispatcher.UIThread.Post(() => { if (run == _searchRun) UpdateHintOnly(); });
+            }
+            else found = _studio.State.Library.Search(query, extra, 300).ToList();
+            Dispatcher.UIThread.Post(() => { if (run == _searchRun) _samples.ItemsSource = found; });
         });
     }
+
+    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Closest in sound to {lane} first. Double-click (or Q) to use it." : "";
 
     /// <summary>
     /// A highlighted sample: while the song plays, heard in place of the selected lane's own (in the
@@ -180,8 +218,84 @@ public sealed class BrowserPanel : DockPanel
         };
         items.AddRange(_studio.Plugins.Catalog().Select(c => new PluginItem(c.Path, c.Class.ClassId, c.Class.Name,
             $"{c.Class.Vendor} · {(c.Class.IsInstrument ? "instrument" : c.Class.SubCategories)}", c.Class.IsInstrument)));
-        _plugins.ItemsSource = items;
+        _pluginItems = items;
+        _pluginTree.ItemsSource = Tree(items);
+        ShowPlugins();
     }
+
+    /// <summary>A search shows matching plug-ins in a list; no search shows the folder tree.</summary>
+    private void ShowPlugins()
+    {
+        string q = (_pluginSearch.Text ?? "").Trim();
+        _pluginTree.IsVisible = q.Length == 0;
+        _plugins.IsVisible = q.Length > 0;
+        if (q.Length == 0) return;
+        var words = q.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        _plugins.ItemsSource = _pluginItems.Where(p => words.All(w => p.Name.Contains(w, StringComparison.OrdinalIgnoreCase) || p.Detail.Contains(w, StringComparison.OrdinalIgnoreCase)
+                                                                    || p.Path.Contains(w, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
+
+    /// <summary>
+    /// The plug-ins as their folders on disk (as Live's browser shows them): Built-in first, then each
+    /// VST3 folder's subfolders down to the plug-ins; a .vst3 holding several plug-ins is a folder of its own.
+    /// </summary>
+    private static List<TreeViewItem> Tree(List<PluginItem> items)
+    {
+        var roots = new List<TreeViewItem>();
+        var builtIn = new TreeViewItem { Header = Folder("Built-in"), IsExpanded = true };
+        foreach (var b in items.Where(i => NativeDevices.IsNative(i.Path))) builtIn.Items.Add(Leaf(b));
+        roots.Add(builtIn);
+        var vst = items.Where(i => !NativeDevices.IsNative(i.Path)).ToList();
+        // Each plug-in under its path's folders, below the folder that all of them share (Common Files\VST3).
+        var dirs = vst.Select(i => Path.GetDirectoryName(i.Path) ?? "").ToList();
+        string common = dirs.Count == 0 ? "" : dirs.Aggregate((a, b) => Common(a, b));
+        var folders = new Dictionary<string, TreeViewItem>(StringComparer.OrdinalIgnoreCase);
+        TreeViewItem? FolderOf(string relative)
+        {
+            if (relative.Length == 0) return null;
+            if (folders.TryGetValue(relative, out var known)) return known;
+            var node = new TreeViewItem { Header = Folder(Path.GetFileName(relative)) };
+            folders[relative] = node;
+            string parent = Path.GetDirectoryName(relative) ?? "";
+            if (FolderOf(parent) is { } up) up.Items.Add(node); else roots.Add(node);
+            return node;
+        }
+        foreach (var group in vst.GroupBy(i => i.Path, StringComparer.OrdinalIgnoreCase).OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            string relative = Path.GetRelativePath(common.Length == 0 ? Path.GetPathRoot(group.Key) ?? "" : common, Path.GetDirectoryName(group.Key) ?? "");
+            if (relative == ".") relative = "";
+            var parent = FolderOf(relative);
+            void Add(TreeViewItem node) { if (parent is not null) parent.Items.Add(node); else roots.Add(node); }
+            if (group.Count() == 1) Add(Leaf(group.First()));
+            else
+            {
+                var module = new TreeViewItem { Header = Folder(Path.GetFileNameWithoutExtension(group.Key)) };
+                foreach (var item in group.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase)) module.Items.Add(Leaf(item));
+                Add(module);
+            }
+        }
+        return roots;
+    }
+
+    private static string Common(string a, string b)
+    {
+        var x = a.Split('\\'); var y = b.Split('\\');
+        int n = 0;
+        while (n < x.Length && n < y.Length && string.Equals(x[n], y[n], StringComparison.OrdinalIgnoreCase)) n++;
+        return string.Join('\\', x.Take(n));
+    }
+
+    private static Control Folder(string name) => new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeight.SemiBold };
+
+    private static TreeViewItem Leaf(PluginItem p) => new()
+    {
+        Tag = p,
+        Header = new StackPanel
+        {
+            Margin = new Thickness(0, 1),
+            Children = { new TextBlock { Text = p.Name, FontSize = 12, Foreground = p.Instrument ? Look.AccentBrush : Look.InkBrush }, new TextBlock { Text = p.Detail, FontSize = 10, Foreground = Look.FaintBrush } },
+        },
+    };
 
     private void WatchScan()
     {
@@ -201,7 +315,8 @@ public sealed class BrowserPanel : DockPanel
 
     private void AddSelectedPlugin()
     {
-        if (_plugins.SelectedItem is not PluginItem item || _lane() is not { } lane || _studio.Project is not { } p) return;
+        var item = _plugins.IsVisible ? _plugins.SelectedItem as PluginItem : (_pluginTree.SelectedItem as TreeViewItem)?.Tag as PluginItem;
+        if (item is null || _lane() is not { } lane || _studio.Project is not { } p) return;
         if (item.Instrument && lane == HSAssist.Server.Playback.MainTrack.Id) { _studio.Say("Main takes effects, not an instrument: pick a lane or a MIDI track for it.", info: true); return; }
         var plugins = _studio.Plugins;
         _studio.Say($"Adding {item.Name} to {lane}…", info: true);

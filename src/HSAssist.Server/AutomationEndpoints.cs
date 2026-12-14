@@ -36,6 +36,22 @@ public static class AutomationEndpoints
 
     public static double PanOf(ProjectSession p, string lane) => AutomationFile.Load(PathOf(p)).Pans.GetValueOrDefault(lane);
 
+    /// <summary>Re-enables every overridden curve (Live's Re-Enable Automation button); returns how many.</summary>
+    public static int ReenableAll(ProjectSession p)
+    {
+        lock (PanGate)
+        {
+            var file = AutomationFile.Load(PathOf(p));
+            int n = file.Overridden.Count;
+            if (n == 0) return 0;
+            file.Overridden.Clear();
+            file.Save(PathOf(p));
+            return n;
+        }
+    }
+
+    public static int OverriddenCount(ProjectSession p) => AutomationFile.Load(PathOf(p)).Overridden.Count;
+
     /// <summary>Overrides or re-enables any curve by its override key ("lane/Volume", "lane/deviceId:parameterId").</summary>
     public static void SetOverride(ProjectSession p, string key, bool overridden)
     {

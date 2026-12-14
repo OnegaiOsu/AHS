@@ -328,6 +328,11 @@ public static class Smoke
                 Check($"song pan: centre L/R {20 * Math.Log10(centre.L + 1e-9):0.0}/{20 * Math.Log10(centre.R + 1e-9):0.0} dB, 50L {20 * Math.Log10(left.L + 1e-9):0.0}/{20 * Math.Log10(left.R + 1e-9):0.0} dB",
                       left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L) < centre.L * 0.05);
             }
+            // Sound proximity: the library's one-shots closest to the kick lane's hits in the kick stem.
+            var proximityClock = Stopwatch.StartNew();
+            var closest = HSAssist.Server.SoundProximity.Rank(studio.State, p, lane, 20);
+            Check($"closest sounds to {lane}: {closest.Count} in {proximityClock.ElapsedMilliseconds} ms, best {(closest.Count > 0 ? $"{Path.GetFileName(closest[0].Sample.Path)} ({closest[0].Distance:0.000})" : "none")}, 20th {(closest.Count > 19 ? closest[19].Distance.ToString("0.000") : "-")}",
+                  closest.Count > 0);
             // The status call the meters ride on (about 30 a second while playing).
             var times = new List<double>();
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
@@ -453,6 +458,14 @@ public static class Smoke
     /// <summary>A picture of Settings (buffer size; ASIO's rate and panel show only with ASIO chosen).</summary>
     private static void SettingsPicture(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
     {
+        // The plug-in browser as a folder tree, in a picture of its own.
+        window.ProjectView?.Browser.ShowTab(true);
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(Path.ChangeExtension(picture, ".plugins.png"), PngBitmapEncoderOptions.Default); }
+            window.ProjectView?.Browser.ShowTab(false);
+        }, TimeSpan.FromSeconds(0.8));
         var dialog = new SettingsDialog(studio);
         dialog.Show(window);
         DispatcherTimer.RunOnce(() =>
@@ -462,7 +475,7 @@ public static class Smoke
             line($"  picture: {picture}");
             dialog.Close();
             done();
-        }, TimeSpan.FromSeconds(1));
+        }, TimeSpan.FromSeconds(1.5));
     }
 
     /// <summary>A picture of the Export to osu! dialog (shown, captured, closed).</summary>

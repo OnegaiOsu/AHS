@@ -286,6 +286,8 @@ public sealed class TransportBar : Border
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" },
         _countIn = new() { Content = "Count-in" };
+    /// <summary>Live's Re-Enable Automation: lit while any automated control is overridden by hand.</summary>
+    private readonly Button _reenable = new() { Content = "Re-enable automation", IsVisible = false };
     private readonly TextBlock _live = Look.Dim("");
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
@@ -315,6 +317,16 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_click, "Metronome (O)");
         ToolTip.SetTip(_countIn, "Count-in: with a lane armed (●), Play starts one bar early with the click");
         _countIn.Click += (_, _) => studio.CountIn = _countIn.IsChecked == true;
+        _reenable.Background = new SolidColorBrush(Color.Parse("#e0564e"));
+        _reenable.Foreground = Brushes.Black;
+        _reenable.Click += (_, _) =>
+        {
+            if (studio.Project is not { } p) return;
+            int n = AutomationEndpoints.ReenableAll(p);
+            studio.Changed();
+            Undone?.Invoke();       // the heads are built again: their dots go red
+            studio.Say($"Automation re-enabled on {n} control{(n == 1 ? "" : "s")}.", info: true);
+        };
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
         var export = new Button { Content = "Export to osu!", Classes = { "primary" } };
         ToolTip.SetTip(export, "Export the hitsounds to an osu! mapset (Ctrl+Shift+R)");
@@ -323,7 +335,7 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
         gear.Click += (_, _) => settings();
         var bar = new DockPanel { LastChildFill = false };
-        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn })
+        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn, Gap(10), _reenable })
         {
             DockPanel.SetDock(c, Dock.Left);
             bar.Children.Add(c);
@@ -351,6 +363,9 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_undo, p?.UndoLabel is { } u ? $"Undo: {u} (Ctrl+Z)" : "Nothing to undo");
         ToolTip.SetTip(_redo, p?.RedoLabel is { } r ? $"Redo: {r} (Ctrl+Y)" : "Nothing to redo");
         _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
+        int overridden = p is null ? 0 : AutomationEndpoints.OverriddenCount(p);
+        _reenable.IsVisible = overridden > 0;
+        ToolTip.SetTip(_reenable, $"{overridden} automated control{(overridden == 1 ? " is" : "s are")} overridden by hand: click to make every one follow its automation again (one control: right-click it)");
         _tempo.Text = p is null ? "" : $"{Tempo(p):0.##} BPM  {p.Grid.BeatsPerBar}/4";
         ShowCursor(_cursor());
     }
