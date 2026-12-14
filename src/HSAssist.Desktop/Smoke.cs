@@ -50,7 +50,8 @@ public static class Smoke
                     DetailCheck(window, studio, line, Path.ChangeExtension(picture, ".detail.png"),
                         () => MidiCheck(window, studio, line, Path.ChangeExtension(picture, ".midi.png"),
                             () => TimingCheck(window, studio, line, Path.ChangeExtension(picture, ".timing.png"),
-                                () => ExportCheck(studio, line, () => ExportPicture(window, studio, line, Path.ChangeExtension(picture, ".export.png"), done)))));
+                                () => ExportCheck(studio, line, () => ExportPicture(window, studio, line, Path.ChangeExtension(picture, ".export.png"),
+                                    () => HeadsCheck(window, studio, line, Path.ChangeExtension(picture, ".heads.png"), done))))));
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
@@ -128,7 +129,7 @@ public static class Smoke
         int after = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count;
         line($"  {(after == before + 1 ? "ok  " : "FAIL")} built-in Limiter added to {lane}: {before} -> {after} devices");
         view.Timeline.Editing.SelectedLane = lane;
-        view.Timeline.Editing.ShowAutomation = true;
+        view.Timeline.Editing.AutomationShown.Add(lane);
         view.Timeline.Rebuild();
         view.Detail.Show(device: true);
         DispatcherTimer.RunOnce(() =>
@@ -254,6 +255,63 @@ public static class Smoke
             catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e.GetType().Name}: {e.Message}"); }
             Dispatcher.UIThread.Post(done);
         });
+    }
+
+    /// <summary>
+    /// Track heads and Main: a lane colour (undone), Ctrl+U's quantise (undone), a track's height (kept
+    /// in view.json, then put back), a Utility on Main heard by every lane (removed again); a picture.
+    /// </summary>
+    private static void HeadsCheck(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
+    {
+        var p = studio.Project!;
+        var view = window.ProjectView!;
+        var timeline = view.Timeline;
+        void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+        line("heads check:");
+        string lane = p.Instruments[0];
+        try
+        {
+            p.SetLaneColour(lane, "#5480E4");
+            Check($"{lane} coloured #5480E4", p.Lanes[0].Colour == "#5480E4");
+            // An off-grid hit, quantised as Ctrl+U does, then both undone.
+            double t = p.Grid.TimeAt(Math.Floor(p.Grid.BeatPosition(30)) + 0.37);
+            p.AddHit(lane, t);
+            int moved = p.QuantiseHits([lane], t - 0.02, t + 0.02, 4);
+            Check($"quantise: {moved} hit moved onto the grid (one undo step)", moved == 1);
+            p.Undo(); p.Undo();
+            Check($"quantise and hit undone ({p.Hits.Count(h => Math.Abs(h.OutputTime - t) < 0.01)} left there)", !p.Hits.Any(h => h.Instrument == lane && Math.Abs(h.OutputTime - t) < 0.002));
+            // Main: a Utility that every lane's chain then ends with in playback.
+            HSAssist.Server.Chains.AddDevice(p, studio.Plugins, HSAssist.Server.Playback.MainTrack.Id, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
+            Check($"Utility on Main ({HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count} device)", HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 1);
+            var v = HSAssist.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
+            Check($"Main automation on a lane: volume 80 x 50 % = {v.Volume}, pan 0.5 + 0.75 = {v.Pan}, pitch 2 - 1 = {v.Pitch}", v is { Volume: 40, Pan: 1, Pitch: 1 });
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e.GetType().Name}: {e.Message}"); }
+        studio.Changed();
+        timeline.Editing.AutomationShown.Add(lane);
+        timeline.Editing.AutomationShown.Add(HSAssist.Server.Playback.MainTrack.Id);
+        timeline.Editing.SelectedLane = HSAssist.Server.Playback.MainTrack.Id;
+        timeline.Rebuild();
+        double before = 64;
+        double h = timeline.SetRowHeight(lane, 110);
+        string viewFile = Path.Combine(p.OutDir, "view.json");
+        Check($"{lane} track 110 px high, kept in view.json ({(File.Exists(viewFile) ? File.ReadAllText(viewFile).Length : 0)} bytes)", Math.Abs(h - 110) < 0.5 && File.Exists(viewFile));
+        view.Detail.Show(device: true);
+        DispatcherTimer.RunOnce(timeline.ScrollToEnd, TimeSpan.FromSeconds(0.5));
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
+            line($"  picture: {picture}");
+            timeline.SetRowHeight(lane, before);
+            var main = HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id);
+            foreach (var d in main.Devices.ToList()) HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);
+            p.Undo();      // the colour
+            Check($"colour undone ({p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour is null && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
+            timeline.Editing.AutomationShown.Clear();
+            timeline.Rebuild();
+            done();
+        }, TimeSpan.FromSeconds(1.5));
     }
 
     /// <summary>A picture of the Export to osu! dialog (shown, captured, closed).</summary>

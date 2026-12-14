@@ -24,6 +24,8 @@ public static class Paints
         ["crash"] = SKColor.Parse("#7eccdc"), ["ride"] = SKColor.Parse("#60bdb5"), ["perc"] = SKColor.Parse("#a9b48f"),
     };
     public static SKColor Lane(string type) => LaneColours.TryGetValue(type, out var c) ? c : LaneColours["perc"];
+    /// <summary>A lane's colour: its own (picked from the palette), else its type's.</summary>
+    public static SKColor Of(HSAssist.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(own, out var c) ? c : Lane(lane.Type);
 
     public static readonly SKFont Small = new(SKTypeface.FromFamilyName("Segoe UI"), 11), Normal = new(SKTypeface.FromFamilyName("Segoe UI"), 12);
 
@@ -115,7 +117,7 @@ public sealed class LaneTrack : SkiaControl
         var grid = p.Grid;
         double start = _view.Start, pps = _view.PxPerSec;
         int division = _editing.Division(grid), viewVersion = _view.Version, projectVersion = _studio.Version;
-        var colour = Paints.Lane(Lane.Type);
+        var colour = Paints.Of(Lane);
         float width = HitWidth(division, pps, BeatSeconds(grid));
         bool muted = _editing.Silenced().Contains(Lane.Id, StringComparer.OrdinalIgnoreCase);
         // What changes without a new picture: the selection, a dragged selection or hit.

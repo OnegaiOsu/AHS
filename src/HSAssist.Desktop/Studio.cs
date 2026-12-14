@@ -93,7 +93,7 @@ public sealed class Studio : IDisposable
         double Level(string key, double fallback) => levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
-        return new MixState(Mode, Loop, Metronome, Gain(Master), Gain(Level("song", 1)), Gain(Level("drums", 0.95)),
+        return new MixState(Mode, Loop, Metronome, Gain(Master), Gain(Level("song", 1)), Gain(Level("drums", 0.95)) * Gain(Level(MainTrack.Id, 1)),
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial);
     }
 

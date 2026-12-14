@@ -73,20 +73,26 @@ public sealed partial class ProjectSession
     /// <paramref name="division"/> slots per beat (one undo step). Hits already on a slot stay.
     /// Returns how many moved.
     /// </summary>
-    public int QuantiseHits(string lane, double start, double end, int division)
+    public int QuantiseHits(string lane, double start, double end, int division) => QuantiseHits([lane], start, end, division);
+
+    /// <summary>Quantise (Ctrl+U): every hit of these lanes in [start, end) onto the grid, one undo step. Returns how many moved.</summary>
+    public int QuantiseHits(IReadOnlyList<string> lanes, double start, double end, int division)
     {
         if (division < 1 || division > 32) throw new ArgumentException("The grid division must be 1 to 32 slots per beat.");
         int moved = 0;
-        Edit($"Quantise {lane}", () =>
+        Edit(lanes.Count == 1 ? $"Quantise {lanes[0]}" : "Quantise", () =>
         {
-            var own = Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent
-                                      && h.OutputTime >= start && h.OutputTime < end).ToList();
-            foreach (var hit in own)
+            foreach (string lane in lanes)
             {
-                double target = Grid.TimeAt(Math.Round(Grid.BeatPosition(hit.OutputTime) * division) / division);
-                if (Math.Abs(target - hit.OutputTime) <= 0.001) continue;
-                Place(lane, target, Remove(lane, hit.Time) ?? hit.Velocity);
-                moved++;
+                var own = Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent
+                                          && h.OutputTime >= start && h.OutputTime < end).ToList();
+                foreach (var hit in own)
+                {
+                    double target = Grid.TimeAt(Math.Round(Grid.BeatPosition(hit.OutputTime) * division) / division);
+                    if (Math.Abs(target - hit.OutputTime) <= 0.001) continue;
+                    Place(lane, target, Remove(lane, hit.Time) ?? hit.Velocity);
+                    moved++;
+                }
             }
         });
         return moved;

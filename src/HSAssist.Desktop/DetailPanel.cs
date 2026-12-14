@@ -95,6 +95,13 @@ public sealed class DetailPanel : DockPanel
                 : new Midi.PianoRollView(_studio, _studio.Midi, _timeline().Editing, trackId, _timeline().StartPoint);
             return;
         }
+        if (p is not null && lane == HSAssist.Server.Playback.MainTrack.Id)
+        {
+            _title.Text = "Main";
+            _body.Content = _device ? new DeviceView(_studio, lane, Refresh, _timeline)
+                : new TextBlock { Text = "Main has no clip. Its devices (the Device tab, or double-click a plug-in in the browser) follow every lane's own, and its automation (A) rides on every lane's: volumes multiply, pans and pitches add. Heard in playback; the osu! export does not use Main yet.", Foreground = Look.MutedBrush, Margin = new Thickness(12), TextWrapping = TextWrapping.Wrap };
+            return;
+        }
         var entry = p?.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase));
         if (p is null || entry is null)
         {
@@ -307,13 +314,14 @@ public sealed class DeviceView : ScrollViewer
         var chain = Chains.Load(p).Of(lane);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
         if (chain.Instrument is { } instrument) row.Children.Add(InstrumentPanel(instrument));
+        else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane", "after its own devices"));
         else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "Instrument", Midi.MidiStore.TrackOf(lane) is null ? "box · pitch" : "double-click one in Plug-ins"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
         if (chain.Devices.Count == 0)
             row.Children.Add(new TextBlock { Text = $"No devices: double-click a plug-in or built-in device in the browser's Plug-ins to process {lane}'s sample.", Foreground = Look.MutedBrush, Width = 260, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(Fixed("Pan", "baked last"));
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        if (chain.Active.Count > 0)
+        if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id)
         {
             var hear = new Button { Content = "▶ Hear" };
             ToolTip.SetTip(hear, "The lane's sample through its devices as they are set now (open windows included)");
@@ -507,7 +515,7 @@ public sealed class DeviceView : ScrollViewer
                     file.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, parameter.Value)], HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {parameter.Title}", parameter.Value));
                     file.Save(AutomationEndpoints.PathOf(p));
                     _studio.Changed();
-                    _timeline().Editing.ShowAutomation = true;
+                    _timeline().Editing.AutomationShown.Add(_lane);
                     _timeline().Rebuild();
                 };
                 list.Children.Add(new DockPanel

@@ -313,13 +313,21 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         double seconds = Math.Max(1e-3, _sinceState.Elapsed.TotalSeconds);
         _sinceState.Restart();
         var deviceCpu = new Dictionary<string, double>();
+        var meters = new Dictionary<string, double>();
         if (mixer?.Prepared is { } p)
             foreach (var lane in p.Lanes)
+            {
+                // Read and reset: the next status shows the peak since this one.
+                meters[lane.Id] = Math.Round(lane.Meter, 4);
+                lane.Meter = 0;
+            }
+        if (mixer?.Prepared is { } p2)
+            foreach (var lane in p2.Lanes)
                 foreach (var d in lane.Devices.Append(lane.Instrument).OfType<LiveChainDevice>())
                     deviceCpu[$"{lane.Id}/{d.Id}"] = Math.Round(Interlocked.Exchange(ref d.Ticks, 0) / (double)Stopwatch.Frequency / seconds * 100, 2);
         var (cpu, peak) = mixer?.TakeCpu() ?? (0, 0);
         return new(mixer is not null, mixer?.Playing == true, mixer?.Position(_outputLatency) ?? 0, Math.Round(cpu, 1), Math.Round(peak, 1),
-                   mixer?.Rate ?? 0, _outputLatency, mixer?.Prepared?.MaxLatency ?? 0, _outputName, _error, mixer?.Previewing == true, deviceCpu);
+                   mixer?.Rate ?? 0, _outputLatency, mixer?.Prepared?.MaxLatency ?? 0, _outputName, _error, mixer?.Previewing == true, deviceCpu, meters);
     }
 
     public void Dispose() => Close();

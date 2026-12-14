@@ -20,7 +20,11 @@ public sealed record MixState(
 
 /// <summary>What the engine is doing, for the transport and status bar (the /api/engine JSON).</summary>
 public sealed record EngineStatus(bool Playing, double Position, string? Now, string? NowTag, EngineOutput Output,
-                                  double PluginLatencyMs, double Cpu, double CpuPeak, Dictionary<string, double> DeviceCpu, string? Error);
+                                  double PluginLatencyMs, double Cpu, double CpuPeak, Dictionary<string, double> DeviceCpu, string? Error)
+{
+    /// <summary>Each lane's peak since the last status (linear; lane id, or midi:id for a MIDI track).</summary>
+    public Dictionary<string, double> Meters { get; init; } = [];
+}
 public sealed record EngineOutput(string Name, int Rate, double LatencyMs);
 /// <summary>The outputs Settings offers.</summary>
 public sealed record OutputDevices(List<string> Wasapi, string[] Asio, string DefaultWasapi);
@@ -116,7 +120,7 @@ public sealed class NativeEngine : IDisposable
             Cpu: s?.CpuPercent ?? 0,
             CpuPeak: s?.PeakCpuPercent ?? 0,
             DeviceCpu: s?.DeviceCpu ?? [],
-            Error: Error ?? s?.Error);
+            Error: Error ?? s?.Error) { Meters = state?.Meters ?? [] };
     }
 
     public void Play(ProjectSession p, double from, MixState mix)
@@ -254,7 +258,8 @@ public sealed class NativeEngine : IDisposable
     private static string Fingerprint(ProjectSession p)
     {
         var text = new StringBuilder();
-        foreach (var f in Directory.EnumerateFiles(p.OutDir, "*.json").Order())
+        // view.json (track heights) changes nothing heard.
+        foreach (var f in Directory.EnumerateFiles(p.OutDir, "*.json").Where(f => !f.EndsWith("view.json", StringComparison.OrdinalIgnoreCase)).Order())
             text.Append(f).Append(File.GetLastWriteTimeUtc(f).Ticks).Append('|');
         var hits = p.Hits;
         text.Append(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(hits)).Append(':').Append(hits.Count);
@@ -273,11 +278,17 @@ public sealed class NativeEngine : IDisposable
         var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
         var clips = ClipEndpoints.Load(p);
         var laneIds = p.Instruments.ToList();
+        // Main: its devices follow every lane's own (one instance per lane: osu! plays each hit's file
+        // alone, so this is how the export will hear it too); its automation rides on every lane's.
+        var mainChain = chains.Of(MainTrack.Id);
+        var mainDevices = mainChain.Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
+        var mainActive = mainChain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
+        bool mainChained = mainChain.Active.Count > 0;
         var lanes = laneIds.Select(id =>
         {
             var chain = chains.Of(id);
             var devices = chain.Devices.Where(d => LaneChain.Installed(d))
-                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
+                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).Concat(mainDevices).ToList();
             var instrument = chain.Instrument is { } i && LaneChain.Installed(i) ? new LiveDevice(i.Id, i.Path, i.ClassId, i.State, i.Bypass) : null;
             return new LiveLane(id, devices, instrument, chain.Note, chain.LengthSeconds);
         }).ToList();
@@ -302,17 +313,18 @@ public sealed class NativeEngine : IDisposable
                 int index = laneIds.FindIndex(id => id.Equals(lane, StringComparison.OrdinalIgnoreCase));
                 if (index < 0) continue;
                 var chain = chains.Of(lane);
-                var values = automation.At(lane, hit.OutputTime);
+                var values = MainTrack.Combine(automation.At(lane, hit.OutputTime), automation.At(MainTrack.Id, hit.OutputTime));
                 // osu! applies a hit's volume to the finished file: on a lane with plug-ins it goes after
                 // the chain (a limiter or compressor must not undo it); velocity stays before, as playing.
                 float volume = (float)(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005);
-                bool chained = chain.Active.Count > 0 || chain.Instrument is { Bypass: false };
+                bool chained = chain.Active.Count > 0 || chain.Instrument is { Bypass: false } || mainChained;
                 float gain = (float)(0.25 + 0.75 * hit.Velocity) * (chained ? 1 : volume);
                 float post = chained ? volume : 1;
                 float left = (float)Math.Min(1, 1 - values.Pan), right = (float)Math.Min(1, 1 + values.Pan);
                 double step = Math.Pow(2, values.Pitch / 12);
                 var activeIds = chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Id).ToHashSet();
                 var parameters = automation.DeviceValuesAt(lane, hit.OutputTime).Where(kv => activeIds.Contains(kv.Key.Split(':')[0]))
+                    .Concat(automation.DeviceValuesAt(MainTrack.Id, hit.OutputTime).Where(kv => mainActive.Contains(kv.Key.Split(':')[0])))
                     .ToDictionary(kv => kv.Key, kv => kv.Value);
                 if (chain.Instrument is { Bypass: false } && LaneChain.Installed(chain.Instrument))
                 {
@@ -341,7 +353,7 @@ public sealed class NativeEngine : IDisposable
             var chain = chains.Of(track.Lane);
             if (chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
             var devices = chain.Devices.Where(d => LaneChain.Installed(d))
-                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
+                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).Concat(mainDevices).ToList();
             lanes.Add(new LiveLane(track.Lane, devices, new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, instrument.Bypass)));
             if (track.Muted) continue;
             int index = lanes.Count - 1;

@@ -34,6 +34,8 @@ public sealed class InstrumentEntry
     [JsonPropertyName("type")] public string Type { get; set; } = "";
     [JsonPropertyName("name")] public string? Name { get; set; }
     [JsonPropertyName("note")] public int? Note { get; set; }
+    /// <summary>The lane's own colour (#RRGGBB), else its type's.</summary>
+    [JsonPropertyName("colour")] public string? Colour { get; set; }
 }
 
 public sealed class SectionEntry

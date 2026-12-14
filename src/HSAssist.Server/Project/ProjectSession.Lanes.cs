@@ -48,7 +48,7 @@ public sealed partial class ProjectSession
     /// Adds a lane of a type (kick, snare, ..., or perc for any other sound). A second lane of a type is
     /// a duplicate with its own sample, hits and note: kick-2, kick-3, ...
     /// </summary>
-    public string AddInstrument(string type, string? name = null, int? note = null)
+    public string AddInstrument(string type, string? name = null, int? note = null, string? colour = null)
     {
         type = type.ToLowerInvariant();
         if (type != Perc) _ = LaneTypes.DrumLanesOf(type);
@@ -56,7 +56,7 @@ public sealed partial class ProjectSession
         {
             string id = type;
             for (int n = 2; Lanes.Any(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase)); n++) id = $"{type}-{n}";
-            var entry = new InstrumentEntry { Id = id, Type = type, Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Note = note };
+            var entry = new InstrumentEntry { Id = id, Type = type, Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Note = note, Colour = colour };
             Edit(id == type ? $"Add {type}" : $"Add {entry.Name ?? id}", () =>
             {
                 Refine.InstrumentLanes = [.. Lanes, entry];
@@ -71,7 +71,20 @@ public sealed partial class ProjectSession
     {
         var entry = Entry(id);
         int n = Lanes.Count(l => l.Type == entry.Type) + 1;
-        return AddInstrument(entry.Type, entry.Name is { } name ? $"{name} {n}" : null, entry.Note);
+        return AddInstrument(entry.Type, entry.Name is { } name ? $"{name} {n}" : null, entry.Note, entry.Colour);
+    }
+
+    /// <summary>A lane's own colour (#RRGGBB), or null for its type's.</summary>
+    public void SetLaneColour(string id, string? colour)
+    {
+        var entry = Entry(id);
+        if (colour is not null && !System.Text.RegularExpressions.Regex.IsMatch(colour, "^#[0-9A-Fa-f]{6}$")) throw new ArgumentException("A colour is #RRGGBB.");
+        Edit($"Colour {entry.Name ?? id}", () =>
+        {
+            Refine.InstrumentLanes = Lanes.Select(l => l.Id != entry.Id ? l
+                : new InstrumentEntry { Id = l.Id, Type = l.Type, Name = l.Name, Note = l.Note, Colour = colour }).ToList();
+            Refine.Instruments = null;
+        });
     }
 
     /// <summary>Renames a lane, or gives it its own MIDI note (null: the type's note, shared with other lanes of the type).</summary>
@@ -82,7 +95,7 @@ public sealed partial class ProjectSession
         Edit($"Change {entry.Name ?? id}", () =>
         {
             Refine.InstrumentLanes = Lanes.Select(l => l.Id != entry.Id ? l
-                : new InstrumentEntry { Id = l.Id, Type = l.Type, Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Note = note }).ToList();
+                : new InstrumentEntry { Id = l.Id, Type = l.Type, Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Note = note, Colour = l.Colour }).ToList();
             Refine.Instruments = null;
         });
     }

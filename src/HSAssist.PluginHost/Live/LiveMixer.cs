@@ -40,6 +40,8 @@ internal sealed class LiveLaneState
     public float[] L = [], R = [];
     /// <summary>The level after the chain: the latest hit's (osu! volume), glided to over 2 ms.</summary>
     public float PostGain = 1, PostTarget = 1;
+    /// <summary>The lane's loudest sample since the status last read it (its meter), linear.</summary>
+    public float Meter;
     /// <summary>For the instrument: the clock at which each pitch's latest note ends (so Stop can end it).</summary>
     public readonly long[] NoteEnds = new long[128];
     /// <summary>Delay line (stereo, interleaved) of <see cref="Delay"/> frames.</summary>
@@ -290,6 +292,7 @@ internal sealed class LiveMixer : ISampleProvider
                 if (!device.Bypass) RunDevice(device, lane, n, instrumentOnly: false);
             float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * g.Pattern;
             float glide = 1f / (0.002f * Rate);
+            float meter = lane.Meter;
             for (int i = 0; i < n; i++)
             {
                 lane.PostGain += Math.Clamp(lane.PostTarget - lane.PostGain, -glide, glide);
@@ -303,7 +306,10 @@ internal sealed class LiveMixer : ISampleProvider
                     left = dl; right = dr;
                 }
                 _busL[i] += left; _busR[i] += right;
+                float level = Math.Max(Math.Abs(left), Math.Abs(right));
+                if (level > meter) meter = level;
             }
+            lane.Meter = meter;
         }
         Finish(output, n, g);
     }

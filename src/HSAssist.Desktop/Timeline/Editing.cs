@@ -44,7 +44,8 @@ public sealed class Editing(Studio studio, TimelineView view)
     /// <summary>Draw mode (B): a drag on a lane places a hit on every grid cell it crosses.</summary>
     public bool DrawMode { get; set; }
     /// <summary>The automation lanes under the tracks (A).</summary>
-    public bool ShowAutomation { get; set; }
+    /// <summary>The lanes whose automation row is open (A toggles the focused lane's).</summary>
+    public HashSet<string> AutomationShown { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Cells per beat when the grid is fixed (Ctrl+1/2 change it); 0 follows the zoom.</summary>
     public int FixedDivision { get; private set; }

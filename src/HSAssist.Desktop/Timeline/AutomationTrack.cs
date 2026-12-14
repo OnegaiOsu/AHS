@@ -175,9 +175,9 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         foreach (var x in Enum.GetValues<AutomationParameter>())
             choices.Add(($"Mixer: {x}{(file.Lanes.GetValueOrDefault(lane)?.ContainsKey(x) == true ? " •" : "")}", x, null));
         foreach (var (key, curve) in deviceCurves) choices.Add((curve.Label, null, key));
-        var which = new ComboBox { ItemsSource = choices.Select(c => c.Label).ToList(), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, MinHeight = 0, Height = 22, Padding = new Thickness(6, 0) };
+        var which = new ComboBox { ItemsSource = choices.Select(c => c.Label).ToList(), Classes = { "compact" }, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 22 };
         which.SelectedIndex = Math.Max(0, choices.FindIndex(c => target.DeviceKey is { } k ? c.Key == k : c.Parameter == target.Parameter));
-        var step = new NumericUpDown { Minimum = 0, Maximum = 100, FormatString = "0.###", Width = 84, FontSize = 11, MinHeight = 0, Height = 22, ShowButtonSpinner = false, Padding = new Thickness(4, 0) };
+        var step = new NumericUpDown { Minimum = 0, Maximum = 100, FormatString = "0.###", Width = 70, Classes = { "compact" }, MinHeight = 0, Height = 20, ShowButtonSpinner = false };
         void ShowStep()
         {
             var f = AutomationFile.Load(AutomationEndpoints.PathOf(p));
@@ -196,7 +196,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         };
         step.ValueChanged += (_, _) => track.SetStep((double)(step.Value ?? 0));
         ToolTip.SetTip(step, "Values round to this step (pan, pitch and plug-in values: every distinct value is another sample file)");
-        var clear = new Button { Content = "Clear", FontSize = 11, Padding = new Thickness(6, 0), Height = 22 };
+        var clear = new Button { Content = "Clear", FontSize = 11, Padding = new Thickness(6, 0), Height = 20, MinHeight = 0 };
         clear.Click += (_, _) => track.Clear();
         return new Border
         {
@@ -208,8 +208,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
                     new Border { Width = 4, Background = new SolidColorBrush(Color.FromArgb(120, colour.Red, colour.Green, colour.Blue)), [DockPanel.DockProperty] = Dock.Left },
                     new StackPanel
                     {
-                        Margin = new Thickness(8, 3), Spacing = 3,
-                        Children = { which, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { Look.Dim("step", 11), step, clear } } },
+                        Margin = new Thickness(8, 4, 8, 4), Spacing = 4, VerticalAlignment = VerticalAlignment.Top,
+                        Children = { which, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { new TextBlock { Text = "step", FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center }, step, clear } } },
                     },
                 },
             },

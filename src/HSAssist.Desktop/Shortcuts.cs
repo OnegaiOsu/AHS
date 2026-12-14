@@ -25,7 +25,9 @@ public static class Shortcuts
         ("Ctrl+E", "Split the selected MIDI clip at the start point (none selected: the section)"), ("Ctrl+R", "Rename the selected lane"),
         ("Z / X", "Zoom to the selection, loop brace or section / back"), ("Esc", "Clear the selection; with none, stop"),
         ("Ctrl+Alt+B / 3 / 4", "Show or hide the browser, the clip view, the device view"), ("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI"),
-        ("Right-click a section", "Rename, split, merge, move its start"), ("A", "Automation lanes"), ("Tab", "Clip or device view"),
+        ("Right-click a section", "Rename, split, merge, move its start"),
+        ("Ctrl+U", "Quantise the hits in the time selection (none: the focused lane, whole song)"), ("Alt+wheel", "Height of the track under the pointer (or drag a head's bottom edge)"),
+        ("Click a lane's number / colour strip", "Track on or off (mute) / its colour"), ("A", "The focused lane's (or Main's) automation row"), ("Tab", "Clip or device view"),
         ("Q", "Use the browser's sample on the selected lane"), ("T (timing view)", "Tap along to sync the tempo"),
         ("Piano roll", "Double-click adds a note, drag moves, Ctrl+drag copies, Up/Down a semitone (Shift: an octave), Left/Right a grid cell"),
     ];

@@ -184,6 +184,7 @@ public sealed class BrowserPanel : DockPanel
     private void AddSelectedPlugin()
     {
         if (_plugins.SelectedItem is not PluginItem item || _lane() is not { } lane || _studio.Project is not { } p) return;
+        if (item.Instrument && lane == HSAssist.Server.Playback.MainTrack.Id) { _studio.Say("Main takes effects, not an instrument: pick a lane or a MIDI track for it.", info: true); return; }
         var plugins = _studio.Plugins;
         _studio.Say($"Adding {item.Name} to {lane}…", info: true);
         _ = Task.Run(async () =>

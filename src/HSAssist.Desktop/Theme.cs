@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 
@@ -62,6 +63,19 @@ public static class Look
         app.Styles.Add(new Style(x => x.OfType<Button>())
         {
             Setters = { new Setter(Button.PaddingProperty, new Thickness(10, 4)), new Setter(Button.CornerRadiusProperty, new CornerRadius(4)), new Setter(Button.FontSizeProperty, 13.0) },
+        });
+        // "compact": a track head's controls (the theme's 32 px minimum squeezes a 22 px row).
+        app.Styles.Add(new Style(x => x.Class("compact").Template().OfType<TextBox>())
+        {
+            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(TextBox.PaddingProperty, new Thickness(4, 0)), new Setter(TextBox.FontSizeProperty, 11.0), new Setter(TextBox.VerticalContentAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center) },
+        });
+        app.Styles.Add(new Style(x => x.OfType<TextBox>().Class("compact"))
+        {
+            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(TextBox.PaddingProperty, new Thickness(4, 0)), new Setter(TextBox.FontSizeProperty, 11.0), new Setter(TextBox.VerticalContentAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center) },
+        });
+        app.Styles.Add(new Style(x => x.OfType<ComboBox>().Class("compact"))
+        {
+            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(ComboBox.PaddingProperty, new Thickness(6, 0)), new Setter(ComboBox.FontSizeProperty, 11.0) },
         });
         app.Styles.Add(new Style(x => x.OfType<Button>().Class("primary"))
         {
