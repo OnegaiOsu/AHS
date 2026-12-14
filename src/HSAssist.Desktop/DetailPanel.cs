@@ -521,16 +521,41 @@ public sealed class DeviceView : ScrollViewer
         var search = new TextBox { PlaceholderText = "Search parameters" };
         var list = new StackPanel { Spacing = 2 };
         var automation = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
+        // Parameters with a curve, as in Live: a red dot, the slider follows the curve while playing; moving
+        // the slider by hand overrides it (grey dot) until right-click > Re-enable Automation.
+        var followed = new List<(Slider Slider, Avalonia.Controls.Shapes.Ellipse Dot, string Key)>();
+        var curves = new AutomationLinks(_studio, text => _studio.Say(text, info: true));
+        IBrush red = new SolidColorBrush(Color.Parse("#e0564e")), grey = new SolidColorBrush(Color.Parse("#7b7b7b"));
+        bool IsOverridden(string key) => HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p)).Overridden.Contains(HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key));
+        void Follow(double t)
+        {
+            if (followed.Count == 0) return;
+            var values = curves.File().DeviceValuesAt(_lane, t);      // the file is looked at 4 times a second at most
+            foreach (var (slider, dot, key) in followed)
+                if (dot.Fill == red && values.TryGetValue(key, out double v) && !slider.IsPointerOver) slider.Value = v;
+        }
         void Fill()
         {
             list.Children.Clear();
+            followed.Clear();
             string q = search.Text ?? "";
             foreach (var parameter in result.Parameters.Where(x => q.Length == 0 || x.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(200))
             {
                 var slider = new Slider { Minimum = 0, Maximum = 1, Value = parameter.Value, Width = 220 };
                 var shown = new TextBlock { Text = parameter.Display, Width = 90, FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+                string key = $"{d.Id}:{parameter.Id}";
+                bool curve = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true;
+                var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, IsVisible = curve, Fill = curve && IsOverridden(key) ? grey : red };
+                ToolTip.SetTip(dot, "Automated on this lane (grey: overridden by hand; right-click the row to re-enable)");
+                if (curve) followed.Add((slider, dot, key));
                 slider.PointerCaptureLost += async (_, _) =>
                 {
+                    if (dot.IsVisible && dot.Fill == red)
+                    {
+                        AutomationEndpoints.SetOverride(p, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), true);
+                        dot.Fill = grey;
+                        _studio.Say($"{d.Name} {parameter.Title} automation overridden: right-click its row to re-enable it.", info: true);
+                    }
                     try
                     {
                         result = await Task.Run(() => Chains.Parameters(p, _studio.Plugins, null, _lane, d.Id, new() { [parameter.Id] = slider.Value }));
@@ -539,7 +564,6 @@ public sealed class DeviceView : ScrollViewer
                     }
                     catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); }
                 };
-                string key = $"{d.Id}:{parameter.Id}";
                 var automate = new ToggleButton { Content = "A", IsChecked = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true, IsEnabled = parameter.Automatable, Padding = new Thickness(6, 0) };
                 ToolTip.SetTip(automate, "Automate this parameter on the lane (its curve shows in the automation lanes, A)");
                 automate.Click += (_, _) =>
@@ -549,17 +573,31 @@ public sealed class DeviceView : ScrollViewer
                     file.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, parameter.Value)], HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {parameter.Title}", parameter.Value));
                     file.Save(AutomationEndpoints.PathOf(p));
                     _studio.Changed();
-                    _timeline().Editing.AutomationShown.Add(_lane);
-                    _timeline().Rebuild();
+                    _timeline().ShowDeviceAutomation(_lane, key);
+                    dot.IsVisible = true;
+                    dot.Fill = red;
+                    followed.Add((slider, dot, key));
                 };
-                list.Children.Add(new DockPanel
+                var row = new DockPanel
                 {
+                    Background = Brushes.Transparent,
                     Children =
                     {
-                        new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, [DockPanel.DockProperty] = Dock.Right, Children = { slider, shown, automate } },
+                        new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, [DockPanel.DockProperty] = Dock.Right, Children = { dot, slider, shown, automate } },
                         new TextBlock { Text = parameter.Title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
                     },
-                });
+                };
+                var reenable = new MenuItem { Header = "Re-enable Automation" };
+                reenable.Click += (_, _) =>
+                {
+                    AutomationEndpoints.SetOverride(p, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), false);
+                    dot.Fill = red;
+                    _studio.Changed();
+                };
+                var menu = new ContextMenu { ItemsSource = new[] { reenable } };
+                menu.Opening += (_, _) => reenable.IsEnabled = dot.IsVisible && dot.Fill == grey;
+                row.ContextMenu = menu;
+                list.Children.Add(row);
             }
         }
         search.TextChanged += (_, _) => Fill();
@@ -577,6 +615,9 @@ public sealed class DeviceView : ScrollViewer
                 },
             },
         };
-        await dialog.ShowDialog(owner);
+        void Frame(double t) => Follow(t);
+        _timeline().PlayFrame += Frame;
+        try { await dialog.ShowDialog(owner); }
+        finally { _timeline().PlayFrame -= Frame; }
     }
 }
