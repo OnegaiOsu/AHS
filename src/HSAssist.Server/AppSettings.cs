@@ -23,6 +23,8 @@ public sealed record AppSettings
     public int AudioBufferFrames { get; init; }
     /// <summary>The output's sample rate (ASIO); 0: 48 kHz where the driver takes it.</summary>
     public int AudioSampleRate { get; init; }
+    /// <summary>Recording: taps are placed this much earlier (ms), for the keyboard's and your own delay.</summary>
+    public double RecordOffsetMs { get; init; }
     /// <summary>Who plays the arrangement: "browser" (Web Audio, the system output) or "native" (this output: WASAPI or ASIO).</summary>
     public string Playback { get; init; } = "native";
     /// <summary>The app's UI size (Ctrl+= and Ctrl+-): 1 is 100 %.</summary>

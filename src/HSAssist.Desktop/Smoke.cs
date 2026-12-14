@@ -469,8 +469,14 @@ public static class Smoke
     /// from the start at once, as a user would, on the output in Settings (for this check a silent one
     /// with Main at -inf), and logs every late callback, overrun and the host's garbage collections for 20 s.
     /// </summary>
-    private static void PlayCheck(Studio studio, Action<string> line, Action done)
+    private static void PlayCheck(Studio studio, MainWindow window, Action<string> line, Action done)
     {
+        // Recording too: lane 1 armed, three taps (its number key) at 3, 4 and 5 s; the take is one undo step.
+        var timeline = window.ProjectView!.Timeline;
+        var project = studio.Project!;
+        string armed = project.Lanes[0].Id;
+        timeline.Editing.Armed.Add(armed);
+        int hitsBefore = project.Hits.Count, taps = 0;
         studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);      // silent, whatever the output
         line("play check: Play right after opening, 20 s");
         var clock = Stopwatch.StartNew();
@@ -489,13 +495,27 @@ public static class Smoke
                     line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  playing={s.Playing} at {s.Position:0.00} s: late {s.Late} (longest {s.MaxGapMs:0} ms), overrun {s.Overrun}, host GC gen0 {s.Gc0} gen2 {s.Gc2}, CPU {s.Cpu:0}% peak {s.CpuPeak:0}%");
                 last = (s.Late, s.Overrun, s.Gc0, s.Gc2);
             }
+            if (taps < 3 && clock.Elapsed.TotalSeconds >= 3 + taps && studio.Status?.Playing == true)
+            {
+                taps++;
+                timeline.Key(new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.D1, KeyModifiers = Avalonia.Input.KeyModifiers.None });
+                line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  tap {taps} on {armed} at {studio.Status?.Position:0.00} s ({timeline.Editing.Take.GetValueOrDefault(armed)?.Count ?? 0} in the take)");
+            }
             if (clock.Elapsed.TotalSeconds < 20) return;
             timer.Stop();
             var e = studio.Status;
             line($"  end: output {e?.Output.Name} {e?.Output.Rate} Hz {e?.Output.LatencyMs:0} ms; late {e?.Late}, overrun {e?.Overrun}, longest gap {e?.MaxGapMs:0} ms");
             studio.Stop();
             studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
-            DispatcherTimer.RunOnce(done, TimeSpan.FromSeconds(1));
+            DispatcherTimer.RunOnce(() =>
+            {
+                int recorded = project.Hits.Count - hitsBefore;
+                string label = project.UndoLabel ?? "";
+                project.Undo();
+                line($"  {(recorded == 3 && label.StartsWith("Record") && project.Hits.Count == hitsBefore ? "ok  " : "FAIL")} take: {recorded} hits added as \"{label}\", one undo takes all back ({project.Hits.Count - hitsBefore} left)");
+                timeline.Editing.Armed.Clear();
+                done();
+            }, TimeSpan.FromSeconds(1.5));
         };
         timer.Start();
     }
@@ -615,7 +635,7 @@ public static class Smoke
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_PLAYCHECK") is { Length: > 0 })
                 {
-                    PlayCheck(studio, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    PlayCheck(studio, window, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
                     return;
                 }
                 var started = clock.Elapsed;

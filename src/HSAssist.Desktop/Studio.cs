@@ -119,10 +119,27 @@ public sealed class Studio : IDisposable
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans());
     }
 
+    /// <summary>Count-in (the transport's switch): with a lane armed, Play starts a bar early with the click.</summary>
+    public bool CountIn { get; set; }
+    /// <summary>Whether any lane is armed for recording (set by the arrangement).</summary>
+    public bool Recording { get; set; }
+
     public void PlayStop(double from)
     {
         if (Project is not { } p) return;
         bool playing = _status?.Playing == true;
+        if (!playing && CountIn && Recording)
+        {
+            // One bar before, with the click for that bar (then the click is as it was).
+            double early = Math.Max(0, p.Grid.TimeAt(p.Grid.BeatPosition(from) - p.Grid.BeatsPerBar));
+            bool click = Metronome;
+            Metronome = true;
+            var mix = Mix();
+            Metronome = click;
+            Background(() => Engine.Play(p, early, mix), "Play");
+            Avalonia.Threading.DispatcherTimer.RunOnce(ApplyMix, TimeSpan.FromSeconds(Math.Max(0.05, from - early)));
+            return;
+        }
         Background(() => { if (playing) Engine.Stop(); else Engine.Play(p, from, Mix()); }, playing ? "Stop" : "Play");
     }
 
@@ -131,6 +148,13 @@ public sealed class Studio : IDisposable
     /// <summary>Plays a sample on the output (the browser, the clip view): its box (ms; end 0 = the sample's end) and gain.</summary>
     public void Preview(string path, double startMs = 0, double endMs = 0, double gainDb = 0) =>
         Background(() => Engine.Preview(path, startMs, endMs, gainDb, path), "Preview");
+
+    /// <summary>A sample on top of playback (a recorded tap).</summary>
+    public void PreviewOver(string path, double startMs, double endMs, double gainDb) =>
+        Background(() => Engine.PreviewOver(path, startMs, endMs, gainDb), "Tap");
+
+    /// <summary>Recording: taps go this much earlier (Settings).</summary>
+    public double RecordOffsetMs => AppSettings.Load().RecordOffsetMs;
 
     /// <summary>Levels, mutes, the mode, stems, the click and the loop changed: heard at once while playing.</summary>
     public void ApplyMix()

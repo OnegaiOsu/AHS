@@ -125,6 +125,7 @@ public sealed class LaneTrack : SkiaControl
         var dragging = _editing.Dragging;
         var drawing = _editing.Drawing is { } dw && string.Equals(dw.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? dw.Times : null;
         var moving = _editing.MovingHit is { } m && string.Equals(m.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? m : ((string, double, double)?)null;
+        var taken = _editing.Take.TryGetValue(Lane.Id, out var tk) ? tk.ToArray() : null;
         return (canvas, w, h) =>
         {
             var key = (viewVersion, projectVersion, w, h, division);
@@ -167,6 +168,12 @@ public sealed class LaneTrack : SkiaControl
             {
                 using var ghost = new SKPaint { Color = colour.WithAlpha(150) };
                 foreach (double t in dr) canvas.DrawRect((float)((t - start) * pps), 4, width, h - 8, ghost);
+            }
+            if (taken is { Length: > 0 })
+            {
+                // Taps of the take being recorded (added when the pass ends): outlined in the recording red.
+                using var tap = new SKPaint { Color = SKColor.Parse("#e0564e"), Style = SKPaintStyle.Stroke, StrokeWidth = 2 };
+                foreach (double t in taken) canvas.DrawRect((float)((t - start) * pps) + 1, 5, Math.Max(2, width - 2), h - 10, tap);
             }
             if (moving is { } mv)
             {

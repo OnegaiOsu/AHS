@@ -479,6 +479,7 @@ public sealed class TimelinePanel : Grid
         $"Arm recording: while playing, press {number} to record a {lane} hit where you hear it (quantise afterwards with Ctrl+U)", () =>
         {
             if (!Editing.Armed.Remove(lane)) Editing.Armed.Add(lane);
+            _studio.Recording = Editing.Armed.Count > 0;
             Rebuild();
         });
 
@@ -860,9 +861,35 @@ public sealed class TimelinePanel : Grid
         if (_studio.Project is not { } p || index >= p.Lanes.Count) return;
         string lane = p.Lanes[index].Id;
         if (!Editing.Armed.Contains(lane)) { Say($"Arm {lane} (its ● button) to record it with {index + 1}."); return; }
-        double t = Math.Max(0, PlayheadTime());
-        try { p.AddHit(lane, t); _studio.Changed(); }
+        // Where it is heard now, less the tap offset in Settings (the key's and your own delay).
+        double t = Math.Max(0, PlayheadTime() - _studio.RecordOffsetMs / 1000);
+        if (!Editing.Take.TryGetValue(lane, out var taps)) Editing.Take[lane] = taps = [];
+        taps.Add(t);
+        // The lane's sound, at once, so the tap is heard (as Live plays an armed track's input).
+        if (p.LaneSamples(lane).Files.FirstOrDefault() is { } sample)
+        {
+            var trim = ClipEndpoints.Load(p).GetValueOrDefault(lane);
+            _studio.PreviewOver(sample, trim?.StartMs ?? 0, trim?.EndMs ?? 0, trim?.GainDb ?? 0);
+        }
+        Redraw();
+    }
+
+    private double _lastHeard;
+
+    /// <summary>A pass ended (stopped, or the loop jumped back): its taps become hits, one undo step.</summary>
+    private void CommitTake()
+    {
+        if (Editing.Take.Count == 0 || _studio.Project is not { } p) return;
+        var take = Editing.Take.ToDictionary(kv => kv.Key, kv => kv.Value.ToList(), StringComparer.OrdinalIgnoreCase);
+        Editing.Take.Clear();
+        try
+        {
+            int added = p.AddTake(take);
+            _studio.Changed();
+            Say($"Recorded {added} hit{(added == 1 ? "" : "s")} on {string.Join(", ", take.Keys)} (one undo step; Ctrl+U quantises).");
+        }
         catch (ArgumentException e) { _studio.Say(e.Message); }
+        Redraw();
     }
 
     /// <summary>Ctrl+E: the section at the start point split there (on a bar line).</summary>
@@ -1042,7 +1069,7 @@ public sealed class TimelinePanel : Grid
         bool was = _clock.Playing;
         _clock = (s.Position, Stopwatch.GetTimestamp(), s.Playing);
         if (s.Playing && !_animating) Animate();
-        if (was && !s.Playing) _playhead.InvalidateVisual();
+        if (was && !s.Playing) { _playhead.InvalidateVisual(); CommitTake(); }
     }
 
     /// <summary>While playing: every display frame moves the playhead (and turns the page with Follow on).</summary>
@@ -1063,6 +1090,9 @@ public sealed class TimelinePanel : Grid
             foreach (var meter in _meters.Values) { meter.Tick(dt); falling |= !meter.Quiet; }
             if (_clock.Playing)
             {
+                double heard = PlayheadTime();
+                if (heard < _lastHeard - 0.25) CommitTake();      // the loop jumped back: the pass is over
+                _lastHeard = heard;
                 Links.Follow(PlayheadTime());
                 PlayFrame?.Invoke(PlayheadTime());
                 _view.Keep(PlayheadTime());

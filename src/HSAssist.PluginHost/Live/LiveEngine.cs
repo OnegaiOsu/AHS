@@ -316,7 +316,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     public object? Preview(LivePreviewArgs args)
     {
         var data = Audio(args.Path);
-        Mixer.Preview(data, args.Start, args.End > 0 ? args.End : data[0].Length, args.Gain);
+        Mixer.Preview(data, args.Start, args.End > 0 ? args.End : data[0].Length, args.Gain, args.Over);
         return null;
     }
 

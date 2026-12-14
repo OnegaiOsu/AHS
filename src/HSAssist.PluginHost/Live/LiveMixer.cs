@@ -205,11 +205,15 @@ internal sealed class LiveMixer : ISampleProvider
         _seek = true;
     }
 
-    public void Preview(float[][] data, int start, int end, float gain)
+    /// <summary>A sample once; <paramref name="over"/>: on top of what plays (a recorded tap), else playback stops for it.</summary>
+    public void Preview(float[][] data, int start, int end, float gain, bool over = false)
     {
-        _playing = false;
-        _stopVoices = true;
-        _pendingPreview = [new Voice { Data = data, Start = start, End = end, Left = gain, Right = gain, Step = 1, Lane = -2, Direct = true, Active = true }];
+        if (!over)
+        {
+            _playing = false;
+            _stopVoices = true;
+        }
+        _pendingPreview = [new Voice { Data = data, Start = start, End = end, Left = gain, Right = gain, Step = 1, Lane = over ? -3 : -2, Direct = true, Active = true }];
     }
 
     private long _lastRead;

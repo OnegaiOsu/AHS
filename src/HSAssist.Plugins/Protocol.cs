@@ -199,7 +199,7 @@ public sealed record LiveMix(double Master, double Song, double Pattern, Diction
 
 public sealed record LivePlayArgs(double From);
 
-public sealed record LivePreviewArgs(string Path, int Start = 0, int End = 0, float Gain = 1);
+public sealed record LivePreviewArgs(string Path, int Start = 0, int End = 0, float Gain = 1, bool Over = false);
 
 /// <summary>The engine now: transport, CPU (share of the buffer's time the callback took), latencies, errors, per-device CPU.</summary>
 public sealed record LiveState(bool Open, bool Playing, double Position, double CpuPercent, double PeakCpuPercent, int SampleRate,

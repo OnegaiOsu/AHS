@@ -75,6 +75,21 @@ public sealed partial class ProjectSession
     /// </summary>
     public int QuantiseHits(string lane, double start, double end, int division) => QuantiseHits([lane], start, end, division);
 
+    /// <summary>A recorded take: the tapped hits of every armed lane added as one undo step. Returns how many.</summary>
+    public int AddTake(IReadOnlyDictionary<string, List<double>> lanes)
+    {
+        int added = lanes.Sum(kv => kv.Value.Count);
+        if (added == 0) return 0;
+        foreach (string lane in lanes.Keys) _ = Entry(lane);     // validates
+        Edit($"Record {added} hit{(added == 1 ? "" : "s")}", () =>
+        {
+            foreach (var (lane, times) in lanes)
+                foreach (double t in times.Distinct().Order())
+                    if (double.IsFinite(t) && t >= 0) Correct(lane, t, add: true);
+        });
+        return added;
+    }
+
     /// <summary>Quantise (Ctrl+U): every hit of these lanes in [start, end) onto the grid, one undo step. Returns how many moved.</summary>
     public int QuantiseHits(IReadOnlyList<string> lanes, double start, double end, int division)
     {

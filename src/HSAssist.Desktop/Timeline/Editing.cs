@@ -47,6 +47,9 @@ public sealed class Editing(Studio studio, TimelineView view)
     /// <summary>Lanes armed for recording (their ● button): their number key records a hit while playing.</summary>
     public HashSet<string> Armed { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The take being recorded: taps per lane, shown on the lanes and added as one undo step when the pass ends.</summary>
+    public Dictionary<string, List<double>> Take { get; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>The lanes whose automation row is open (A toggles the focused lane's).</summary>
     public HashSet<string> AutomationShown { get; } = new(StringComparer.OrdinalIgnoreCase);
 

@@ -130,6 +130,7 @@ public sealed class SettingsDialog : Window
         var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = @"D:\Games\osu!\Songs" };
         var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 70, PlaceholderText = "One folder per line (empty: the default library)" };
         var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 54, PlaceholderText = "Extra VST3 folders, one per line (the standard folder is always searched)" };
+        var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
         var tail = new NumericUpDown { Minimum = 0.25m, Maximum = 30, Increment = 0.25m, Value = (decimal)settings.TailCapSeconds, FormatString = "0.##", Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
         save.Click += (_, _) =>
         {
@@ -145,7 +146,7 @@ public sealed class SettingsDialog : Window
                 AudioDriver = Drivers[driver.SelectedIndex].Id, AudioDevice = chosen, AudioBufferFrames = buffer.SelectedIndex >= 0 && buffer.SelectedIndex < buffers.Count ? buffers[buffer.SelectedIndex] : bufferNow,
                 AudioSampleRate = Asio() && rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count ? rates[rate.SelectedIndex] : settings.AudioSampleRate, Playback = "native",
                 OsuSongsFolder = string.IsNullOrWhiteSpace(songs.Text) ? null : songs.Text.Trim(),
-                SampleFolders = Lines(samples.Text), Vst3Folders = Lines(vst3.Text), TailCapSeconds = (double)(tail.Value ?? 5),
+                SampleFolders = Lines(samples.Text), Vst3Folders = Lines(vst3.Text), TailCapSeconds = (double)(tail.Value ?? 5), RecordOffsetMs = (double)(offset.Value ?? 0),
             }).Save();
             studio.Say(libraryChanged ? "Settings saved; the sample folders are read when HSAssist starts again." : "Settings saved; the next Play uses the output.", info: true);
             Close();
@@ -167,6 +168,9 @@ public sealed class SettingsDialog : Window
         form.Children.Add(samples);
         form.Children.Add(Look.Dim("VST3 folders"));
         form.Children.Add(vst3);
+        form.Children.Add(Look.Label("Recording", 15, Avalonia.Media.FontWeight.SemiBold));
+        form.Children.Add(Look.Dim("Tap offset (ms): taps land this much earlier, for the keyboard's and your own delay"));
+        form.Children.Add(offset);
         form.Children.Add(Look.Dim("Longest a plug-in render may ring after the sample (s)"));
         form.Children.Add(tail);
         form.Children.Add(Look.Dim($"Saved in {AppSettings.FilePath}", 11));

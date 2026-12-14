@@ -284,7 +284,8 @@ public sealed class TransportBar : Border
     private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, MinWidth = 190 };
     private readonly TextBlock _tempo = Look.Dim("");
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
-    private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" };
+    private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" },
+        _countIn = new() { Content = "Count-in" };
     private readonly TextBlock _live = Look.Dim("");
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
@@ -312,6 +313,8 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_follow, "Scroll with the playhead while playing (F)");
         _follow.Click += (_, _) => { if (_view()?.Timeline.View is { } v) v.Follow = _follow.IsChecked == true; };
         ToolTip.SetTip(_click, "Metronome (O)");
+        ToolTip.SetTip(_countIn, "Count-in: with a lane armed (●), Play starts one bar early with the click");
+        _countIn.Click += (_, _) => studio.CountIn = _countIn.IsChecked == true;
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
         var export = new Button { Content = "Export to osu!", Classes = { "primary" } };
         ToolTip.SetTip(export, "Export the hitsounds to an osu! mapset (Ctrl+Shift+R)");
@@ -320,7 +323,7 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
         gear.Click += (_, _) => settings();
         var bar = new DockPanel { LastChildFill = false };
-        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click })
+        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn })
         {
             DockPanel.SetDock(c, Dock.Left);
             bar.Children.Add(c);
