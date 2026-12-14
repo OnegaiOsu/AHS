@@ -131,6 +131,7 @@ public sealed class TimelinePanel : Grid
             });
         }
         AddRow(SongHead(), new WaveTrack(_studio, _view, () => _wave, Look.InkMuted), SongHeight);
+        AddStems(p);
         foreach (var lane in p.Lanes)
         {
             AddRow(LaneHead(lane), new LaneTrack(_studio, _view, Editing, lane, LaneUnder), LaneHeight);
@@ -213,6 +214,52 @@ public sealed class TimelinePanel : Grid
             Rebuild();
         };
         return head;
+    }
+
+    private bool _stemsOpen;
+    private readonly Dictionary<string, Waveform?> _stemWaves = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The stems group (click to open): the drum stem and each kit stem as audio tracks, muted until
+    /// unmuted (then heard with the song, at their own level).
+    /// </summary>
+    private void AddStems(HSAssist.Server.ProjectSession p)
+    {
+        var names = new[] { "drums" }.Concat(p.Kit.Names.Select(n => $"kit_{n}")).ToList();
+        var toggle = new Button { Content = $"{(_stemsOpen ? "▾" : "▸")} Stems ({names.Count})", Background = Brushes.Transparent, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+        toggle.Click += (_, _) => { _stemsOpen = !_stemsOpen; Rebuild(); };
+        ToolTip.SetTip(toggle, "The drum stem and each kit stem as audio tracks: muted until you unmute one, then heard with the song");
+        AddRow(toggle, new Border { Background = Look.SurfaceBrush }, 26);
+        if (!_stemsOpen) return;
+        foreach (string name in names)
+        {
+            if (!_stemWaves.ContainsKey(name))
+            {
+                _stemWaves[name] = null;
+                var audio = name == "drums" ? p.Drums : p.Kit[name[4..]];
+                _ = Task.Run(() => { var w = new Waveform(audio); Dispatcher.UIThread.Post(() => { _stemWaves[name] = w; Redraw(); }); });
+            }
+            bool on = _studio.Stems.ContainsKey(name);
+            var unmute = Toggle(on ? "●" : "○", on ? "Heard with the song: click to mute" : "Muted: click to hear it with the song", on, () =>
+            {
+                if (!_studio.Stems.Remove(name)) _studio.Stems[name] = 1;
+                _studio.ApplyMix();
+                Rebuild();
+            });
+            var fader = new Slider { Minimum = 0, Maximum = 1, Value = _studio.Stems.GetValueOrDefault(name, 1), Height = 22, MinHeight = 22, Width = 110, IsEnabled = on };
+            fader.PropertyChanged += (_, e) => { if (e.Property == RangeBase.ValueProperty && _studio.Stems.ContainsKey(name)) { _studio.Stems[name] = fader.Value; _studio.ApplyMix(); } };
+            string label = name == "drums" ? "Drum stem" : $"{Capital(name[4..])} stem";
+            var head = new Border
+            {
+                Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1),
+                Child = new StackPanel
+                {
+                    Margin = new Thickness(14, 4, 6, 4), Spacing = 2,
+                    Children = { new DockPanel { Children = { new Border { Child = unmute, [DockPanel.DockProperty] = Dock.Right }, Look.Label(label, 12) } }, fader },
+                },
+            };
+            AddRow(head, new WaveTrack(_studio, _view, () => _stemWaves.GetValueOrDefault(name), on ? Look.InkMuted : Look.LineStrong), 52);
+        }
     }
 
     private Control SongHead() => new Border

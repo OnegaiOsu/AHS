@@ -36,7 +36,7 @@ public sealed class MainWindow : Window
         FontFamily = Look.Ui;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        _transport = new TransportBar(studio, () => _cursor, OpenSettings, ShowOpenScreen);
+        _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu());
         _status = new StatusBar();
         _transport.Undone += () => (_content.Content as ProjectView)?.Refresh();
         var root = new DockPanel();
@@ -85,6 +85,66 @@ public sealed class MainWindow : Window
 
     /// <summary>The open project's view, if one is showing.</summary>
     public ProjectView? ProjectView => _content.Content as ProjectView;
+
+    /// <summary>The app menu (the HSAssist button): projects, saving, exports, settings, keys.</summary>
+    private MenuItem[] Menu()
+    {
+        MenuItem Item(string header, string? keys, Action action, Func<bool>? enabled = null)
+        {
+            var item = new MenuItem { Header = header, InputGesture = keys is null ? null : KeyGesture.Parse(keys) };
+            item.Click += (_, _) => action();
+            if (enabled is not null) item.AttachedToVisualTree += (_, _) => item.IsEnabled = enabled();
+            return item;
+        }
+        bool Open() => _studio.Project is not null && _content.Content is ProjectView;
+        return
+        [
+            Item("Projects…", "Ctrl+O", ShowOpenScreen),
+            Item("Import a song…", null, Import),
+            Item("Save", "Ctrl+S", _studio.Save, Open),
+            Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
+            Item("Export to osu!…", "Ctrl+Shift+R", () => _ = ExportOsu(), Open),
+            Item("Export MIDI", null, ExportMidi, Open),
+            Item("Export MP3 (what you hear)", null, ExportMp3, Open),
+            Item("Settings…", "Ctrl+OemComma", OpenSettings),
+            Item("Keyboard shortcuts", "Shift+OemQuestion", () => _ = Shortcuts.Show(this)),
+        ];
+    }
+
+    private async Task SaveAs()
+    {
+        if (_studio.Project is not { } p) return;
+        if (await Prompt.Ask(this, "Name of the copy (it opens as a new project)", $"{Path.GetFileName(p.OutDir)} copy") is not { Length: > 0 } name) return;
+        try { ShowJob(_studio.SaveAs(name)); }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException) { _status.Say(e.Message); }
+    }
+
+    private async Task ExportOsu()
+    {
+        if (_studio.Project is null) return;
+        if (_studio.Status?.Playing == true) _studio.Stop();
+        await new ExportDialog(_studio).ShowDialog(this);
+    }
+
+    private void ExportMidi()
+    {
+        try { _status.Say($"MIDI written: {_studio.ExportMidi()} (with song_aligned_to_midi.wav: put both at bar 1)", info: true); }
+        catch (Exception e) when (e is InvalidOperationException or IOException) { _status.Say(e.Message); }
+    }
+
+    private void ExportMp3()
+    {
+        _status.Say("Rendering the MP3…", info: true);
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var (path, limited) = _studio.ExportMp3();
+                _studio.Say($"MP3 written: {path}{(limited > 0 ? $" (peaks limited by up to {limited:0.#} dB so it does not clip)" : "")}", info: true);
+            }
+            catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or System.Runtime.InteropServices.COMException) { _studio.Say(e.Message); }
+        });
+    }
 
     private void ShowOpenScreen()
     {
@@ -140,7 +200,12 @@ public sealed class MainWindow : Window
             case Key.Z when ctrl && !shift: Step(undo: true); break;
             case Key.Y when ctrl:
             case Key.Z when ctrl && shift: Step(undo: false); break;
+            case Key.S when ctrl && shift: _ = SaveAs(); break;
             case Key.S when ctrl: _studio.Save(); break;
+            case Key.R when ctrl && shift: _ = ExportOsu(); break;
+            case Key.OemQuestion when shift && !ctrl: _ = Shortcuts.Show(this); break;
+            case Key.O when !ctrl && _studio.Project is not null: _transport.ToggleClick(); break;
+            case Key.D1 or Key.D2 or Key.D3 or Key.D4 when !ctrl && _studio.Project is not null: _transport.SetMode(e.Key - Key.D1); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;
             default:
@@ -154,26 +219,32 @@ public sealed class MainWindow : Window
 /// <summary>Play and stop, the position (bars and time), tempo, Live state, undo and redo, settings.</summary>
 public sealed class TransportBar : Border
 {
+    private static readonly string[] Modes = ["original", "pattern", "layered", "replaced"];
     private readonly Studio _studio;
     private readonly Func<double> _cursor;
+    private readonly Func<ProjectView?> _view;
     private readonly Button _play = new() { Content = "▶ Play", Classes = { "primary" }, MinWidth = 84 };
     private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, MinWidth = 190 };
     private readonly TextBlock _tempo = Look.Dim("");
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
+    private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" };
+    private readonly ComboBox _mode = new() { ItemsSource = new[] { "1 Original", "2 Pattern only", "3 Layered", "4 Drums replaced" }, SelectedIndex = 2, Width = 160 };
+    private readonly Slider _master = new() { Minimum = 0, Maximum = 1, Value = 0.85, Width = 100 };
     private readonly TextBlock _live = Look.Dim("");
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
 
-    public TransportBar(Studio studio, Func<double> cursor, Action settings, Action openScreen)
+    public TransportBar(Studio studio, Func<double> cursor, Action settings, Func<ProjectView?> view, MenuItem[] menu)
     {
         _studio = studio;
         _cursor = cursor;
+        _view = view;
         Background = Look.SurfaceBrush;
         BorderBrush = Look.LineBrush;
         BorderThickness = new Thickness(0, 0, 0, 1);
         Padding = new Thickness(10, 6);
         var home = new Button { Content = "HSAssist ▾" };
-        home.Click += (_, _) => openScreen();
+        home.Flyout = new MenuFlyout { ItemsSource = menu };
         var toStart = new Button { Content = "⏮" };
         ToolTip.SetTip(toStart, "To the start (Home)");
         toStart.Click += (_, _) => { if (studio.Project is { } p && studio.Status?.Playing == true) studio.Background(() => studio.Engine.Play(p, 0, studio.Mix()), "Play"); };
@@ -181,16 +252,29 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_play, "Play or stop (Space)");
         _undo.Click += (_, _) => { studio.Undo(); Undone?.Invoke(); };
         _redo.Click += (_, _) => { studio.Redo(); Undone?.Invoke(); };
+        ToolTip.SetTip(_loop, "Loop switch: loops the brace (Ctrl+L loops the time selection)");
+        _loop.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) { if (e.Loop is null) e.LoopSelection(_cursor()); else e.SwitchLoop(); } Refresh(); };
+        ToolTip.SetTip(_follow, "Scroll with the playhead while playing (F)");
+        _follow.Click += (_, _) => { if (_view()?.Timeline.View is { } v) v.Follow = _follow.IsChecked == true; };
+        ToolTip.SetTip(_click, "Metronome (O)");
+        _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
+        ToolTip.SetTip(_mode, "What you hear: the song, the pattern only, both, or the pattern in place of the drums (1 to 4)");
+        _mode.SelectionChanged += (_, _) => { studio.Mode = Modes[Math.Max(0, _mode.SelectedIndex)]; studio.ApplyMix(); };
+        ToolTip.SetTip(_master, "Listening level");
+        _master.PropertyChanged += (_, e) => { if (e.Property == Avalonia.Controls.Primitives.RangeBase.ValueProperty) { studio.Master = _master.Value; studio.ApplyMix(); } };
+        var export = new Button { Content = "Export to osu!", Classes = { "primary" } };
+        ToolTip.SetTip(export, "Export the hitsounds to an osu! mapset (Ctrl+Shift+R)");
+        export.Click += (_, _) => (menu.First(m => m.Header as string == "Export to osu!…")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         var gear = new Button { Content = "Settings" };
         ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
         gear.Click += (_, _) => settings();
         var bar = new DockPanel { LastChildFill = false };
-        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo })
+        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(10), _mode })
         {
             DockPanel.SetDock(c, Dock.Left);
             bar.Children.Add(c);
         }
-        foreach (var c in new Control[] { gear, Gap(8), _redo, Gap(4), _undo, Gap(16), _live })
+        foreach (var c in new Control[] { gear, Gap(8), export, Gap(8), _redo, Gap(4), _undo, Gap(12), _master, Gap(12), _live })
         {
             DockPanel.SetDock(c, Dock.Right);
             bar.Children.Add(c);
@@ -198,6 +282,9 @@ public sealed class TransportBar : Border
         Child = bar;
         Refresh();
     }
+
+    public void ToggleClick() { _click.IsChecked = !(_click.IsChecked == true); _studio.Metronome = _click.IsChecked == true; _studio.ApplyMix(); }
+    public void SetMode(int index) => _mode.SelectedIndex = Math.Clamp(index, 0, 3);
 
     private static Control Gap(double width) => new Border { Width = width };
 
@@ -210,6 +297,7 @@ public sealed class TransportBar : Border
         _redo.IsEnabled = p?.RedoLabel is not null;
         ToolTip.SetTip(_undo, p?.UndoLabel is { } u ? $"Undo: {u} (Ctrl+Z)" : "Nothing to undo");
         ToolTip.SetTip(_redo, p?.RedoLabel is { } r ? $"Redo: {r} (Ctrl+Y)" : "Nothing to redo");
+        _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
         _tempo.Text = p is null ? "" : $"{Tempo(p):0.##} BPM  {p.Grid.BeatsPerBar}/4";
         ShowCursor(_cursor());
     }

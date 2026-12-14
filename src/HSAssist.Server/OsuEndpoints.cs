@@ -92,24 +92,7 @@ public static class OsuEndpoints
             if (s.Session is not { } p) return Results.NotFound();
             try
             {
-                var settings = Load(p);
-                plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
-                var renderNotes = new List<ApplyWarning>();
-                var layers = Layers(p, settings, true, plugins, renderNotes);
-                if (layers.Count == 0) return Results.BadRequest(new { error = "No hits with a sample to export." });
-                if (settings.MapsetFolder is null) return Results.BadRequest(new { error = "Pick a mapset first." });
-                var plan = MapsetApply.Plan(layers, new ApplyOptions
-                {
-                    MapsetFolder = settings.MapsetFolder,
-                    Difficulties = settings.Difficulties,
-                    BaseDifficulty = settings.BaseDifficulty,
-                    WorkFolder = WorkFolder(p),
-                    Mode = settings.Mode,
-                    HitsOnNoObject = settings.HitsOnNoObject,
-                    PreviewDifficulty = settings.PreviewDifficulty,
-                });
-                if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
-                lock (Gate) LastPlans[p.OutDir] = plan;
+                var (plan, layers) = DryRun(p, plugins);
                 return Results.Json(PlanView(plan, layers), Json);
             }
             catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException)
@@ -121,14 +104,7 @@ public static class OsuEndpoints
         api.MapPost("/osu/write", (AppState s) =>
         {
             if (s.Session is not { } p) return Results.NotFound();
-            ApplyPlan? plan;
-            lock (Gate) LastPlans.Remove(p.OutDir, out plan);
-            if (plan is null) return Results.BadRequest(new { error = "Run a dry run first; only what it showed is written." });
-            try
-            {
-                var result = MapsetApply.Write(plan);
-                return Results.Json(result, Json);
-            }
+            try { return Results.Json(Write(p), Json); }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
             {
                 return Results.BadRequest(new { error = ex.Message });
@@ -156,7 +132,60 @@ public static class OsuEndpoints
 
     public sealed record RestoreRequest(string Folder);
 
-    internal static string WorkFolder(ProjectSession p) => Path.Combine(p.OutDir, "osu");
+    /// <summary>
+    /// The dry run: every hit rendered and named, exported into copies in the project's staging folder,
+    /// read back and checked. Nothing in the mapset changes; the write step writes exactly this plan.
+    /// </summary>
+    public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins)
+    {
+        var settings = Load(p);
+        plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
+        var renderNotes = new List<ApplyWarning>();
+        var layers = Layers(p, settings, true, plugins, renderNotes);
+        if (layers.Count == 0) throw new InvalidOperationException("No hits with a sample to export.");
+        if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
+        var plan = MapsetApply.Plan(layers, new ApplyOptions
+        {
+            MapsetFolder = settings.MapsetFolder,
+            Difficulties = settings.Difficulties,
+            BaseDifficulty = settings.BaseDifficulty,
+            WorkFolder = WorkFolder(p),
+            Mode = settings.Mode,
+            HitsOnNoObject = settings.HitsOnNoObject,
+            PreviewDifficulty = settings.PreviewDifficulty,
+        });
+        if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
+        lock (Gate) LastPlans[p.OutDir] = plan;
+        return (plan, layers);
+    }
+
+    /// <summary>Writes the last dry run into the mapset (backing up every file it replaces or removes).</summary>
+    public static WriteResult Write(ProjectSession p)
+    {
+        ApplyPlan? plan;
+        lock (Gate) LastPlans.Remove(p.OutDir, out plan);
+        if (plan is null) throw new InvalidOperationException("Run a dry run first; only what it showed is written.");
+        return MapsetApply.Write(plan);
+    }
+
+    /// <summary>The project's export settings (saved; a saved dry run no longer matches and is dropped).</summary>
+    public static void SetSettings(ProjectSession p, OsuSettings settings)
+    {
+        Save(p, settings);
+        lock (Gate) LastPlans.Remove(p.OutDir);
+    }
+
+    /// <summary>Mapset folders in the osu! Songs folder whose name has every word of <paramref name="query"/>.</summary>
+    public static List<string> Mapsets(ProjectSession p, string query)
+    {
+        string? songs = SongsFolder(p, Load(p));
+        if (songs is null || !Directory.Exists(songs)) return [];
+        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return Directory.EnumerateDirectories(songs).Where(d => words.All(w => Path.GetFileName(d).Contains(w, StringComparison.OrdinalIgnoreCase)))
+            .OrderBy(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase).Take(40).ToList();
+    }
+
+    public static string WorkFolder(ProjectSession p) => Path.Combine(p.OutDir, "osu");
 
     private static string SettingsPath(ProjectSession p) => Path.Combine(WorkFolder(p), "settings.json");
 
@@ -248,7 +277,10 @@ public static class OsuEndpoints
     }
 
     /// <summary>The project's saved osu! export settings.</summary>
-    internal static OsuSettings SettingsOf(ProjectSession p) => Load(p);
+    public static OsuSettings SettingsOf(ProjectSession p) => Load(p);
+    public static string? SongsFolderOf(ProjectSession p) => SongsFolder(p, Load(p));
+    public static string? SuggestedMapsetOf(ProjectSession p) => SuggestedMapset(p);
+    public static SlotEntry SlotFor(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane);
 
     private static double Step(double velocity, int steps) =>
         steps <= 0 ? 1 : Math.Clamp(Math.Ceiling(Math.Clamp(velocity, 0, 1) * steps - 1e-9) / steps, 1.0 / steps, 1);

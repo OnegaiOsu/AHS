@@ -49,7 +49,8 @@ public static class Smoke
                     EditCheck(timeline.Editing, studio, line);
                     DetailCheck(window, studio, line, Path.ChangeExtension(picture, ".detail.png"),
                         () => MidiCheck(window, studio, line, Path.ChangeExtension(picture, ".midi.png"),
-                            () => TimingCheck(window, studio, line, Path.ChangeExtension(picture, ".timing.png"), done)));
+                            () => TimingCheck(window, studio, line, Path.ChangeExtension(picture, ".timing.png"),
+                                () => ExportCheck(studio, line, () => ExportPicture(window, studio, line, Path.ChangeExtension(picture, ".export.png"), done)))));
                 }
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
@@ -200,6 +201,56 @@ public static class Smoke
             line($"  picture: {picture}");
             done();
         }, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>
+    /// The exports on the copy: an osu! dry run into the copy's staging folder (the mapset is only read;
+    /// nothing is written into it), MIDI and MP3. Off the UI thread, as the app runs them.
+    /// </summary>
+    private static void ExportCheck(Studio studio, Action<string> line, Action done)
+    {
+        var p = studio.Project!;
+        void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+        line("export check:");
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                string? mapset = HSAssist.Server.OsuEndpoints.SuggestedMapsetOf(p);
+                if (mapset is not null)
+                {
+                    var first = HSAssist.Osu.OsuFiles.ListDifficulties(mapset).First(d => d.Error is null);
+                    HSAssist.Server.OsuEndpoints.SetSettings(p, HSAssist.Server.OsuEndpoints.SettingsOf(p) with { MapsetFolder = mapset, Difficulties = [first.FileName] });
+                    var clock = Stopwatch.StartNew();
+                    var (plan, layers) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                    Check($"osu! dry run in {clock.Elapsed.TotalSeconds:0.0} s: {layers.Count} layers, {plan.Export.Moments} moments, {plan.Export.CustomIndices} custom indices, {plan.Export.SampleFiles.Count} hitsound files, {plan.Files.Count} files would change, {plan.Warnings.Count} warnings",
+                          layers.Count > 0 && plan.Export.Moments > 0);
+                }
+                else line("  no mapset for this song: dry run skipped");
+                string midi = studio.ExportMidi();
+                Check($"MIDI: {midi} ({new FileInfo(midi).Length} bytes)", File.Exists(midi));
+                var clock2 = Stopwatch.StartNew();
+                var (mp3, limited) = studio.ExportMp3();
+                Check($"MP3 in {clock2.Elapsed.TotalSeconds:0.0} s: {Path.GetFileName(mp3)} ({new FileInfo(mp3).Length / 1024} KB, peaks limited {limited:0.#} dB)", File.Exists(mp3));
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e.GetType().Name}: {e.Message}"); }
+            Dispatcher.UIThread.Post(done);
+        });
+    }
+
+    /// <summary>A picture of the Export to osu! dialog (shown, captured, closed).</summary>
+    private static void ExportPicture(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
+    {
+        var dialog = new ExportDialog(studio);
+        dialog.Show(window);
+        DispatcherTimer.RunOnce(() =>
+        {
+            var size = new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height);
+            using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(dialog); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
+            line($"  picture: {picture}");
+            dialog.Close();
+            done();
+        }, TimeSpan.FromSeconds(1.5));
     }
 
     public static void Run(Studio studio, MainWindow window, string folder, string log)

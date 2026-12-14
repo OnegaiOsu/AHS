@@ -75,6 +75,14 @@ public sealed class Studio : IDisposable
     public double[]? Loop { get; set; }
     /// <summary>Lanes left silent (muted, or not soloed).</summary>
     public List<string> Silenced { get; set; } = [];
+    /// <summary>What is heard: "original" (the song), "pattern" (the lanes only), "layered" (both), "replaced" (the lanes instead of the drums). Keys 1 to 4.</summary>
+    public string Mode { get; set; } = "layered";
+    /// <summary>The click on every beat (O).</summary>
+    public bool Metronome { get; set; }
+    /// <summary>Stems heard with the song ("drums", "kit_kick", ...) and their levels (slider positions); muted until unmuted.</summary>
+    public Dictionary<string, double> Stems { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The listening level (the master fader).</summary>
+    public double Master { get; set; } = 0.85;
 
     /// <summary>What the engine plays: the project's saved levels, the loop and the silenced lanes, no stems.</summary>
     public MixState Mix()
@@ -83,7 +91,8 @@ public sealed class Studio : IDisposable
         double Level(string key, double fallback) => levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         var lanes = Project?.Instruments.ToDictionary(l => l, l => Gain(Level(l, 1))) ?? [];
-        return new MixState("layered", Loop, false, Gain(0.85), Gain(Level("song", 1)), Gain(Level("drums", 0.95)), [], lanes, [.. Silenced], null);
+        return new MixState(Mode, Loop, Metronome, Gain(Master), Gain(Level("song", 1)), Gain(Level("drums", 0.95)),
+                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], null);
     }
 
     public void PlayStop(double from)
@@ -99,10 +108,27 @@ public sealed class Studio : IDisposable
     public void Preview(string path, double startMs = 0, double endMs = 0, double gainDb = 0) =>
         Background(() => Engine.Preview(path, startMs, endMs, gainDb, path), "Preview");
 
-    /// <summary>Levels, mutes and the loop changed: heard at once while playing.</summary>
+    /// <summary>Levels, mutes, the mode, stems, the click and the loop changed: heard at once while playing.</summary>
     public void ApplyMix()
     {
         if (Project is { } p && _status?.Playing == true) Background(() => Engine.SetMix(p, Mix()), "Mix");
+    }
+
+    /// <summary>Save as: a copy of the project under a new name, which then opens.</summary>
+    public OpenJob SaveAs(string name) => Watch(ProjectFileEndpoints.SaveAs(State, name));
+
+    /// <summary>Writes drums.mid (the hits, the grid's tempo map) and the song aligned to it; returns the MIDI file.</summary>
+    public string ExportMidi() => Project?.ExportMidi() ?? throw new InvalidOperationException("No project is open.");
+
+    /// <summary>What is heard now (mode, levels, mutes) as a 320 kbps MP3 in the project folder.</summary>
+    public (string Path, double LimitedDb) ExportMp3()
+    {
+        var p = Project ?? throw new InvalidOperationException("No project is open.");
+        var mode = Enum.Parse<HSAssist.Core.Refinement.MixMode>(Mode, ignoreCase: true);
+        static double Gain(double level) => level * level;
+        var lanes = p.Instruments.ToDictionary(l => l, l => Gain(LevelOf(l)), StringComparer.OrdinalIgnoreCase);
+        var levels = new HSAssist.Core.Refinement.MixLevels(Gain(LevelOf("song")), Gain(LevelOf("drums", 0.95)), lanes, Silenced.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        return p.ExportMp3(mode, levels);
     }
 
     /// <summary>A lane's (or the song's, "song") level as a slider position 0..1, saved with the project.</summary>
