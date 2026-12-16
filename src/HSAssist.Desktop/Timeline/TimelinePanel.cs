@@ -523,7 +523,7 @@ public sealed class TimelinePanel : Grid
     private Control MainHead()
     {
         var head = HeadFrame(MainTrack.Id, Look.InkBrush, null, null, HeadName("Main"), Line(Detail("master"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
-        ToolTip.SetTip(head, "Main: the master volume (everything you hear, kept with the project), and a device chain and automation over every lane (heard in playback; not in the export yet)");
+        ToolTip.SetTip(head, "Main: all the tracks together (its volume is every lane's and MIDI track's; the song is on the Global box), and a device chain and automation over every lane (heard in playback; not in the export yet)");
         head.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == MainTrack.Id) return;
@@ -917,7 +917,7 @@ public sealed class TimelinePanel : Grid
         if (y < Ruler.SectionsHeight)
         {
             // A section's strip selects the section on every lane.
-            if (_studio.Project?.Plan().FirstOrDefault(s => t >= s.Start && t < s.End) is { } section)
+            if (_studio.Project?.BarPlan().FirstOrDefault(s => t >= s.Start && t < s.End) is { } section)
                 Editing.Select(new Span(Math.Max(0, section.Start), Math.Min(_view.Duration, section.End)), null);
             return;
         }
@@ -941,7 +941,7 @@ public sealed class TimelinePanel : Grid
     private void SectionMenu(double t)
     {
         if (_studio.Project is not { } p || p.Refine.Sections is not { Count: > 0 } sections) return;
-        var plan = p.Plan();
+        var plan = p.BarPlan();
         int index = plan.FindIndex(s => t >= s.Start && t < s.End);
         if (index < 0) return;
         var entries = sections.Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
@@ -991,7 +991,7 @@ public sealed class TimelinePanel : Grid
     private void ZoomToSelection()
     {
         Span? span = Editing.Selection ?? Editing.Loop;
-        if (span is null && _studio.Project?.Plan().FirstOrDefault(s => _cursor() >= s.Start && _cursor() < s.End) is { } section)
+        if (span is null && _studio.Project?.BarPlan().FirstOrDefault(s => _cursor() >= s.Start && _cursor() < s.End) is { } section)
             span = new Span(Math.Max(0, section.Start), Math.Min(_view.Duration, section.End));
         if (span is not { } z || z.Length <= 0) return;
         _zoomBefore ??= (_view.Start, _view.PxPerSec);

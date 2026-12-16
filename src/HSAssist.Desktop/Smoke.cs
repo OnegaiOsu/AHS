@@ -422,11 +422,24 @@ public static class Smoke
             timeline.Rebuild();
             Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"), undone -> {string.Join(",", p.Instruments)}",
                   reordered[^1] == order[0] && p.Instruments.SequenceEqual(order));
-            // The master: Main's level is everything's (the mix's master gain).
-            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
+            // Global: the master (song, stems, Main); Main: the lanes only.
+            double pattern0 = studio.Mix().Pattern, song0 = studio.Mix().Song;
+            studio.SetLevel(Studio.GlobalKey, DragBox.LevelOf(-6));
             double master = studio.Mix().Master;
+            studio.SetLevel(Studio.GlobalKey, 1);
+            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
+            var withMain = studio.Mix();
             studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
-            Check($"master at -6 dB: mix master gain {master:0.000} ({20 * Math.Log10(master):0.0} dB)", Math.Abs(20 * Math.Log10(master) + 6) < 0.05);
+            Check($"global at -6 dB: master gain {20 * Math.Log10(master):0.0} dB; Main at -6 dB: lanes {20 * Math.Log10(withMain.Pattern / pattern0):0.0} dB, song {20 * Math.Log10(withMain.Song / song0):0.0} dB, master {20 * Math.Log10(withMain.Master):0.0} dB",
+                  Math.Abs(20 * Math.Log10(master) + 6) < 0.05 && Math.Abs(20 * Math.Log10(withMain.Pattern / pattern0) + 6) < 0.05 && Math.Abs(withMain.Song - song0) < 1e-9 && Math.Abs(withMain.Master - 1) < 1e-9);
+            // Sections are drawn, looped and zoomed to on their bar lines (hits still count 30 ms early).
+            if (p.Refine.Sections is { Count: > 1 } secs)
+            {
+                var bars = p.BarPlan();
+                double off = Enumerable.Range(1, secs.Count - 1).Max(i => Math.Abs(bars[i].Start - p.Grid.TimeAt((secs[i].FirstBar - 1) * p.Grid.BeatsPerBar)));
+                double lead = Enumerable.Range(1, secs.Count - 1).Average(i => bars[i].Start - p.Plan()[i].Start);
+                Check($"section edges on their bar lines: worst {off * 1000:0.000} ms off ({secs.Count} sections); hits still counted {lead * 1000:0} ms early", off < 1e-6 && Math.Abs(lead - 0.030) < 1e-6);
+            }
             // The status call the meters ride on (about 30 a second while playing).
             var times = new List<double>();
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
@@ -603,7 +616,7 @@ public static class Smoke
         studio.Recording = true;
         studio.RecordOn = true;
         int hitsBefore = project.Hits.Count, taps = 0;
-        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);      // silent, whatever the output
+        studio.SetLevel(Studio.GlobalKey, 0);      // silent, whatever the output
         line("play check: Play right after opening, 20 s");
         var clock = Stopwatch.StartNew();
         studio.PlayStop(0);
@@ -675,7 +688,7 @@ public static class Smoke
             line($"  longest gap between statuses while playing: {worstGap:0} ms; pool threads now {ThreadPool.ThreadCount}");
             line($"  end: output {e?.Output.Name} {e?.Output.Rate} Hz {e?.Output.LatencyMs:0} ms; late {e?.Late}, overrun {e?.Overrun}, longest gap {e?.MaxGapMs:0} ms");
             studio.Stop();
-            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+            studio.SetLevel(Studio.GlobalKey, 1);
             DispatcherTimer.RunOnce(() =>
             {
                 int recorded = project.Hits.Count - hitsBefore;
@@ -701,7 +714,7 @@ public static class Smoke
     {
         var p = studio.Project!;
         var parts = instrument.Split('|');
-        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);
+        studio.SetLevel(Studio.GlobalKey, 0);
         var track = studio.Midi.Add();
         string lane = Midi.MidiStore.LaneOf(track.Id);
         var clock = Stopwatch.StartNew();
@@ -725,7 +738,7 @@ public static class Smoke
                         static double PeakOf(string file) => HSAssist.Core.Audio.AudioFile.Read(file).Channels.SelectMany(c => c).Select(x => Math.Abs((double)x)).DefaultIfEmpty(0).Max();
                         studio.Silenced = [.. p.Instruments];
                         studio.PreviewLevel("song", 0);
-                        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);       // offline: nothing reaches the speakers
+                        studio.SetLevel(Studio.GlobalKey, 1);       // offline: nothing reaches the speakers
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix());
                         string quiet = Path.Combine(Path.GetTempPath(), "hsassist-chord-quiet.wav"), heard = Path.Combine(Path.GetTempPath(), "hsassist-chord.wav");
@@ -735,7 +748,7 @@ public static class Smoke
                         double q = PeakOf(quiet), h = PeakOf(heard);
                         line($"  {(h > 0.01 && q < 0.001 ? "ok  " : "FAIL")} chord preview on the instrument: {20 * Math.Log10(h + 1e-9):0.0} dBFS (without it {20 * Math.Log10(q + 1e-9):0.0} dBFS)");
                         File.Delete(quiet); File.Delete(heard);
-                        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);
+                        studio.SetLevel(Studio.GlobalKey, 0);
                     }
                     var settings = HSAssist.Server.OsuEndpoints.SettingsOf(p);
                     var renders = new List<HSAssist.Osu.ApplyWarning>();
@@ -776,7 +789,7 @@ public static class Smoke
             {
                 studio.Silenced = [.. p.Instruments];
                 studio.PreviewLevel("song", 0);
-                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+                studio.SetLevel(Studio.GlobalKey, 1);
                 studio.Engine.SetMix(p, studio.Mix());
                 studio.Engine.Bounce(start - 0.25, 16 * beat + 0.5, wav);
                 File.WriteAllText(Path.ChangeExtension(wav, ".json"), System.Text.Json.JsonSerializer.Serialize(new { from = start - 0.25, times = notes.Select(n => n.Time + 0.25).ToArray() }));
@@ -834,7 +847,7 @@ public static class Smoke
                 line($"  end: late {e?.Late}, overrun {e?.Overrun}, longest gap {e?.MaxGapMs:0} ms, CPU peak {e?.CpuPeak:0}%, plug-in latency {e?.PluginLatencyMs:0.0} ms, {studio.Engine.Loads} loads");
                 studio.Stop();
                 studio.Midi.Remove(track.Id);
-                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+                studio.SetLevel(Studio.GlobalKey, 1);
                 DispatcherTimer.RunOnce(done, TimeSpan.FromSeconds(1));
             };
             timer.Start();

@@ -296,7 +296,7 @@ public sealed class TransportBar : Border
         _rec = new() { Content = "● Rec" }, _recQuantise = new() { Content = "Q" };
     /// <summary>The master volume (Main's volume box, kept with the project), as a lane's box.</summary>
     private readonly ContentControl _masterBox = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _masterLabel = Look.Dim("Master", 12);
+    private readonly TextBlock _masterLabel = Look.Dim("Global", 12);
 
     /// <summary>Live's Re-Enable Automation: lit while any automated control is overridden by hand.</summary>
     private readonly Button _reenable = new() { Content = "Re-enable automation", IsVisible = false };
@@ -393,15 +393,15 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_redo, p?.RedoLabel is { } r ? $"Redo: {r} (Ctrl+Y)" : "Nothing to redo");
         _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
         _ghosts.IsChecked = _view()?.Timeline.Editing.ShowGhosts != false;
-        // The master box shows the project's own level (built again, so it follows Main's box and undo).
+        // The global box: the song, the stems and Main together (built again, so it follows undo).
         if (p is null) _masterBox.Content = null;
         else
         {
-            const string key = HSAssist.Server.Playback.MainTrack.Id;
+            const string key = Studio.GlobalKey;
             var box = new Timeline.DragBox(Timeline.DragBox.DbOf(_studio.LevelOf(key, 1)), Timeline.DragBox.Floor, 6, 0, 0.4, Timeline.DragBox.Db, Timeline.DragBox.VolumeFill,
-                                           "Master volume, -inf to +6 dB (everything you hear; the same as Main's box): drag up or down, double-click for 0 dB") { Width = 44 };
+                                           "Global volume, -inf to +6 dB: the song, the stems and Main together (Main's own box is all the tracks only): drag up or down, double-click for 0 dB") { Width = 44 };
             box.Changed += db => _studio.PreviewLevel(key, Timeline.DragBox.LevelOf(db));
-            box.Committed += db => { _studio.SetLevel(key, Timeline.DragBox.LevelOf(db)); Undone?.Invoke(); };      // Main's head shows it too
+            box.Committed += db => _studio.SetLevel(key, Timeline.DragBox.LevelOf(db));
             _masterBox.Content = box;
         }
         int overridden = p is null ? 0 : AutomationEndpoints.OverriddenCount(p);

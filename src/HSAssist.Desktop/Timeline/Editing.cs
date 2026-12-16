@@ -240,7 +240,7 @@ public sealed class Editing(Studio studio, TimelineView view)
             Loop = s;
             LoopOn = true;
         }
-        else if (Loop is null && Project is { } p && p.Plan().FirstOrDefault(x => playhead >= x.Start && playhead < x.End) is { } section)
+        else if (Loop is null && Project is { } p && p.BarPlan().FirstOrDefault(x => playhead >= x.Start && playhead < x.End) is { } section)
         {
             Loop = new Span(Math.Max(0, section.Start), Math.Min(p.Mix.DurationSeconds, section.End));
             LoopOn = true;

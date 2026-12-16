@@ -74,4 +74,20 @@ public sealed partial class ProjectSession
     }
 
     public List<SectionPlan> Plan() => Refine.ToPlan(Grid, Mix.DurationSeconds);
+
+    /// <summary>
+    /// The sections as drawn, looped and zoomed to: exactly on their bar lines. <see cref="Plan"/>
+    /// starts each 30 ms early so a hit detected just before a downbeat belongs to the new section;
+    /// drawn that way, a section's edge was a second line beside the bar's.
+    /// </summary>
+    public List<SectionPlan> BarPlan()
+    {
+        var plan = Plan();
+        if (Refine.Sections is not { Count: > 0 } sections || sections.Count != plan.Count) return plan;
+        return plan.Select((s, i) => s with
+        {
+            Start = i == 0 ? s.Start : Grid.TimeAt((sections[i].FirstBar - 1) * Grid.BeatsPerBar),
+            End = i == plan.Count - 1 ? s.End : Grid.TimeAt(sections[i].LastBar * Grid.BeatsPerBar),
+        }).ToList();
+    }
 }

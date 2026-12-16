@@ -104,7 +104,10 @@ public sealed class Studio : IDisposable
     public TrialRef? Trial { get; set; }
     /// <summary>The listening level (the master fader).</summary>
     /// <summary>The listening level: Main's volume box (per project, saved with its levels).</summary>
-    public double Master => LevelOf(MainTrack.Id, 1);
+    public double Master => LevelOf(GlobalKey, 1);
+
+    /// <summary>The global volume's level key: the song, the stems and Main together (the transport's box).</summary>
+    public const string GlobalKey = "global";
 
     /// <summary>What the engine plays: the project's saved levels, the loop and the silenced lanes, no stems.</summary>
     public MixState Mix()
@@ -114,8 +117,8 @@ public sealed class Studio : IDisposable
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         var lanes = Project?.Instruments.Concat(Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id)))
                         .ToDictionary(l => l, l => Gain(Level(l, 1)), StringComparer.OrdinalIgnoreCase) ?? [];
-        // Main's volume is the master (everything heard); the pattern level is the lanes' own.
-        return new MixState(Mode, Loop, Metronome, Gain(Level(MainTrack.Id, 1)), Gain(Level("song", 1)), Gain(Level("drums", 0.95)),
+        // The global volume is the master (the song, the stems and Main); Main's volume is every lane's (the pattern bus).
+        return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), Gain(Level("song", 1)), Gain(Level("drums", 0.95)) * Gain(Level(MainTrack.Id, 1)),
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans());
     }
 

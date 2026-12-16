@@ -114,7 +114,7 @@ public sealed class LaneTrack : SkiaControl
     {
         if (_studio.Project is not { } p) return null;
         var hits = Hits();
-        var plan = p.Plan();
+        var plan = p.BarPlan();
         var grid = p.Grid;
         double start = _view.Start, pps = _view.PxPerSec;
         int division = _editing.Division(grid), viewVersion = _view.Version, projectVersion = _studio.Version;
@@ -426,7 +426,7 @@ public sealed class Ruler(Studio studio, TimelineView view, Func<(double Start, 
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p) return null;
-        var plan = p.Plan();
+        var plan = p.BarPlan();
         var sections = p.Refine.Sections ?? [];
         var grid = p.Grid;
         double start = view.Start, pps = view.PxPerSec, duration = p.Mix.DurationSeconds;
