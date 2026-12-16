@@ -211,6 +211,16 @@ public static class Smoke
             }
             else Check("the piano roll is open for the chord maker", false);
         }
+        // MIDI tracks: a colour, and a move before the first track (one undo each).
+        {
+            var second = midi.Add();
+            midi.SetColour(second.Id, "#E45480");
+            view.Timeline.MoveLane(Midi.MidiStore.LaneOf(second.Id), 0);
+            var order = midi.Tracks.Select(t => t.Id).ToList();
+            Check($"MIDI track coloured {midi.Track(second.Id)?.Colour} and moved first ({string.Join(",", order)})", order[0] == second.Id && midi.Track(second.Id)?.Colour == "#E45480");
+            midi.Undo(); midi.Undo(); midi.Undo();
+            Check($"undone: {string.Join(",", midi.Tracks.Select(t => t.Id))}", midi.Track(second.Id) is null);
+        }
         // A multi-channel .mid: split into tracks, the drum channel as hits on the lanes, then a
         // clip nudged 5 ms; all undone.
         {

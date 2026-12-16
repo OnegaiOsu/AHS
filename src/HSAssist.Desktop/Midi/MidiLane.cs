@@ -33,6 +33,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         int low = Math.Min(60, notes.Count > 0 ? notes.Min(n => n.Pitch) : 60), high = Math.Max(72, notes.Count > 0 ? notes.Max(n => n.Pitch) : 72);
         string? selected = store.Selected is { } s && s.Track == trackId ? s.Clip : null;
         bool muted = track.Muted;
+        var colour = track.Colour is { } own && SKColor.TryParse(own, out var parsed) ? parsed : Paints.Midi;
         return (c, w, h) =>
         {
             c.Clear(Paints.Sunken);
@@ -44,7 +45,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 if (x1 < 0 || x0 > w) return;
                 byte a = ghost ? (byte)120 : (byte)255;
                 using var body = new SKPaint { Color = Paints.Raised.WithAlpha(a) };
-                using var head = new SKPaint { Color = (muted ? Paints.LineStrong : Paints.Midi).WithAlpha(a) };
+                using var head = new SKPaint { Color = (muted ? Paints.LineStrong : colour).WithAlpha(a) };
                 c.DrawRect(x0, 0, x1 - x0, h, body);
                 c.DrawRect(x0, 0, x1 - x0, Header, head);
                 c.Save();
@@ -56,7 +57,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 using var note = new SKPaint();
                 foreach (var (n, pass) in MidiStore.Played(clip))
                 {
-                    note.Color = (muted ? Paints.LineStrong : Paints.Midi).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
+                    note.Color = (muted ? Paints.LineStrong : colour).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
                     c.DrawRect(X(n.Time), Header + 2 + (high - n.Pitch) / (float)rows * (body2 - 2), Math.Max(2, (float)(n.Length * pps)), Math.Max(2, body2 / rows), note);
                 }
                 c.Restore();

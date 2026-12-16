@@ -303,7 +303,7 @@ public sealed class TimelinePanel : Grid
         foreach (var row in _rows.Where(r => !r.Pinned))
         {
             double h = row.Track.Bounds.Height;
-            if (row.Key is { } k && lanes.Contains(k, StringComparer.OrdinalIgnoreCase)) blocks.Add((k, y, y + h));
+            if (row.Key is { } k && (lanes.Contains(k, StringComparer.OrdinalIgnoreCase) || Midi.MidiStore.TrackOf(k) is not null)) blocks.Add((k, y, y + h));
             else if (row.Key is { } a && a.StartsWith("auto:") && blocks.Count > 0 && string.Equals(blocks[^1].Item1, a[5..], StringComparison.OrdinalIgnoreCase))
                 blocks[^1] = (blocks[^1].Item1, blocks[^1].Item2, y + h);
             y += h;
@@ -324,7 +324,9 @@ public sealed class TimelinePanel : Grid
 
     private int DropIndex(double y, string lane, out double lineY)
     {
-        var others = LaneBlocks().Where(b => !string.Equals(b.Lane, lane, StringComparison.OrdinalIgnoreCase)).ToList();
+        // Lanes move among lanes, MIDI tracks among MIDI tracks.
+        bool midi = Midi.MidiStore.TrackOf(lane) is not null;
+        var others = LaneBlocks().Where(b => !string.Equals(b.Lane, lane, StringComparison.OrdinalIgnoreCase) && (Midi.MidiStore.TrackOf(b.Lane) is not null) == midi).ToList();
         int index = others.Count(b => (b.Top + b.Bottom) / 2 < y);
         lineY = others.Count == 0 ? 0 : index < others.Count ? others[index].Top : others[^1].Bottom;
         return index;
@@ -363,6 +365,7 @@ public sealed class TimelinePanel : Grid
     public void MoveLane(string lane, int index)
     {
         if (_studio.Project is not { } p) return;
+        if (Midi.MidiStore.TrackOf(lane) is { } trackId) { _studio.Midi.Move(trackId, index); _studio.Changed(); Rebuild(); return; }
         try { p.MoveLane(lane, index); _studio.Changed(); Rebuild(); }
         catch (ArgumentException e) { _studio.Say(e.Message); }
     }
@@ -440,11 +443,13 @@ public sealed class TimelinePanel : Grid
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
             if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } n) { _studio.Midi.Rename(track.Id, n); Rebuild(); }
         };
-        var activator = Chip(number.ToString(), !track.Muted, Look.MidiBrush, "Track on/off", () => { _studio.Midi.Mute(track.Id); Rebuild(); });
+        var colour = track.Colour is { } own && Color.TryParse(own, out var parsed) ? new SolidColorBrush(parsed) : Look.MidiBrush;
+        var activator = Chip(number.ToString(), !track.Muted, colour, "Track on/off", () => { _studio.Midi.Mute(track.Id); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(lane), Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane); Rebuild(); });
         var remove = Chip("icon:close", false, Look.AccentBrush, "Remove track", () => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); });
         // As a lane's head: number, S; volume and pan beside the instrument; clips and notes under it.
-        var head = HeadFrame(lane, Look.MidiBrush, null, Controls(activator, solo, remove), name,
+        void PickColour(Control at) => Swatches.Picker(hex => { _studio.Midi.SetColour(track.Id, hex); Rebuild(); }).ShowAt(at);
+        var head = HeadFrame(lane, colour, PickColour, Controls(activator, solo, remove), name,
             Line(Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins"), Volume(lane, 1), PanBox(lane)),
             Detail($"{track.Clips?.Count ?? 0} clips · {notes} notes"));
         head.PointerPressed += (_, e) =>

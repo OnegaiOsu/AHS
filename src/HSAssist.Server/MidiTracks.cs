@@ -20,7 +20,7 @@ public sealed record MidiClip(string Id, double Start, double Length, List<MidiN
 /// instruments such as Serum against the song; it is not part of the osu! export.
 /// </summary>
 /// <remarks><see cref="Notes"/> is only read: tracks saved before clips had their notes there in song time.</remarks>
-public sealed record MidiTrack(string Id, string Name, List<MidiClip>? Clips = null, bool Muted = false, List<MidiNote>? Notes = null)
+public sealed record MidiTrack(string Id, string Name, List<MidiClip>? Clips = null, bool Muted = false, List<MidiNote>? Notes = null, string? Colour = null)
 {
     public string Lane => $"midi:{Id}";
 }

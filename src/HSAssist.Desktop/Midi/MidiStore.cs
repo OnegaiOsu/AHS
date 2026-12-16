@@ -80,6 +80,20 @@ public sealed class MidiStore(Studio studio)
 
     public void Remove(string id) { Checkpoint(); Tracks = Tracks.Where(t => t.Id != id).ToList(); Write(); }
     public void Rename(string id, string name) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Name = name } : t).ToList(); Write(); }
+    /// <summary>The track's colour (#RRGGBB; null: the MIDI colour), one undo step.</summary>
+    public void SetColour(string id, string? hex) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Colour = hex } : t).ToList(); Write(); }
+
+    /// <summary>The track moved to a place among the MIDI tracks, one undo step.</summary>
+    public void Move(string id, int index)
+    {
+        if (Track(id) is not { } track) return;
+        Checkpoint();
+        var rest = Tracks.Where(t => t.Id != id).ToList();
+        rest.Insert(Math.Clamp(index, 0, rest.Count), track);
+        Tracks = rest;
+        Write();
+    }
+
     public void Mute(string id) { Tracks = Tracks.Select(t => t.Id == id ? t with { Muted = !t.Muted } : t).ToList(); Write(); }
 
     public bool Undo() => Step(_undo, _redo);
