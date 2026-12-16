@@ -8,8 +8,8 @@ namespace HSAssist.Desktop;
 
 /// <summary>
 /// One theme's colour values. Every theme has the same token names (the HSAssist design system's),
-/// so the app switches theme by swapping values: <see cref="Dark"/> is the design system as published,
-/// <see cref="Graphite"/> a lighter neutral grey with the same blue accent.
+/// so the app switches theme by swapping values: <see cref="Graphite"/> (the default) is a lighter neutral
+/// grey with the blue accent, <see cref="Dark"/> the design system as published.
 /// </summary>
 public sealed record Palette(
     string Id, string Name, ThemeVariant Variant,
@@ -20,7 +20,7 @@ public sealed record Palette(
     string Record, string Original, string OnLane, string[] Groups,
     string KeyRoot, string KeyIn, string KeyInBlack, string KeyOut)
 {
-    /// <summary>The design system's Dark tokens, unchanged (the default).</summary>
+    /// <summary>The design system's Dark tokens, unchanged.</summary>
     public static readonly Palette Dark = new("dark", "Dark", ThemeVariant.Dark,
         Bg: "#060606", Surface: "#121416", SurfaceRaised: "#1d1f23", SurfaceHover: "#272a2e", Sunken: "#090a0c", PadOff: "#161719", PadOffAlt: "#1c1e21",
         Line: "#24272a", LineStrong: "#6b7177", Ink: "#f3f6ef", InkMuted: "#b3b8be", InkFaint: "#93979d",
@@ -30,7 +30,7 @@ public sealed record Palette(
         Groups: ["#164547", "#4d391e", "#29452f", "#49344e", "#3a3956", "#54332d"],
         KeyRoot: "#22304a", KeyIn: "#1d1f23", KeyInBlack: "#16181b", KeyOut: "#050506");
 
-    /// <summary>A lighter neutral grey (as Live's default look), with the blue accent instead of gold.</summary>
+    /// <summary>A lighter neutral grey (as Live's default look), with the blue accent instead of gold: the default.</summary>
     public static readonly Palette Graphite = new("graphite", "Graphite", ThemeVariant.Dark,
         Bg: "#262626", Surface: "#313131", SurfaceRaised: "#3d3d3d", SurfaceHover: "#494949", Sunken: "#2a2a2a", PadOff: "#2e2e2e", PadOffAlt: "#343434",
         Line: "#1e1e1e", LineStrong: "#8a8a8a", Ink: "#f0f0f0", InkMuted: "#c2c2c2", InkFaint: "#ababab",
@@ -48,7 +48,7 @@ public sealed record Palette(
     private static Palette Pick()
     {
         var id = Environment.GetEnvironmentVariable("HSASSIST_THEME") is { Length: > 0 } own ? own : HSAssist.Server.AppSettings.Load().Theme;
-        return All.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Dark;
+        return All.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Graphite;
     }
 }
 
@@ -98,6 +98,12 @@ public static class Look
     public static readonly Color MeterLow = Positive, MeterMid = Flag, MeterHot = Error;
     /// <summary>Piano roll rows with a key shown: the root, in the key (white and black keys), out of the key.</summary>
     public static readonly Color KeyRoot = C(Theme.KeyRoot), KeyIn = C(Theme.KeyIn), KeyInBlack = C(Theme.KeyInBlack), KeyOut = C(Theme.KeyOut);
+    /// <summary>The piano roll's keyboard: white and black keys, as on a real keyboard in every theme.</summary>
+    public static readonly Color KeyboardWhite = C("#d4d7db"), KeyboardBlack = C("#1b1c1e");
+
+    /// <summary>A MIDI track's colour (violet: not the accent's blue, so a track never reads as selected).</summary>
+    public static readonly Color MidiDefault = C("#c6a7eb");
+    public static readonly IBrush MidiBrush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(MidiDefault);
 
     /// <summary>The design system's lane colours, the default of a new lane by its type.</summary>
     public static readonly IReadOnlyDictionary<string, Color> LaneDefaults = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase)
@@ -170,6 +176,19 @@ public static class Look
         app.Styles.Add(new Style(x => x.OfType<ComboBox>().Class("compact"))
         {
             Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(ComboBox.PaddingProperty, new Thickness(6, 0)), new Setter(ComboBox.FontSizeProperty, 11.0) },
+        });
+        // Loop lights solid (the design system's transport fills); Rec lights red, and fills red while recording.
+        app.Styles.Add(new Style(x => x.OfType<Avalonia.Controls.Primitives.ToggleButton>().Class("solid").Class(":checked").Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, AccentBrush), new Setter(Avalonia.Controls.Presenters.ContentPresenter.ForegroundProperty, OnAccentBrush), new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty, AccentBrush) },
+        });
+        app.Styles.Add(new Style(x => x.OfType<Avalonia.Controls.Primitives.ToggleButton>().Class("rec").Class(":checked").Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brush(Color.FromArgb(70, Record.R, Record.G, Record.B))), new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty, RecordBrush) },
+        });
+        app.Styles.Add(new Style(x => x.OfType<Avalonia.Controls.Primitives.ToggleButton>().Class("recording").Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>())
+        {
+            Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, RecordBrush), new Setter(Avalonia.Controls.Presenters.ContentPresenter.BorderBrushProperty, RecordBrush) },
         });
         app.Styles.Add(new Style(x => x.OfType<Button>().Class("primary"))
         {

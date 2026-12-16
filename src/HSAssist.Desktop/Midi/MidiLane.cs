@@ -35,7 +35,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         bool muted = track.Muted;
         return (c, w, h) =>
         {
-            c.Clear(Paints.Bg);
+            c.Clear(Paints.Sunken);
             Paints.Grid(c, grid, start, pps, w, h, 0);
             float X(double t) => (float)((t - start) * pps);
             void Draw(MidiClip clip, bool ghost)
@@ -44,19 +44,19 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 if (x1 < 0 || x0 > w) return;
                 byte a = ghost ? (byte)120 : (byte)255;
                 using var body = new SKPaint { Color = Paints.Raised.WithAlpha(a) };
-                using var head = new SKPaint { Color = (muted ? Paints.LineStrong : Paints.Accent).WithAlpha(a) };
+                using var head = new SKPaint { Color = (muted ? Paints.LineStrong : Paints.Midi).WithAlpha(a) };
                 c.DrawRect(x0, 0, x1 - x0, h, body);
                 c.DrawRect(x0, 0, x1 - x0, Header, head);
                 c.Save();
                 c.ClipRect(new SKRect(x0, 0, x1, h));
-                using var text = new SKPaint { Color = Paints.Bg, IsAntialias = true };
-                c.DrawText($"{clip.Name ?? "Clip"}{(clip.Loop > 0 ? " ⟳" : "")}", x0 + 4, 10, Paints.Small, text);
+                using var text = new SKPaint { Color = Paints.OnLane, IsAntialias = true };
+                c.DrawText($"{clip.Name ?? "Clip"}{(clip.Loop > 0 ? " · loop" : "")}", x0 + 4, 10, Paints.Small, text);
                 int rows = Math.Max(1, high - low + 1);
                 float body2 = h - Header - 4;
                 using var note = new SKPaint();
                 foreach (var (n, pass) in MidiStore.Played(clip))
                 {
-                    note.Color = (muted ? Paints.LineStrong : Paints.Accent).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
+                    note.Color = (muted ? Paints.LineStrong : Paints.Midi).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
                     c.DrawRect(X(n.Time), Header + 2 + (high - n.Pitch) / (float)rows * (body2 - 2), Math.Max(2, (float)(n.Length * pps)), Math.Max(2, body2 / rows), note);
                 }
                 c.Restore();

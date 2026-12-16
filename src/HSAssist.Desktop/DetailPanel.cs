@@ -131,7 +131,7 @@ public sealed class ClipView : DockPanel
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 6) };
         SetDock(tools, Dock.Top);
         Children.Add(tools);
-        var play = new Button { Content = "▶ Play", IsEnabled = sample is not null };
+        var play = new Button { Content = Icons.WithLabel("play", "Play", 12), IsEnabled = sample is not null };
         var swap = new Button { Content = "Sample…" };
         var gain = new Timeline.DragBox(trim.GainDb, -60, 24, 0, 0.25, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), Timeline.DragBox.VolumeFill,
                                         "The clip's gain in dB: drag up or down (Shift: fine), double-click for 0") { Width = 44, VerticalAlignment = VerticalAlignment.Center };
@@ -326,7 +326,7 @@ public sealed class DeviceView : ScrollViewer
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id)
         {
-            var hear = new Button { Content = "▶ Hear" };
+            var hear = new Button { Content = Icons.WithLabel("hear", "Hear") };
             ToolTip.SetTip(hear, "The lane's sample through its devices as they are set now (open windows included)");
             hear.Click += (_, _) => Run(async () => { var notes = await Chains.Audition(p, studio.Plugins, studio.Engine, lane); if (notes.Count > 0) studio.Say(string.Join(" ", notes)); });
             actions.Children.Add(hear);
@@ -358,9 +358,9 @@ public sealed class DeviceView : ScrollViewer
         var window = new Button { Content = open ? "Window open" : "Open window", IsEnabled = LaneChain.Installed(i) };
         ToolTip.SetTip(window, "The instrument's window: choose its sound; it is kept when you close it");
         window.Click += (_, _) => Run(() => Chains.OpenEditor(p, _studio.Plugins, _studio.Engine, _lane, i.Id));
-        var remove = new Button { Content = "✕", Padding = new Thickness(6, 0) };
+        var remove = Icons.On(new Button { Padding = new Thickness(6, 2) }, "close", "Remove", 12);
         remove.Click += (_, _) => Run(() => { Chains.RemoveInstrument(p, _lane); return Task.CompletedTask; });
-        var power = new ToggleButton { Content = i.Bypass ? "○" : "●", IsChecked = !i.Bypass, Padding = new Thickness(6, 0) };
+        var power = Icons.On(new ToggleButton { IsChecked = !i.Bypass, Padding = new Thickness(6, 2) }, "power", "On / off", 13);
         power.Click += (_, _) => Run(() => { Chains.InstrumentSettings(p, _lane, new ChainEndpoints.InstrumentSettings(null, null, null, null, !i.Bypass)); return Task.CompletedTask; });
         return new Border
         {
@@ -398,12 +398,12 @@ public sealed class DeviceView : ScrollViewer
     private Control Panel(ChainDevice d, int index, int count)
     {
         var p = _studio.Project!;
-        var power = new ToggleButton { Content = d.Bypass ? "○" : "●", IsChecked = !d.Bypass, Padding = new Thickness(6, 0) };
+        var power = Icons.On(new ToggleButton { IsChecked = !d.Bypass, Padding = new Thickness(6, 2) }, "power", "On / off", 13);
         ToolTip.SetTip(power, d.Bypass ? "Off: click to turn on" : "On: click to turn off");
         power.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, !d.Bypass, null, null); return Task.CompletedTask; });
-        var left = new Button { Content = "◀", IsEnabled = index > 0, Padding = new Thickness(6, 0) };
-        var right = new Button { Content = "▶", IsEnabled = index < count - 1, Padding = new Thickness(6, 0) };
-        var remove = new Button { Content = "✕", Padding = new Thickness(6, 0) };
+        var left = Icons.On(new Button { IsEnabled = index > 0, Padding = new Thickness(6, 2) }, "chev-left", "Move left", 12);
+        var right = Icons.On(new Button { IsEnabled = index < count - 1, Padding = new Thickness(6, 2) }, "chev-right", "Move right", 12);
+        var remove = Icons.On(new Button { Padding = new Thickness(6, 2) }, "close", "Remove", 12);
         left.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index - 1, null); return Task.CompletedTask; });
         right.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index + 1, null); return Task.CompletedTask; });
         remove.Click += (_, _) => Run(() => { Chains.RemoveDevice(p, _lane, d.Id); return Task.CompletedTask; });
@@ -527,7 +527,7 @@ public sealed class DeviceView : ScrollViewer
         // the slider by hand overrides it (grey dot) until right-click > Re-enable Automation.
         var followed = new List<(Slider Slider, Avalonia.Controls.Shapes.Ellipse Dot, string Key)>();
         var curves = new AutomationLinks(_studio, text => _studio.Say(text, info: true));
-        IBrush red = new SolidColorBrush(Color.Parse("#e0564e")), grey = new SolidColorBrush(Color.Parse("#7b7b7b"));
+        IBrush red = Look.RecordBrush, grey = Look.FaintBrush;
         bool IsOverridden(string key) => HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p)).Overridden.Contains(HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key));
         void Follow(double t)
         {

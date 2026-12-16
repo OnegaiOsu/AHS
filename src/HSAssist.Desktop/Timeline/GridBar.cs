@@ -16,7 +16,7 @@ public sealed class GridBar : StackPanel
     private readonly Editing _editing;
     private readonly ComboBox _size = new() { Classes = { "compact" }, Height = 22, Width = 78, ItemsSource = Choices.Select(c => c.Label).ToList() };
     private readonly ToggleButton _triplet = new() { Content = "T", Padding = new Thickness(7, 0), Height = 22, MinHeight = 0, FontSize = 11 };
-    private readonly ToggleButton _snap = new() { Content = "Snap", Padding = new Thickness(7, 0), Height = 22, MinHeight = 0, FontSize = 11 };
+    private readonly ToggleButton _snap = new() { Content = Icons.Get("snap", 13), Padding = new Thickness(6, 0), Height = 22, MinHeight = 0 };
     private bool _showing;
 
     public GridBar(Editing editing)
