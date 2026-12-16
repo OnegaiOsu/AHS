@@ -211,6 +211,47 @@ public static class Smoke
             }
             else Check("the piano roll is open for the chord maker", false);
         }
+        // A multi-channel .mid: split into tracks, the drum channel as hits on the lanes, then a
+        // clip nudged 5 ms; all undone.
+        {
+            var events = new NAudio.Midi.MidiEventCollection(1, 480);
+            events.AddTrack();
+            events[0].Add(new NAudio.Midi.TempoEvent(500_000, 0));
+            events[0].Add(new NAudio.Midi.MetaEvent(NAudio.Midi.MetaEventType.EndTrack, 0, 0));
+            events.AddTrack();
+            events[1].Add(new NAudio.Midi.TextEvent("Bass", NAudio.Midi.MetaEventType.SequenceTrackName, 0));
+            foreach (var (ch, tick, pitch) in new[] { (2, 0L, 40), (2, 960L, 43), (3, 480L, 60), (10, 0L, 36), (10, 480L, 38), (10, 960L, 42) })
+            {
+                var on = new NAudio.Midi.NoteOnEvent(tick, ch, pitch, 100, 240);
+                events[1].Add(on);
+                events[1].Add(on.OffEvent);
+            }
+            events[1].Add(new NAudio.Midi.MetaEvent(NAudio.Midi.MetaEventType.EndTrack, 0, 3000));
+            events.PrepareForExport();
+            string file = Path.Combine(Path.GetTempPath(), "hsassist-import-check.mid");
+            NAudio.Midi.MidiFile.Export(file, events);
+            int tracksNow = midi.Tracks.Count, hitsNow = p.Hits.Count;
+            var r = midi.Import(track.Id, file, barStart + 0.1, new HSAssist.Server.MidiImportOptions());
+            int kickHits = p.Hits.Count(h => h.Instrument == "kick" && Math.Abs(h.OutputTime - barStart) < 0.01);
+            Check($"multi-channel .mid: {r.Tracks} tracks ({midi.Tracks.Count - tracksNow} new), {r.Notes} notes, {r.Hits} drum hits (a kick on bar {barStart:0.00} s: {kickHits}), no lane for {string.Join(", ", r.UnmatchedDrums)}",
+                  r.Tracks == 2 && midi.Tracks.Count == tracksNow + 1 && r.Notes == 3 && r.Hits == p.Hits.Count - hitsNow && r.Hits >= 2 && kickHits == 1);
+            var importedClip = midi.SelectedClip!;
+            double before = importedClip.Start;
+            view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);
+            string? said = Midi.MidiLane.Key(midi, view.Timeline.Editing, new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.Right, KeyModifiers = Avalonia.Input.KeyModifiers.Alt }, barStart);
+            double after = midi.Clip(track.Id, importedClip.Id)!.Start;
+            Check($"Alt+Right nudges the clip {(after - before) * 1000:0.0} ms ({said})", Math.Abs(after - before - 0.005) < 1e-6);
+            line("    undo the nudge");
+            midi.Undo();
+            line("    undo the import's clips");
+            midi.Undo();
+            line("    undo the drum hits");
+            p.Undo();
+            line("    changed");
+            studio.Changed();
+            Check($"undone: {midi.Tracks.Count} tracks, {p.Hits.Count} hits", midi.Tracks.Count == tracksNow && p.Hits.Count == hitsNow);
+            File.Delete(file);
+        }
         var saved = HSAssist.Server.MidiTracks.Load(p).Tracks.FirstOrDefault(x => x.Id == track.Id);
         Check($"midi.json has the track with {saved?.Clips?.Count ?? 0} clip(s)", saved?.Clips?.Count == 1);
         view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);

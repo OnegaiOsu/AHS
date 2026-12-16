@@ -39,8 +39,16 @@ public sealed class PianoRollView : DockPanel
             if (TopLevel.GetTopLevel(this) is not { } top) return;
             var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import a .mid", FileTypeFilter = [new FilePickerFileType("MIDI") { Patterns = ["*.mid", "*.midi"] }] });
             if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
-            double at = p.Grid.TimeAt(Math.Floor(p.Grid.BeatPosition(startPoint()) / p.Grid.BeatsPerBar) * p.Grid.BeatsPerBar);
-            try { store.Import(trackId, path, Math.Max(0, at)); studio.Say($"Imported {Path.GetFileName(path)} as a clip.", info: true); }
+            MidiFileParts parts;
+            try { parts = MidiImport.Read(path); }
+            catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException) { studio.Say($"Could not read it as a MIDI file: {e.Message}"); return; }
+            if (top is not Window owner || await MidiImportDialog.Ask(owner, Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase)) is not { } options) return;
+            try
+            {
+                var r = store.Import(trackId, path, Math.Max(0, startPoint()), options);
+                studio.Say($"Imported {Path.GetFileName(path)}: {r.Notes} notes on {r.Tracks} track{(r.Tracks == 1 ? "" : "s")}{(r.Hits > 0 ? $", {r.Hits} drum hits on your lanes" : "")}{(r.UnmatchedDrums.Count > 0 ? $" (no lane for drum notes {string.Join(", ", r.UnmatchedDrums)})" : "")}.", info: true);
+                timeline?.Rebuild();
+            }
             catch (InvalidOperationException e) { studio.Say(e.Message); }
         };
         var export = new Button { Content = "Export .mid", Margin = new Thickness(2) };

@@ -52,6 +52,9 @@ public sealed class MidiStore(Studio studio)
         _redo.Clear();
     }
 
+    /// <summary>The open song's beat grid.</summary>
+    public HSAssist.Core.Beats.BeatGrid? Grid => studio.Project?.Grid;
+
     public MidiTrack? Track(string id) => Tracks.FirstOrDefault(t => t.Id == id);
     public MidiClip? Clip(string track, string clip) => Track(track)?.Clips?.FirstOrDefault(c => c.Id == clip);
     public MidiClip? SelectedClip => Selected is { } s ? Clip(s.Track, s.Clip) : null;
@@ -91,6 +94,22 @@ public sealed class MidiStore(Studio studio)
         if (Selected is { } s && Clip(s.Track, s.Clip) is null) Selected = null;
         Write();
         return true;
+    }
+
+    /// <summary>
+    /// A .mid by channel (an undo step for the clips; the drum hits are one in the project): see
+    /// <see cref="MidiImport.Import"/>. Returns what was done.
+    /// </summary>
+    public MidiImportResult Import(string track, string path, double at, MidiImportOptions options)
+    {
+        if (studio.Project is not { } p) throw new InvalidOperationException("No project is open.");
+        Checkpoint();
+        var (tracks, result, first) = MidiImport.Import(p, [.. Tracks], track, path, at, options);
+        Tracks = tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList();
+        Write();
+        if (first is not null) Selected = (track, first);
+        if (result.Hits > 0) studio.Changed();
+        return result;
     }
 
     /// <summary>A .mid as a new clip at <paramref name="at"/> (an undo step).</summary>

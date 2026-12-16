@@ -165,6 +165,14 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
 
     private static MidiClip? _clipboard;
 
+    /// <summary>One cell of the grid in use at a time, in seconds.</summary>
+    private static double CellOf(HSAssist.Core.Beats.BeatGrid grid, Editing editing, double at)
+    {
+        int division = Math.Max(1, editing.Division(grid));
+        double beat = grid.BeatPosition(at);
+        return grid.TimeAt(beat + 1.0 / division) - grid.TimeAt(beat);
+    }
+
     public static string? Key(MidiStore store, Editing editing, KeyEventArgs e, double startPoint)
     {
         if (MidiStore.TrackOf(editing.SelectedLane) is not { } trackId || store.Track(trackId) is not { } track) return null;
@@ -189,6 +197,17 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 Edit(MidiStore.Place(track, copy));
                 store.Selected = (trackId, copy.Id);
                 return "Clip pasted.";
+            }
+            // Lining a clip up with the song: Alt+Left/Right 5 ms (Shift: 1 ms), Ctrl+Alt a grid step.
+            case Avalonia.Input.Key.Left or Avalonia.Input.Key.Right when clip is not null && e.KeyModifiers.HasFlag(KeyModifiers.Alt):
+            {
+                int dir = e.Key == Avalonia.Input.Key.Right ? 1 : -1;
+                double step = ctrl && store.Grid is { } grid ? CellOf(grid, editing, clip.Start)
+                            : e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.001 : 0.005;
+                var moved = clip with { Start = Math.Max(0, clip.Start + dir * step) };
+                Edit(MidiStore.Place(track, moved));
+                store.Selected = (trackId, clip.Id);
+                return $"Clip moved {(moved.Start - clip.Start) * 1000:+0.0;-0.0} ms (now at {moved.Start:0.000} s).";
             }
             case Avalonia.Input.Key.E when ctrl && clip is not null:
                 Edit(MidiStore.Split(track, clip, editing.SnapTime(startPoint)));
