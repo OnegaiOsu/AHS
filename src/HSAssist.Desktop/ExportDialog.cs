@@ -17,6 +17,9 @@ namespace HSAssist.Desktop;
 /// </summary>
 public sealed class ExportDialog : Window
 {
+    /// <summary>A muted count or range in a fixed column, so the rows' controls line up.</summary>
+    private static TextBlock Column(string text) => new() { Text = text, FontSize = 12, Foreground = Look.MutedBrush, Width = 84, VerticalAlignment = VerticalAlignment.Center };
+
     private readonly Studio _studio;
     private readonly StackPanel _root = new() { Spacing = 10, Margin = new Thickness(16) };
     private readonly StackPanel _report = new() { Spacing = 6 };
@@ -114,7 +117,7 @@ public sealed class ExportDialog : Window
             int hits = p.Hits.Count(h => !h.Silent && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase));
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
             _root.Children.Add(Row(new TextBlock { Text = lane.Name ?? lane.Id, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Look.Dim($"{hits} hits", 12), set, sound, Look.Dim(sample.Length == 0 ? "no sample" : sample, 11)));
+                                   Column($"{hits} hits"), set, sound, Look.Dim(sample.Length == 0 ? "no sample" : sample, 11)));
         }
 
         // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
@@ -129,7 +132,7 @@ public sealed class ExportDialog : Window
             var instrument = Chains.Load(p).Of(track.Lane).Instrument;
             string what = track.Muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
             _root.Children.Add(Row(new TextBlock { Text = track.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Look.Dim($"{MidiTracks.Played(track).Count} notes", 12), set, sound, Look.Dim(what, 11)));
+                                   Column($"{MidiTracks.Played(track).Count} notes"), set, sound, Look.Dim(what, 11)));
         }
 
         // ---- Hitnormals: per section, what objects and moments without a hitnormal play ----
@@ -154,7 +157,7 @@ public sealed class ExportDialog : Window
             skin.Click += (_, _) => { var next = new Dictionary<int, string>(s.Hitnormals); next.Remove(section.FirstBar); Update(s with { Hitnormals = next }); };
             string bars = section.LastBar > 0 ? $"bars {section.FirstBar}–{section.LastBar}" : "whole song";
             _root.Children.Add(Row(new TextBlock { Text = section.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   new TextBlock { Text = bars, FontSize = 12, Foreground = Look.MutedBrush, Width = 84, VerticalAlignment = VerticalAlignment.Center }, pick, skin));
+                                   Column(bars), pick, skin));
         }
 
         // ---- Options ----
@@ -168,18 +171,18 @@ public sealed class ExportDialog : Window
         _root.Children.Add(mode);
         var noObject = new CheckBox { Content = "Hits off objects play on slider ticks and bodies", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
-        var velocity = new ComboBox { ItemsSource = new[] { "Volume from velocity: off (fewest files)", "2 steps", "4 steps (more indices and files)" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
+        var velocity = new ComboBox { ItemsSource = new[] { "Velocity: off", "Velocity: 2 steps", "Velocity: 4 steps" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
         // Volume: green lines carry it; a quieter sound sharing a moment is baked only past this difference.
         double[] tolerances = [0, 0.05, 0.1, 0.2];
         var tolerance = new ComboBox
         {
-            ItemsSource = new[] { "Bake every level difference at a moment", "Bake differences over 5 %", "Bake differences over 10 %", "Bake differences over 20 %" },
+            ItemsSource = new[] { "Volume: exact", "Volume: within 5 %", "Volume: within 10 %", "Volume: within 20 %" },
             SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.VolumeTolerance) < 1e-9)), MinWidth = 300,
         };
-        ToolTip.SetTip(tolerance, "Green lines carry each moment's volume; a quieter sound at the same moment is baked into its file only past this difference");
+        ToolTip.SetTip(tolerance, "Quieter sounds at one moment get their own file past this difference");
         tolerance.SelectionChanged += (_, _) => { double t = tolerances[Math.Max(0, tolerance.SelectedIndex)]; if (Math.Abs(t - s.VolumeTolerance) > 1e-9) Update(s with { VolumeTolerance = t }); };
-        var trimPeaks = new CheckBox { Content = "Trim hitsounds whose peak is later than 5 ms", IsChecked = s.TrimLatePeaks };
+        var trimPeaks = new CheckBox { Content = "Trim late peaks (over 5 ms)", IsChecked = s.TrimLatePeaks };
         trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
