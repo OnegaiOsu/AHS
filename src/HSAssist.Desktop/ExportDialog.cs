@@ -117,6 +117,21 @@ public sealed class ExportDialog : Window
                                    Look.Dim($"{hits} hits", 12), set, sound, Look.Dim(sample.Length == 0 ? "no sample" : sample, 11)));
         }
 
+        // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
+        foreach (var track in MidiTracks.Load(p).Tracks)
+        {
+            var slot = OsuEndpoints.SlotFor(p, s, track.Lane);
+            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 110 };
+            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 110 };
+            void Save() => Update(s with { Slots = new(s.Slots) { [track.Lane] = new((OsuSampleSet)set.SelectedIndex, (OsuHitsound)sound.SelectedIndex) } });
+            set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
+            sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
+            var instrument = Chains.Load(p).Of(track.Lane).Instrument;
+            string what = track.Muted ? "muted: not exported" : instrument is null ? "no instrument: not exported" : $"{instrument.Name}, notes bounced";
+            _root.Children.Add(Row(new TextBlock { Text = track.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                                   Look.Dim($"{MidiTracks.Played(track).Count} notes", 12), set, sound, Look.Dim(what, 11)));
+        }
+
         // ---- Hitnormals: per section, what objects and moments without a hitnormal play ----
         _root.Children.Add(H("Hitnormals"));
         _root.Children.Add(Look.Dim("Objects with no hitnormal hit. Skin, or a sample per section."));

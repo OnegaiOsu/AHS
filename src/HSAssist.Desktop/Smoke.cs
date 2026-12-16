@@ -775,12 +775,47 @@ public static class Smoke
                     var a1 = HSAssist.Core.Audio.AudioFile.Read(left[0].SamplePath);
                     double l = a1.Channels[0].Max(x => Math.Abs((double)x)), r = a1.Channels[^1].Max(x => Math.Abs((double)x));
                     line($"  {(r < l * 0.05 ? "ok  " : "FAIL")} MIDI export panned hard left: L {20 * Math.Log10(l + 1e-9):0.0} dB, R {20 * Math.Log10(r + 1e-9):0.0} dB");
+                    // The instrument's own parameter automated (its main volume to 0): rendered into the notes.
+                    {
+                        var chainNow = HSAssist.Server.Chains.Load(p).Of(lane);
+                        var inst = chainNow.Instrument!;
+                        var pars = HSAssist.Server.Chains.Parameters(p, studio.Plugins, null, lane, inst.Id, null).GetAwaiter().GetResult();
+                        var vol = pars.Parameters.FirstOrDefault(x => x.Automatable && x.Title.Contains("Vol", StringComparison.OrdinalIgnoreCase))
+                                  ?? pars.Parameters.First(x => x.Automatable);
+                        var autoPath = HSAssist.Server.AutomationEndpoints.PathOf(p);
+                        var auto = HSAssist.Core.Automation.AutomationFile.Load(autoPath);
+                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([new(0, 0)], 0, vol.Title, vol.Default));
+                        auto.Save(autoPath);
+                        var quiet = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
+                        // The same automation heard live (offline bounce of the track alone), to compare.
+                        studio.SetLevel(Studio.GlobalKey, 1);
+                        studio.Engine.Prepare(p);
+                        studio.Engine.SetMix(p, studio.Mix());
+                        string liveWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-auto.wav"), plainWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-plain.wav");
+                        studio.Engine.Bounce(start, 2, liveWav);
+                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
+                        auto.Save(autoPath);
+                        studio.Engine.Prepare(p);
+                        studio.Engine.SetMix(p, studio.Mix());
+                        studio.Engine.Bounce(start, 2, plainWav);
+                        studio.SetLevel(Studio.GlobalKey, 0);
+                        double LivePeak(string f) { double v = HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x)); File.Delete(f); return v; }
+                        double liveAuto = LivePeak(liveWav), livePlain = LivePeak(plainWav);
+                        line($"    for reference, live (offline bounce): '{vol.Title}' at 0 gives {20 * Math.Log10(liveAuto + 1e-9):0.0} dBFS against {20 * Math.Log10(livePlain + 1e-9):0.0} dBFS (a {20 * Math.Log10((liveAuto + 1e-9) / (livePlain + 1e-9)):0.0} dB change)");
+                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
+                        auto.Save(autoPath);
+                        double PeakOf(string f) => HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x));
+                        double loudPeak = files.Max(PeakOf), quietPeak = quiet.Select(l => l.SamplePath).Distinct().Max(PeakOf);
+                        double exportChange = 20 * Math.Log10(quietPeak / loudPeak), liveChange = 20 * Math.Log10((liveAuto + 1e-9) / (livePlain + 1e-9));
+                        line($"  {(exportChange < -1 ? "ok  " : "FAIL")} instrument automation rendered into the export ({exportChange:0.0} dB): '{vol.Title}' at 0 gives {20 * Math.Log10(quietPeak + 1e-9):0.0} dBFS against {20 * Math.Log10(loudPeak):0.0} dBFS");
+                    }
                     studio.Midi.Mute(track.Id);
                     int muted = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), false, studio.Plugins, renders, 99).Count;
                     line($"  {(muted == 0 ? "ok  " : "FAIL")} a muted MIDI track exports nothing ({muted} layers)");
                 }
                 catch (Exception e) { line($"  FAIL MIDI export: {e.GetType().Name}: {e.Message}"); }
                 studio.Midi.Remove(track.Id);
+                studio.SetLevel(Studio.GlobalKey, 1);      // the check began at 0 (silent): the copy keeps its level
                 done();
             }, TimeSpan.FromSeconds(2));
             return;

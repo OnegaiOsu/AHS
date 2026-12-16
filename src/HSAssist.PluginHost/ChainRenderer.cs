@@ -51,7 +51,13 @@ internal static class ChainRenderer
         if (!plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is not an instrument.");
         if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
         foreach (var (id, value) in d.Parameters ?? [])
-            if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null) parameter.NormalizedValue = Math.Clamp(value, 0, 1);
+            if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null)
+            {
+                // The controller's value, and the processor's (queued into its first block, as live playback sends it):
+                // some plug-ins (Serum) read only what the processor is sent.
+                parameter.NormalizedValue = Math.Clamp(value, 0, 1);
+                plugin.QueueProcessorParameter(id, Math.Clamp(value, 0, 1));
+            }
         if (args.Musical)
         {
             var context = new Vst3MusicalContext(true, 0, 0, 0, args.Bpm, 4, 4);
@@ -62,6 +68,7 @@ internal static class ChainRenderer
         var inBlock = new float[block * inCh];
         var outBlock = new float[block * outCh];
         plugin.ResetEventSchedule();
+        foreach (var (id, value) in d.Parameters ?? []) plugin.QueueProcessorParameter(id, Math.Clamp(value, 0, 1));    // heard from the first block
         var warm = Stopwatch.StartNew();
         for (int i = 0; i < args.WarmupBlocks || warm.ElapsedMilliseconds < args.WarmupMs; i++)
         {
@@ -110,7 +117,13 @@ internal static class ChainRenderer
         if (plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is an instrument; a lane's chain takes effects (instruments come with V8).");
         if (device.State.Length > 0) plugin.LoadState(Convert.FromBase64String(device.State));
         foreach (var (id, value) in device.Parameters ?? [])
-            if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null) parameter.NormalizedValue = Math.Clamp(value, 0, 1);
+            if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null)
+            {
+                // The controller's value, and the processor's (queued into its first block, as live playback sends it):
+                // some plug-ins (Serum) read only what the processor is sent.
+                parameter.NormalizedValue = Math.Clamp(value, 0, 1);
+                plugin.QueueProcessorParameter(id, Math.Clamp(value, 0, 1));
+            }
         int inCh = plugin.InputChannelCount, outCh = plugin.OutputChannelCount;
         if (inCh == 0 || outCh == 0) throw new InvalidOperationException($"{cls.Name} has no audio {(inCh == 0 ? "input" : "output")}.");
         int latency = (int)Math.Max(0, plugin.LatencySamples);

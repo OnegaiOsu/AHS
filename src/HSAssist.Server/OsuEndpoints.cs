@@ -225,14 +225,16 @@ public static class OsuEndpoints
                 notes.Add(new("midi-no-instrument", $"{track.Name}: {(chain.Instrument is null ? "no instrument" : $"{chain.Instrument.Name} is off or not installed")}, so its {played.Count} notes are not exported."));
                 continue;
             }
-            if (sounds.Automation.DeviceValuesAt(track.Lane, played[0].Time).Any(kv => kv.Key.Split(':')[0] == instrument.Id))
-                notes.Add(new("midi-instrument-automation", $"{track.Name}: {instrument.Name}'s own parameter automation is not in the export (its effects' automation is)."));
             var slot = SlotOf(p, settings, track.Lane);
             var placed = played.Select(n =>
             {
                 var values = sounds.Automation.At(track.Lane, n.Time);
                 int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
-                string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes);
+                // The instrument's own automated parameters at the note, rendered into it.
+                var own = sounds.Automation.DeviceValuesAt(track.Lane, n.Time)
+                    .Where(kv => kv.Key.Split(':') is [var device, var id] && device == instrument.Id && uint.TryParse(id, out _))
+                    .ToDictionary(kv => uint.Parse(kv.Key.Split(':')[1]), kv => kv.Value);
+                string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes, own);
                 var flat = values with { Pitch = 0 };                       // the pitch is the note's
                 string sound = render ? sounds.Render(track.Lane, file, flat, null, n.Time) : sounds.Resolve(track.Lane, file, flat, null, n.Time).Path;
                 double volume = Math.Round(Math.Clamp(values.Volume / 100, 0.05, 1), 4);
@@ -344,7 +346,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins
         var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
         string? key = chain.Key(_rules) is { } chainKey
-            ? deviceValues.Count == 0 ? chainKey : chainKey + "|" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
+            ? deviceValues.Count == 0 ? chainKey : chainKey + "|q" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
             : null;
         return (key, deviceValues);
     }

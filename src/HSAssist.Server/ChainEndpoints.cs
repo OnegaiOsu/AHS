@@ -150,12 +150,14 @@ public static class ChainEndpoints
     /// the instrument, its state, the note, the velocity to 1/100 and the length to 10 ms).
     /// </summary>
     public static string MidiNoteFile(ProjectSession p, PluginService? plugins, LaneChain chain, ChainDevice instrument,
-                                      int pitch, double velocity, double length, bool render, List<ApplyWarning>? notes = null)
+                                      int pitch, double velocity, double length, bool render, List<ApplyWarning>? notes = null,
+                                      Dictionary<uint, double>? parameters = null)
     {
         var rules = Rules();
         velocity = Math.Round(Math.Clamp(velocity, 0.01, 1), 2);
         length = Math.Round(Math.Max(0.01, length), 2);
-        string text = FormattableString.Invariant($"midinote{ChainFile.Version}|{rules}|{instrument.Path.ToLowerInvariant()}|{instrument.ClassId}|{instrument.State}|{pitch}|{velocity}|{length}|{chain.WarmupMs}");
+        string automated = parameters is { Count: > 0 } ? "|q" + string.Join(';', parameters.OrderBy(kv => kv.Key).Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}"))) : "";
+        string text = FormattableString.Invariant($"midinote{ChainFile.Version}|{rules}|{instrument.Path.ToLowerInvariant()}|{instrument.ClassId}|{instrument.State}|{pitch}|{velocity}|{length}|{chain.WarmupMs}{automated}");
         string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..12].ToLowerInvariant();
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
         string path = Path.Combine(OsuEndpoints.WorkFolder(p), "bounce", "notes", $"{name}-n{pitch}-v{(int)Math.Round(velocity * 100)}-{key}.wav");
@@ -166,7 +168,7 @@ public static class ChainEndpoints
         try
         {
             var result = plugins.Host.CallAsync<RenderResult>(Ops.RenderNote,
-                new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State), pitch, velocity, length,
+                new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
                                    temp, rules, WarmupMs: chain.WarmupMs), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{instrument.Name} played nothing for note {pitch}; load a sound in its window, or give it more load time."));
