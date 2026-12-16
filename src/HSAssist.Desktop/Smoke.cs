@@ -380,6 +380,22 @@ public static class Smoke
                         }
                         HSAssist.Server.OsuEndpoints.SetSettings(p, own);
                     }
+                    // Sample formats: the set's hitsound files and their 5 ms problems per format.
+                    if (Environment.GetEnvironmentVariable("HSASSIST_FORMATS") is { Length: > 0 })
+                    {
+                        var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
+                        foreach (var fmt in new[] { HSAssist.Osu.SampleFormat.Default, new HSAssist.Osu.SampleFormat("wav", 44100, true), new HSAssist.Osu.SampleFormat("wav", 22050, true), new HSAssist.Osu.SampleFormat("mp3", Mp3Kbps: 192) })
+                        {
+                            HSAssist.Server.OsuEndpoints.SetSettings(p, kept with { Format = fmt });
+                            var c3 = Stopwatch.StartNew();
+                            var (pl, _) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                            string folder = Path.Combine(HSAssist.Server.OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
+                            long bytes = pl.Export.SampleFiles.Sum(f => new FileInfo(Path.Combine(folder, f)).Length);
+                            int late = pl.Warnings.Count(w => w.Text.Contains("later than 5 ms"));
+                            line($"    format {fmt.Kind} {(fmt.SampleRate > 0 ? $"{fmt.SampleRate} Hz" : "as is")}{(fmt.Mono ? " mono" : "")}{(fmt.Kind == "mp3" ? $" {fmt.Mp3Kbps} kbps" : "")}: {pl.Export.SampleFiles.Count} files, {bytes / 1048576.0:0.00} MB, {late} files with the peak later than 5 ms ({c3.Elapsed.TotalSeconds:0.0} s)");
+                        }
+                        HSAssist.Server.OsuEndpoints.SetSettings(p, kept);
+                    }
                     // Green lines against baked levels, and the 5 ms peak rule, on this song.
                     if (Environment.GetEnvironmentVariable("HSASSIST_TOLERANCES") is { Length: > 0 })
                     {

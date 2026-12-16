@@ -273,6 +273,22 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
+    public void Sample_format_mono_and_lower_rate_or_mp3_and_its_5_ms_problem()
+    {
+        var layers = new[] { new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1000]) };
+        var small = StandardExport.Run(layers, Options(Path.Combine(_folder, "small")) with { SchemaPath = null, Format = new SampleFormat("wav", 22050, Mono: true) });
+        using (var reader = new WaveFileReader(Path.Combine(_folder, "small", "normal-hitclap.wav")))
+        {
+            Assert.Equal(22050, reader.WaveFormat.SampleRate);
+            Assert.Equal(1, reader.WaveFormat.Channels);
+        }
+        Assert.Equal(new SampleFormat("wav", 22050, true).EstimateBytes(0.1, 48000, 2), new FileInfo(Path.Combine(_folder, "small", "normal-hitclap.wav")).Length, 0.02 * 4500);
+        var mp3 = StandardExport.Run(layers, Options(Path.Combine(_folder, "mp3")) with { SchemaPath = null, Format = new SampleFormat("mp3", Mp3Kbps: 128) });
+        Assert.Equal(["normal-hitclap.mp3"], mp3.SampleFiles);
+        Assert.Contains(SampleChecks.Check(Path.Combine(_folder, "mp3", "normal-hitclap.mp3")), problem => problem.Contains("later than 5 ms"));
+    }
+
+    [Fact]
     public void Missing_sample_is_reported_and_not_written()
     {
         var layers = new[] { new OsuLayer("ghost", OsuSampleSet.Soft, OsuHitsound.Whistle, Path.Combine(_folder, "none.wav"), [1000]) };

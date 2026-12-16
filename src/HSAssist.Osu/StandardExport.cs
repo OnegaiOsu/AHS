@@ -49,6 +49,9 @@ public sealed record StandardExportOptions
     /// </summary>
     public bool StrictHitnormals { get; init; } = true;
 
+    /// <summary>How the hitsound files are written (WAV rate and mono, or MP3).</summary>
+    public SampleFormat Format { get; init; } = SampleFormat.Default;
+
     /// <summary>Hitsound files whose first peak comes later than 5 ms are trimmed so it comes at 1 ms (the ranking rule).</summary>
     public bool TrimLatePeaks { get; init; } = true;
 }
@@ -115,7 +118,7 @@ public static class StandardExport
 
         Directory.CreateDirectory(options.OutputFolder);
         string beatmapPath = WriteBeatmap(engine, options, standard.Events);
-        var files = SampleWriter.WriteSchema(standard.Schema, options.OutputFolder, comparer, warnings, options.SlotEffects, options.TrimLatePeaks);
+        var files = SampleWriter.WriteSchema(standard.Schema, options.OutputFolder, comparer, warnings, options.SlotEffects, options.TrimLatePeaks, options.Format);
         if (options.SchemaPath is not null)
             SchemaFile.Write(options.SchemaPath, standard.Schema);
 

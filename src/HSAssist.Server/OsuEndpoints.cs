@@ -33,6 +33,8 @@ public static class OsuEndpoints
         public bool StrictHitnormals { get; init; } = true;
         /// <summary>Also write the preview difficulty (one object per sound, its own hsa- files) into the mapset.</summary>
         public bool PreviewDifficulty { get; init; }
+        /// <summary>How the hitsound files are written (WAV rate and mono, or MP3).</summary>
+        public SampleFormat Format { get; init; } = SampleFormat.Default;
         /// <summary>Slider ends with no hit are muted.</summary>
         public bool MuteSliderEnds { get; init; }
         /// <summary>How far a quieter sound sharing a moment may be from the loudest (osu! volume) before its level is baked into its file.</summary>
@@ -97,6 +99,7 @@ public static class OsuEndpoints
             HitsOnNoObject = settings.HitsOnNoObject,
             StrictHitnormals = settings.StrictHitnormals,
             PreviewDifficulty = settings.PreviewDifficulty,
+            Format = settings.Format,
             MuteSliderEnds = settings.MuteSliderEnds,
             VolumeTolerance = settings.VolumeTolerance,
             TrimLatePeaks = settings.TrimLatePeaks,

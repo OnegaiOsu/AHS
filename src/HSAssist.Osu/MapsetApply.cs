@@ -48,6 +48,9 @@ public sealed record ApplyOptions
     /// <summary>How far a hit may be from an object and still land on it.</summary>
     public double LeniencyMs { get; init; } = 5;
 
+    /// <summary>See <see cref="StandardExportOptions.Format"/>.</summary>
+    public SampleFormat Format { get; init; } = SampleFormat.Default;
+
     /// <summary>See <see cref="StandardExportOptions.StrictHitnormals"/>.</summary>
     public bool StrictHitnormals { get; init; } = true;
 
@@ -163,6 +166,7 @@ public static class MapsetApply
             VolumeTolerance = options.VolumeTolerance,
             TrimLatePeaks = options.TrimLatePeaks,
             StrictHitnormals = options.StrictHitnormals,
+            Format = options.Format,
         });
         var check = ExportCheck.Run(export, layers);
 

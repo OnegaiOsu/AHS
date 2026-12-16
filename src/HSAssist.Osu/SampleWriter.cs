@@ -16,8 +16,10 @@ internal static class SampleWriter
     private static readonly string[] OsuFormats = [".wav", ".ogg", ".mp3"];
 
     public static IReadOnlyList<string> WriteSchema(SampleSchema schema, string folder,
-        SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null, bool trimLatePeaks = false)
+        SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null, bool trimLatePeaks = false,
+        SampleFormat? format = null)
     {
+        format ??= SampleFormat.Default;
         effects = [.. (effects ?? []).Where(e => !e.Neutral)];
         var written = new List<string>();
         foreach ((string key, var sources) in schema)
@@ -33,7 +35,7 @@ internal static class SampleWriter
 
             string extensionOfSource = valid[0].GetExtension().ToLowerInvariant();
             double? late = trimLatePeaks ? LatePeakMs(valid) : null;
-            if (valid.Count == 1 && effects.Count == 0 && late is null && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
+            if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
             {
                 string name = key + extensionOfSource;
                 File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
@@ -56,6 +58,14 @@ internal static class SampleWriter
                 mix = limiter.Process(mix);
                 if (limiter.LastReductionDb > 0.05)
                     warnings.Add($"{key}.wav: {valid.Count} sounds summed peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
+            }
+            if (format.Mono && mix.ChannelCount > 1) mix = Mono(mix);
+            if (format.Kind == "wav" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);
+            if (format.Kind == "mp3")
+            {
+                Mp3Writer.Write(Path.Combine(folder, key + ".mp3"), mix, format.Mp3Kbps * 1000);
+                written.Add(key + ".mp3");
+                continue;
             }
             int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
             if (clipped > 0)
@@ -100,6 +110,15 @@ internal static class SampleWriter
                     target[i] += source[i] * gain;
             }
         return output;
+    }
+
+    /// <summary>Both channels as one (their average).</summary>
+    private static AudioBuffer Mono(AudioBuffer audio)
+    {
+        var mono = new float[audio.Length];
+        foreach (var channel in audio.Channels)
+            for (int i = 0; i < mono.Length; i++) mono[i] += channel[i] / audio.ChannelCount;
+        return new AudioBuffer(audio.SampleRate, [mono]);
     }
 
     /// <summary>Writes 16-bit PCM and returns how many samples had to be clipped.</summary>
