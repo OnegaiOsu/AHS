@@ -17,7 +17,7 @@ public sealed class ProjectView : Grid
     public ProjectView(Studio studio, Func<double> cursor, Action<double> setCursor)
     {
         _studio = studio;
-        ColumnDefinitions = new ColumnDefinitions("250,4,*");
+        ColumnDefinitions = new ColumnDefinitions("270,4,*");
         RowDefinitions = new RowDefinitions("*,4,230");
 
         Timeline = new Timeline.TimelinePanel(studio, cursor, setCursor);
@@ -52,7 +52,7 @@ public sealed class ProjectView : Grid
 
     private readonly RowDefinition _detailRow;
     private readonly ColumnDefinition _browserColumn;
-    private GridLength _browserWidth = new(250), _detailHeight = new(230);
+    private GridLength _browserWidth = new(270), _detailHeight = new(230);
 
     /// <summary>Ctrl+Alt+B: the browser shown or hidden (its width is kept).</summary>
     public void ToggleBrowser()
@@ -61,6 +61,14 @@ public sealed class ProjectView : Grid
         if (shown) _browserWidth = _browserColumn.Width;
         _browserColumn.Width = shown ? new GridLength(0) : _browserWidth;
         Browser.IsVisible = !shown;
+    }
+
+    /// <summary>The app menu's Timing: the timing editor in the detail view (shown if it was hidden).</summary>
+    public void ShowTiming()
+    {
+        if (_detailRow.Height.Value <= 0) _detailRow.Height = _detailHeight;
+        Detail.IsVisible = true;
+        Detail.ShowTiming();
     }
 
     /// <summary>Ctrl+Alt+3 / Ctrl+Alt+4: the clip or device view; again (already showing it) hides the detail view.</summary>

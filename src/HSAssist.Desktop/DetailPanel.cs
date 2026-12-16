@@ -18,35 +18,43 @@ namespace HSAssist.Desktop;
 
 /// <summary>
 /// Live's detail view, under the arrangement: the selected lane's Clip (its sample box and gain, the
-/// section's hits) or Device chain (its plug-ins and built-in devices). Tab switches between them.
+/// section's hits) or Device chain (its plug-ins and built-in devices). Tab switches between them, as
+/// do the Clip and Device selectors, which sit at the right of the status bar as in Live. Timing opens
+/// here from the app menu.
 /// </summary>
 public sealed class DetailPanel : DockPanel
 {
     private readonly Studio _studio;
     private readonly Func<TimelinePanel> _timeline;
-    private readonly ToggleButton _clipTab = new() { Content = "Clip", IsChecked = true }, _deviceTab = new() { Content = "Device" }, _timingTab = new() { Content = "Timing" };
+    private readonly ToggleButton _clipTab = Selector("Clip", "Clip view (Ctrl+Alt+3, Tab switches)"), _deviceTab = Selector("Device", "Device view (Ctrl+Alt+4, Tab switches)");
+
+    private static ToggleButton Selector(string label, string tip)
+    {
+        var t = new ToggleButton { Content = label, FontSize = 11, Height = 18, MinHeight = 0, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(2) };
+        ToolTip.SetTip(t, tip);
+        return t;
+    }
+
+    /// <summary>The Clip and Device selectors (shown at the right of the status bar).</summary>
+    public Control Selectors { get; }
     private readonly ContentControl _body = new();
     /// <summary>What the detail view shows now (the unattended check).</summary>
     public object? Body => _body.Content;
-    private readonly TextBlock _title = Look.Label("", 13, FontWeight.SemiBold);
+    private readonly TextBlock _title = Look.Label("", 12, FontWeight.SemiBold);
 
     public DetailPanel(Studio studio, Func<TimelinePanel> timeline)
     {
         _studio = studio;
         _timeline = timeline;
         Background = Look.SurfaceBrush;
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(8, 6) };
-        bar.Children.Add(_clipTab);
-        bar.Children.Add(_deviceTab);
-        bar.Children.Add(_timingTab);
-        bar.Children.Add(new Border { Width = 10 });
-        bar.Children.Add(_title);
+        // The title of what shows (the lane, the MIDI track, Timing) in a slim line over it.
+        var bar = new Border { Padding = new Thickness(8, 3), Child = _title };
         SetDock(bar, Dock.Top);
         Children.Add(bar);
         Children.Add(_body);
+        Selectors = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _clipTab, _deviceTab } };
         _clipTab.Click += (_, _) => Show(device: false);
         _deviceTab.Click += (_, _) => Show(device: true);
-        _timingTab.Click += (_, _) => ShowTiming();
     }
 
     private bool _device, _timing;
@@ -81,12 +89,11 @@ public sealed class DetailPanel : DockPanel
     {
         _clipTab.IsChecked = !_device && !_timing;
         _deviceTab.IsChecked = _device && !_timing;
-        _timingTab.IsChecked = _timing;
         var lane = _timeline().Editing.SelectedLane;
         var p = _studio.Project;
         if (p is not null && _timing)
         {
-            _title.Text = "";
+            _title.Text = "Timing";
             _body.Content = new TimingView(_studio, () => _timeline().Rebuild());
             return;
         }

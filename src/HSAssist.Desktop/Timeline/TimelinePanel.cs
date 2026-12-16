@@ -17,7 +17,7 @@ namespace HSAssist.Desktop.Timeline;
 
 /// <summary>
 /// The arrangement: the ruler, the song's waveform, one track per lane (heads on the left), the
-/// playhead over them and a scrollbar under them. Ctrl+wheel zooms around the pointer, Shift+wheel
+/// playhead over them and Live's overview strip above the ruler. Ctrl+wheel zooms around the pointer, Shift+wheel
 /// (or a sideways swipe, or a plain wheel over the ruler) scrolls the song, a plain wheel scrolls
 /// the lanes; + and - zoom, 0 fits the song, F follows the playhead. In the ruler: click to set
 /// where Play starts, drag to select time on every lane, click a section to select it; the loop
@@ -33,11 +33,11 @@ public sealed class TimelinePanel : Grid
     private readonly StackPanel _heads = new(), _tracks = new();
     private readonly Ruler _ruler;
     private readonly Playhead _playhead;
-    private readonly ScrollBar _scroll = new() { Orientation = Orientation.Horizontal, Height = 14, AllowAutoHide = false };
+    private readonly Overview _overview;
     private readonly ScrollViewer _vertical;
     private Waveform? _wave;
     private (double Position, long At, bool Playing) _clock;
-    private bool _animating, _syncingScroll, _simulated;
+    private bool _animating, _simulated;
     /// <summary>The brace was clicked last: the arrows move it.</summary>
     private bool _braceFocus;
     private RulerGesture? _rulerGesture;
@@ -56,14 +56,36 @@ public sealed class TimelinePanel : Grid
         _cursor = cursor;
         _setCursor = setCursor;
         Editing = new Editing(studio, _view);
-        RowDefinitions = new RowDefinitions($"{RulerHeight},*,Auto,Auto");
+        // Rows: the overview, the ruler, the tracks (scrolling), Main (pinned). Above the heads: the
+        // zoom buttons and the grid, where Live keeps its arrangement's view controls.
+        RowDefinitions = new RowDefinitions($"{Overview.StripHeight},{RulerHeight},*,Auto");
         ColumnDefinitions = new ColumnDefinitions($"{HeadWidth},*");
         ClipToBounds = true;
 
-        var rulerHead = new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1), Child = Look.Dim("  Arrangement", 12) };
+        var zoom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
+        foreach (var (icon, tip, act) in new (string, string, Action)[]
+                 {
+                     ("minus", "Zoom out (-)", () => _view.ZoomBy(1 / 1.5, PlayheadX())), ("fit", "Whole song (0)", _view.Fit), ("plus", "Zoom in (+)", () => _view.ZoomBy(1.5, PlayheadX())),
+                 })
+        {
+            var b = Icons.On(new Button { Padding = new Thickness(5, 0), Height = 22, MinHeight = 0 }, icon, tip, 12);
+            b.Click += (_, _) => act();
+            zoom.Children.Add(b);
+        }
+        var viewHead = new StackPanel
+        {
+            Spacing = 3, Margin = new Thickness(6, 4), VerticalAlignment = VerticalAlignment.Center,
+            Children = { zoom, new GridBar(Editing) },
+        };
+        var rulerHead = new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1), Child = viewHead };
+        SetRowSpan(rulerHead, 2);
         Children.Add(rulerHead);
+        _overview = new Overview(studio, _view);
+        SetColumn(_overview, 1);
+        Children.Add(_overview);
         _ruler = new Ruler(studio, _view, () => Editing.Loop is { } l ? (l.Start, l.End, Editing.LoopOn) : null);
         SetColumn(_ruler, 1);
+        SetRow(_ruler, 1);
         Children.Add(_ruler);
 
         var rows = new Grid { ColumnDefinitions = new ColumnDefinitions($"{HeadWidth},*") };
@@ -77,48 +99,27 @@ public sealed class TimelinePanel : Grid
         _heads.AddHandler(PointerMovedEvent, OnHeadsMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         _heads.AddHandler(PointerReleasedEvent, OnHeadsReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         _vertical = new ScrollViewer { Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-        SetRow(_vertical, 1);
+        SetRow(_vertical, 2);
         SetColumnSpan(_vertical, 2);
         Children.Add(_vertical);
 
         _playhead = new Playhead(_view, PlayheadTime, () => _clock.Playing) { IsHitTestVisible = false };
         SetColumn(_playhead, 1);
+        SetRow(_playhead, 1);
         SetRowSpan(_playhead, 3);
         _playhead.ZIndex = 10;
         Children.Add(_playhead);
 
-        var zoomHead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(6, 2) };
-        foreach (var (icon, tip, act) in new (string, string, Action)[]
-                 {
-                     ("minus", "Zoom out (-)", () => _view.ZoomBy(1 / 1.5, PlayheadX())), ("fit", "Whole song (0)", _view.Fit), ("plus", "Zoom in (+)", () => _view.ZoomBy(1.5, PlayheadX())),
-                 })
-        {
-            var b = Icons.On(new Button { Padding = new Thickness(6, 2) }, icon, tip, 13);
-            b.Click += (_, _) => act();
-            zoomHead.Children.Add(b);
-        }
-        // Pinned rows (Main) between the scrolling tracks and the scroll bar.
+        // Pinned rows (Main) under the scrolling tracks, always in view.
         var pinnedRows = new Grid { ColumnDefinitions = new ColumnDefinitions($"{HeadWidth},*") };
         var pinnedBorder = new Border { BorderBrush = Look.LineStrongBrush, BorderThickness = new Thickness(0, 2, 0, 0), Child = pinnedRows };
         pinnedRows.Children.Add(_pinnedHeads);
         SetColumn(_pinnedTracks, 1);
         pinnedRows.Children.Add(_pinnedTracks);
-        SetRow(pinnedBorder, 2);
+        SetRow(pinnedBorder, 3);
         SetColumnSpan(pinnedBorder, 2);
         Children.Add(pinnedBorder);
-        SetRow(zoomHead, 3);
-        Children.Add(zoomHead);
-        // The scroll bar, and the grid bar at its right (as under Live's arrangement).
-        var bottom = new DockPanel();
-        var gridBar = new GridBar(Editing) { Margin = new Thickness(6, 1) };
-        DockPanel.SetDock(gridBar, Dock.Right);
-        bottom.Children.Add(gridBar);
-        bottom.Children.Add(_scroll);
-        SetRow(bottom, 3);
-        SetColumn(bottom, 1);
-        Children.Add(bottom);
 
-        _scroll.Scroll += (_, e) => { if (!_syncingScroll) _view.Set(e.NewValue, _view.PxPerSec); };
         _view.Changed += OnViewChanged;
         _tracks.SizeChanged += (_, e) => _view.SetWidth(e.NewSize.Width);
         studio.StatusChanged += OnStatus;
@@ -706,6 +707,7 @@ public sealed class TimelinePanel : Grid
         }
         var top = new DockPanel { Height = 18 };
         if (controls is not null) { DockPanel.SetDock(controls, Dock.Right); top.Children.Add(controls); }
+        if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); }
         top.Children.Add(name);
         var lines = new StackPanel { Margin = new Thickness(8, 4, 6, 4), Spacing = 3, VerticalAlignment = VerticalAlignment.Top, Children = { top } };
         if (second is not null) lines.Children.Add(second);
@@ -739,6 +741,41 @@ public sealed class TimelinePanel : Grid
             }
         };
         return head;
+    }
+
+    /// <summary>A track's fold arrow (as Live's): folded, the row is one line high; unfolded, it gets its height back.</summary>
+    private Border FoldButton(string key)
+    {
+        bool folded = Folded(key);
+        var button = new Border
+        {
+            Width = 14, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), VerticalAlignment = VerticalAlignment.Center,
+            Child = Icons.Get(folded ? "fold-shut" : "fold-open", 10, Look.MutedBrush),
+        };
+        ToolTip.SetTip(button, folded ? "Unfold" : "Fold");
+        button.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
+            e.Handled = true;
+            ToggleFold(key);
+        };
+        return button;
+    }
+
+    private readonly Dictionary<string, double> _unfolded = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool Folded(string key) => _heights.Of(key, LaneHeight) <= RowHeights.Min + 0.5;
+
+    /// <summary>Folds a track to one line, or gives a folded one back the height it had (else the default).</summary>
+    public void ToggleFold(string key)
+    {
+        if (Folded(key)) SetRowHeight(key, _unfolded.Remove(key, out double h) ? h : LaneHeight);
+        else
+        {
+            _unfolded[key] = _heights.Of(key, LaneHeight);
+            SetRowHeight(key, RowHeights.Min);
+        }
+        Rebuild();
     }
 
     /// <summary>
@@ -833,16 +870,7 @@ public sealed class TimelinePanel : Grid
 
     // ---- View --------------------------------------------------------------------------------
 
-    private void OnViewChanged()
-    {
-        _syncingScroll = true;
-        _scroll.Minimum = 0;
-        _scroll.Maximum = Math.Max(0, _view.Duration - _view.Visible * 0.9);
-        _scroll.ViewportSize = _view.Visible;
-        _scroll.Value = _view.Start;
-        _syncingScroll = false;
-        Redraw();
-    }
+    private void OnViewChanged() => Redraw();
 
     private void OnEditingChanged()
     {
@@ -857,6 +885,7 @@ public sealed class TimelinePanel : Grid
     public void Redraw()
     {
         _ruler.InvalidateVisual();
+        _overview.InvalidateVisual();
         foreach (var child in _tracks.Children.Concat(_pinnedTracks.Children))
             if (child is Border { Child: Panel panel }) foreach (var layer in panel.Children) layer.InvalidateVisual();
             else if (child is Border { Child: Control c }) c.InvalidateVisual();

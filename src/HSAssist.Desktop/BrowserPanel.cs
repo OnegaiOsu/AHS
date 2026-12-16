@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using HSAssist.Osu.Effects;
 using HSAssist.Server;
@@ -11,7 +12,8 @@ using HSAssist.Server;
 namespace HSAssist.Desktop;
 
 /// <summary>
-/// Live's browser, on the left: Samples (the library and the song's own folder, searched; click to
+/// Live's browser, on the left: a column of places (Closest, Samples, Plug-ins) beside one list of
+/// one-line rows, with the highlighted row's folder or maker in the footer. Samples (the library and the song's own folder, searched; click to
 /// hear, double-click or Enter to use on the selected lane, Q too) and Plug-ins (the built-in devices
 /// and every scanned VST3; double-click adds an effect to the selected lane's chain, or makes an
 /// instrument play a MIDI track). Scan finds new plug-ins.
@@ -21,16 +23,43 @@ public sealed class BrowserPanel : DockPanel
     private readonly Studio _studio;
     private readonly Func<string?> _lane;
     private readonly Action _changed;
-    private readonly TextBox _search = new() { PlaceholderText = "Search samples (kick, snare 808…)" };
+    private readonly TextBox _search = new() { PlaceholderText = "Search samples", Classes = { "compact" }, Height = 24 };
     private readonly ListBox _samples = new() { Background = Brushes.Transparent };
     private readonly ListBox _plugins = new() { Background = Brushes.Transparent, IsVisible = false };
     private readonly TreeView _pluginTree = new() { Background = Brushes.Transparent };
-    private readonly TextBox _pluginSearch = new() { PlaceholderText = "Search plug-ins (name, maker, kind)" };
-    private readonly CheckBox _closest = new() { Content = "Closest sound to the lane first", IsChecked = true, FontSize = 12 };
+    private readonly TextBox _pluginSearch = new() { PlaceholderText = "Search plug-ins", Classes = { "compact" }, Height = 24 };
+    /// <summary>The Closest place: with no search, samples sorted by how close they sound to the selected lane.</summary>
+    private readonly CheckBox _closest = new() { IsChecked = true };
     private List<PluginItem> _pluginItems = [];
     private readonly TextBlock _hint = Look.Dim("", 11);
-    private readonly Button _scan = new() { Content = "Scan", FontSize = 12 };
-    private readonly ToggleButton _samplesTab = new() { Content = "Samples", IsChecked = true }, _pluginsTab = new() { Content = "Plug-ins" };
+    /// <summary>The highlighted row's folder (a sample) or maker and kind (a plug-in).</summary>
+    private readonly TextBlock _detail = new() { FontSize = 11, Foreground = Look.FaintBrush, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly Button _scan = new() { Content = "Scan", FontSize = 11, Height = 24, MinHeight = 0, Padding = new Thickness(8, 0) };
+    private readonly ToggleButton _closestTab = Place("Closest"), _samplesTab = Place("Samples"), _pluginsTab = Place("Plug-ins");
+
+    /// <summary>One place in the left column: a full-width, one-line toggle.</summary>
+    private static ToggleButton Place(string name) => new()
+    {
+        Content = name, FontSize = 12, Height = 22, MinHeight = 0, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(0),
+        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+        Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+    };
+
+    /// <summary>One-line rows, about 20 px each (Fluent's list and tree rows are 32 px and more).</summary>
+    private static void Dense(Control list)
+    {
+        list.Resources["TreeViewItemMinHeight"] = 20.0;
+        list.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>())
+        {
+            Setters = { new Avalonia.Styling.Setter(ListBoxItem.PaddingProperty, new Thickness(8, 2)), new Avalonia.Styling.Setter(MinHeightProperty, 0.0) },
+        });
+        list.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<TreeViewItem>())
+        {
+            Setters = { new Avalonia.Styling.Setter(MinHeightProperty, 0.0) },
+        });
+    }
+
+    private static readonly IBrush PlaceOn = Look.AccentSoftBrush;
     private DispatcherTimer? _searchDelay, _scanWatch;
 
     private sealed record PluginItem(string Path, string ClassId, string Name, string Detail, bool Instrument)
@@ -44,26 +73,34 @@ public sealed class BrowserPanel : DockPanel
         _lane = selectedLane;
         _changed = changed;
         Background = Look.SurfaceBrush;
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Margin = new Thickness(8, 8, 8, 4) };
-        tabs.Children.Add(_samplesTab);
-        tabs.Children.Add(_pluginsTab);
-        SetDock(tabs, Dock.Top);
-        Children.Add(tabs);
-        SetDock(_hint, Dock.Bottom);
-        _hint.Margin = new Thickness(8, 4);
-        _hint.TextWrapping = TextWrapping.Wrap;
-        Children.Add(_hint);
+        // Footer: the highlighted row's folder, then what a double-click does.
+        var footer = new StackPanel { Margin = new Thickness(8, 4), Spacing = 1, Children = { _detail, _hint } };
+        _hint.TextTrimming = TextTrimming.CharacterEllipsis;
+        var footerBox = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 1, 0, 0), Child = footer };
+        SetDock(footerBox, Dock.Bottom);
+        Children.Add(footerBox);
 
-        var samples = new DockPanel { Margin = new Thickness(8, 0) };
-        SetDock(_search, Dock.Top);
-        samples.Children.Add(_search);
-        SetDock(_closest, Dock.Top);
-        ToolTip.SetTip(_closest, "Sort by how close each sample sounds to the selected lane");
-        samples.Children.Add(_closest);
+        // The places column, as Live's sidebar.
+        var places = new StackPanel { Width = 76, Margin = new Thickness(0, 4), Children = { _closestTab, _samplesTab, _pluginsTab } };
+        ToolTip.SetTip(_closestTab, "Samples that sound closest to the selected lane");
+        ToolTip.SetTip(_samplesTab, "The sample library and the song's folder");
+        ToolTip.SetTip(_pluginsTab, "Built-in devices and VST3 plug-ins");
+        var placesBox = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = places };
+        SetDock(placesBox, Dock.Left);
+        Children.Add(placesBox);
+
+        Dense(_samples);
+        Dense(_plugins);
+        Dense(_pluginTree);
+        var samples = new DockPanel();
+        var sampleTop = new Border { Padding = new Thickness(4), Child = _search };
+        SetDock(sampleTop, Dock.Top);
+        samples.Children.Add(sampleTop);
         samples.Children.Add(_samples);
-        var plugins = new DockPanel { Margin = new Thickness(8, 0), IsVisible = false };
-        var pluginTop = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+        var plugins = new DockPanel { IsVisible = false };
+        var pluginTop = new DockPanel { Margin = new Thickness(4) };
         SetDock(_scan, Dock.Right);
+        _scan.Margin = new Thickness(4, 0, 0, 0);
         pluginTop.Children.Add(_scan);
         pluginTop.Children.Add(_pluginSearch);
         SetDock(pluginTop, Dock.Top);
@@ -74,25 +111,34 @@ public sealed class BrowserPanel : DockPanel
         body.Children.Add(plugins);
         Children.Add(body);
 
+        void Light()
+        {
+            foreach (var t in new[] { _closestTab, _samplesTab, _pluginsTab })
+            {
+                t.Background = t.IsChecked == true ? PlaceOn : Brushes.Transparent;
+                t.Foreground = t.IsChecked == true ? Look.AccentBrush : Look.InkBrush;
+            }
+        }
         _showTab = showPlugins =>
         {
             _pluginsTab.IsChecked = showPlugins;
-            _samplesTab.IsChecked = !showPlugins;
+            _samplesTab.IsChecked = !showPlugins && _closest.IsChecked != true;
+            _closestTab.IsChecked = !showPlugins && _closest.IsChecked == true;
             samples.IsVisible = !showPlugins;
             plugins.IsVisible = showPlugins;
+            _detail.Text = "";
+            Light();
             if (showPlugins) LoadPlugins();
         };
-        _samplesTab.Click += (_, _) => _showTab(false);
+        _closestTab.Click += (_, _) => { _closest.IsChecked = true; _showTab(false); };
+        _samplesTab.Click += (_, _) => { _closest.IsChecked = false; _showTab(false); };
         _pluginsTab.Click += (_, _) => _showTab(true);
+        _showTab(false);
 
         // A recycled row is built with no item while the list changes under it (tabs, search, UI size
         // in quick succession crashed here): such a row is empty until it gets an item.
-        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SampleEntry>((e, _) => e is null ? new Panel() : new StackPanel
-        {
-            Margin = new Thickness(0, 1),
-            Children = { new TextBlock { Text = e.Name, FontSize = 12 }, new TextBlock { Text = e.Folder, FontSize = 10, Foreground = Look.FaintBrush, TextTrimming = TextTrimming.CharacterEllipsis } },
-        });
-        _samples.SelectionChanged += (_, _) => { if (_samples.SelectedItem is SampleEntry e) Audition(e); };
+        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SampleEntry>((e, _) => e is null ? new Panel() : Row(e.Name, e.Folder, Look.InkBrush));
+        _samples.SelectionChanged += (_, _) => { if (_samples.SelectedItem is SampleEntry e) { _detail.Text = e.Folder; Audition(e); } };
         _samples.DoubleTapped += (_, _) => UseSelected();
         _samples.KeyDown += (_, e) =>
         {
@@ -111,11 +157,9 @@ public sealed class BrowserPanel : DockPanel
             _searchDelay.Tick += (_, _) => { _searchDelay!.Stop(); Search(); };
             _searchDelay.Start();
         };
-        _plugins.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<PluginItem>((p, _) => p is null ? new Panel() : new StackPanel
-        {
-            Margin = new Thickness(0, 1),
-            Children = { new TextBlock { Text = p.Name, FontSize = 12, Foreground = p.Instrument ? Look.AccentBrush : Look.InkBrush }, new TextBlock { Text = p.Detail, FontSize = 10, Foreground = Look.FaintBrush } },
-        });
+        _plugins.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<PluginItem>((p, _) => p is null ? new Panel() : Row(p.Name, p.Detail, p.Instrument ? Look.AccentBrush : Look.InkBrush));
+        _plugins.SelectionChanged += (_, _) => { if (_plugins.SelectedItem is PluginItem p) _detail.Text = p.Detail; };
+        _pluginTree.SelectionChanged += (_, _) => { if (_pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem p }) _detail.Text = p.Detail; };
         _plugins.DoubleTapped += (_, _) => AddSelectedPlugin();
         _pluginTree.DoubleTapped += (_, _) => { if (_pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem }) AddSelectedPlugin(); };
         _pluginTree.KeyDown += (_, e) => { if (e.Key == Key.Enter && _pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem }) { AddSelectedPlugin(); e.Handled = true; } };
@@ -129,6 +173,14 @@ public sealed class BrowserPanel : DockPanel
     }
 
     private readonly Action<bool> _showTab;
+
+    /// <summary>A one-line row: the name, its folder or maker in the tooltip and the footer.</summary>
+    private static TextBlock Row(string name, string detail, IBrush ink)
+    {
+        var t = new TextBlock { Text = name, FontSize = 12, Foreground = ink, TextTrimming = TextTrimming.CharacterEllipsis };
+        ToolTip.SetTip(t, detail);
+        return t;
+    }
 
     /// <summary>The Samples or Plug-ins tab (as its button does; the unattended stress check).</summary>
     public void ShowTab(bool plugins) => _showTab(plugins);
@@ -287,15 +339,7 @@ public sealed class BrowserPanel : DockPanel
 
     private static Control Folder(string name) => new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeight.SemiBold };
 
-    private static TreeViewItem Leaf(PluginItem p) => new()
-    {
-        Tag = p,
-        Header = new StackPanel
-        {
-            Margin = new Thickness(0, 1),
-            Children = { new TextBlock { Text = p.Name, FontSize = 12, Foreground = p.Instrument ? Look.AccentBrush : Look.InkBrush }, new TextBlock { Text = p.Detail, FontSize = 10, Foreground = Look.FaintBrush } },
-        },
-    };
+    private static TreeViewItem Leaf(PluginItem p) => new() { Tag = p, Header = Row(p.Name, p.Detail, p.Instrument ? Look.AccentBrush : Look.InkBrush) };
 
     private void WatchScan()
     {

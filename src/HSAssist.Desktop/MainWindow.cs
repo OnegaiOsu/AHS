@@ -156,6 +156,9 @@ public sealed class MainWindow : Window
             Item("Save", "Ctrl+S", _studio.Save, Open),
             Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
             Item("Open project folder", null, OpenProjectFolder, Open),
+            Item("Undo", "Ctrl+Z", () => Step(undo: true), () => Open() && _studio.Project?.UndoLabel is not null),
+            Item("Redo", "Ctrl+Y", () => Step(undo: false), () => Open() && _studio.Project?.RedoLabel is not null),
+            Item("Timing", null, () => (_content.Content as ProjectView)?.ShowTiming(), Open),
             Item("Export to osu!…", "Ctrl+Shift+R", () => _ = ExportOsu(), Open),
             Item("Export MIDI", null, ExportMidi, Open),
             Item("Export MP3 (what you hear)", null, ExportMp3, Open),
@@ -211,6 +214,7 @@ public sealed class MainWindow : Window
     {
         if (_studio.Status?.Playing == true) _studio.Stop();
         _content.Content = new OpenScreen(_studio, OpenFolder, Import);
+        _status.ShowViews(null);
         _transport.Refresh();
     }
 
@@ -242,6 +246,7 @@ public sealed class MainWindow : Window
         view.Timeline.GhostsToggled += _ => _transport.Refresh();
         view.Timeline.RecordingChanged += _transport.ShowRecording;
         _content.Content = view;
+        _status.ShowViews(view.Detail.Selectors);
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
     }
@@ -290,29 +295,36 @@ public sealed class MainWindow : Window
     }
 }
 
-/// <summary>Play and stop, the position (bars and time), tempo, Live state, undo and redo, settings.</summary>
+/// <summary>
+/// The control bar, one 32 px row grouped as in Live: the menu, tempo and metronome on the left;
+/// transport, position, loop and Follow in the middle; ghosts, the output, the global volume,
+/// export and settings on the right. Undo and redo are in the menu and on Ctrl+Z / Ctrl+Y.
+/// </summary>
 public sealed class TransportBar : Border
 {
     private readonly Studio _studio;
     private readonly Func<double> _cursor;
     private readonly Func<ProjectView?> _view;
-    private readonly Button _play = new() { Content = Icons.Get("play", 15), Classes = { "primary" }, MinWidth = 40, Padding = new Thickness(10, 5) };
-    private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, MinWidth = 190 };
-    private readonly TextBlock _tempo = Look.Dim("");
-    private readonly Button _undo = Icons.On(new Button { Padding = new Thickness(7, 5) }, "undo", "Undo (Ctrl+Z)"), _redo = Icons.On(new Button { Padding = new Thickness(7, 5) }, "redo", "Redo (Ctrl+Y)");
+    /// <summary>Every control in the bar is this tall (the design system's control size).</summary>
+    public const double ControlHeight = 24;
+    private readonly Button _play = new() { Content = Icons.Get("play", 14), Classes = { "primary" }, MinWidth = 36, Padding = new Thickness(8, 0) };
+    private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _clock = new() { FontFamily = Look.Mono, FontSize = 12, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _tempo = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _meter = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = Tool("loop", "solid"), _follow = Tool("follow", on: true), _click = Tool("metronome"),
         _countIn = Tool("count-in"), _ghosts = Tool("ghost", on: true), _rec = Tool("record", "rec"), _recQuantise = Tool("quantise");
 
     /// <summary>An icon-only transport toggle (its tooltip is set where it is wired).</summary>
     private static Avalonia.Controls.Primitives.ToggleButton Tool(string icon, string? style = null, bool on = false)
     {
-        var t = new Avalonia.Controls.Primitives.ToggleButton { Content = icon == "record" ? Icons.Get(icon, 12, Look.RecordBrush) : Icons.Get(icon, 15), IsChecked = on, Padding = new Thickness(7, 5) };
+        var t = new Avalonia.Controls.Primitives.ToggleButton { Content = icon == "record" ? Icons.Get(icon, 12, Look.RecordBrush) : Icons.Get(icon, 14), IsChecked = on, Padding = new Thickness(6, 0) };
         if (style is not null) t.Classes.Add(style);
         return t;
     }
     /// <summary>The master volume (Main's volume box, kept with the project), as a lane's box.</summary>
     private readonly ContentControl _masterBox = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _masterLabel = Look.Dim("Global", 12);
+    private readonly TextBlock _masterLabel = Look.Dim("Global", 11);
 
     /// <summary>Live's Re-Enable Automation: lit while any automated control is overridden by hand.</summary>
     private readonly Button _reenable = new() { Content = "Re-enable", IsVisible = false };
@@ -328,16 +340,15 @@ public sealed class TransportBar : Border
         Background = Look.SurfaceBrush;
         BorderBrush = Look.LineBrush;
         BorderThickness = new Thickness(0, 0, 0, 1);
-        Padding = new Thickness(10, 6);
-        var home = new Button { Content = Icons.WithLabel("menu", "HSAssist") };
+        Height = 32;
+        Padding = new Thickness(8, 0);
+        var home = new Button { Content = Icons.WithLabel("menu", "HSAssist"), Padding = new Thickness(8, 0) };
         home.Flyout = new MenuFlyout { ItemsSource = menu };
-        var toStart = new Button { Content = Icons.Get("to-start", 14), Padding = new Thickness(7, 5) };
+        var toStart = new Button { Content = Icons.Get("to-start", 14), Padding = new Thickness(6, 0) };
         ToolTip.SetTip(toStart, "To start (Home)");
         toStart.Click += (_, _) => { if (studio.Project is { } p && studio.Status?.Playing == true) studio.Background(() => studio.Engine.Play(p, 0, studio.Mix()), "Play"); };
         _play.Click += (_, _) => studio.PlayStop(_cursor());
         ToolTip.SetTip(_play, "Play / stop (Space)");
-        _undo.Click += (_, _) => { studio.Undo(); Undone?.Invoke(); };
-        _redo.Click += (_, _) => { studio.Redo(); Undone?.Invoke(); };
         ToolTip.SetTip(_loop, "Loop (Ctrl+L)");
         _loop.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) { if (e.Loop is null) e.LoopSelection(_cursor()); else e.SwitchLoop(); } Refresh(); };
         ToolTip.SetTip(_follow, "Follow (F)");
@@ -366,23 +377,19 @@ public sealed class TransportBar : Border
             studio.Say($"Automation re-enabled on {n} control{(n == 1 ? "" : "s")}.", info: true);
         };
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
-        var export = new Button { Content = Icons.WithLabel("export", "Export to osu!"), Classes = { "primary" } };
+        var export = new Button { Content = Icons.WithLabel("export", "Export to osu!"), Classes = { "primary" }, Padding = new Thickness(8, 0) };
         ToolTip.SetTip(export, "Ctrl+Shift+R");
         export.Click += (_, _) => (menu.First(m => m.Header as string == "Export to osu!…")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
-        var gear = new Button { Content = Icons.Get("settings", 15), Padding = new Thickness(7, 5) };
+        var gear = new Button { Content = Icons.Get("settings", 14), Padding = new Thickness(6, 0) };
         ToolTip.SetTip(gear, "Settings (Ctrl+,)");
         gear.Click += (_, _) => settings();
-        var bar = new DockPanel { LastChildFill = false };
-        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn, Gap(4), _rec, Gap(2), _recQuantise, Gap(4), _ghosts, Gap(10), _reenable })
-        {
-            DockPanel.SetDock(c, Dock.Left);
-            bar.Children.Add(c);
-        }
-        foreach (var c in new Control[] { gear, Gap(8), export, Gap(8), _redo, Gap(4), _undo, Gap(12), _masterBox, Gap(4), _masterLabel, Gap(12), _live })
-        {
-            DockPanel.SetDock(c, Dock.Right);
-            bar.Children.Add(c);
-        }
+        ToolTip.SetTip(_tempo, "Tempo, from the project's timing");
+        ToolTip.SetTip(_position, "Bar . beat . sixteenth");
+        // Three groups; the middle one stays centred in the window whatever the sides hold.
+        var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*") };
+        bar.Children.Add(Group(HorizontalAlignment.Left, 0, home, Gap(16), _tempo, Look.Dim("BPM", 11), Gap(6), _meter, Gap(12), _click, _countIn));
+        bar.Children.Add(Group(HorizontalAlignment.Center, 1, toStart, _play, _rec, _recQuantise, Gap(12), _position, Gap(8), _clock, Gap(16), _loop, _follow));
+        bar.Children.Add(Group(HorizontalAlignment.Right, 2, _ghosts, _reenable, Gap(12), _live, Gap(12), _masterLabel, _masterBox, Gap(12), export, gear));
         Child = bar;
         Refresh();
     }
@@ -400,15 +407,24 @@ public sealed class TransportBar : Border
 
     private static Control Gap(double width) => new Border { Width = width };
 
+    /// <summary>One group of the bar: its controls side by side, each one control high.</summary>
+    private static StackPanel Group(HorizontalAlignment align, int column, params Control[] controls)
+    {
+        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = align, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = false };
+        foreach (var c in controls)
+        {
+            if (c is Button or Avalonia.Controls.Primitives.ToggleButton) { c.Height = ControlHeight; c.MinHeight = 0; c.VerticalAlignment = VerticalAlignment.Center; }
+            group.Children.Add(c);
+        }
+        Grid.SetColumn(group, column);
+        return group;
+    }
+
     /// <summary>After opening a project, an edit or an undo: what can be undone, and the tempo.</summary>
     public void Refresh()
     {
         var p = _studio.Project;
         _play.IsEnabled = p is not null;
-        _undo.IsEnabled = p?.UndoLabel is not null;
-        _redo.IsEnabled = p?.RedoLabel is not null;
-        ToolTip.SetTip(_undo, p?.UndoLabel is { } u ? $"Undo: {u} (Ctrl+Z)" : "Nothing to undo");
-        ToolTip.SetTip(_redo, p?.RedoLabel is { } r ? $"Redo: {r} (Ctrl+Y)" : "Nothing to redo");
         _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
         _ghosts.IsChecked = _view()?.Timeline.Editing.ShowGhosts != false;
         // The global box: the song, the stems and Main together (built again, so it follows undo).
@@ -425,7 +441,8 @@ public sealed class TransportBar : Border
         int overridden = p is null ? 0 : AutomationEndpoints.OverriddenCount(p);
         _reenable.IsVisible = overridden > 0;
         ToolTip.SetTip(_reenable, $"{overridden} overridden");
-        _tempo.Text = p is null ? "" : $"{Tempo(p):0.##} BPM  {p.Grid.BeatsPerBar}/4";
+        _tempo.Text = p is null ? "" : $"{Tempo(p):0.00}";
+        _meter.Text = p is null ? "" : $"{p.Grid.BeatsPerBar}/4";
         ShowCursor(_cursor());
     }
 
@@ -440,11 +457,12 @@ public sealed class TransportBar : Border
     public void ShowCursor(double seconds)
     {
         var p = _studio.Project;
-        if (p is null) { _position.Text = ""; return; }
+        if (p is null) { _position.Text = _clock.Text = ""; return; }
         double beat = p.Grid.BeatPosition(Math.Max(0, seconds));
         int bar = (int)Math.Floor(beat / p.Grid.BeatsPerBar) + 1, inBar = (int)Math.Floor(beat % p.Grid.BeatsPerBar) + 1;
         int sixteenth = (int)Math.Floor((beat - Math.Floor(beat)) * 4) + 1;
-        _position.Text = $"{bar,3}.{inBar}.{sixteenth}   {Clock(seconds)}";
+        _position.Text = $"{bar,3}.{inBar}.{sixteenth}";
+        _clock.Text = Clock(seconds);
     }
 
     private static double Tempo(ProjectSession p)
@@ -468,6 +486,8 @@ public sealed class StatusBar : Border
 {
     private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _right = Look.Dim("", 11);
+    /// <summary>The detail view's Clip and Device selectors, at the far right as in Live.</summary>
+    private readonly ContentControl _views = new() { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _budget = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
     /// <summary>The export count was clicked: open the export.</summary>
     public event Action? ExportClicked;
@@ -480,8 +500,10 @@ public sealed class StatusBar : Border
         Background = Look.SurfaceBrush;
         BorderBrush = Look.LineBrush;
         BorderThickness = new Thickness(0, 1, 0, 0);
-        Padding = new Thickness(10, 3);
+        Padding = new Thickness(10, 2);
         var bar = new DockPanel();
+        DockPanel.SetDock(_views, Dock.Right);
+        bar.Children.Add(_views);
         DockPanel.SetDock(_right, Dock.Right);
         bar.Children.Add(_right);
         DockPanel.SetDock(_budget, Dock.Right);
@@ -506,6 +528,9 @@ public sealed class StatusBar : Border
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
     }
+
+    /// <summary>The detail view's selectors (none without a project).</summary>
+    public void ShowViews(Control? selectors) => _views.Content = selectors;
 
     /// <summary>What the osu! export needs, counted as it counts them (as the web build's status bar showed).</summary>
     public void ShowBudget(AutomationBudget? b)
