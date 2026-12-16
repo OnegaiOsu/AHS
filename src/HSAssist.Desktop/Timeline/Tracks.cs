@@ -20,7 +20,7 @@ public static class Paints
 
     public static SKColor Lane(string type) => Sk(Look.LaneDefaults.TryGetValue(type, out var c) ? c : Look.LaneDefaults["perc"]);
     /// <summary>A lane's colour: its own (picked from the palette), else its type's.</summary>
-    public static SKColor Of(HSAssist.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(own, out var c) ? c : Lane(lane.Type);
+    public static SKColor Of(HSAssist.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var c) ? c : Lane(lane.Type);
 
     public static readonly SKFont Small = new(SKTypeface.FromFamilyName("Segoe UI"), 11), Normal = new(SKTypeface.FromFamilyName("Segoe UI"), 12);
 
