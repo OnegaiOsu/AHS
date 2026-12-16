@@ -167,7 +167,7 @@ public sealed class ExportDialog : Window
         };
         mode.SelectionChanged += (_, _) => { var m = mode.SelectedIndex == 0 ? CopyMode.Smart : CopyMode.OverwriteEverything; if (m != s.Mode) Update(s with { Mode = m, HitsOnNoObject = m == CopyMode.Smart && s.HitsOnNoObject }); };
         _root.Children.Add(mode);
-        var noObject = new CheckBox { Content = "Hits on no object sound through slider ticks and bodies (off: they are dropped; smart mode only)", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
+        var noObject = new CheckBox { Content = "Hits off objects play on slider ticks and bodies", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
         var velocity = new ComboBox { ItemsSource = new[] { "Volume from velocity: off (fewest files)", "2 steps", "4 steps (more indices and files)" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
@@ -193,7 +193,7 @@ public sealed class ExportDialog : Window
         // ---- Dry run, write, backups ----
         var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", Classes = { "primary" }, IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0 };
         dryRun.Click += (_, _) => DryRun();
-        _root.Children.Add(Row(dryRun, Look.Dim("Works everything out on copies in the project folder. Nothing in the mapset changes.")));
+        _root.Children.Add(Row(dryRun, Look.Dim("Dry run: the mapset is not changed.")));
         _root.Children.Add(_report);
         var backups = MapsetApply.Backups(OsuEndpoints.WorkFolder(p));
         if (backups.Count > 0)
@@ -253,12 +253,12 @@ public sealed class ExportDialog : Window
             try
             {
                 var result = OsuEndpoints.Write(P);
-                _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed. The backup can be restored here.", info: true, reveal: result.BackupFolder);
+                _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed.", info: true, reveal: result.BackupFolder);
                 _planned = false;
                 Build();
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _studio.Say(e.Message); }
         };
-        _report.Children.Add(Row(write, Look.Dim("Backs up every file it replaces or removes first. Close the mapset in the osu! editor before writing.")));
+        _report.Children.Add(Row(write, Look.Dim("Backs up first. Close the map in the osu! editor.")));
     }
 }

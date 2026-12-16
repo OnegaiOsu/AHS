@@ -169,7 +169,7 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     public string Copy()
     {
-        if (Selection is not { } s) return "Select a time range first: drag over a lane (or the ruler for every lane).";
+        if (Selection is not { } s) return "Select a time range first.";
         _clipboard = (s.Length, HitsIn(Lanes, s, 0));
         return $"Copied {Count(_clipboard.Value.Lanes)} hits from {_clipboard.Value.Lanes.Count} lane(s).";
     }
@@ -190,13 +190,13 @@ public sealed class Editing(Studio studio, TimelineView view)
     /// <summary>At the selection's start, else at <paramref name="playhead"/>; one lane copied goes into the selected lane, several into the same lanes.</summary>
     public string Paste(double playhead)
     {
-        if (_clipboard is not { } clip) return "Nothing copied yet: select a time range and press Ctrl+C.";
+        if (_clipboard is not { } clip) return "Nothing copied.";
         double at = Selection?.Start ?? SnapTime(playhead);
         var copied = clip.Lanes.ToList();
         var targets = copied.Count == 1 && SelectedLane is { } lane && LaneIds.Contains(lane, StringComparer.OrdinalIgnoreCase)
             ? [new KeyValuePair<string, List<double>>(lane, copied[0].Value)]
             : copied.Where(c => LaneIds.Contains(c.Key, StringComparer.OrdinalIgnoreCase)).ToList();
-        if (targets.Count == 0) return "The copied lanes are gone: select a lane to paste into.";
+        if (targets.Count == 0) return "Select a lane to paste into.";
         var lanes = targets.ToDictionary(t => t.Key, t => t.Value.Select(x => x + at).ToList());
         string message = Edit(p => $"Pasted {p.PasteHits(lanes, at, at + clip.Length)} hits.");
         Select(new Span(at, at + clip.Length), lanes.Keys.ToList());

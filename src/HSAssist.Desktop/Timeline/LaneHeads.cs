@@ -363,7 +363,7 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
             AutomationEndpoints.SetOverride(p, key, true);
             _checked = 0;
             studio.Changed();
-            say($"{what} automation overridden: right-click the box to re-enable it.");
+            say($"{what}: automation overridden.");
         };
         var reenable = new MenuItem { Header = "Re-enable Automation" };
         reenable.Click += (_, _) =>

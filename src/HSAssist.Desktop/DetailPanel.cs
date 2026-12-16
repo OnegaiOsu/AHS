@@ -101,14 +101,14 @@ public sealed class DetailPanel : DockPanel
         {
             _title.Text = "Main";
             _body.Content = _device ? new DeviceView(_studio, lane, Refresh, _timeline)
-                : new TextBlock { Text = "Main has no clip. Its devices (the Device tab, or double-click a plug-in in the browser) follow every lane's own, and its automation (A) rides on every lane's: volumes multiply, pans and pitches add. Heard in playback; the osu! export does not use Main yet.", Foreground = Look.MutedBrush, Margin = new Thickness(12), TextWrapping = TextWrapping.Wrap };
+                : new TextBlock { Text = "Main has no clip.", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
             return;
         }
         var entry = p?.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase));
         if (p is null || entry is null)
         {
             _title.Text = "";
-            _body.Content = new TextBlock { Text = "Click a lane's head to see its clip and its devices here.", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
+            _body.Content = new TextBlock { Text = "No track selected", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
             return;
         }
         _title.Text = entry.Name ?? entry.Id;
@@ -134,18 +134,18 @@ public sealed class ClipView : DockPanel
         var play = new Button { Content = Icons.WithLabel("play", "Play", 12), IsEnabled = sample is not null };
         var swap = new Button { Content = "Sample…" };
         var gain = new Timeline.DragBox(trim.GainDb, -60, 24, 0, 0.25, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), Timeline.DragBox.VolumeFill,
-                                        "The clip's gain in dB: drag up or down (Shift: fine), double-click for 0") { Width = 44, VerticalAlignment = VerticalAlignment.Center };
+                                        "Gain (double-click: 0 dB)") { Width = 44, VerticalAlignment = VerticalAlignment.Center };
         var draw = new ToggleButton { Content = "Draw (B)", IsChecked = timeline.Editing.DrawMode };
         var quantise = new Button { Content = "Quantise section" };
-        ToolTip.SetTip(quantise, "Move this lane's hits in the section at the start point onto the grid (one undo step)");
-        ToolTip.SetTip(draw, "Draw mode: a drag on a lane places a hit on every grid cell it crosses");
+        ToolTip.SetTip(quantise, "Quantise this section");
+        ToolTip.SetTip(draw, "Draw mode (B)");
         tools.Children.Add(play);
         tools.Children.Add(swap);
         tools.Children.Add(Look.Dim("Gain dB"));
         tools.Children.Add(gain);
         tools.Children.Add(draw);
         tools.Children.Add(quantise);
-        tools.Children.Add(Look.Dim(sample is null ? "No sample: drop a .wav on the lane, or use the browser." : Path.GetFileName(sample), 11));
+        tools.Children.Add(Look.Dim(sample is null ? "No sample" : Path.GetFileName(sample), 11));
 
         var box = new SampleBox(sample, trim);
         var readout = new TextBlock { FontFamily = Look.Mono, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
@@ -159,7 +159,7 @@ public sealed class ClipView : DockPanel
             var (start, end, peak) = box.Readout();
             readout.Text = $"{start:0.#}–{end:0.#} ms   peak +{peak:0.#} ms";
             readout.Foreground = peak > 5 ? Look.FlagBrush : Look.MutedBrush;
-            ToolTip.SetTip(readout, peak > 5 ? "osu! wants the loudest point within 5 ms of the start: move the start later" : "The loudest point is within 5 ms of the start, as osu! wants");
+            ToolTip.SetTip(readout, peak > 5 ? "Peak over 5 ms from the start: move the start later" : "Peak within 5 ms");
         }
         ShowReadout();
         Children.Add(new Border { Margin = new Thickness(8, 0, 8, 8), Background = Look.SunkenBrush, Child = box });
@@ -185,7 +185,7 @@ public sealed class ClipView : DockPanel
             if (p.Plan().FirstOrDefault(s => at >= s.Start && at < s.End) is not { } section) return;
             int moved = p.QuantiseHits(lane, section.Start, section.End, timeline.Editing.Division(p.Grid));
             studio.Changed();
-            studio.Say($"Quantised {lane} in {section.Name}: {moved} hits moved.", info: true);
+            studio.Say($"Quantised {moved} hits.", info: true);
         };
     }
 }
@@ -317,32 +317,32 @@ public sealed class DeviceView : ScrollViewer
         var chain = Chains.Load(p).Of(lane);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
         if (chain.Instrument is { } instrument) row.Children.Add(InstrumentPanel(instrument));
-        else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane", "after its own devices"));
-        else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "Instrument", Midi.MidiStore.TrackOf(lane) is null ? "box · pitch" : "double-click one in Plug-ins"));
+        else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane", ""));
+        else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "Instrument", Midi.MidiStore.TrackOf(lane) is null ? "box · pitch" : "none"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
         if (chain.Devices.Count == 0)
-            row.Children.Add(new TextBlock { Text = $"No devices: double-click a plug-in or built-in device in the browser's Plug-ins to process {lane}'s sample.", Foreground = Look.MutedBrush, Width = 260, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(Fixed("Pan", "baked last"));
+            row.Children.Add(new TextBlock { Text = "Drop devices here", Foreground = Look.MutedBrush, Width = 160, VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(Fixed("Pan", ""));
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id)
         {
             var hear = new Button { Content = Icons.WithLabel("hear", "Hear") };
-            ToolTip.SetTip(hear, "The lane's sample through its devices as they are set now (open windows included)");
+            ToolTip.SetTip(hear, "Hear the sample through the devices");
             hear.Click += (_, _) => Run(async () => { var notes = await Chains.Audition(p, studio.Plugins, studio.Engine, lane); if (notes.Count > 0) studio.Say(string.Join(" ", notes)); });
             actions.Children.Add(hear);
             var compare = new Button { Content = "Live vs export" };
-            ToolTip.SetTip(compare, "Play 8 s from the start point both ways, live (one chain for all hits) and as the export renders it (each hit alone), and compare");
+            ToolTip.SetTip(compare, "Compare 8 s live and exported");
             compare.Click += (_, _) => Run(async () =>
             {
                 double start = Math.Max(0, _timeline().StartPoint() - 1);
                 var rows = await Task.Run(() => HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, start, 8));
                 var row = rows.FirstOrDefault(r => string.Equals(r.Lane, lane, StringComparison.OrdinalIgnoreCase));
                 studio.Say(row is null ? $"{lane} has no hits there."
-                    : $"Live vs export on {lane} ({row.Hits} hits, 8 s): level {row.LevelDifferenceDb:+0.0;-0.0} dB, difference {row.ResidualDb:0.0} dB under the export{(row.ResidualDb > -20 ? " (audibly different)" : row.ResidualDb > -40 ? " (slightly)" : " (the same)")}.", info: true);
+                    : $"Live vs export: {row.LevelDifferenceDb:+0.0;-0.0} dB level, difference {row.ResidualDb:0.0} dB{(row.ResidualDb > -20 ? " (audible)" : row.ResidualDb > -40 ? " (slight)" : " (same)")}.", info: true);
             });
             actions.Children.Add(compare);
             var reroll = new Button { Content = chain.Roll > 0 ? $"Re-roll ({chain.Roll})" : "Re-roll" };
-            ToolTip.SetTip(reroll, "Render every sound of this lane anew on the next export");
+            ToolTip.SetTip(reroll, "Render again on the next export");
             reroll.Click += (_, _) => Run(() => { Chains.Reroll(p, lane); return Task.CompletedTask; });
             actions.Children.Add(reroll);
         }
@@ -356,7 +356,7 @@ public sealed class DeviceView : ScrollViewer
         var p = _studio.Project!;
         bool open = _studio.Plugins.IsOpen(PluginService.EditorKey(p.OutDir, _lane, i.Id));
         var window = new Button { Content = open ? "Window open" : "Open window", IsEnabled = LaneChain.Installed(i) };
-        ToolTip.SetTip(window, "The instrument's window: choose its sound; it is kept when you close it");
+        ToolTip.SetTip(window, "Instrument window");
         window.Click += (_, _) => Run(() => Chains.OpenEditor(p, _studio.Plugins, _studio.Engine, _lane, i.Id));
         var remove = Icons.On(new Button { Padding = new Thickness(6, 2) }, "close", "Remove", 12);
         remove.Click += (_, _) => Run(() => { Chains.RemoveInstrument(p, _lane); return Task.CompletedTask; });
@@ -417,7 +417,7 @@ public sealed class DeviceView : ScrollViewer
         };
         var body = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
         if (LaneChain.IsNative(d)) body.Children.Add(NativeSettings(d));
-        else if (!LaneChain.Installed(d)) body.Children.Add(new TextBlock { Text = "Not installed on this computer: the export skips it.", Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap });
+        else if (!LaneChain.Installed(d)) body.Children.Add(new TextBlock { Text = "Not installed (skipped in export)", Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap });
         else
         {
             bool open = _studio.Plugins.IsOpen(PluginService.EditorKey(p.OutDir, _lane, d.Id));
@@ -480,7 +480,7 @@ public sealed class DeviceView : ScrollViewer
             double perPixel = x.Switch ? 0.05 : (x.Max - x.Min) / 200;
             var box = new DragBox(value, x.Min, x.Max, x.Switch ? 0 : NativeDevices.ValueOf(d.Path, NativeDevices.DefaultState(d.Path), x.Id), perPixel,
                                   v => x.Switch ? (v >= 0.5 ? "On" : "Off") : Text(v), DragBox.PanFill,
-                                  $"{x.Title}{(x.Units.Length > 0 ? $" ({x.Units})" : "")}: drag up or down (Shift: fine), double-click for its default; right-click to automate it")
+                                  $"{x.Title}{(x.Units.Length > 0 ? $" ({x.Units})" : "")}")
                       { Width = 52, Switch = x.Switch };
             box.Committed += v => Save(NativeDevices.WithParameters(d.Path, state, new Dictionary<uint, double> { [x.Id] = x.Normalized(v) }));
             var show = new MenuItem { Header = "Show automation" };
@@ -506,7 +506,7 @@ public sealed class DeviceView : ScrollViewer
         if (d.Path == NativeDevices.LimiterPath)
         {
             var s = System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(d.State, json) ?? new LimiterSettings();
-            var ahead = new DragBox(s.LookaheadMs, 0.1, 10, 1.5, 0.05, Text, DragBox.PanFill, "Look-ahead (ms): how far ahead it sees a peak (not automatable: it sets the delay)") { Width = 52 };
+            var ahead = new DragBox(s.LookaheadMs, 0.1, 10, 1.5, 0.05, Text, DragBox.PanFill, "Look-ahead (ms)") { Width = 52 };
             ahead.Committed += v => Save(System.Text.Json.JsonSerializer.Serialize((System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(state, json) ?? s) with { LookaheadMs = Math.Round(v, 2) }, json));
             Row("Look-ahead ms", ahead);
         }
@@ -548,7 +548,7 @@ public sealed class DeviceView : ScrollViewer
                 string key = $"{d.Id}:{parameter.Id}";
                 bool curve = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true;
                 var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, IsVisible = curve, Fill = curve && IsOverridden(key) ? grey : red };
-                ToolTip.SetTip(dot, "Automated on this lane (grey: overridden by hand; right-click the row to re-enable)");
+                ToolTip.SetTip(dot, "Automated (grey: overridden)");
                 if (curve) followed.Add((slider, dot, key));
                 slider.PointerCaptureLost += async (_, _) =>
                 {
@@ -556,7 +556,7 @@ public sealed class DeviceView : ScrollViewer
                     {
                         AutomationEndpoints.SetOverride(p, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), true);
                         dot.Fill = grey;
-                        _studio.Say($"{d.Name} {parameter.Title} automation overridden: right-click its row to re-enable it.", info: true);
+                        _studio.Say($"{d.Name} {parameter.Title}: automation overridden.", info: true);
                     }
                     try
                     {
@@ -567,7 +567,7 @@ public sealed class DeviceView : ScrollViewer
                     catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); }
                 };
                 var automate = new ToggleButton { Content = "A", IsChecked = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true, IsEnabled = parameter.Automatable, Padding = new Thickness(6, 0) };
-                ToolTip.SetTip(automate, "Automate this parameter on the lane (its curve shows in the automation lanes, A)");
+                ToolTip.SetTip(automate, "Automate");
                 automate.Click += (_, _) =>
                 {
                     var file = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));

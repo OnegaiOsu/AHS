@@ -55,7 +55,7 @@ public sealed class TimingView : ScrollViewer
         try
         {
             var s = TimingEndpoints.ScoresOf(P, _draft);
-            _scores.Text = $"Median beat error {s.MedianErrorMs:0.#} ms · {s.Within10Ms * 100:0} % of detected beats within 10 ms"
+            _scores.Text = $"Beat error {s.MedianErrorMs:0.#} ms · {s.Within10Ms * 100:0} % within 10 ms"
                 + (s.OnObjects is { } o ? $" · {o * 100:0} % of hits on the objects of {s.ObjectsFile}" : "")
                 + (s.SuggestedOffsetMs is { } so ? $" · suggested offset {so} ms" : "");
         }
@@ -76,9 +76,9 @@ public sealed class TimingView : ScrollViewer
     {
         var p = P;
         _root.Children.Clear();
-        string source = _draft.Source switch { "osu" => "lifted from an osu! difficulty", "detected" => "the beats HSAssist detected", "edited" => "edited by hand", _ => _draft.Source };
+        string source = _draft.Source switch { "osu" => "an osu! difficulty", "detected" => "detected beats", "edited" => "your edits", _ => _draft.Source };
         _root.Children.Add(H("Timing"));
-        _root.Children.Add(Look.Dim($"The grid, the snapping and the osu! export follow this timing. It is now {source}{(_draft.OsuFile is { } f ? $" ({Path.GetFileName(f)})" : "")}. {p.Hits.Count(h => !h.Silent)} hits, {p.Hits.Count(h => !h.Silent && h.Flag == "off-grid")} left off the grid."));
+        _root.Children.Add(Look.Dim($"From {source}{(_draft.OsuFile is { } f ? $" ({Path.GetFileName(f)})" : "")} · {p.Hits.Count(h => !h.Silent)} hits, {p.Hits.Count(h => !h.Silent && h.Flag == "off-grid")} off the grid"));
         _root.Children.Add(_scores);
         ShowScores();
 
@@ -87,13 +87,13 @@ public sealed class TimingView : ScrollViewer
         if (candidates.Count > 0)
         {
             var pick = new ComboBox { ItemsSource = candidates.Select(c => $"{c.Version} · {Modes.ElementAtOrDefault(c.Mode) ?? c.Mode.ToString()} · {c.Objects} objects · {c.Bpm:0.##} BPM{(c.RedLines > 1 ? $" ({c.RedLines} red lines)" : "")}").ToList(), SelectedIndex = 0, MinWidth = 380 };
-            _root.Children.Add(Row(pick, B("Lift timing from this difficulty", () => Run(() => TimingEndpoints.Lift(p, candidates[Math.Max(0, pick.SelectedIndex)].Path), "Timing lifted from the difficulty; hits snapped again."))));
+            _root.Children.Add(Row(pick, B("Lift timing from this difficulty", () => Run(() => TimingEndpoints.Lift(p, candidates[Math.Max(0, pick.SelectedIndex)].Path), "Timing lifted; hits snapped."))));
         }
-        else _root.Children.Add(Look.Dim("The song is not from an osu! mapset, so its timing comes from the detected beats."));
+        else _root.Children.Add(Look.Dim("Not from an osu! mapset: detected beats."));
         _root.Children.Add(Row(B("Use the detected beats", () => Run(() => p.SetTiming(null), "Back to the detected beats."), p.Timing is not null)));
 
         _root.Children.Add(H("Audio offset"));
-        _root.Children.Add(Look.Dim("osu! time = song time as HSAssist plays it + this offset. The export adds it back so hits land on the beatmap's objects."));
+        _root.Children.Add(Look.Dim("osu! time = song time + offset"));
         var offset = new NumericUpDown { Value = (decimal)_draft.AudioOffsetMs, Increment = 0.5m, Width = 130, FormatString = "0.#" };
         offset.ValueChanged += (_, _) => { if ((double)(offset.Value ?? 0) != _draft.AudioOffsetMs) Edit(_draft with { AudioOffsetMs = (double)(offset.Value ?? 0) }); };
         _root.Children.Add(Row(B("-5", () => Edit(_draft with { AudioOffsetMs = _draft.AudioOffsetMs - 5 })), B("-1", () => Edit(_draft with { AudioOffsetMs = _draft.AudioOffsetMs - 1 })),
@@ -144,9 +144,9 @@ public sealed class TimingView : ScrollViewer
                 })));
 
         _root.Children.Add(Row(
-            new Button { Content = "Apply timing", Classes = { "primary" }, IsEnabled = Dirty }.With(b => b.Click += (_, _) => Run(() => p.SetTiming(_draft), "Timing applied; hits snapped again.")),
+            new Button { Content = "Apply timing", Classes = { "primary" }, IsEnabled = Dirty }.With(b => b.Click += (_, _) => Run(() => p.SetTiming(_draft), "Timing applied; hits snapped.")),
             B("Discard changes", () => { _draft = p.Timing ?? TimingMap.FromBeatGrid(p.DetectedGrid); Build(); }, Dirty),
-            Look.Dim("Applying snaps every hit to the new grid.")));
+            Look.Dim("Hits snap to the new grid.")));
     }
 
     /// <summary>T while the song plays: a tap at the playhead (a pause over 2 s starts again).</summary>

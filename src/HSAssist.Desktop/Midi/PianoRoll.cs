@@ -33,7 +33,7 @@ public sealed class PianoRollView : DockPanel
         SetDock(bar, Dock.Top);
         Children.Add(bar);
         var import = new Button { Content = "Import .mid", Margin = new Thickness(2) };
-        ToolTip.SetTip(import, "A .mid file (all its tracks, its tempo map) as a new clip at the start point's bar");
+        ToolTip.SetTip(import, "Import a .mid as a new clip");
         import.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is not { } top) return;
@@ -54,7 +54,7 @@ public sealed class PianoRollView : DockPanel
         bar.Children.Add(new TextBlock { Text = instrument?.Name ?? "no instrument: double-click one in Plug-ins", Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         if (clip is null)
         {
-            bar.Children.Add(Look.Dim((track.Clips?.Count ?? 0) == 0 ? "No clips yet: double-click in the track (or drag over it) to make one." : "Click a clip in the track to edit its notes."));
+            bar.Children.Add(Look.Dim((track.Clips?.Count ?? 0) == 0 ? "No clips (double-click the track)" : "No clip selected"));
             bar.Children.Add(import);
             bar.Children.Add(export);
             return;
@@ -92,7 +92,7 @@ public sealed class PianoRollView : DockPanel
         var root = new ComboBox { ItemsSource = Scales.Roots, SelectedItem = keyRoot, Width = 70, Margin = new Thickness(2) };
         var scale = new ComboBox { ItemsSource = Scales.Names, SelectedItem = keyScale, Width = 150, Margin = new Thickness(2) };
         ToolTip.SetTip(root, "Key: its root");
-        ToolTip.SetTip(scale, "Key: its scale; the notes in it are highlighted");
+        ToolTip.SetTip(scale, "Scale");
         void KeyPicked()
         {
             root.IsEnabled = scale.SelectedItem is string sc && sc != Scales.None;
@@ -106,16 +106,16 @@ public sealed class PianoRollView : DockPanel
         var play = new Button { Content = Icons.WithLabel("play", "Play", 12), Margin = new Thickness(2) };
         play.Click += (_, _) => studio.Background(() => studio.Engine.Play(p, clip.Start, studio.Mix()), "Play");
         var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 100, Margin = new Thickness(2), FormatString = "0", IsEnabled = false };
-        ToolTip.SetTip(velocity, "Velocity of the selected notes (1-127)");
+        ToolTip.SetTip(velocity, "Velocity");
         roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };
         velocity.ValueChanged += (_, _) => { if (velocity.IsEnabled && velocity.IsFocused) roll.SetVelocity((double)(velocity.Value ?? 100) / 127); };
         // The chord maker: drawing a note places the whole chord on it; "Make chord" turns the selected notes into chords.
         var chord = new ComboBox { ItemsSource = Chords.Names, SelectedIndex = Math.Max(0, Array.IndexOf(Chords.Names, PianoRoll.Chord)), Width = 96, Margin = new Thickness(2) };
-        ToolTip.SetTip(chord, "Chord: drawing a note places this chord on it (Note = one note)");
+        ToolTip.SetTip(chord, "Chord to draw");
         var inversion = new ComboBox { ItemsSource = Chords.Inversions, SelectedIndex = PianoRoll.Inversion, Width = 80, Margin = new Thickness(2) };
-        ToolTip.SetTip(inversion, "Inversion: the lowest notes moved up an octave");
+        ToolTip.SetTip(inversion, "Inversion");
         var make = new Button { Content = "Make chord", Margin = new Thickness(2) };
-        ToolTip.SetTip(make, "Turn each selected note into the chord, with the note as its root");
+        ToolTip.SetTip(make, "Make chords from the selected notes");
         void Picked() { make.IsEnabled = PianoRoll.Chord != Chords.Single; inversion.IsEnabled = Chords.Size(PianoRoll.Chord) > 1; }
         chord.SelectionChanged += (_, _) => { if (chord.SelectedItem is string name) PianoRoll.Chord = name; Picked(); };
         inversion.SelectionChanged += (_, _) => PianoRoll.Inversion = Math.Max(0, inversion.SelectedIndex);

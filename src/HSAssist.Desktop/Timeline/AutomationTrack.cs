@@ -200,7 +200,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         ((Control)step).MinWidth = 0;
         ((Control)clear).MinWidth = 0;
         if (clear is Button b) { b.Padding = new Thickness(4, 0); b.Content = "Clear"; }
-        ToolTip.SetTip(which, "The curve drawn over this lane (A hides it): mixer volume, pan, pitch, or a plug-in parameter");
+        ToolTip.SetTip(which, "Automation (A)");
         return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, Height = 20, Children = { which, step, clear } };
     }
 
@@ -233,7 +233,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             track.InvalidateVisual();
         };
         step.ValueChanged += (_, _) => track.SetStep((double)(step.Value ?? 0));
-        ToolTip.SetTip(step, "Values round to this step (pan, pitch and plug-in values: every distinct value is another sample file)");
+        ToolTip.SetTip(step, "Step");
         var clear = new Button { Content = "Clear", FontSize = 11, Padding = new Thickness(6, 0), Height = 20, MinHeight = 0 };
         clear.Click += (_, _) => track.Clear();
         return new Border

@@ -43,7 +43,7 @@ public sealed class OpenScreen : Border
         var openButton = new Button { Content = "Open", Classes = { "primary" }, IsEnabled = projects.Count > 0 };
         openButton.Click += (_, _) => OpenSelected();
         var importButton = new Button { Content = "Import a song…" };
-        ToolTip.SetTip(importButton, "Copies the song into a new project (the original is never changed) and splits its stems");
+        ToolTip.SetTip(importButton, "The original file is not changed");
         importButton.Click += (_, _) => import();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(openButton);
@@ -56,8 +56,7 @@ public sealed class OpenScreen : Border
 
         var column = new StackPanel { Spacing = 12, Width = 640, HorizontalAlignment = HorizontalAlignment.Center };
         column.Children.Add(Look.Label("HSAssist", 26, FontWeight.SemiBold));
-        column.Children.Add(Look.Dim("Place your own drum samples on a song's beat grid, hear them live through your plug-ins, and export osu! hitsounds.", 13));
-        column.Children.Add(new Border { Height = 8 });
+                column.Children.Add(new Border { Height = 8 });
         column.Children.Add(Look.Label(projects.Count == 0 ? "No projects yet" : $"Projects ({projects.Count})", 14, FontWeight.SemiBold));
         if (projects.Count > 0) column.Children.Add(list);
         column.Children.Add(buttons);
