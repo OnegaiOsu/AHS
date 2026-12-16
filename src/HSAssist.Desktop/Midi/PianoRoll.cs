@@ -13,9 +13,10 @@ using SkiaSharp;
 namespace HSAssist.Desktop.Midi;
 
 /// <summary>
-/// The detail view of a MIDI track: the selected clip in the piano roll, with its toolbar (name,
-/// length and loop in bars, the bars shown, Play, velocity of the selection, Import and Export .mid).
-/// With no clip selected: how to make one, and Import .mid.
+/// The detail view of a MIDI track, laid out as Live's clip view: the clip's settings in a column on
+/// the left (Clip: name, Play, length, loop; Notes: key, velocity, chord; Import and Export .mid; the
+/// grid), the piano roll filling the rest, and the velocity lane under it. With no clip selected: how
+/// to make one, and Import .mid.
 /// </summary>
 public sealed class PianoRollView : DockPanel
 {
@@ -29,10 +30,13 @@ public sealed class PianoRollView : DockPanel
         var track = store.Track(trackId)!;
         var clip = store.SelectedClip is { } c && store.Selected?.Track == trackId ? c : null;
         ClipId = clip?.Id;
-        var bar = new WrapPanel { Margin = new Thickness(8, 0, 8, 4) };
-        SetDock(bar, Dock.Top);
-        Children.Add(bar);
-        var import = new Button { Content = "Import .mid", Margin = new Thickness(2) };
+        // The settings column (scrolls when the detail view is short).
+        var bar = new StackPanel { Spacing = 4, Margin = new Thickness(8, 2, 8, 8) };
+        var column = new ScrollViewer { Content = bar, Width = 220, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var columnBox = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = column };
+        SetDock(columnBox, Dock.Left);
+        Children.Add(columnBox);
+        var import = new Button { Content = "Import .mid", Height = 24, MinHeight = 0, Padding = new Thickness(8, 0), FontSize = 12 };
         ToolTip.SetTip(import, "Import a .mid as a new clip");
         import.Click += async (_, _) =>
         {
@@ -43,20 +47,20 @@ public sealed class PianoRollView : DockPanel
             try { store.Import(trackId, path, Math.Max(0, at)); studio.Say($"Imported {Path.GetFileName(path)} as a clip.", info: true); }
             catch (InvalidOperationException e) { studio.Say(e.Message); }
         };
-        var export = new Button { Content = "Export .mid", Margin = new Thickness(2) };
+        var export = new Button { Content = "Export .mid", Height = 24, MinHeight = 0, Padding = new Thickness(8, 0), FontSize = 12 };
         export.Click += (_, _) =>
         {
             try { string file = MidiTracks.Export(p, trackId); studio.Say($"Saved {Path.GetFileName(file)}", info: true, reveal: file); }
             catch (InvalidOperationException e) { studio.Say(e.Message); }
         };
         var instrument = Chains.Load(p).Of(MidiStore.LaneOf(trackId)).Instrument;
-        bar.Children.Add(new TextBlock { Text = track.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 8, 0) });
-        bar.Children.Add(new TextBlock { Text = instrument?.Name ?? "no instrument: double-click one in Plug-ins", Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
+        var instrumentName = new TextBlock { Text = instrument?.Name ?? "No instrument: double-click one in Plug-ins", Foreground = Look.MutedBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap };
+        bar.Children.Add(instrumentName);
+        var files = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { import, export } };
         if (clip is null)
         {
-            bar.Children.Add(Look.Dim((track.Clips?.Count ?? 0) == 0 ? "No clips (double-click the track)" : "No clip selected"));
-            bar.Children.Add(import);
-            bar.Children.Add(export);
+            bar.Children.Add(Look.Dim((track.Clips?.Count ?? 0) == 0 ? "No clips (double-click the track)" : "No clip selected", 11));
+            bar.Children.Add(files);
             return;
         }
         var roll = new PianoRoll(studio, store, editing, trackId, clip.Id);
@@ -67,7 +71,7 @@ public sealed class PianoRollView : DockPanel
             roll.AttachedToVisualTree += (_, _) => timeline.PlayFrame += roll.ShowPlayhead;
             roll.DetachedFromVisualTree += (_, _) => timeline.PlayFrame -= roll.ShowPlayhead;
         }
-        var clipName = new Button { Content = clip.Name ?? "Clip", FontWeight = FontWeight.SemiBold, Margin = new Thickness(2) };
+        var clipName = new Button { Content = clip.Name ?? "Clip", FontWeight = FontWeight.SemiBold, Height = 24, MinHeight = 0, Padding = new Thickness(8, 0), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
         ToolTip.SetTip(clipName, "Rename the clip");
         clipName.Click += async (_, _) =>
         {
@@ -78,19 +82,18 @@ public sealed class PianoRollView : DockPanel
             store.SetClip(trackId, cl with { Name = name.Trim().Length == 0 ? null : name.Trim() });
             clipName.Content = name.Trim().Length == 0 ? "Clip" : name.Trim();
         };
-        bar.Children.Add(clipName);
         int Bars(double seconds) => Math.Max(1, (int)Math.Round((p.Grid.BeatPosition(clip.Start + seconds) - p.Grid.BeatPosition(clip.Start)) / p.Grid.BeatsPerBar));
         double Seconds(int bars) => p.Grid.TimeAt(p.Grid.BeatPosition(clip.Start) + bars * p.Grid.BeatsPerBar) - clip.Start;
-        var length = new NumericUpDown { Minimum = 1, Maximum = 256, Value = Bars(clip.Length), Width = 100, Margin = new Thickness(2), FormatString = "0" };
+        var length = new NumericUpDown { Minimum = 1, Maximum = 256, Value = Bars(clip.Length), Width = 96, Height = 24, FormatString = "0", Classes = { "compact" } };
         length.ValueChanged += (_, _) => { store.Checkpoint(); store.SetClips(trackId, MidiStore.Place(track, (store.SelectedClip ?? clip) with { Length = Seconds((int)(length.Value ?? 1)) })); };
-        var loop = new ToggleButton { Content = "Loop", IsChecked = clip.Loop > 0, Margin = new Thickness(2) };
-        var loopBars = new NumericUpDown { Minimum = 1, Maximum = 64, Value = clip.Loop > 0 ? Bars(clip.Loop) : 1, Width = 90, IsEnabled = clip.Loop > 0, Margin = new Thickness(2), FormatString = "0" };
+        var loop = new ToggleButton { Content = "Loop", IsChecked = clip.Loop > 0, Height = 24, MinHeight = 0, Padding = new Thickness(8, 0), FontSize = 12, Width = 52 };
+        var loopBars = new NumericUpDown { Minimum = 1, Maximum = 64, Value = clip.Loop > 0 ? Bars(clip.Loop) : 1, Width = 96, Height = 24, IsEnabled = clip.Loop > 0, FormatString = "0", Classes = { "compact" } };
         loop.Click += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = cl.Loop > 0 ? 0 : cl.Length }); };
         loopBars.ValueChanged += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = Seconds((int)(loopBars.Value ?? 1)) }); };
         // The key: its notes' rows lit (the root's most), the rest dimmed; saved with the project's view.
         var (keyRoot, keyScale) = Scales.Of(editing.Key) is { } k0 ? (Scales.Roots[k0.Root], editing.Key![(editing.Key!.IndexOf(' ') + 1)..]) : ("C", Scales.None);
-        var root = new ComboBox { ItemsSource = Scales.Roots, SelectedItem = keyRoot, Width = 70, Margin = new Thickness(2) };
-        var scale = new ComboBox { ItemsSource = Scales.Names, SelectedItem = keyScale, Width = 150, Margin = new Thickness(2) };
+        var root = new ComboBox { ItemsSource = Scales.Roots, SelectedItem = keyRoot, Width = 56, Height = 24, Classes = { "compact" } };
+        var scale = new ComboBox { ItemsSource = Scales.Names, SelectedItem = keyScale, Width = 92, Height = 24, Classes = { "compact" } };
         ToolTip.SetTip(root, "Key: its root");
         ToolTip.SetTip(scale, "Scale");
         void KeyPicked()
@@ -103,28 +106,123 @@ public sealed class PianoRollView : DockPanel
         root.SelectionChanged += (_, _) => KeyPicked();
         scale.SelectionChanged += (_, _) => KeyPicked();
         root.IsEnabled = keyScale != Scales.None;
-        var play = new Button { Content = Icons.WithLabel("play", "Play", 12), Margin = new Thickness(2) };
+        var play = new Button { Content = Icons.Get("play", 12), Height = 24, MinHeight = 0, Padding = new Thickness(8, 0) };
+        ToolTip.SetTip(play, "Play from the clip's start");
         play.Click += (_, _) => studio.Background(() => studio.Engine.Play(p, clip.Start, studio.Mix()), "Play");
-        var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 100, Margin = new Thickness(2), FormatString = "0", IsEnabled = false };
+        var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 96, Height = 24, FormatString = "0", IsEnabled = false, Classes = { "compact" } };
         ToolTip.SetTip(velocity, "Velocity");
         roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };
         velocity.ValueChanged += (_, _) => { if (velocity.IsEnabled && velocity.IsFocused) roll.SetVelocity((double)(velocity.Value ?? 100) / 127); };
         // The chord maker: drawing a note places the whole chord on it; "Make chord" turns the selected notes into chords.
-        var chord = new ComboBox { ItemsSource = Chords.Names, SelectedIndex = Math.Max(0, Array.IndexOf(Chords.Names, PianoRoll.Chord)), Width = 96, Margin = new Thickness(2) };
+        var chord = new ComboBox { ItemsSource = Chords.Names, SelectedIndex = Math.Max(0, Array.IndexOf(Chords.Names, PianoRoll.Chord)), Width = 96, Height = 24, Classes = { "compact" } };
         ToolTip.SetTip(chord, "Chord to draw");
-        var inversion = new ComboBox { ItemsSource = Chords.Inversions, SelectedIndex = PianoRoll.Inversion, Width = 80, Margin = new Thickness(2) };
+        var inversion = new ComboBox { ItemsSource = Chords.Inversions, SelectedIndex = PianoRoll.Inversion, Width = 96, Height = 24, Classes = { "compact" } };
         ToolTip.SetTip(inversion, "Inversion");
-        var make = new Button { Content = "Make chord", Margin = new Thickness(2) };
+        var make = new Button { Content = "Make chord", Height = 24, MinHeight = 0, Padding = new Thickness(8, 0), FontSize = 12 };
         ToolTip.SetTip(make, "Make chords from the selected notes");
         void Picked() { make.IsEnabled = PianoRoll.Chord != Chords.Single; inversion.IsEnabled = Chords.Size(PianoRoll.Chord) > 1; }
         chord.SelectionChanged += (_, _) => { if (chord.SelectedItem is string name) PianoRoll.Chord = name; Picked(); };
         inversion.SelectionChanged += (_, _) => PianoRoll.Inversion = Math.Max(0, inversion.SelectedIndex);
         make.Click += (_, _) => roll.MakeChords();
         Picked();
-        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, Look.Dim("Key"), root, scale, play, Look.Dim("Vel"), velocity, Look.Dim("Chord"), chord, inversion, make, import, export }) bar.Children.Add(x);
-        bar.Children.Add(new GridBar(editing) { Margin = new Thickness(8, 2, 2, 2) });
+        // The column, as Live's clip view boxes: Clip, then Notes, then files and the grid.
+        foreach (var x in new Control[]
+                 {
+                     Heading("Clip"), new DockPanel { Children = { Docked(play, Dock.Right), clipName } }, Field("Length", length), Field("", loop, loopBars),
+                     Heading("Notes"), Field("Key", root, scale), Field("Velocity", velocity), Field("Chord", chord), Field("", inversion), Field("", make),
+                     Heading("Files"), files, new GridBar(editing),
+                 })
+            bar.Children.Add(x);
+        // The velocity lane under the roll (drag a stem; a selected note's stem moves the whole selection).
+        var lane = new VelocityLane(roll);
+        var laneBox = new Border { BorderBrush = Look.LineStrongBrush, BorderThickness = new Thickness(0, 1, 0, 0), Child = lane };
+        SetDock(laneBox, Dock.Bottom);
+        Children.Add(laneBox);
         Children.Add(new ScrollViewer { Content = roll, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Name = "PianoScroll" });
         AttachedToVisualTree += (_, _) => roll.CentreOnNotes();
+    }
+
+    private static TextBlock Heading(string text) => new() { Text = text.ToUpperInvariant(), FontSize = 10, Foreground = Look.FaintBrush, Margin = new Thickness(0, 6, 0, 0) };
+
+    private static Control Docked(Control c, Dock dock) { DockPanel.SetDock(c, dock); c.Margin = new Thickness(4, 0, 0, 0); return c; }
+
+    /// <summary>A labelled line of the column: the label (56 px), then its controls.</summary>
+    private static StackPanel Field(string label, params Control[] controls)
+    {
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        line.Children.Add(new TextBlock { Text = label, Width = 52, FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
+        foreach (var c in controls) line.Children.Add(c);
+        return line;
+    }
+}
+
+/// <summary>
+/// The piano roll's velocity lane (as Live's, under the notes): a stem per note in view, as tall as
+/// its velocity. Drag a stem up or down to change it; a selected note's stem changes the whole selection.
+/// </summary>
+public sealed class VelocityLane : SkiaControl
+{
+    private readonly PianoRoll _roll;
+    private int _dragging = -1;
+
+    public VelocityLane(PianoRoll roll)
+    {
+        _roll = roll;
+        Height = 52;
+        Cursor = new Cursor(StandardCursorType.SizeNorthSouth);
+        roll.ViewMoved += InvalidateVisual;
+        ToolTip.SetTip(this, "Velocity: drag a stem");
+    }
+
+    protected override Action<SKCanvas, float, float>? Paint()
+    {
+        var stems = _roll.Stems();
+        return (c, w, h) =>
+        {
+            c.Clear(Paints.Sunken);
+            using var label = new SKPaint { Color = Paints.Muted, IsAntialias = true };
+            using var keys = new SKPaint { Color = Paints.Surface };
+            c.DrawRect(0, 0, PianoRoll.KeysWidth, h, keys);
+            c.DrawText("Vel", 4, 14, Paints.Small, label);
+            using var stem = new SKPaint();
+            foreach (var s in stems)
+            {
+                float top = 4 + (float)((h - 6) * (1 - s.Velocity));
+                stem.Color = s.Selected ? Paints.Accent : Paints.Midi.WithAlpha(s.Plays ? (byte)255 : (byte)90);
+                c.DrawRect(s.X, top, 2, h - 2 - top, stem);
+                c.DrawRect(s.X - 2, top, 6, 2, stem);
+            }
+        };
+    }
+
+    private double VelocityAt(double y) => Math.Clamp(1 - (y - 4) / Math.Max(1, Bounds.Height - 6), 1 / 127.0, 1);
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        var point = e.GetCurrentPoint(this);
+        if (!point.Properties.IsLeftButtonPressed) return;
+        var near = _roll.Stems().Where(s => Math.Abs(s.X - point.Position.X) <= 6).OrderBy(s => Math.Abs(s.X - point.Position.X)).ToList();
+        if (near.Count == 0) return;
+        _dragging = near[0].Index;
+        e.Pointer.Capture(this);
+        _roll.SetNoteVelocity(_dragging, VelocityAt(point.Position.Y), checkpoint: true, save: false);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        if (_dragging >= 0) _roll.SetNoteVelocity(_dragging, VelocityAt(e.GetPosition(this).Y), checkpoint: false, save: false);
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_dragging < 0) return;
+        _roll.SetNoteVelocity(_dragging, VelocityAt(e.GetPosition(this).Y), checkpoint: false, save: true);
+        _dragging = -1;
+        e.Pointer.Capture(null);
     }
 }
 
@@ -260,6 +358,39 @@ public sealed class PianoRoll : SkiaControl
         _store.SetClip(_track, c with { Notes = notes }, save);
     }
 
+    /// <summary>The keyboard's width on the left of the roll (the velocity lane lines up with it).</summary>
+    public const float KeysWidth = Keys;
+
+    /// <summary>The bars shown, the width or the notes changed: the velocity lane draws again.</summary>
+    public event Action? ViewMoved;
+    private (int Bar, int Bars, double Width, int Version) _shown;
+
+    /// <summary>The notes in view as velocity stems: index, x in the roll, velocity, selected, inside what plays.</summary>
+    public List<(int Index, float X, double Velocity, bool Selected, bool Plays)> Stems()
+    {
+        var stems = new List<(int, float, double, bool, bool)>();
+        if (Edited is not { } c || _studio.Project is null || Bounds.Width <= Keys) return stems;
+        double playsTo = c.Loop > 0 ? Math.Min(c.Loop, c.Length) : c.Length;
+        for (int i = 0; i < c.Notes.Count; i++)
+        {
+            var n = c.Notes[i];
+            double t = c.Start + n.Time;
+            if (t < Start || t > End) continue;
+            stems.Add((i, (float)X(t), n.Velocity, _selected.Contains(i), n.Time >= 0 && n.Time < playsTo));
+        }
+        return stems;
+    }
+
+    /// <summary>A note's velocity (the velocity lane): with the note selected, every selected note's.</summary>
+    public void SetNoteVelocity(int index, double v, bool checkpoint, bool save)
+    {
+        if (Edited is not { } c || index < 0 || index >= c.Notes.Count) return;
+        _lastVelocity = v;
+        bool all = _selected.Contains(index);
+        SetNotes(c.Notes.Select((n, i) => i == index || (all && _selected.Contains(i)) ? n with { Velocity = v } : n).ToList(), checkpoint, save);
+        if (all || _selected.Count == 0) Selected();
+    }
+
     public void SetVelocity(double v)
     {
         if (Edited is not { } c || _selected.Count == 0) return;
@@ -267,11 +398,17 @@ public sealed class PianoRoll : SkiaControl
         SetNotes(c.Notes.Select((n, i) => _selected.Contains(i) ? n with { Velocity = v } : n).ToList(), true);
     }
 
-    private void Selected() => SelectionChanged?.Invoke(_selected.Count > 0 && Edited is { } c ? c.Notes[_selected.First()].Velocity : null);
+    private void Selected()
+    {
+        SelectionChanged?.Invoke(_selected.Count > 0 && Edited is { } c ? c.Notes[_selected.First()].Velocity : null);
+        ViewMoved?.Invoke();
+    }
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (Edited is not { } clip || _studio.Project is null) return null;
+        var shown = (_bar, _bars, Bounds.Width, _store.Version);
+        if (shown != _shown) { _shown = shown; Avalonia.Threading.Dispatcher.UIThread.Post(() => ViewMoved?.Invoke()); }
         var grid = Grid;
         double start = Start, end = End;
         int division = Division;
