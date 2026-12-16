@@ -101,7 +101,7 @@ public sealed class ExportDialog : Window
 
         // ---- Lanes ----
         _root.Children.Add(H("Lanes"));
-        _root.Children.Add(Look.Dim("Each lane plays as one osu! sample set and slot. Lanes higher up win when two pick a sample set at the same moment."));
+        _root.Children.Add(Look.Dim("Hits at one moment are mixed into one file. Higher lanes pick the sample set."));
         foreach (var lane in p.Lanes)
         {
             var slot = OsuEndpoints.SlotFor(p, s, lane.Id);

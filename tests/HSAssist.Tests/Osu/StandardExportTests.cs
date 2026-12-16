@@ -180,6 +180,33 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
+    public void Two_lanes_on_one_moment_are_mixed_into_one_file_and_limited()
+    {
+        // As Hitsound Studio does: two hitnormal sounds at one moment are summed into one bounced
+        // file for that moment's index; both lanes are heard, neither wins. A sum over the ceiling
+        // is limited instead of clipping.
+        string loud = Path.Combine(_folder, "loud.wav");
+        AudioFile.WriteWav(loud, Burst(44100, channels: 1, frequency: 60, peak: 0.8f));
+        var layers = new[]
+        {
+            new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 2000]) { Priority = 0 },
+            new OsuLayer("sub", OsuSampleSet.Soft, OsuHitsound.Normal, loud, [2000]) { Priority = 1 },
+        };
+        string output = Path.Combine(_folder, "together");
+        var result = StandardExport.Run(layers, Options(output));
+        Assert.Equal(2, result.Moments);
+        Assert.Equal(2, result.CustomIndices);               // the kick alone, and the kick + sub mix
+        string mixed = result.SampleFiles.Single(f => f != "drum-hitnormal.wav");
+        Assert.StartsWith("drum-hitnormal", mixed);          // the higher lane picks the sample set only
+        var alone = AudioFile.Read(Path.Combine(output, "drum-hitnormal.wav"));
+        var both = AudioFile.Read(Path.Combine(output, mixed));
+        double Rms(AudioBuffer a) => Math.Sqrt(a.Channels[0].Average(x => (double)x * x));
+        Assert.True(Rms(both) > Rms(alone) * 1.5, $"the mix ({Rms(both):0.000}) should hold both sounds ({Rms(alone):0.000} alone)");
+        Assert.True(both.Channels[0].Max(Math.Abs) <= Math.Pow(10, -0.3 / 20) + 1e-3);    // limited at -0.3 dBFS
+        Assert.Contains(result.Warnings, w => w.Contains("limited"));
+    }
+
+    [Fact]
     public void Missing_sample_is_reported_and_not_written()
     {
         var layers = new[] { new OsuLayer("ghost", OsuSampleSet.Soft, OsuHitsound.Whistle, Path.Combine(_folder, "none.wav"), [1000]) };
