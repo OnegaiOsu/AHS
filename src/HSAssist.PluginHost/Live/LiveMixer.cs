@@ -123,7 +123,12 @@ internal sealed class LiveMixer : ISampleProvider
     private volatile Gains _gains;
     private volatile bool _playing, _stopVoices;
     private long _position;          // transport frame (before plug-in latency)
-    private int _hitCursor, _clickCursor;
+    private int _hitCursor, _clickCursor, _paramCursor;
+    /// <summary>
+    /// How far ahead of a hit its plug-in parameter values are sent: plug-ins glide to a new value
+    /// (Serum over about half a second), so a value sent with the note is only part way when it sounds.
+    /// </summary>
+    public const double ParameterLead = 0.3;
     private volatile bool _seek;
     private long _seekTo;
     private float _limit = 1;
@@ -293,6 +298,7 @@ internal sealed class LiveMixer : ISampleProvider
             _seek = false;
             Interlocked.Exchange(ref _position, _seekTo);
             _hitCursor = FirstHit(p.Hits, _seekTo);
+            _paramCursor = _hitCursor;
             _clickCursor = FirstClick(p.Clicks, _seekTo - p.MaxLatency);
         }
 
@@ -305,9 +311,20 @@ internal sealed class LiveMixer : ISampleProvider
                 {
                     position = loopStart;
                     _hitCursor = FirstHit(p.Hits, position);
+                    _paramCursor = _hitCursor;
                     _clickCursor = FirstClick(p.Clicks, position - p.MaxLatency);
                 }
                 var hits = p.Hits;
+                // Plug-in parameter values go out ahead of their hits (not past the loop's end).
+                long lead = position + (long)(ParameterLead * Rate);
+                if (g.Loop is [_, var le]) lead = Math.Min(lead, le - 1);
+                while (_paramCursor < hits.Length && hits[_paramCursor].Frame <= lead)
+                {
+                    var h = hits[_paramCursor++];
+                    if (h.Frame < position - Rate / 20) continue;
+                    foreach (var (plugin, id, value) in h.Parameters) plugin.QueueProcessorParameter(id, value);
+                }
+                if (_paramCursor < _hitCursor) _paramCursor = _hitCursor;
                 while (_hitCursor < hits.Length && hits[_hitCursor].Frame <= position)
                 {
                     var h = hits[_hitCursor++];

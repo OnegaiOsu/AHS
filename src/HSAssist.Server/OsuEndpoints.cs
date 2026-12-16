@@ -363,7 +363,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins
         var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
         string? key = chain.Key(_rules) is { } chainKey
-            ? deviceValues.Count == 0 ? chainKey : chainKey + "|q" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
+            ? deviceValues.Count == 0 ? chainKey : chainKey + "|s" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
             : null;
         return (key, deviceValues);
     }

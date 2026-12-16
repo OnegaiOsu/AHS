@@ -70,7 +70,10 @@ internal static class ChainRenderer
         plugin.ResetEventSchedule();
         foreach (var (id, value) in d.Parameters ?? []) plugin.QueueProcessorParameter(id, Math.Clamp(value, 0, 1));    // heard from the first block
         var warm = Stopwatch.StartNew();
-        for (int i = 0; i < args.WarmupBlocks || warm.ElapsedMilliseconds < args.WarmupMs; i++)
+        // Plug-ins glide to a new parameter value (Serum over a few hundred milliseconds): with automated
+        // values the note waits until that glide is over, or it would sound part way.
+        int settleBlocks = HSAssist.Plugins.RenderSettle.Blocks(d.Parameters?.Count > 0, args.SampleRate, block);
+        for (int i = 0; i < Math.Max(args.WarmupBlocks, settleBlocks) || warm.ElapsedMilliseconds < args.WarmupMs; i++)
         {
             plugin.Process(inBlock, outBlock, block);
             if (i >= args.WarmupBlocks) Thread.Sleep(5);      // real time passes for background loading
@@ -137,7 +140,9 @@ internal static class ChainRenderer
         // Silence first (about 0.2 s): many plug-ins glide their settings in from the start of
         // processing (smoothing), so a hit at frame 0 of a fresh instance would come out quieter than
         // the same hit in a running one. The pre-roll is discarded.
-        for (int warm = 0; warm < Math.Max(1, (int)(0.2 * rate / block)); warm++) plugin.Process(inBlock, outBlock, block);
+        // Silence first: 0.2 s, or long enough for automated values to finish gliding (as for notes).
+        int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), HSAssist.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
+        for (int warm = 0; warm < warmBlocks; warm++) plugin.Process(inBlock, outBlock, block);
         int quiet = 0, position = 0;
         bool capped = false;
         while (true)

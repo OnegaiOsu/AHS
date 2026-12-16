@@ -218,3 +218,12 @@ public sealed record LiveBounceArgs(double From, double Seconds, string Output, 
 
 /// <summary>Plays an arrangement on a separate, offline live engine (its own instances) into a float WAV: the live side of the live versus export check.</summary>
 public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output);
+
+/// <summary>How long a render lets automated parameter values settle before its sound starts.</summary>
+public static class RenderSettle
+{
+    public static double Seconds { get; set; } = 1.0;
+
+    public static int Blocks(bool automated, int sampleRate, int blockSize) =>
+        automated ? (int)Math.Ceiling(Seconds * sampleRate / Math.Max(1, blockSize)) : 0;
+}
