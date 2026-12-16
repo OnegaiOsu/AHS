@@ -13,6 +13,32 @@ public sealed class AutomationTests : IDisposable
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     [Fact]
+    public void Points_sharing_a_time_keep_their_order_through_saves_and_make_a_step()
+    {
+        // A vertical step at 2 s: 80 then 20. Saved, loaded and saved again, the order holds, and
+        // the curve is 80 up to the step and 20 after it.
+        string path = Path.Combine(_folder, "step.json");
+        var file = new AutomationFile();
+        file.Set("kick", AutomationParameter.Volume, new AutomationCurve([new(0, 80), new(2, 80), new(2, 20), new(4, 20)], 0));
+        file.Save(path);
+        for (int round = 0; round < 3; round++)
+        {
+            var again = AutomationFile.Load(path);
+            var curve = again.Lanes["kick"][AutomationParameter.Volume];
+            Assert.Equal([80.0, 80, 20, 20], curve.Points.Select(p => p.Value));
+            again.Set("kick", AutomationParameter.Volume, curve);      // what an edit's save does
+            again.Save(path);
+        }
+        var loaded = AutomationFile.Load(path);
+        Assert.Equal(80, loaded.At("kick", 1.99).Volume, 3);
+        Assert.Equal(20, loaded.At("kick", 2.01).Volume, 3);
+        // A device curve too.
+        file.SetDevice("kick", "dev:1", new DeviceCurve([new(1, 0.9), new(1, 0.1)], 0, "x", 0.5));
+        file.Save(path);
+        Assert.Equal([0.9, 0.1], AutomationFile.Load(path).Devices["kick"]["dev:1"].Points.Select(p => p.Value));
+    }
+
+    [Fact]
     public void Hits_take_the_curve_value_at_their_start_rounded_to_the_step()
     {
         var file = new AutomationFile();

@@ -21,7 +21,7 @@ public sealed class ProjectView : Grid
         RowDefinitions = new RowDefinitions("*,4,230");
 
         Timeline = new Timeline.TimelinePanel(studio, cursor, setCursor);
-        Browser = new BrowserPanel(studio, () => Timeline.Editing.SelectedLane, () => Timeline.Rebuild());
+        Browser = new BrowserPanel(studio, () => Timeline.Editing.SelectedLane, Refresh);      // the arrangement and the detail view (a device added shows at once)
         SetColumn(Browser, 0);
         SetRowSpan(Browser, 3);
         Children.Add(Browser);

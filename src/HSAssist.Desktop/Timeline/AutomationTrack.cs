@@ -152,9 +152,11 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (hit >= 0) { _drag = hit; _drawing = false; return; }
         var (t, v) = At(at, min, max);
         points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6);
-        points.Add(new AutomationPoint(t, v));
-        points.Sort((a, b) => a.Time.CompareTo(b.Time));
-        _drag = points.FindIndex(pt => pt.Time == t);
+        // Inserted in time order, after any point at the same time (a stable order: points that share
+        // a time, a vertical step, keep the order they were made in).
+        int insert = points.FindLastIndex(pt => pt.Time <= t) + 1;
+        points.Insert(insert, new AutomationPoint(t, v));
+        _drag = insert;
         _drawing = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         Save(points);
     }
@@ -166,10 +168,11 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         var (t, v) = At(e.GetPosition(this), min, max);
         if (_drawing) { points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6); points.Add(new AutomationPoint(t, v)); Save(points); return; }
         if (_drag >= points.Count) return;
-        var moved = points[_drag] with { Time = t, Value = v };
-        points[_drag] = moved;
-        points.Sort((a, b) => a.Time.CompareTo(b.Time));
-        _drag = points.IndexOf(moved);
+        // As in Live: a point moves between its neighbours and never past them, so points sharing a
+        // time (a vertical step) keep their order instead of swapping on every move.
+        double earliest = _drag > 0 ? points[_drag - 1].Time : 0;
+        double latest = _drag < points.Count - 1 ? points[_drag + 1].Time : double.MaxValue;
+        points[_drag] = points[_drag] with { Time = Math.Clamp(t, earliest, latest), Value = v };
         Save(points);
     }
 
