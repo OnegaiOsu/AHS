@@ -242,11 +242,19 @@ public static class Smoke
         var gaps = Enumerable.Range(1, (int)(p.Grid.BeatPosition(p.Mix.DurationSeconds) / p.Grid.BeatsPerBar) - 2)
             .Select(i => p.Grid.TimeAt(i * p.Grid.BeatsPerBar) - p.Grid.TimeAt((i - 1) * p.Grid.BeatsPerBar)).ToList();
         line($"  grid: beat->time->beat worst {worst * 1000:0.000} milli-beats at beat {worstBeat:0.00}; bar lengths {gaps.Min() * 1000:0.00}-{gaps.Max() * 1000:0.00} ms; {p.Grid.BeatTimes.Count} beats, first at {p.Grid.BeatTimes[0] * 1000:0.0} ms");
+        // The key: A minor's notes lit (A the root), the rest dimmed; the picture shows it.
+        Check($"key A Minor: A {Midi.Scales.IsRoot("A Minor", 57)}, C in {Midi.Scales.InKey("A Minor", 60)}, C# in {Midi.Scales.InKey("A Minor", 61)}, F# Dorian has D# {Midi.Scales.InKey("F# Dorian", 63)}, no key has everything {Midi.Scales.InKey(null, 61)}",
+              Midi.Scales.IsRoot("A Minor", 57) && Midi.Scales.InKey("A Minor", 60) && !Midi.Scales.InKey("A Minor", 61) && Midi.Scales.InKey("F# Dorian", 63) && Midi.Scales.InKey(null, 61));
+        string? keyWas = view.Timeline.Editing.Key;
+        view.Timeline.Editing.Key = "A Minor";
+        midi.Selected = (track.Id, "c1");
+        view.Detail.Show(device: false);
         DispatcherTimer.RunOnce(() =>
         {
             var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
             using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
             line($"  picture: {picture}");
+            view.Timeline.Editing.Key = keyWas;
             midi.Remove(track.Id);
             Check($"track removed again ({midi.Tracks.Count} tracks, {tracksBefore} before)", midi.Tracks.Count == tracksBefore);
             done();

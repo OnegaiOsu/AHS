@@ -167,6 +167,7 @@ public sealed class TimelinePanel : Grid
             _studio.SongWithoutDrums = _heights.SongWithoutDrums;
             Editing.ShowGhosts = _heights.ShowGhosts;
             Editing.Armed.Clear(); Editing.Armed.UnionWith(_heights.Armed);
+            Editing.Key = _heights.Key;
             Editing.RecordKeys.Clear();
             foreach (var (lane, name) in _heights.RecordKeys) if (Enum.TryParse<Avalonia.Input.Key>(name, out var k)) Editing.RecordKeys[lane] = k;
             _studio.Recording = Editing.Armed.Count > 0;
@@ -375,6 +376,9 @@ public sealed class TimelinePanel : Grid
         return row.Head.Height;
     }
 
+    /// <summary>The view state (heights, mutes, the key…) saved shortly.</summary>
+    public void SaveView() => SaveHeightsSoon();
+
     private void SaveHeightsSoon()
     {
         _saveHeights ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) =>
@@ -387,6 +391,7 @@ public sealed class TimelinePanel : Grid
             _heights.SongWithoutDrums = _studio.SongWithoutDrums;
             _heights.ShowGhosts = Editing.ShowGhosts;
             _heights.Armed = [.. Editing.Armed];
+            _heights.Key = Editing.Key;
             _heights.RecordKeys = Editing.RecordKeys.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
             _heights.Save();
         });

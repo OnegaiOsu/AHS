@@ -87,13 +87,25 @@ public sealed class PianoRollView : DockPanel
         var loopBars = new NumericUpDown { Minimum = 1, Maximum = 64, Value = clip.Loop > 0 ? Bars(clip.Loop) : 1, Width = 90, IsEnabled = clip.Loop > 0, Margin = new Thickness(2), FormatString = "0" };
         loop.Click += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = cl.Loop > 0 ? 0 : cl.Length }); };
         loopBars.ValueChanged += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = Seconds((int)(loopBars.Value ?? 1)) }); };
-        var earlier = new Button { Content = "◀", Margin = new Thickness(2) };
-        var later = new Button { Content = "▶", Margin = new Thickness(2) };
         var fewer = new Button { Content = "+", Margin = new Thickness(2) };
         var more = new Button { Content = "−", Margin = new Thickness(2) };
         var fit = new Button { Content = "Fit", Margin = new Thickness(2) };
-        earlier.Click += (_, _) => roll.Scroll(-1);
-        later.Click += (_, _) => roll.Scroll(1);
+        // The key: its notes' rows lit (the root's most), the rest dimmed; saved with the project's view.
+        var (keyRoot, keyScale) = Scales.Of(editing.Key) is { } k0 ? (Scales.Roots[k0.Root], editing.Key![(editing.Key!.IndexOf(' ') + 1)..]) : ("C", Scales.None);
+        var root = new ComboBox { ItemsSource = Scales.Roots, SelectedItem = keyRoot, Width = 70, Margin = new Thickness(2) };
+        var scale = new ComboBox { ItemsSource = Scales.Names, SelectedItem = keyScale, Width = 150, Margin = new Thickness(2) };
+        ToolTip.SetTip(root, "Key: its root");
+        ToolTip.SetTip(scale, "Key: its scale; the notes in it are highlighted");
+        void KeyPicked()
+        {
+            root.IsEnabled = scale.SelectedItem is string sc && sc != Scales.None;
+            editing.Key = root.IsEnabled ? $"{root.SelectedItem} {scale.SelectedItem}" : null;
+            timeline?.SaveView();
+            roll.InvalidateVisual();
+        }
+        root.SelectionChanged += (_, _) => KeyPicked();
+        scale.SelectionChanged += (_, _) => KeyPicked();
+        root.IsEnabled = keyScale != Scales.None;
         fewer.Click += (_, _) => roll.ZoomBars(0.5);
         more.Click += (_, _) => roll.ZoomBars(2);
         fit.Click += (_, _) => roll.Fit();
@@ -115,7 +127,7 @@ public sealed class PianoRollView : DockPanel
         inversion.SelectionChanged += (_, _) => PianoRoll.Inversion = Math.Max(0, inversion.SelectedIndex);
         make.Click += (_, _) => roll.MakeChords();
         Picked();
-        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, earlier, later, more, fewer, fit, play, Look.Dim("Vel"), velocity, Look.Dim("Chord"), chord, inversion, make, import, export }) bar.Children.Add(x);
+        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, Look.Dim("Key"), root, scale, more, fewer, fit, play, Look.Dim("Vel"), velocity, Look.Dim("Chord"), chord, inversion, make, import, export }) bar.Children.Add(x);
         bar.Children.Add(new GridBar(editing) { Margin = new Thickness(8, 2, 2, 2) });
         Children.Add(new ScrollViewer { Content = roll, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Name = "PianoScroll" });
         AttachedToVisualTree += (_, _) => roll.CentreOnNotes();
@@ -284,12 +296,26 @@ public sealed class PianoRoll : SkiaControl
             using var keyBlack = new SKPaint { Color = Paints.LineStrong };
             using var line = new SKPaint { Color = Paints.Line };
             using var label = new SKPaint { Color = Paints.Muted, IsAntialias = true };
+            using var inKey = new SKPaint { Color = Paints.Accent.WithAlpha(38) };
+            using var rootRow = new SKPaint { Color = Paints.Accent.WithAlpha(58) };
+            using var outKey = new SKPaint { Color = SKColors.Black.WithAlpha(70) };
+            using var keyMark = new SKPaint { Color = Paints.Accent };
+            using var rootMark = new SKPaint { Color = Paints.Flag };
+            string? key = _editing.Key;
+            bool keyed = Scales.Of(key) is not null;
             for (int pitch = 0; pitch < 128; pitch++)
             {
                 float y = (127 - pitch) * Row;
                 bool isBlack = (pitch % 12) is 1 or 3 or 6 or 8 or 10;
                 c.DrawRect(Keys, y, w - Keys, Row, isBlack ? black : white);
                 c.DrawRect(0, y, Keys - 2, Row - 1, isBlack ? keyBlack : keyWhite);
+                if (keyed)
+                {
+                    // In the key: the row lit and a mark on the key (the root's stronger); out of it: dimmed.
+                    if (Scales.IsRoot(key, pitch)) { c.DrawRect(Keys, y, w - Keys, Row, rootRow); c.DrawRect(Keys - 6, y + 1, 4, Row - 2, rootMark); }
+                    else if (Scales.InKey(key, pitch)) { c.DrawRect(Keys, y, w - Keys, Row, inKey); c.DrawRect(Keys - 6, y + 1, 4, Row - 2, keyMark); }
+                    else c.DrawRect(Keys, y, w - Keys, Row, outKey);
+                }
                 if (pitch % 12 == 0) { c.DrawText($"{Names[0]}{pitch / 12 - 1}", 3, y + Row - 3, Paints.Small, label); c.DrawRect(Keys, y + Row - 1, w - Keys, 1, line); }
             }
             c.Save();

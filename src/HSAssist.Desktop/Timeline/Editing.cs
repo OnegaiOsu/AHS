@@ -46,6 +46,8 @@ public sealed class Editing(Studio studio, TimelineView view)
     /// <summary>The automation lanes under the tracks (A).</summary>
     /// <summary>Lanes armed for recording (their ● button): their number key records a hit while playing.</summary>
     public HashSet<string> Armed { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The project's key ("A Minor"), highlighted in the piano roll; null for none. Saved with the view.</summary>
+    public string? Key { get; set; }
 
     /// <summary>Pattern ghost hits (suggestions from the lanes' own bars and the kit stems); G shows or hides them.</summary>
     public HSAssist.Core.Drums.GhostResult? Ghosts { get; set; }
