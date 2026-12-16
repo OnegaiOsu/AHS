@@ -150,6 +150,15 @@ public sealed class MapsetApplyTests : IDisposable
     }
 
     [Fact]
+    public void The_preview_difficulty_is_written_only_when_ticked()
+    {
+        var plan = MapsetApply.Plan(Layers(), Options() with { PreviewDifficulty = true });
+        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "new", Kind: "preview" });
+        Assert.Contains(plan.Files, f => f.Kind == "preview" && f.Name.StartsWith("hsa-"));
+        Assert.DoesNotContain(MapsetApply.Plan(Layers(), Options()).Files, f => f.Kind == "preview");
+    }
+
+    [Fact]
     public void Slider_ends_with_no_hit_can_be_muted()
     {
         // Only a clap at 1500: the slider's end at 2250 gets no hit, and is muted (5 % volume).

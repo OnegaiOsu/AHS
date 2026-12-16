@@ -31,6 +31,8 @@ public static class OsuEndpoints
         public Dictionary<string, SlotEntry> Slots { get; init; } = [];
         /// <summary>A moment with no hitnormal hit never plays another moment's hitnormal file (the skin's plays): see StandardExportOptions.StrictHitnormals.</summary>
         public bool StrictHitnormals { get; init; } = true;
+        /// <summary>Also write the preview difficulty (one object per sound, its own hsa- files) into the mapset.</summary>
+        public bool PreviewDifficulty { get; init; }
         /// <summary>Slider ends with no hit are muted.</summary>
         public bool MuteSliderEnds { get; init; }
         /// <summary>How far a quieter sound sharing a moment may be from the loudest (osu! volume) before its level is baked into its file.</summary>
@@ -94,6 +96,7 @@ public static class OsuEndpoints
             Mode = settings.Mode,
             HitsOnNoObject = settings.HitsOnNoObject,
             StrictHitnormals = settings.StrictHitnormals,
+            PreviewDifficulty = settings.PreviewDifficulty,
             MuteSliderEnds = settings.MuteSliderEnds,
             VolumeTolerance = settings.VolumeTolerance,
             TrimLatePeaks = settings.TrimLatePeaks,

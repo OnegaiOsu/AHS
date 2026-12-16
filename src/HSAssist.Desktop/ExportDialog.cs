@@ -163,6 +163,11 @@ public sealed class ExportDialog : Window
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
         _root.Children.Add(noObject);
         _root.Children.Add(muteEnds);
+        // The preview difficulty: every sound on its own object, to hear them in the osu! editor (its files start with hsa-).
+        var preview = new CheckBox { Content = "Write the preview difficulty (hsa- files)", IsChecked = s.PreviewDifficulty };
+        ToolTip.SetTip(preview, "One object per sound, to hear each in the osu! editor; off: removed from the mapset on the next write");
+        preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
+        _root.Children.Add(preview);
         _root.Children.Add(trimPeaks);
         _root.Children.Add(tolerance);
         _root.Children.Add(velocity);
