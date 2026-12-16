@@ -87,9 +87,6 @@ public sealed class PianoRollView : DockPanel
         var loopBars = new NumericUpDown { Minimum = 1, Maximum = 64, Value = clip.Loop > 0 ? Bars(clip.Loop) : 1, Width = 90, IsEnabled = clip.Loop > 0, Margin = new Thickness(2), FormatString = "0" };
         loop.Click += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = cl.Loop > 0 ? 0 : cl.Length }); };
         loopBars.ValueChanged += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = Seconds((int)(loopBars.Value ?? 1)) }); };
-        var fewer = new Button { Content = "+", Margin = new Thickness(2) };
-        var more = new Button { Content = "−", Margin = new Thickness(2) };
-        var fit = new Button { Content = "Fit", Margin = new Thickness(2) };
         // The key: its notes' rows lit (the root's most), the rest dimmed; saved with the project's view.
         var (keyRoot, keyScale) = Scales.Of(editing.Key) is { } k0 ? (Scales.Roots[k0.Root], editing.Key![(editing.Key!.IndexOf(' ') + 1)..]) : ("C", Scales.None);
         var root = new ComboBox { ItemsSource = Scales.Roots, SelectedItem = keyRoot, Width = 70, Margin = new Thickness(2) };
@@ -106,9 +103,6 @@ public sealed class PianoRollView : DockPanel
         root.SelectionChanged += (_, _) => KeyPicked();
         scale.SelectionChanged += (_, _) => KeyPicked();
         root.IsEnabled = keyScale != Scales.None;
-        fewer.Click += (_, _) => roll.ZoomBars(0.5);
-        more.Click += (_, _) => roll.ZoomBars(2);
-        fit.Click += (_, _) => roll.Fit();
         var play = new Button { Content = "▶ Play", Margin = new Thickness(2) };
         play.Click += (_, _) => studio.Background(() => studio.Engine.Play(p, clip.Start, studio.Mix()), "Play");
         var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 100, Margin = new Thickness(2), FormatString = "0", IsEnabled = false };
@@ -127,7 +121,7 @@ public sealed class PianoRollView : DockPanel
         inversion.SelectionChanged += (_, _) => PianoRoll.Inversion = Math.Max(0, inversion.SelectedIndex);
         make.Click += (_, _) => roll.MakeChords();
         Picked();
-        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, Look.Dim("Key"), root, scale, more, fewer, fit, play, Look.Dim("Vel"), velocity, Look.Dim("Chord"), chord, inversion, make, import, export }) bar.Children.Add(x);
+        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, Look.Dim("Key"), root, scale, play, Look.Dim("Vel"), velocity, Look.Dim("Chord"), chord, inversion, make, import, export }) bar.Children.Add(x);
         bar.Children.Add(new GridBar(editing) { Margin = new Thickness(8, 2, 2, 2) });
         Children.Add(new ScrollViewer { Content = roll, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Name = "PianoScroll" });
         AttachedToVisualTree += (_, _) => roll.CentreOnNotes();
