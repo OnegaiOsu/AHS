@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using HSAssist.Server;
 using HSAssist.Server.Playback;
@@ -36,7 +37,7 @@ public sealed class MainWindow : Window
         FontFamily = Look.Ui;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu());
+        _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu(), () => _ = ExportOsu());
         _status = new StatusBar();
         _transport.Undone += () => (_content.Content as ProjectView)?.Refresh();
         var root = new DockPanel();
@@ -140,9 +141,14 @@ public sealed class MainWindow : Window
         Scale(Sizes[Math.Clamp(dir > 0 ? (exact ? i + 1 : i) : i - 1, 0, Sizes.Length - 1)]);
     }
 
-    /// <summary>The app menu (the HSAssist button): projects, saving, exports, settings, keys.</summary>
+    /// <summary>
+    /// The menus, as Live's menu bar: File (projects, saving, exports, settings), Edit (undo, the
+    /// clipboard, sections, quantise), Create (lanes and MIDI tracks), View (the views, follow, ghosts,
+    /// zoom, UI size) and Help. An item with a key does what that key does, through the same handler.
+    /// </summary>
     private MenuItem[] Menu()
     {
+        bool Open() => _studio.Project is not null && _content.Content is ProjectView;
         MenuItem Item(string header, string? keys, Action action, Func<bool>? enabled = null)
         {
             var item = new MenuItem { Header = header, InputGesture = keys is null ? null : KeyGesture.Parse(keys) };
@@ -150,23 +156,79 @@ public sealed class MainWindow : Window
             if (enabled is not null) item.AttachedToVisualTree += (_, _) => item.IsEnabled = enabled();
             return item;
         }
-        bool Open() => _studio.Project is not null && _content.Content is ProjectView;
+        // An item that presses its key: the window's key handler does the rest (one place for each action).
+        MenuItem KeyItem(string header, string keys, Func<bool>? enabled = null) =>
+            Item(header, keys, () => Press(KeyGesture.Parse(keys)), enabled ?? Open);
+        MenuItem Top(string header, params object[] items)
+        {
+            var top = new MenuItem { Header = header };
+            foreach (var i in items) top.Items.Add(i is MenuItem m ? m : new Separator());
+            return top;
+        }
+        const string Line = "-";
         return
         [
-            Item("Projects…", "Ctrl+O", ShowOpenScreen),
-            Item("Import a song…", null, Import),
-            Item("Save", "Ctrl+S", _studio.Save, Open),
-            Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
-            Item("Open project folder", null, OpenProjectFolder, Open),
-            Item("Undo", "Ctrl+Z", () => Step(undo: true), () => Open() && _studio.Project?.UndoLabel is not null),
-            Item("Redo", "Ctrl+Y", () => Step(undo: false), () => Open() && _studio.Project?.RedoLabel is not null),
-            Item("Timing", null, () => (_content.Content as ProjectView)?.ShowTiming(), Open),
-            Item("Export to osu!…", "Ctrl+Shift+R", () => _ = ExportOsu(), Open),
-            Item("Export MIDI", null, ExportMidi, Open),
-            Item("Export MP3 (what you hear)", null, ExportMp3, Open),
-            Item("Settings…", "Ctrl+OemComma", OpenSettings),
-            Item("Keyboard shortcuts", "Shift+OemQuestion", () => _ = Shortcuts.Show(this)),
+            Top("File",
+                Item("Projects…", "Ctrl+O", ShowOpenScreen),
+                Item("Import a song…", null, Import),
+                Line,
+                Item("Save", "Ctrl+S", _studio.Save, Open),
+                Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
+                Item("Open project folder", null, OpenProjectFolder, Open),
+                Line,
+                Item("Export to osu!…", "Ctrl+Shift+R", () => _ = ExportOsu(), Open),
+                Item("Export MIDI", null, ExportMidi, Open),
+                Item("Export MP3 (what you hear)", null, ExportMp3, Open),
+                Line,
+                Item("Settings…", "Ctrl+OemComma", OpenSettings)),
+            Top("Edit",
+                Item("Undo", "Ctrl+Z", () => Step(undo: true), () => Open() && _studio.Project?.UndoLabel is not null),
+                Item("Redo", "Ctrl+Y", () => Step(undo: false), () => Open() && _studio.Project?.RedoLabel is not null),
+                Line,
+                KeyItem("Cut", "Ctrl+X"),
+                KeyItem("Copy", "Ctrl+C"),
+                KeyItem("Paste", "Ctrl+V"),
+                KeyItem("Duplicate", "Ctrl+D"),
+                KeyItem("Delete", "Delete"),
+                KeyItem("Select all", "Ctrl+A"),
+                Line,
+                KeyItem("Split section at the start point", "Ctrl+E"),
+                KeyItem("Quantise", "Ctrl+U"),
+                KeyItem("Rename lane", "Ctrl+R"),
+                Line,
+                KeyItem("Loop selection", "Ctrl+L"),
+                KeyItem("Draw mode", "B")),
+            Top("Create",
+                KeyItem("Drum lane…", "Ctrl+T"),
+                KeyItem("MIDI track", "Ctrl+Shift+T")),
+            Top("View",
+                KeyItem("Browser", "Ctrl+Alt+B"),
+                KeyItem("Clip view", "Ctrl+Alt+D3"),
+                KeyItem("Device view", "Ctrl+Alt+D4"),
+                Item("Timing", null, () => (_content.Content as ProjectView)?.ShowTiming(), Open),
+                Line,
+                KeyItem("Automation", "A"),
+                KeyItem("Ghost hits", "G"),
+                KeyItem("Follow", "F"),
+                Line,
+                KeyItem("Zoom in", "OemPlus"),
+                KeyItem("Zoom out", "OemMinus"),
+                KeyItem("Whole song", "D0"),
+                KeyItem("Zoom to selection", "Z"),
+                Line,
+                KeyItem("Larger UI", "Ctrl+OemPlus", () => true),
+                KeyItem("Smaller UI", "Ctrl+OemMinus", () => true),
+                KeyItem("UI at 100 %", "Ctrl+D0", () => true)),
+            Top("Help",
+                KeyItem("Keyboard shortcuts", "Shift+OemQuestion", () => true)),
         ];
+    }
+
+    /// <summary>A menu item's key, handled as if it had been pressed in the window.</summary>
+    private void Press(KeyGesture gesture)
+    {
+        var e = new KeyEventArgs { RoutedEvent = KeyDownEvent, Key = gesture.Key, KeyModifiers = gesture.KeyModifiers, Source = this };
+        OnKey(this, e);
     }
 
     /// <summary>The open project's folder in Explorer.</summary>
@@ -297,7 +359,7 @@ public sealed class MainWindow : Window
 }
 
 /// <summary>
-/// The control bar, one 32 px row grouped as in Live: the menu, tempo and metronome on the left;
+/// The control bar, one 32 px row grouped as in Live: the menus, tempo and metronome on the left;
 /// transport, position, loop and Follow in the middle; ghosts, the output, the global volume,
 /// export and settings on the right. Undo and redo are in the menu and on Ctrl+Z / Ctrl+Y.
 /// </summary>
@@ -333,7 +395,7 @@ public sealed class TransportBar : Border
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
 
-    public TransportBar(Studio studio, Func<double> cursor, Action settings, Func<ProjectView?> view, MenuItem[] menu)
+    public TransportBar(Studio studio, Func<double> cursor, Action settings, Func<ProjectView?> view, MenuItem[] menus, Action exportOsu)
     {
         _studio = studio;
         _cursor = cursor;
@@ -343,8 +405,12 @@ public sealed class TransportBar : Border
         BorderThickness = new Thickness(0, 0, 0, 1);
         Height = 32;
         Padding = new Thickness(8, 0);
-        var home = new Button { Content = Icons.WithLabel("menu", "HSAssist"), Padding = new Thickness(8, 0) };
-        home.Flyout = new MenuFlyout { ItemsSource = menu };
+        // Live's menu bar, in the bar's left corner (it costs no row of its own).
+        var home = new Menu { ItemsSource = menus, VerticalAlignment = VerticalAlignment.Center, Height = ControlHeight, FontSize = 12 };
+        home.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<Menu>().Child().OfType<MenuItem>())
+        {
+            Setters = { new Avalonia.Styling.Setter(MenuItem.PaddingProperty, new Thickness(8, 2)), new Avalonia.Styling.Setter(MenuItem.HeightProperty, ControlHeight) },
+        });
         var toStart = new Button { Content = Icons.Get("to-start", 14), Padding = new Thickness(6, 0) };
         ToolTip.SetTip(toStart, "To start (Home)");
         toStart.Click += (_, _) => { if (studio.Project is { } p && studio.Status?.Playing == true) studio.Background(() => studio.Engine.Play(p, 0, studio.Mix()), "Play"); };
@@ -380,7 +446,7 @@ public sealed class TransportBar : Border
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
         var export = new Button { Content = Icons.WithLabel("export", "Export to osu!"), Classes = { "primary" }, Padding = new Thickness(8, 0) };
         ToolTip.SetTip(export, "Ctrl+Shift+R");
-        export.Click += (_, _) => (menu.First(m => m.Header as string == "Export to osu!…")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        export.Click += (_, _) => exportOsu();
         var gear = new Button { Content = Icons.Get("settings", 14), Padding = new Thickness(6, 0) };
         ToolTip.SetTip(gear, "Settings (Ctrl+,)");
         gear.Click += (_, _) => settings();
