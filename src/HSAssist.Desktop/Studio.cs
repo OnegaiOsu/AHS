@@ -217,15 +217,28 @@ public sealed class Studio : IDisposable
     /// <summary>Writes drums.mid (the hits, the grid's tempo map) and the song aligned to it; returns the MIDI file.</summary>
     public string ExportMidi() => Project?.ExportMidi() ?? throw new InvalidOperationException("No project is open.");
 
-    /// <summary>What is heard now (mode, levels, mutes) as a 320 kbps MP3 in the project folder.</summary>
+    /// <summary>
+    /// What is heard now as a 320 kbps MP3 in the project folder: rendered the way playback plays it
+    /// (lane chains and their automation, MIDI tracks, Main, pans, the Global and Main levels, mutes and
+    /// solos, the stems or the song), on the plug-in host's own offline engine. Peaks over -0.3 dBFS are
+    /// limited; returns the file and the most they were.
+    /// </summary>
     public (string Path, double LimitedDb) ExportMp3()
     {
         var p = Project ?? throw new InvalidOperationException("No project is open.");
-        var mode = Enum.Parse<HSAssist.Core.Refinement.MixMode>(Mode, ignoreCase: true);
-        static double Gain(double level) => level * level;
-        var lanes = p.Instruments.ToDictionary(l => l, l => Gain(LevelOf(l)), StringComparer.OrdinalIgnoreCase);
-        var levels = new HSAssist.Core.Refinement.MixLevels(Gain(LevelOf("song")), Gain(LevelOf("drums", 0.95)), lanes, Silenced.ToHashSet(StringComparer.OrdinalIgnoreCase));
-        return p.ExportMp3(mode, levels);
+        string wav = Path.Combine(Path.GetTempPath(), $"hsassist-mp3-{Guid.NewGuid():N}.wav");
+        try
+        {
+            Engine.RenderSong(p, Mix(), wav);
+            var audio = HSAssist.Core.Audio.AudioFile.Read(wav);
+            var limiter = new HSAssist.Osu.Effects.Limiter(new HSAssist.Osu.Effects.LimiterSettings());
+            audio = limiter.Process(audio);
+            string name = string.Concat(Path.GetFileNameWithoutExtension(p.AudioPath).Split(Path.GetInvalidFileNameChars()));
+            string path = Path.Combine(p.OutDir, $"{name} - {Mode}.mp3");
+            HSAssist.Core.Audio.Mp3Writer.Write(path, audio);
+            return (path, limiter.LastReductionDb);
+        }
+        finally { File.Delete(wav); }
     }
 
     /// <summary>A lane's (or the song's, "song") level as a slider position 0..1, saved with the project.</summary>

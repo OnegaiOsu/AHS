@@ -113,7 +113,9 @@ public static class Smoke
         editing.LoopSelection(0);
         Check("Ctrl+L again switches looping off", studio.Loop is null);
         editing.Toggle(editing.Soloed, a);
-        Check($"solo {a}: silenced {string.Join(",", studio.Silenced)}", studio.Silenced.Count == lanes.Count - 1 && !studio.Silenced.Contains(a));
+        // Soloing a lane silences every other lane and every MIDI track.
+        int midiTracks = studio.Midi.Tracks.Count;
+        Check($"solo {a}: silenced {string.Join(",", studio.Silenced)}", studio.Silenced.Count == lanes.Count - 1 + midiTracks && !studio.Silenced.Contains(a));
         editing.Toggle(editing.Soloed, a);
         line($"  {editing.GridKey(1)}");
         editing.GridKey(5);
@@ -344,6 +346,55 @@ public static class Smoke
                 var clock2 = Stopwatch.StartNew();
                 var (mp3, limited) = studio.ExportMp3();
                 Check($"MP3 in {clock2.Elapsed.TotalSeconds:0.0} s: {Path.GetFileName(mp3)} ({new FileInfo(mp3).Length / 1024} KB, peaks limited {limited:0.#} dB)", File.Exists(mp3));
+                // The MP3 is what playback plays: against an offline bounce of the whole song, second by
+                // second; then with Main's volume automated to 0 (every lane silent, the song left).
+                if (studio.Status?.Output.Name == "offline")
+                {
+                    double[] Seconds(HSAssist.Core.Audio.AudioBuffer a)
+                    {
+                        var ch = a.Channels[0];
+                        return Enumerable.Range(0, ch.Length / a.SampleRate).Select(i => 20 * Math.Log10(Math.Sqrt(ch.Skip(i * a.SampleRate).Take(a.SampleRate).Average(x => (double)x * x)) + 1e-9)).ToArray();
+                    }
+                    (double Mean, double Worst) Compare(string mp3File)
+                    {
+                        string wav = Path.Combine(Path.GetTempPath(), "hsassist-mp3-live.wav");
+                        studio.Engine.Prepare(p);
+                        studio.Engine.SetMix(p, studio.Mix() with { Metronome = false });
+                        studio.Engine.Bounce(0, p.Mix.DurationSeconds, wav);
+                        var live = Seconds(HSAssist.Core.Audio.AudioFile.Read(wav));
+                        var made = Seconds(HSAssist.Core.Audio.AudioFile.Read(mp3File));
+                        File.Delete(wav);
+                        var diffs = live.Zip(made).Where(x => x.First > -60).Select(x => Math.Abs(x.First - x.Second)).ToList();
+                        return (diffs.Average(), diffs.Max());
+                    }
+                    // Each export writes the same file: kept under its own name before the next.
+                    string Keep(string file, string tag) { string kept = Path.Combine(Path.GetTempPath(), $"hsassist-mp3-{tag}.mp3"); File.Copy(file, kept, true); return kept; }
+                    mp3 = Keep(mp3, "full");
+                    var plainCmp = Compare(mp3);
+                    // The lanes alone (the song down) for the automation's part.
+                    double songLevel = studio.LevelOf("song", 1);
+                    studio.PreviewLevel("song", 0);
+                    var (lanesFile, _) = studio.ExportMp3();
+                    string lanesOnly = Keep(lanesFile, "lanes");
+                    double plainLevel = Seconds(HSAssist.Core.Audio.AudioFile.Read(lanesOnly)).Where(x => x > -60).Average();
+                    var autoPath = HSAssist.Server.AutomationEndpoints.PathOf(p);
+                    var auto = HSAssist.Core.Automation.AutomationFile.Load(autoPath);
+                    auto.Set(HSAssist.Server.Playback.MainTrack.Id, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([new(0, 0)], 0));
+                    auto.Save(autoPath);
+                    var (quietFile, _) = studio.ExportMp3();
+                    string mp3Quiet = Keep(quietFile, "quiet");
+                    var quietCmp = Compare(mp3Quiet);
+                    static double Rms(HSAssist.Core.Audio.AudioBuffer a) => 20 * Math.Log10(Math.Sqrt(a.Channels[0].Average(x => (double)x * x)) + 1e-9);
+                    double quietLevel = Rms(HSAssist.Core.Audio.AudioFile.Read(mp3Quiet));
+                    plainLevel = Rms(HSAssist.Core.Audio.AudioFile.Read(lanesOnly));
+                    line($"    levels: full {Rms(HSAssist.Core.Audio.AudioFile.Read(mp3)):0.0} dB, lanes only {plainLevel:0.0} dB, lanes with Main at 0 {quietLevel:0.0} dB; song level {studio.Mix().Song:0.###}, mode {studio.Mode}, files {Path.GetFileName(lanesOnly)} / {Path.GetFileName(mp3Quiet)}");
+                    auto.Set(HSAssist.Server.Playback.MainTrack.Id, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([], 0));
+                    auto.Save(autoPath);
+                    studio.SetLevel("song", songLevel);
+                    studio.ExportMp3();
+                    Check($"MP3 against playback, second by second: {plainCmp.Mean:0.00} dB apart on average (worst {plainCmp.Worst:0.0}); Main automated to 0: {quietCmp.Mean:0.00} dB (worst {quietCmp.Worst:0.0}), the lanes {plainLevel - quietLevel:0.0} dB quieter",
+                          plainCmp.Mean < 0.5 && quietCmp.Mean < 0.5 && quietLevel < plainLevel - 20);
+                }
             }
             catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e.GetType().Name}: {e.Message}"); }
             Dispatcher.UIThread.Post(done);
@@ -378,14 +429,20 @@ public static class Smoke
                 HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);     // left by an interrupted run
             HSAssist.Server.Chains.AddDevice(p, studio.Plugins, HSAssist.Server.Playback.MainTrack.Id, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
             Check($"Utility on Main ({HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count} device)", HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 1);
-            // What is heard: the song (or the song without drums), silent while a stem is on.
+            // What is heard: the song (or the song without drums), silent while a stem is on. From
+            // plain hearing (no stem, no [Stem]); the project's own choice is put back after.
+            var stemsWere = studio.Stems.ToDictionary(kv => kv.Key, kv => kv.Value);
+            bool withoutDrumsWas = studio.SongWithoutDrums;
+            studio.Stems.Clear();
+            studio.SongWithoutDrums = false;
             string plain = studio.Mode;
             studio.Stems["kit_kick"] = 1;
             string withStem = studio.Mode;
             studio.Stems.Clear();
             studio.SongWithoutDrums = true;
             string noDrums = studio.Mode;
-            studio.SongWithoutDrums = false;
+            studio.SongWithoutDrums = withoutDrumsWas;
+            foreach (var (stemName, stemLevel) in stemsWere) studio.Stems[stemName] = stemLevel;
             Check($"hearing: song + lanes '{plain}', a stem on '{withStem}' (song silent), [Stem] '{noDrums}'", plain == "layered" && withStem == "pattern" && noDrums == "replaced");
             // Volume to +6 dB (a fader position of √2) and a pan knob, heard and exported through the automation values.
             studio.SetLevel(lane, DragBox.LevelOf(6));

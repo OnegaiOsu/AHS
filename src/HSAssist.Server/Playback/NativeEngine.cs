@@ -336,7 +336,31 @@ public sealed class NativeEngine : IDisposable
     private void LoadArrangement(ProjectSession p, MixState mix)
     {
         _fingerprint = Fingerprint(p);
-        int rate = _rate;
+        Call(Ops.LiveLoad, Arrangement(p, mix, _rate), Slow);
+    }
+
+    /// <summary>
+    /// Everything heard, rendered as playback plays it (the lanes' chains and automation, MIDI tracks,
+    /// Main, pans, levels, mutes and solos) on the host's own offline engine, from the start to the
+    /// end of the song into a WAV at <paramref name="rate"/>; playback on the real output goes on.
+    /// </summary>
+    public void RenderSong(ProjectSession p, MixState mix, string wav, int rate = 48000)
+    {
+        LiveArrangement arrangement;
+        lock (_gate)
+        {
+            int was = _rate;
+            _rate = rate;
+            try { arrangement = Arrangement(p, mix, rate); }
+            finally { _rate = was; }
+        }
+        double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
+        Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, LiveMixOf(p, mix with { Loop = null, Metronome = false }), 0, seconds, wav), TimeSpan.FromSeconds(1800))
+            .GetAwaiter().GetResult();
+    }
+
+    private LiveArrangement Arrangement(ProjectSession p, MixState mix, int rate)
+    {
         var chains = ChainEndpoints.Load(p);
         var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
         var clips = ClipEndpoints.Load(p);
@@ -436,7 +460,7 @@ public sealed class NativeEngine : IDisposable
                              parameters.Count > 0 ? parameters : null, pitch, n.Length, PostGain: volume));
             }
         }
-        Call(Ops.LiveLoad, new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds), Slow);
+        return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds);
     }
 
     /// <summary>A file as float stereo WAV at the output's rate (and a gain), decoded once into the work folder.</summary>
