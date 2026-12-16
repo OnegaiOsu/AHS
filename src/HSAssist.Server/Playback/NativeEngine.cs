@@ -54,6 +54,8 @@ public sealed class NativeEngine : IDisposable
     private readonly object _gate = new();
     private readonly Timer _watch;
     private ProjectSession? _project;
+    /// <summary>What the last arrangement played as the song (the checks).</summary>
+    public string? LoadedSong { get; private set; }
     private MixState? _mix;
     private string _fingerprint = "";
     private int _rate;
@@ -237,6 +239,20 @@ public sealed class NativeEngine : IDisposable
         }
     }
 
+    /// <summary>
+    /// Notes on a MIDI track's instrument now (a chord as it is drawn): over playback, or alone when
+    /// stopped (the arrangement is loaded first if it changed).
+    /// </summary>
+    public void PreviewNotes(ProjectSession p, string lane, int[] pitches, double velocity, double seconds)
+    {
+        lock (_gate)
+        {
+            if (!_playing) { Prepare(p); Open(); }
+            Call(Ops.LiveNotes, new LiveNotesArgs(lane, pitches, (float)velocity, seconds));
+            _idleSince = DateTime.UtcNow;
+        }
+    }
+
     /// <summary>A sample over what is playing (a recorded tap heard at once); playback goes on.</summary>
     public void PreviewOver(string path, double startMs, double endMs, double gainDb)
     {
@@ -342,6 +358,7 @@ public sealed class NativeEngine : IDisposable
 
         string? song = mix.Mode == "pattern" ? null
             : p.PlaybackAudio(mix.Mode == "replaced" ? "nodrums" : "song") is { } s ? Decoded(s.Path, s.Gain) : null;
+        LoadedSong = $"{mix.Mode}: {song ?? "none"}";
         var stems = mix.Stems.Keys.Select(name => p.PlaybackAudio(name) is { } a ? new LiveTrack(name, Decoded(a.Path, a.Gain)) : null)
             .OfType<LiveTrack>().ToList();
 

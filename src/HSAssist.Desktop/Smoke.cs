@@ -172,6 +172,39 @@ public static class Smoke
               midi.Track(track.Id)!.Clips!.Count == 2 && HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
         midi.Undo();
         Check("undo the split: one clip", midi.Track(track.Id)!.Clips!.Count == 1);
+        // The chord maker: chord tables, a Major placed by a click, a selected note made a m7 (1st inversion); each one undo.
+        {
+            string P(List<int> x) => string.Join(" ", x);
+            Check($"chords: C major {P(Midi.Chords.Pitches(60, "Major", 0))}, 2nd inv {P(Midi.Chords.Pitches(60, "Major", 2))}, Am7 1st inv {P(Midi.Chords.Pitches(57, "m7", 1))}, G13 on 120 fits {P(Midi.Chords.Pitches(120, "13", 0))}",
+                  P(Midi.Chords.Pitches(60, "Major", 0)) == "60 64 67" && P(Midi.Chords.Pitches(60, "Major", 2)) == "67 72 76"
+                  && P(Midi.Chords.Pitches(57, "m7", 1)) == "60 64 67 69" && Midi.Chords.Pitches(120, "13", 0).All(x => x <= 127) && Midi.Chords.Pitches(120, "13", 0).Count == 6);
+            midi.Selected = (track.Id, "c1");
+            view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);
+            view.Detail.Show(device: false);
+            if (view.Detail.Body is Midi.PianoRollView { Roll: { } roll })
+            {
+                var before = midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.ToList();
+                string chordWas = Midi.PianoRoll.Chord; int invWas = Midi.PianoRoll.Inversion;
+                Midi.PianoRoll.Chord = "Major"; Midi.PianoRoll.Inversion = 0;
+                roll.PlaceChord(beatLen, 48);
+                var placed = midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.Skip(before.Count).ToList();
+                Check($"a click with Major places {P(placed.Select(n => n.Pitch).ToList())} at one time ({placed.Select(n => n.Time).Distinct().Count()})",
+                      P(placed.Select(n => n.Pitch).ToList()) == "48 52 55" && placed.Select(n => n.Time).Distinct().Count() == 1);
+                midi.Undo();
+                Check("undo removes the whole chord", midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.Count == before.Count);
+                Midi.PianoRoll.Chord = "m7"; Midi.PianoRoll.Inversion = 1;
+                int second = before.FindIndex(n => n.Pitch == 64);
+                roll.SelectNotes([second]);
+                roll.MakeChords();
+                var made = midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes;
+                var at64 = made.Where(n => Math.Abs(n.Time - before[second].Time) < 1e-6).Select(n => n.Pitch).Order().ToList();
+                Check($"Make chord: the E becomes Em7 1st inv {P(at64)}, {made.Count} notes in the clip", P(at64) == "67 71 74 76" && made.Count == before.Count + 3);
+                midi.Undo();
+                Check("undo restores the single note", midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.Select(n => n.Pitch).Order().SequenceEqual(before.Select(n => n.Pitch).Order()));
+                Midi.PianoRoll.Chord = chordWas; Midi.PianoRoll.Inversion = invWas;
+            }
+            else Check("the piano roll is open for the chord maker", false);
+        }
         var saved = HSAssist.Server.MidiTracks.Load(p).Tracks.FirstOrDefault(x => x.Id == track.Id);
         Check($"midi.json has the track with {saved?.Clips?.Count ?? 0} clip(s)", saved?.Clips?.Count == 1);
         view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);
@@ -358,6 +391,11 @@ public static class Smoke
                 var left = BounceSong("l");
                 HSAssist.Server.AutomationEndpoints.SetPan(p, "song", 0);
                 studio.Silenced = silenced;
+                if (!(left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L) < centre.L * 0.05))
+                {
+                    var m = studio.Mix();
+                    line($"    song pan detail: mode {m.Mode}, song gain {m.Song:0.###}, master {m.Master:0.###}, muted {m.MutedLanes.Count}, loaded '{studio.Engine.LoadedSong}', host running {studio.Plugins.Host.Running}");
+                }
                 Check($"song pan: centre L/R {20 * Math.Log10(centre.L + 1e-9):0.0}/{20 * Math.Log10(centre.R + 1e-9):0.0} dB, 50L {20 * Math.Log10(left.L + 1e-9):0.0}/{20 * Math.Log10(left.R + 1e-9):0.0} dB",
                       left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L) < centre.L * 0.05);
             }
@@ -674,6 +712,23 @@ public static class Smoke
             {
                 try
                 {
+                    // The chord maker's preview: a C major heard on the track's instrument while stopped.
+                    {
+                        static double PeakOf(string file) => HSAssist.Core.Audio.AudioFile.Read(file).Channels.SelectMany(c => c).Select(x => Math.Abs((double)x)).DefaultIfEmpty(0).Max();
+                        studio.Silenced = [.. p.Instruments];
+                        studio.PreviewLevel("song", 0);
+                        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);       // offline: nothing reaches the speakers
+                        studio.Engine.Prepare(p);
+                        studio.Engine.SetMix(p, studio.Mix());
+                        string quiet = Path.Combine(Path.GetTempPath(), "hsassist-chord-quiet.wav"), heard = Path.Combine(Path.GetTempPath(), "hsassist-chord.wav");
+                        studio.Engine.Bounce(Math.Max(0, start - 3), 1, quiet);
+                        studio.Engine.PreviewNotes(p, lane, [60, 64, 67], 0.8, 0.5);
+                        studio.Engine.Bounce(Math.Max(0, start - 3), 1, heard);
+                        double q = PeakOf(quiet), h = PeakOf(heard);
+                        line($"  {(h > 0.01 && q < 0.001 ? "ok  " : "FAIL")} chord preview on the instrument: {20 * Math.Log10(h + 1e-9):0.0} dBFS (without it {20 * Math.Log10(q + 1e-9):0.0} dBFS)");
+                        File.Delete(quiet); File.Delete(heard);
+                        studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);
+                    }
                     var settings = HSAssist.Server.OsuEndpoints.SettingsOf(p);
                     var renders = new List<HSAssist.Osu.ApplyWarning>();
                     var c1 = Stopwatch.StartNew();

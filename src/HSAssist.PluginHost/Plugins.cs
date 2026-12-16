@@ -59,6 +59,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.LiveMix => Live.SetMix(Parse<LiveMix>(args)),
         Ops.LiveState => Live.State(),
         Ops.LivePreview => Live.Preview(Parse<LivePreviewArgs>(args)),
+        Ops.LiveNotes => Live.Notes(Parse<LiveNotesArgs>(args)),
         Ops.LiveBounce => Live.Bounce(Parse<LiveBounceArgs>(args)),
         Ops.LiveRender => LiveRender(Parse<LiveRenderArgs>(args)),
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),

@@ -19,6 +19,7 @@ namespace HSAssist.Desktop.Midi;
 /// </summary>
 public sealed class PianoRollView : DockPanel
 {
+    public PianoRoll? Roll { get; private set; }
     /// <summary>The clip shown (the unattended check).</summary>
     public string? ClipId { get; }
 
@@ -59,6 +60,7 @@ public sealed class PianoRollView : DockPanel
             return;
         }
         var roll = new PianoRoll(studio, store, editing, trackId, clip.Id);
+        Roll = roll;
         if (timeline is not null)
         {
             // The playhead moves with every display frame while playing (it only moved on edits before).
@@ -101,7 +103,19 @@ public sealed class PianoRollView : DockPanel
         ToolTip.SetTip(velocity, "Velocity of the selected notes (1-127)");
         roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };
         velocity.ValueChanged += (_, _) => { if (velocity.IsEnabled && velocity.IsFocused) roll.SetVelocity((double)(velocity.Value ?? 100) / 127); };
-        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, earlier, later, more, fewer, fit, play, Look.Dim("Vel"), velocity, import, export }) bar.Children.Add(x);
+        // The chord maker: drawing a note places the whole chord on it; "Make chord" turns the selected notes into chords.
+        var chord = new ComboBox { ItemsSource = Chords.Names, SelectedIndex = Math.Max(0, Array.IndexOf(Chords.Names, PianoRoll.Chord)), Width = 96, Margin = new Thickness(2) };
+        ToolTip.SetTip(chord, "Chord: drawing a note places this chord on it (Note = one note)");
+        var inversion = new ComboBox { ItemsSource = Chords.Inversions, SelectedIndex = PianoRoll.Inversion, Width = 80, Margin = new Thickness(2) };
+        ToolTip.SetTip(inversion, "Inversion: the lowest notes moved up an octave");
+        var make = new Button { Content = "Make chord", Margin = new Thickness(2) };
+        ToolTip.SetTip(make, "Turn each selected note into the chord, with the note as its root");
+        void Picked() { make.IsEnabled = PianoRoll.Chord != Chords.Single; inversion.IsEnabled = Chords.Size(PianoRoll.Chord) > 1; }
+        chord.SelectionChanged += (_, _) => { if (chord.SelectedItem is string name) PianoRoll.Chord = name; Picked(); };
+        inversion.SelectionChanged += (_, _) => PianoRoll.Inversion = Math.Max(0, inversion.SelectedIndex);
+        make.Click += (_, _) => roll.MakeChords();
+        Picked();
+        foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, earlier, later, more, fewer, fit, play, Look.Dim("Vel"), velocity, Look.Dim("Chord"), chord, inversion, make, import, export }) bar.Children.Add(x);
         bar.Children.Add(new GridBar(editing) { Margin = new Thickness(8, 2, 2, 2) });
         Children.Add(new ScrollViewer { Content = roll, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Name = "PianoScroll" });
         AttachedToVisualTree += (_, _) => roll.CentreOnNotes();
@@ -133,6 +147,9 @@ public sealed class PianoRoll : SkiaControl
     private (Point A, Point B)? _band;
     private (string Mode, int Anchor, double Grab, int Pitch, Dictionary<int, MidiNote> Originals, bool Moved, double DownX)? _drag;
     private double _lastLength, _lastVelocity = 0.8;
+    /// <summary>The chord drawn (Chords.Names; "Note" for one note) and its inversion, kept for the session.</summary>
+    public static string Chord = Chords.Single;
+    public static int Inversion;
 
     public event Action<double?>? SelectionChanged;
 
@@ -369,13 +386,65 @@ public sealed class PianoRoll : SkiaControl
         if (Edited is not { } c) return;
         double t = T(at.X), s = Snap(t);
         double time = Math.Max(0, s <= t ? s : Snap(t - Cell)) - c.Start;
-        var note = new MidiNote(time, _lastLength > 0 ? _lastLength : Cell, Math.Clamp(PitchAt(at.Y), 0, 127), _lastVelocity);
-        SetNotes([.. c.Notes, note], true);
+        int pitch = Math.Clamp(PitchAt(at.Y), 0, 127);
+        var originals = PlaceChord(time, pitch);
+        // Dragging on lengthens every note of the chord together.
+        _drag = ("resize", originals.Keys.Min(), 0, pitch, originals, true, at.X);
+    }
+
+    /// <summary>
+    /// Places the picked chord (or one note) with its root at a time in the clip and a pitch, selects
+    /// it and plays it (one undo step). Returns the placed notes by index.
+    /// </summary>
+    public Dictionary<int, MidiNote> PlaceChord(double time, int pitch)
+    {
+        var originals = new Dictionary<int, MidiNote>();
+        if (Edited is not { } c) return originals;
+        var root = new MidiNote(time, _lastLength > 0 ? _lastLength : Cell, pitch, _lastVelocity);
+        var added = Chords.Pitches(root.Pitch, Chord, Inversion).Select(x => root with { Pitch = x }).ToList();
+        SetNotes([.. c.Notes, .. added], true);
         int index = c.Notes.Count;
         _selected.Clear();
-        _selected.Add(index);
+        for (int k = 0; k < added.Count; k++) { _selected.Add(index + k); originals[index + k] = added[k]; }
         Selected();
-        _drag = ("resize", index, 0, note.Pitch, new() { [index] = note }, true, at.X);
+        Hear(added);
+        return originals;
+    }
+
+    /// <summary>Selects notes by index (the checks).</summary>
+    public void SelectNotes(IEnumerable<int> indices)
+    {
+        _selected.Clear();
+        foreach (int k in indices) _selected.Add(k);
+        Selected();
+        InvalidateVisual();
+    }
+
+    /// <summary>Notes heard on the track's instrument at once (a chord as it is drawn or made).</summary>
+    private void Hear(List<MidiNote> notes)
+    {
+        if (_studio.Project is not { } p || notes.Count == 0) return;
+        int[] pitches = [.. notes.Select(n => n.Pitch)];
+        double velocity = notes.Max(n => n.Velocity), seconds = Math.Clamp(notes.Max(n => n.Length), 0.15, 1.5);
+        _studio.HearNotes(() => _studio.Engine.PreviewNotes(p, MidiStore.LaneOf(_track), pitches, velocity, seconds));
+    }
+
+    /// <summary>Each selected note becomes the picked chord with itself as the root (one undo step).</summary>
+    public void MakeChords()
+    {
+        if (Edited is not { } c || _selected.Count == 0 || Chord == Chords.Single) return;
+        var picked = _selected.Order().Select(k => c.Notes[k]).ToList();
+        var kept = c.Notes.Where((_, k) => !_selected.Contains(k)).ToList();
+        var made = picked.SelectMany(n => Chords.Pitches(n.Pitch, Chord, Inversion).Select(pitch => n with { Pitch = pitch })).ToList();
+        // A note already there (the same pitch at the same time) is not doubled.
+        made = made.Where(m => !kept.Any(k => k.Pitch == m.Pitch && Math.Abs(k.Time - m.Time) < 1e-6))
+                   .DistinctBy(m => (m.Pitch, Math.Round(m.Time, 6))).ToList();
+        SetNotes([.. kept, .. made], true);
+        _selected.Clear();
+        for (int k = 0; k < made.Count; k++) _selected.Add(kept.Count + k);
+        Selected();
+        InvalidateVisual();
+        if (picked.Count > 0) Hear(made.Where(m => Math.Abs(m.Time - picked[0].Time) < 1e-6).ToList());
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)

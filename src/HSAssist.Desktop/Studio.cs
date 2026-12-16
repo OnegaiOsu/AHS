@@ -168,6 +168,9 @@ public sealed class Studio : IDisposable
         if (Project is { } p && _status?.Playing == true) Latest("Mix", () => Engine.SetMix(p, Mix()));
     }
 
+    /// <summary>Notes heard on an instrument now (the chord maker); only the newest waits behind a busy host.</summary>
+    public void HearNotes(Action play) => Latest("Notes", play);
+
     private readonly Dictionary<string, Action?> _latest = [];
 
     /// <summary>

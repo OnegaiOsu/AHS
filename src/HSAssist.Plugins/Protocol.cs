@@ -59,6 +59,8 @@ public static class Ops
     public const string LiveMix = "liveMix";
     public const string LiveState = "liveState";
     public const string LivePreview = "livePreview";
+    /// <summary>Notes played now on a lane's instrument (a chord heard as it is drawn).</summary>
+    public const string LiveNotes = "liveNotes";
     public const string LiveBounce = "liveBounce";
     public const string LiveRender = "liveRender";
     public const string OpenEditor = "openEditor";
@@ -200,6 +202,8 @@ public sealed record LiveMix(double Master, double Song, double Pattern, Diction
                              List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null);
 
 public sealed record LivePlayArgs(double From);
+
+public sealed record LiveNotesArgs(string Lane, int[] Pitches, float Velocity, double Seconds);
 
 public sealed record LivePreviewArgs(string Path, int Start = 0, int End = 0, float Gain = 1, bool Over = false);
 

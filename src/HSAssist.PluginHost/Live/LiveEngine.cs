@@ -314,6 +314,12 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     public object? Stop() { _mixer?.Stop(); return null; }
     public object? SetMix(LiveMix mix) { Mixer.SetMix(mix); return null; }
 
+    public object? Notes(LiveNotesArgs args)
+    {
+        Mixer.PreviewNotes(args.Lane, args.Pitches, args.Velocity, args.Seconds);
+        return null;
+    }
+
     public object? Preview(LivePreviewArgs args)
     {
         var data = Audio(args.Path);

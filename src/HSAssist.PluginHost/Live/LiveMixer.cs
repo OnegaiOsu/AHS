@@ -128,6 +128,11 @@ internal sealed class LiveMixer : ISampleProvider
     private long _seekTo;
     private float _limit = 1;
     private volatile Voice[]? _pendingPreview;
+    private volatile Tuple<string, int[], float, double>? _pendingNotes;
+
+    /// <summary>Notes on a lane's instrument at the next block, for a time (heard stopped or over playback).</summary>
+    public void PreviewNotes(string lane, int[] pitches, float velocity, double seconds) =>
+        _pendingNotes = Tuple.Create(lane, pitches, velocity, seconds);
     private long _cpuTicks, _cpuFrames;
     private double _peakCpu;
 
@@ -263,6 +268,23 @@ internal sealed class LiveMixer : ISampleProvider
                             if (lane.NoteEnds[note] > instrument.Clock) { instrument.Plugin!.ScheduleNoteOff(instrument.Clock, note, 0f, 0); lane.NoteEnds[note] = 0; }
         }
         if (_pendingPreview is { } preview) { _pendingPreview = null; foreach (var v in preview) Take()?.CopyFrom(v); }
+        if (_pendingNotes is { } asked && p is not null)
+        {
+            _pendingNotes = null;
+            foreach (var lane in p.Lanes)
+                if (lane.Id == asked.Item1 && lane.Instrument is { Bypass: false } instrument)
+                {
+                    long on = instrument.Clock, off = on + (long)(Math.Clamp(asked.Item4, 0.05, 4) * Rate);
+                    lane.PanL = lane.PanR = 1;
+                    if (!_playing) lane.PostTarget = 1;
+                    foreach (int note in asked.Item2.Where(n => n is >= 0 and < 128).Distinct())
+                    {
+                        instrument.Plugin!.ScheduleNoteOn(on, note, Math.Clamp(asked.Item3, 0.01f, 1f), 0);
+                        instrument.Plugin.ScheduleNoteOff(off, note, 0f, 0);
+                        lane.NoteEnds[note] = Math.Max(lane.NoteEnds[note], off);
+                    }
+                }
+        }
         if (p is null) { Finish(output, n, g); return; }
         foreach (var lane in p.Lanes) { Array.Clear(lane.L, 0, n); Array.Clear(lane.R, 0, n); }
 
