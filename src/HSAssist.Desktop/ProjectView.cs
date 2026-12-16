@@ -17,7 +17,7 @@ public sealed class ProjectView : Grid
     public ProjectView(Studio studio, Func<double> cursor, Action<double> setCursor)
     {
         _studio = studio;
-        ColumnDefinitions = new ColumnDefinitions("250,4,*");
+        ColumnDefinitions = new ColumnDefinitions("270,4,*");
         RowDefinitions = new RowDefinitions("*,4,230");
 
         Timeline = new Timeline.TimelinePanel(studio, cursor, setCursor);
@@ -52,7 +52,7 @@ public sealed class ProjectView : Grid
 
     private readonly RowDefinition _detailRow;
     private readonly ColumnDefinition _browserColumn;
-    private GridLength _browserWidth = new(250), _detailHeight = new(230);
+    private GridLength _browserWidth = new(270), _detailHeight = new(230);
 
     /// <summary>Ctrl+Alt+B: the browser shown or hidden (its width is kept).</summary>
     public void ToggleBrowser()
