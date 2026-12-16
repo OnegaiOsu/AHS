@@ -45,9 +45,39 @@ public static class SampleChecks
         }
         if (lengthMs < MinLengthMs)
             problems.Add($"{lengthMs:F0} ms long, shorter than {MinLengthMs:F0} ms");
-        double peakMs = 1000.0 * peakAt / audio.SampleRate;
-        if (peakMs > MaxPeakDelayMs)
+        if (FirstPeakMs(audio) is { } peakMs && peakMs > MaxPeakDelayMs)
             problems.Add($"peak at {peakMs:F1} ms, later than {MaxPeakDelayMs:F0} ms after the start");
         return problems;
+    }
+
+    /// <summary>
+    /// When the sound's first peak comes: the first sample at half the file's loudest or more (a
+    /// kick's click counts, not the body that may be louder later). Null for a silent file.
+    /// </summary>
+    public static double? FirstPeakMs(AudioBuffer audio)
+    {
+        float max = 0;
+        foreach (var data in audio.Channels) foreach (float x in data) max = Math.Max(max, Math.Abs(x));
+        if (max == 0) return null;
+        int first = int.MaxValue;
+        foreach (var data in audio.Channels)
+            for (int i = 0; i < Math.Min(data.Length, first); i++)
+                if (Math.Abs(data[i]) >= max * 0.5f) { first = i; break; }
+        return 1000.0 * first / audio.SampleRate;
+    }
+
+    /// <summary>The sound with what comes before its first peak cut to 1 ms (a 0.5 ms fade in, no click).</summary>
+    public static AudioBuffer TrimToPeak(AudioBuffer audio)
+    {
+        if (FirstPeakMs(audio) is not { } ms) return audio;
+        int cut = Math.Max(0, (int)((ms - 1) / 1000 * audio.SampleRate));
+        int fade = Math.Max(1, audio.SampleRate / 2000);
+        var channels = audio.Channels.Select(data =>
+        {
+            var kept = data.Skip(cut).ToArray();
+            for (int i = 0; i < Math.Min(fade, kept.Length); i++) kept[i] *= (float)i / fade;
+            return kept;
+        }).ToArray();
+        return new AudioBuffer(audio.SampleRate, channels);
     }
 }

@@ -16,7 +16,7 @@ internal static class SampleWriter
     private static readonly string[] OsuFormats = [".wav", ".ogg", ".mp3"];
 
     public static IReadOnlyList<string> WriteSchema(SampleSchema schema, string folder,
-        SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null)
+        SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null, bool trimLatePeaks = false)
     {
         effects = [.. (effects ?? []).Where(e => !e.Neutral)];
         var written = new List<string>();
@@ -32,7 +32,8 @@ internal static class SampleWriter
                 File.Delete(Path.Combine(folder, key + extension));
 
             string extensionOfSource = valid[0].GetExtension().ToLowerInvariant();
-            if (valid.Count == 1 && effects.Count == 0 && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
+            double? late = trimLatePeaks ? LatePeakMs(valid) : null;
+            if (valid.Count == 1 && effects.Count == 0 && late is null && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
             {
                 string name = key + extensionOfSource;
                 File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
@@ -43,6 +44,11 @@ internal static class SampleWriter
             var mix = Mix(valid);
             foreach (var effect in effects)
                 mix = effect.Process(mix);
+            if (trimLatePeaks && SampleChecks.FirstPeakMs(mix) is { } peakMs && peakMs > SampleChecks.MaxPeakDelayMs)
+            {
+                mix = SampleChecks.TrimToPeak(mix);
+                warnings.Add($"{key}.wav: its peak came {peakMs:0.0} ms in; trimmed so it comes at 1 ms (the 5 ms rule)");
+            }
             // A file that sums several sounds is limited (at -0.3 dBFS) instead of clipping in osu!.
             if (valid.Count > 1)
             {
@@ -58,6 +64,14 @@ internal static class SampleWriter
         }
         written.Sort(StringComparer.OrdinalIgnoreCase);
         return written;
+    }
+
+    /// <summary>A lone source's first peak when it is later than the 5 ms rule allows (it is then written, not copied).</summary>
+    private static double? LatePeakMs(IReadOnlyList<SampleGeneratingArgs> sources)
+    {
+        if (sources.Count != 1) return null;
+        try { return SampleChecks.FirstPeakMs(AudioFile.Read(sources[0].Path)) is { } ms && ms > SampleChecks.MaxPeakDelayMs ? ms : null; }
+        catch (Exception e) when (e is IOException or InvalidDataException or FormatException or NotSupportedException) { return null; }
     }
 
     /// <summary>Sums the sources at the highest sample rate among them, stereo if any is stereo.</summary>

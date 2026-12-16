@@ -207,6 +207,47 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
+    public void A_late_peak_is_trimmed_to_the_5_ms_rule_and_flagged()
+    {
+        // 20 ms of silence, then the burst: its peak comes 20 ms in.
+        string late = Path.Combine(_folder, "late.wav");
+        var burst = Burst(44100, 1, 60, 0.8f);
+        var padded = new float[882 + burst.Channels[0].Length];
+        Array.Copy(burst.Channels[0], 0, padded, 882, burst.Channels[0].Length);
+        AudioFile.WriteWav(late, new AudioBuffer(44100, [padded]));
+        Assert.Equal(20, SampleChecks.FirstPeakMs(AudioFile.Read(late))!.Value, 1);
+        var layers = new[] { new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, late, [1000]) };
+        var trimmed = StandardExport.Run(layers, Options(Path.Combine(_folder, "trim")));
+        Assert.True(SampleChecks.FirstPeakMs(AudioFile.Read(Path.Combine(_folder, "trim", "drum-hitnormal.wav")))!.Value <= 1.1);
+        Assert.Contains(trimmed.Warnings, w => w.Contains("5 ms rule"));
+        var kept = StandardExport.Run(layers, Options(Path.Combine(_folder, "keep")) with { TrimLatePeaks = false, SchemaPath = null });
+        Assert.Equal(File.ReadAllBytes(late), File.ReadAllBytes(Path.Combine(_folder, "keep", "drum-hitnormal.wav")));
+    }
+
+    [Fact]
+    public void Green_lines_carry_small_differences_and_only_larger_ones_are_baked()
+    {
+        // Kick at 100 % and clap at 95 % on one moment: within a 10 % tolerance the clap plays at the
+        // green line's volume (copied, not rendered); with none its level is baked into its file.
+        var layers = new[]
+        {
+            new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Priority = 0 },
+            new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1000]) { Priority = 1, Volume = 0.95 },
+        };
+        var loose = StandardExport.Run(layers, Options(Path.Combine(_folder, "loose")) with { VolumeTolerance = 0.1, SchemaPath = null });
+        Assert.Equal(File.ReadAllBytes(_clap), File.ReadAllBytes(Path.Combine(_folder, "loose", "normal-hitclap.wav")));
+        var exact = StandardExport.Run(layers, Options(Path.Combine(_folder, "exact")) with { SchemaPath = null });
+        Assert.NotEqual(File.ReadAllBytes(_clap), File.ReadAllBytes(Path.Combine(_folder, "exact", "normal-hitclap.wav")));
+        // A moment below osu!'s 5 % floor: the green line stays at 5 % and the file carries the rest.
+        var quiet = new[] { new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Volume = 0.02 } };
+        var low = StandardExport.Run(quiet, Options(Path.Combine(_folder, "low")) with { SchemaPath = null });
+        var timing = File.ReadLines(low.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).ToList();
+        Assert.All(timing, l => Assert.Equal("5", l.Split(',')[5]));
+        float peak = AudioFile.Read(Path.Combine(_folder, "low", "drum-hitnormal.wav")).Channels[0].Max(Math.Abs);
+        Assert.True(peak < 0.8f * 0.7f, $"the file should carry the cut below 5 % (peak {peak})");
+    }
+
+    [Fact]
     public void Missing_sample_is_reported_and_not_written()
     {
         var layers = new[] { new OsuLayer("ghost", OsuSampleSet.Soft, OsuHitsound.Whistle, Path.Combine(_folder, "none.wav"), [1000]) };

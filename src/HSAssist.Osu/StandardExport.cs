@@ -33,6 +33,16 @@ public sealed record StandardExportOptions
 
     /// <summary>Effects on every mixed hitsound file (the limiter seam). None by default.</summary>
     public IReadOnlyList<ISampleEffect> SlotEffects { get; init; } = [];
+
+    /// <summary>
+    /// How far (in osu! volume, 0-1) a quieter sound sharing a moment may be from the loudest before
+    /// its level is baked into its file; closer ones play at the green line's volume, and baked
+    /// levels are rounded to steps of this size so files repeat. 0: every difference is baked.
+    /// </summary>
+    public double VolumeTolerance { get; init; }
+
+    /// <summary>Hitsound files whose first peak comes later than 5 ms are trimmed so it comes at 1 ms (the ranking rule).</summary>
+    public bool TrimLatePeaks { get; init; } = true;
 }
 
 /// <summary>What one export wrote.</summary>
@@ -76,7 +86,10 @@ public static class StandardExport
         // Moments with no hitnormal layer get this: no file, so osu! plays the skin's hitnormal.
         var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, new SampleGeneratingArgs(), int.MaxValue, 1);
         var packages = engine.ZipLayers(studioLayers, defaultSample, options.GroupingLeniencyMs).ToList();
-        engine.BalanceVolumes(packages, roughness: 0, alwaysFullVolume: false);
+        engine.BalanceVolumes(packages, roughness: Math.Clamp(options.VolumeTolerance, 0, 0.5), alwaysFullVolume: false);
+        // A green line's volume is the map's own line volume times the moment's: the floor follows it.
+        var baseTiming = OsuFiles.Decode(File.ReadAllText(options.BaseBeatmapPath)).Beatmap?.BeatmapTiming;
+        BelowTheFloor(packages, t => baseTiming?.GetTimingPointAtTime(t)?.Volume ?? 100);
 
         SampleSchema? previous = options.SchemaPath is { } schemaPath && File.Exists(schemaPath)
             ? SchemaFile.Read(schemaPath)
@@ -86,7 +99,7 @@ public static class StandardExport
 
         Directory.CreateDirectory(options.OutputFolder);
         string beatmapPath = WriteBeatmap(engine, options, standard.Events);
-        var files = SampleWriter.WriteSchema(standard.Schema, options.OutputFolder, comparer, warnings, options.SlotEffects);
+        var files = SampleWriter.WriteSchema(standard.Schema, options.OutputFolder, comparer, warnings, options.SlotEffects, options.TrimLatePeaks);
         if (options.SchemaPath is not null)
             SchemaFile.Write(options.SchemaPath, standard.Schema);
 
@@ -161,7 +174,7 @@ public static class StandardExport
     /// counts as present). This is the budget meter's count.
     /// </summary>
     public static (int Moments, int CustomIndices, int SampleFiles) Estimate(IReadOnlyList<OsuLayer> layers,
-        double groupingLeniencyMs = 15, int firstCustomIndex = 1)
+        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double volumeTolerance = 0)
     {
         if (layers.Count == 0) return (0, 0, 0);
         var warnings = new List<string>();
@@ -169,10 +182,33 @@ public static class StandardExport
         var engine = new HitsoundStudioEngine();
         var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, new SampleGeneratingArgs(), int.MaxValue, 1);
         var packages = engine.ZipLayers(layers.Select(l => ToStudioLayer(l, warnings, checkFile: false)), defaultSample, groupingLeniencyMs).ToList();
-        engine.BalanceVolumes(packages, 0, false);
+        engine.BalanceVolumes(packages, Math.Clamp(volumeTolerance, 0, 0.5), false);
+        BelowTheFloor(packages, _ => 100);
         var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);
         int files = standard.Schema.Count(entry => entry.Value.Any(s => !string.IsNullOrWhiteSpace(s.Path)));
         return (standard.Events.Count, standard.Schema.GetCustomIndices(comparer).Count, files);
+    }
+
+    /// <summary>osu!'s quietest green line, in percent.</summary>
+    public const double FloorPercent = 5;
+
+    /// <summary>
+    /// A moment quieter than osu!'s 5 % floor: the green line stays at 5 % and the rest of the cut is
+    /// baked into its sounds, the one case a moment's own level has to go into the files.
+    /// </summary>
+    internal static void BelowTheFloor(IEnumerable<SamplePackage> packages, Func<double, double> mapVolumeAt)
+    {
+        foreach (var package in packages)
+        {
+            double line = package.Samples.Count == 0 ? 1 : package.MaxOutsideVolume;
+            double floor = Math.Min(1, FloorPercent / Math.Max(1, mapVolumeAt(package.Time)));
+            if (line >= floor || line <= 0) continue;
+            double ratio = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(line) / Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(floor);
+            foreach (var sample in package.Samples)
+                sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
+                    Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * ratio), 4);
+            package.SetAllOutsideVolume(floor);
+        }
     }
 
     internal static MtSampleSet ToStudio(OsuSampleSet set) => set switch

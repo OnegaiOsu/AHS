@@ -305,6 +305,20 @@ public static class Smoke
                     var (plan, layers) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
                     Check($"osu! dry run in {clock.Elapsed.TotalSeconds:0.0} s: {layers.Count} layers, {plan.Export.Moments} moments, {plan.Export.CustomIndices} custom indices, {plan.Export.SampleFiles.Count} hitsound files, {plan.Files.Count} files would change, {plan.Warnings.Count} warnings",
                           layers.Count > 0 && plan.Export.Moments > 0);
+                    // Green lines against baked levels, and the 5 ms peak rule, on this song.
+                    if (Environment.GetEnvironmentVariable("HSASSIST_TOLERANCES") is { Length: > 0 })
+                    {
+                        var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
+                        foreach (var (tol, trim) in new[] { (0.0, false), (0.0, true), (0.05, true), (0.1, true), (0.2, true) })
+                        {
+                            HSAssist.Server.OsuEndpoints.SetSettings(p, kept with { VolumeTolerance = tol, TrimLatePeaks = trim });
+                            var c2 = Stopwatch.StartNew();
+                            var (pl, _) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                            int late = pl.Warnings.Count(w => w.Text.Contains("later than 5 ms")), trimmed = pl.Warnings.Count(w => w.Text.Contains("5 ms rule"));
+                            line($"    tolerance {tol * 100:0} %, trim {(trim ? "on " : "off")}: {pl.Export.CustomIndices} custom indices, {pl.Export.SampleFiles.Count} hitsound files, {pl.Export.IndexChanges} index changes; peaks later than 5 ms flagged {late}, trimmed {trimmed} ({c2.Elapsed.TotalSeconds:0.0} s)");
+                        }
+                        HSAssist.Server.OsuEndpoints.SetSettings(p, kept);
+                    }
                 }
                 else line("  no mapset for this song: dry run skipped");
                 if (p.Refine.Sections is { Count: > 0 } sections)

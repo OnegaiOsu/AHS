@@ -171,10 +171,23 @@ public sealed class ExportDialog : Window
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
         var velocity = new ComboBox { ItemsSource = new[] { "Volume from velocity: off (fewest files)", "2 steps", "4 steps (more indices and files)" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
+        // Volume: green lines carry it; a quieter sound sharing a moment is baked only past this difference.
+        double[] tolerances = [0, 0.05, 0.1, 0.2];
+        var tolerance = new ComboBox
+        {
+            ItemsSource = new[] { "Bake every level difference at a moment", "Bake differences over 5 %", "Bake differences over 10 %", "Bake differences over 20 %" },
+            SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.VolumeTolerance) < 1e-9)), MinWidth = 300,
+        };
+        ToolTip.SetTip(tolerance, "Green lines carry each moment's volume; a quieter sound at the same moment is baked into its file only past this difference");
+        tolerance.SelectionChanged += (_, _) => { double t = tolerances[Math.Max(0, tolerance.SelectedIndex)]; if (Math.Abs(t - s.VolumeTolerance) > 1e-9) Update(s with { VolumeTolerance = t }); };
+        var trimPeaks = new CheckBox { Content = "Trim hitsounds whose peak is later than 5 ms", IsChecked = s.TrimLatePeaks };
+        trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
         _root.Children.Add(noObject);
         _root.Children.Add(muteEnds);
+        _root.Children.Add(trimPeaks);
+        _root.Children.Add(tolerance);
         _root.Children.Add(velocity);
 
         // ---- Dry run, write, backups ----

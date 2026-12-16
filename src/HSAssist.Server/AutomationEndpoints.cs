@@ -106,7 +106,7 @@ public static class AutomationEndpoints
         }).ToList();
 
         var layers = OsuEndpoints.Layers(p, settings, render: false);
-        var (moments, indices, sampleFiles) = StandardExport.Estimate(layers);
+        var (moments, indices, sampleFiles) = StandardExport.Estimate(layers, volumeTolerance: settings.VolumeTolerance);
         var warnings = new List<string>();
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");
         else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");

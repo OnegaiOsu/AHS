@@ -33,6 +33,10 @@ public static class OsuEndpoints
         public Dictionary<int, string> Hitnormals { get; init; } = [];
         /// <summary>Slider ends with no hit are muted.</summary>
         public bool MuteSliderEnds { get; init; }
+        /// <summary>How far a quieter sound sharing a moment may be from the loudest (osu! volume) before its level is baked into its file.</summary>
+        public double VolumeTolerance { get; init; } = 0.1;
+        /// <summary>Hitsound files whose first peak is later than 5 ms are trimmed.</summary>
+        public bool TrimLatePeaks { get; init; } = true;
     }
 
     // The feature doc's example slot table, extended to every lane type.
@@ -82,6 +86,8 @@ public static class OsuEndpoints
             HitsOnNoObject = settings.HitsOnNoObject,
             Hitnormals = SectionHitnormals(p, settings),
             MuteSliderEnds = settings.MuteSliderEnds,
+            VolumeTolerance = settings.VolumeTolerance,
+            TrimLatePeaks = settings.TrimLatePeaks,
         });
         if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
         lock (Gate) LastPlans[p.OutDir] = plan;
@@ -266,7 +272,7 @@ public static class OsuEndpoints
         double volume = Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(amplitude);
         if (volume > 1.0001 && !notes.Any(n => n.Code == "volume-over" && n.Text.StartsWith(lane + ":")))
             notes.Add(new("volume-over", $"{lane}: louder than osu!'s 100 % green line (its box or Main's is above 0 dB); exported at 100 %."));
-        return Math.Round(Math.Clamp(volume, 0.05, 1), 4);
+        return Math.Round(Math.Clamp(volume, 0.005, 1), 4);      // below 5 %: the export bakes the rest (StandardExport.BelowTheFloor)
     }
 
     /// <summary>The picked section hitnormals in osu! time, each section on its bar lines (a missing file is skipped).</summary>

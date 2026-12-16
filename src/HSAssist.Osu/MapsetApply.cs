@@ -54,6 +54,12 @@ public sealed record ApplyOptions
     /// </summary>
     public IReadOnlyList<SectionHitnormal> Hitnormals { get; init; } = [];
 
+    /// <summary>See <see cref="StandardExportOptions.VolumeTolerance"/>.</summary>
+    public double VolumeTolerance { get; init; }
+
+    /// <summary>See <see cref="StandardExportOptions.TrimLatePeaks"/>.</summary>
+    public bool TrimLatePeaks { get; init; } = true;
+
     /// <summary>Slider ends that get no hit are muted (5 % volume, Mapping Tools' slider-end muting).</summary>
     public bool MuteSliderEnds { get; init; }
 }
@@ -160,6 +166,8 @@ public static class MapsetApply
             BaseBeatmapPath = basePath,
             OutputFolder = hitsoundFolder,
             SchemaPath = stagedSchema,
+            VolumeTolerance = options.VolumeTolerance,
+            TrimLatePeaks = options.TrimLatePeaks,
         });
         var check = ExportCheck.Run(export, layers);
 
