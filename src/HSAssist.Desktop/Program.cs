@@ -48,6 +48,7 @@ public sealed class App : Avalonia.Application
                 e.Handled = true;
             };
             var window = new MainWindow(studio);
+            studio.WatchForFreezes();
             desktop.MainWindow = window;
             desktop.Exit += (_, _) =>
             {

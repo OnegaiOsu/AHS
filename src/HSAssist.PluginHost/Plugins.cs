@@ -19,6 +19,21 @@ internal sealed class Plugins(Control ui) : IDisposable
     /// <summary>Sends a line to the app (an event); set by the pipe.</summary>
     public Action<string> Send { get; set; } = _ => { };
 
+    private static object? Busy(int ms) { Thread.Sleep(Math.Clamp(ms, 0, 60_000)); return null; }
+
+    /// <summary>The live engine's state, or Stop, from the pipe thread (see Serve.Fast): both only read or set flags.</summary>
+    public object? HandleFast(string op)
+    {
+        if (op == Ops.LiveState) return Live.State();
+        Interlocked.Increment(ref _stops);
+        return Live.Stop();
+    }
+
+    private int _stops;
+    /// <summary>How many Stops came: a Play read before a Stop but run after it does not start.</summary>
+    public int Stops => Volatile.Read(ref _stops);
+
+
     public object? Handle(string op, JsonNode? args) => op switch
     {
         Ops.Hello => new HelloResult(Protocol.Version, Environment.ProcessId, "NAudio.Vst3 3.3.0"),
@@ -34,6 +49,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.Benchmark => ChainRenderer.Benchmark(Parse<BenchmarkArgs>(args)),
         Ops.LiveOpen => Live.Open(Parse<LiveOutput>(args)),
         Ops.AsioInfo => Live.AsioInfo(Parse<AsioArgs>(args).Driver),
+        Ops.DebugBusy => Busy((int?)args?["ms"] ?? 1000),
         Ops.AsioPanel => Live.AsioPanel(Parse<AsioArgs>(args).Driver),
         Ops.LiveClose => CloseLive(),
         Ops.LiveRelease => Live.ReleaseOutput(),

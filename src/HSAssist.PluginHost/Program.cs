@@ -83,13 +83,17 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
     public void Run()
     {
         using var pipe = Connect(name);
-        Run(pipe, request => ui.Invoke(() => plugins.Handle(request.Op, request.Args)));
+        // Requests run on the UI thread in order, but the pipe is not held while they do: the reader
+        // goes on reading, so the state and Stop (answered on this thread) never wait behind them.
+        _post = work => ui.BeginInvoke(work);
+        Run(pipe, request => plugins.Handle(request.Op, request.Args), plugins);
         ui.BeginInvoke(Application.Exit);
     }
 
     /// <summary>Serves one connected pipe: reads requests, runs each with <paramref name="handle"/>, writes answers and queued events.</summary>
-    internal void Run(Stream pipe, Func<(string Op, JsonNode? Args), object?> handle)
+    internal void Run(Stream pipe, Func<(string Op, JsonNode? Args), object?> handle, Plugins? fast = null)
     {
+        _fast = fast;
         var utf8 = new UTF8Encoding(false);
         var writer = new StreamWriter(pipe, utf8) { NewLine = "\n", AutoFlush = true };
         var writing = new Thread(() =>
@@ -105,6 +109,16 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
         writing.Join(2000);
     }
 
+    private Plugins? _fast;
+    private Action<Action>? _post;
+
+    /// <summary>
+    /// Requests that only read the live engine's state or stop it are answered here, on the pipe
+    /// thread, at once: a plug-in window or a load busy on the UI thread can never hold up the
+    /// position, the meters or Stop. Everything else runs on the UI thread in order, as before.
+    /// </summary>
+    private static bool Fast(string op) => op is Ops.LiveState or Ops.LiveStop;
+
     private void Loop(StreamReader reader, Func<(string Op, JsonNode? Args), object?> handle)
     {
         while (reader.ReadLine() is { } line)
@@ -117,7 +131,28 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
                 id = (int?)request["id"] ?? 0;
                 string op = (string?)request["op"] ?? "";
                 if (op == Ops.Quit) { Send(Protocol.Answer(id, null)); break; }
-                answer = Protocol.Answer(id, handle((op, request["args"])));
+                if (_fast is not null && Fast(op)) answer = Protocol.Answer(id, _fast.HandleFast(op));
+                else if (_post is { } post)
+                {
+                    int requestId = id;
+                    var args = request["args"];
+                    int stops = _fast?.Stops ?? 0;
+                    post(() =>
+                    {
+                        string done;
+                        // A Play that waited behind a busy plug-in while Stop came does not start.
+                        if (op == Ops.LivePlay && _fast is not null && _fast.Stops != stops) { Send(Protocol.Answer(requestId, null)); return; }
+                        try { done = Protocol.Answer(requestId, handle((op, args))); }
+                        catch (Exception e)
+                        {
+                            var inner = e is System.Reflection.TargetInvocationException { InnerException: { } i } ? i : e;
+                            done = Protocol.Failure(requestId, inner.Message);
+                        }
+                        Send(done);
+                    });
+                    continue;
+                }
+                else answer = Protocol.Answer(id, handle((op, request["args"])));
             }
             catch (Exception e)
             {

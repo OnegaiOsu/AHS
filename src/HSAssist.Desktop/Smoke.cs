@@ -564,6 +564,7 @@ public static class Smoke
         var last = (Late: 0, Overrun: 0, Gc0: -1, Gc2: -1);
         bool sounding = false;
         int second = -1;
+        bool busyStarted = false;
         var lastStatus = DateTime.UtcNow;
         double worstGap = 0;
         studio.StatusChanged += _ => { double gap = (DateTime.UtcNow - lastStatus).TotalMilliseconds; if (clock.Elapsed.TotalSeconds > 2) worstGap = Math.Max(worstGap, gap); lastStatus = DateTime.UtcNow; };
@@ -585,6 +586,36 @@ public static class Smoke
                 for (int k = 0; k < 6; k++) studio.PreviewLevel(armed, 0.5 + 0.5 * Math.Sin(clock.Elapsed.TotalSeconds * 7 + k));
                 if (clock.Elapsed.TotalMilliseconds % 1000 < 100)
                     line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  storm: pool threads {ThreadPool.ThreadCount}, queued {ThreadPool.PendingWorkItemCount}, status age {(DateTime.UtcNow - lastStatus).TotalMilliseconds:0} ms");
+            }
+            // A stuck plug-in (the host's UI thread busy for 20 s, from 6 s): the position must keep
+            // coming, Stop must stop at once, and closing must not wait for it.
+            if (Environment.GetEnvironmentVariable("HSASSIST_BUSYCHECK") is { Length: > 0 } && !busyStarted && clock.Elapsed.TotalSeconds >= 6)
+            {
+                busyStarted = true;
+                _ = studio.Plugins.Host.CallAsync(HSAssist.Plugins.Ops.DebugBusy, new { ms = 20000 }, TimeSpan.FromSeconds(30));
+                line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  the host's UI thread is made busy for 20 s");
+                _ = Task.Run(async () =>
+                {
+                    await Task.Delay(1500);
+                    var c1 = Stopwatch.StartNew(); var st = studio.Engine.State(); long stateMs = c1.ElapsedMilliseconds;
+                    var c2 = Stopwatch.StartNew(); studio.Engine.Stop(); long stopMs = c2.ElapsedMilliseconds;
+                    await Task.Delay(400);
+                    var after = studio.Engine.State();
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        line($"  {(stateMs < 300 && stopMs < 300 && !after.Playing ? "ok  " : "FAIL")} host busy: status answered in {stateMs} ms (playing {st.Playing} at {st.Position:0.00} s), Stop in {stopMs} ms, then playing {after.Playing}");
+                        // The window frozen for 2.6 s while a host request waits: crash.log must say so.
+                        long before = File.Exists(App.CrashLog) ? new FileInfo(App.CrashLog).Length : 0;
+                        Thread.Sleep(2600);
+                        Thread.Sleep(300);
+                        string added = File.Exists(App.CrashLog) ? File.ReadAllText(App.CrashLog)[(int)Math.Min(before, new FileInfo(App.CrashLog).Length)..].Trim() : "";
+                        line($"  {(added.Contains("did not respond") ? "ok  " : "FAIL")} a 2.6 s freeze noted in crash.log: {added.Replace(Environment.NewLine, " ")}");
+                        line($"  closing now, with the host still busy (the app should be gone within about 3 s)");
+                        timer.Stop();
+                        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "hsassist-busycheck.done"), ["closing"]);
+                        done();
+                    });
+                });
             }
             if (taps < 3 && clock.Elapsed.TotalSeconds >= 3 + taps && studio.Status?.Playing == true)
             {

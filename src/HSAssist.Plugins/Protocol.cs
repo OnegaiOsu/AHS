@@ -49,6 +49,8 @@ public static class Ops
     public const string LiveOpen = "liveOpen";
     public const string AsioInfo = "asioInfo";
     public const string AsioPanel = "asioPanel";
+    /// <summary>Keeps the host's UI thread busy for some milliseconds (a stuck plug-in, for checks).</summary>
+    public const string DebugBusy = "debugBusy";
     public const string LiveClose = "liveClose";
     public const string LiveRelease = "liveRelease";
     public const string LiveLoad = "liveLoad";

@@ -60,6 +60,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
         int id = Interlocked.Increment(ref _nextId);
         var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = answer;
+        _waitingOps[id] = (op, DateTime.UtcNow);
         try
         {
             await _write.WaitAsync(cancel).ConfigureAwait(false);
@@ -81,6 +82,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
         finally
         {
             _pending.TryRemove(id, out _);
+            _waitingOps.TryRemove(id, out _);
         }
     }
 
@@ -187,6 +189,14 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
         catch (InvalidOperationException) { /* never started */ }
         return "";
     }
+
+    /// <summary>Stops the host now (the app closing, when the host does not answer in time).</summary>
+    public void Terminate() => Kill();
+
+    /// <summary>The requests waiting for an answer now, and since when (a freeze report).</summary>
+    public IReadOnlyList<(string Op, double Seconds)> Waiting =>
+        _waitingOps.Select(kv => (kv.Value.Op, (DateTime.UtcNow - kv.Value.Since).TotalSeconds)).ToList();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (string Op, DateTime Since)> _waitingOps = new();
 
     private void Kill()
     {

@@ -135,6 +135,7 @@ public sealed class NativeEngine : IDisposable
 
     public void Play(ProjectSession p, double from, MixState mix)
     {
+        int stops = Volatile.Read(ref _stops);
         lock (_gate)
         {
             Error = null;
@@ -149,6 +150,7 @@ public sealed class NativeEngine : IDisposable
                 || before.Trial != mix.Trial || !SameKeys(before.Stems, mix.Stems))
                 Load(p, mix);
             Call(Ops.LiveMix, LiveMixOf(p, mix));
+            if (Volatile.Read(ref _stops) != stops) return;      // stopped while this was loading
             Call(Ops.LivePlay, new LivePlayArgs(from));
             _playing = true;
             _now = "song";
@@ -193,16 +195,23 @@ public sealed class NativeEngine : IDisposable
     private static bool SameKeys(Dictionary<string, double>? a, Dictionary<string, double> b) =>
         a is not null && a.Count == b.Count && a.Keys.All(b.ContainsKey);
 
+    private int _stops;
+
+    /// <summary>
+    /// Stop at once: not behind a load or an edit holding the engine (the host answers Stop on its
+    /// pipe thread). A Play still loading when Stop comes does not start.
+    /// </summary>
     public void Stop()
     {
-        lock (_gate)
-        {
-            _playing = false;
-            _now = null;
-            _idleSince = DateTime.UtcNow;
-            if (Host.Running) Call(Ops.LiveStop, null);
-        }
+        Interlocked.Increment(ref _stops);
+        _playing = false;
+        _now = null;
+        _idleSince = DateTime.UtcNow;
+        if (Host.Running) Call(Ops.LiveStop, null);
     }
+
+    /// <summary>The engine call waiting now, if any, and since when (a freeze report).</summary>
+    public IReadOnlyList<(string Op, double Seconds)> Waiting => _plugins.Host.Waiting;
 
     /// <summary>Plays the loaded arrangement into a file (the engine must be the offline one: checks and tests).</summary>
     public void Bounce(double from, double seconds, string output)

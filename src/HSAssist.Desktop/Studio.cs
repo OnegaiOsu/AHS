@@ -165,7 +165,44 @@ public sealed class Studio : IDisposable
     /// <summary>Levels, mutes, the mode, stems, the click and the loop changed: heard at once while playing.</summary>
     public void ApplyMix()
     {
-        if (Project is { } p && _status?.Playing == true) Background(() => Engine.SetMix(p, Mix()), "Mix");
+        if (Project is { } p && _status?.Playing == true) Latest("Mix", () => Engine.SetMix(p, Mix()));
+    }
+
+    private readonly Dictionary<string, Action?> _latest = [];
+
+    /// <summary>
+    /// Engine work where only the newest matters (a mix while a box is dragged, a sync after edits):
+    /// one worker per kind, and a request that comes while it works replaces any still waiting, so a
+    /// slow plug-in host never collects a queue of calls (each one a thread) behind it.
+    /// </summary>
+    private void Latest(string what, Action action)
+    {
+        lock (_latest)
+        {
+            bool running = _latest.ContainsKey(what);
+            _latest[what] = action;
+            if (running) return;
+        }
+        _ = Task.Run(() =>
+        {
+            while (true)
+            {
+                Action? next;
+                lock (_latest)
+                {
+                    next = _latest[what];
+                    if (next is null) { _latest.Remove(what); return; }
+                    _latest[what] = null;
+                }
+                try { next(); }
+                catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or TimeoutException
+                                           or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException
+                                           or HSAssist.Plugins.PluginHostCrashedException)
+                {
+                    Say($"{what}: {e.Message}");
+                }
+            }
+        });
     }
 
     /// <summary>Save as: a copy of the project under a new name, which then opens.</summary>
@@ -253,7 +290,7 @@ public sealed class Studio : IDisposable
     /// </summary>
     public void SyncPlayback()
     {
-        if (_status?.Playing == true && Project is not null) Background(Engine.Sync, "Sync");
+        if (_status?.Playing == true && Project is not null) Latest("Sync", Engine.Sync);
     }
 
     public void Save()
@@ -271,15 +308,62 @@ public sealed class Studio : IDisposable
         return Directory.GetCurrentDirectory();
     }
 
+    /// <summary>
+    /// Closing: stop and let the engine and the plug-in host go, within 3 s. A host that does not
+    /// answer in time (a plug-in stuck, a load in progress) is stopped outright, so the sound never
+    /// outlives the window.
+    /// </summary>
     public void Dispose()
     {
         _stop.Cancel();
         App.Trace("stop");
-        try { Engine.Stop(); } catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
-        App.Trace("engine dispose");
-        Engine.Dispose();
+        var closing = Task.Run(() =>
+        {
+            try { Engine.Stop(); } catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
+            App.Trace("engine dispose");
+            try { Engine.Dispose(); } catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
+        });
+        if (!closing.Wait(TimeSpan.FromSeconds(3)))
+        {
+            App.Trace($"the engine did not stop in 3 s ({string.Join(", ", Engine.Waiting.Select(w => $"{w.Op} {w.Seconds:0.0} s"))}): the plug-in host is stopped");
+            try { Plugins.Host.Terminate(); } catch (Exception e) when (e is not OutOfMemoryException) { /* gone */ }
+        }
         App.Trace("plugins dispose");
-        Plugins.Dispose();
+        try { Plugins.Dispose(); } catch (Exception e) when (e is not OutOfMemoryException) { /* gone */ }
         App.Trace("done");
+    }
+
+    /// <summary>
+    /// A watch on the UI thread: when it does not answer for 2 s, crash.log gets what the engine was
+    /// waiting for (which plug-in host request, for how long), once per freeze.
+    /// </summary>
+    public void WatchForFreezes()
+    {
+        _ = Task.Run(async () =>
+        {
+            bool reported = false;
+            while (!_stop.IsCancellationRequested)
+            {
+                var answered = new TaskCompletionSource();
+                var asked = DateTime.UtcNow;
+                Dispatcher.UIThread.Post(() => answered.TrySetResult(), DispatcherPriority.Send);
+                bool ok = await Task.WhenAny(answered.Task, Task.Delay(2000)) == answered.Task;
+                if (!ok && !reported)
+                {
+                    reported = true;
+                    var waiting = Engine.Waiting;
+                    string what = waiting.Count == 0 ? "no plug-in host request was waiting" : string.Join(", ", waiting.Select(w => $"{w.Op} for {w.Seconds:0.0} s"));
+                    try
+                    {
+                        Directory.CreateDirectory(AppSettings.Folder);
+                        File.AppendAllText(App.CrashLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} The window did not respond for 2 s; {what}; playing {(_status?.Playing == true ? "yes" : "no")}.{Environment.NewLine}{Environment.NewLine}");
+                    }
+                    catch (IOException) { }
+                }
+                if (ok) reported = false;
+                await answered.Task;          // the next check once it answers again
+                try { await Task.Delay(500, _stop.Token); } catch (TaskCanceledException) { return; }
+            }
+        });
     }
 }
