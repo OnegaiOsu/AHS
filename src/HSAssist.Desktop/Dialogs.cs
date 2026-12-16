@@ -80,7 +80,7 @@ public static class NewLaneDialog
             button.Click += (_, _) => { choice = (type, null); dialog.Close(); };
             grid.Children.Add(button);
         }
-        var other = new TextBox { PlaceholderText = "Other sound: its name (shaker, cowbell, FX…)", Width = 300 };
+        var other = new TextBox { PlaceholderText = "Other sound (shaker, cowbell…)", Width = 300 };
         var add = new Button { Content = "Add" };
         void AddOther() { if (!string.IsNullOrWhiteSpace(other.Text)) { choice = ("perc", other.Text.Trim()); dialog.Close(); } }
         add.Click += (_, _) => AddOther();

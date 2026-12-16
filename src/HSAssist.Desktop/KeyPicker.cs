@@ -11,7 +11,7 @@ public static class KeyPicker
     public static async Task<Key?> Ask(Window owner, string lane, Key current)
     {
         Key? picked = null;
-        var text = new TextBlock { Text = $"Press the key that records {lane}.\nNow: {Timeline.TimelinePanel.KeyName(current)}. Esc cancels.", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var text = new TextBlock { Text = $"Press a key for {lane} (now {Timeline.TimelinePanel.KeyName(current)}, Esc: cancel)", TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var dialog = new Window
         {
             Title = "Record key", Width = 320, SizeToContent = SizeToContent.Height, CanResize = false, Background = Look.SurfaceBrush,
@@ -24,7 +24,7 @@ public static class KeyPicker
             if (e.Key == Key.Escape) { dialog.Close(); return; }
             if (e.Key is Key.Space or Key.Enter or Key.Tab or Key.LeftCtrl or Key.RightCtrl or Key.LeftShift or Key.RightShift or Key.LeftAlt or Key.RightAlt or Key.LWin or Key.RWin)
             {
-                text.Text = $"{e.Key} is kept for the transport and shortcuts: press another key for {lane}.";
+                text.Text = $"{e.Key} is taken: press another key.";
                 return;
             }
             picked = e.Key;

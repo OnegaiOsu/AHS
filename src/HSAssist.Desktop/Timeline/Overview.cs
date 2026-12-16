@@ -21,7 +21,7 @@ public sealed class Overview : SkiaControl
         _view = view;
         Height = StripHeight;
         Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
-        Avalonia.Controls.ToolTip.SetTip(this, "Overview: click or drag to move, double-click for the whole song");
+        Avalonia.Controls.ToolTip.SetTip(this, "Overview (double-click: whole song)");
     }
 
     protected override Action<SKCanvas, float, float>? Paint()

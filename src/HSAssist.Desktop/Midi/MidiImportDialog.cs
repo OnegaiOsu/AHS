@@ -19,18 +19,18 @@ public static class MidiImportDialog
         var melodic = parts.Parts.Where(x => !x.Drums).ToList();
         var drums = parts.Parts.FirstOrDefault(x => x.Drums);
         var listing = string.Join("\n", parts.Parts.Select(x => $"Ch {x.Channel}  {x.Name}  ({x.Notes.Count} notes)"));
-        var split = new RadioButton { GroupName = "tracks", Content = $"Split into {melodic.Count} tracks, one per channel", IsChecked = melodic.Count > 1, IsEnabled = melodic.Count > 1 };
+        var split = new RadioButton { GroupName = "tracks", Content = $"One track per channel ({melodic.Count})", IsChecked = melodic.Count > 1, IsEnabled = melodic.Count > 1 };
         var together = new RadioButton { GroupName = "tracks", Content = "All on this track", IsChecked = melodic.Count <= 1 };
         int lanesFound = drums is null ? 0 : drums.Notes.Select(n => MidiImport.DrumType(n.Pitch)).Where(t => t is not null).Distinct().Count(t => laneTypes.Contains(t!) || t == "clap" && laneTypes.Contains("snare"));
         var drumHits = new CheckBox
         {
-            Content = drums is null ? "No drum channel (10)" : $"Drums (channel 10) as hits on your lanes ({lanesFound} drum types have a lane)",
+            Content = drums is null ? "No drum channel" : $"Drums (ch 10) onto lanes ({lanesFound} matched)",
             IsChecked = drums is not null, IsEnabled = drums is not null,
         };
-        var beats = new RadioButton { GroupName = "time", Content = "By beats on the song's grid (the file's tempo follows the song's)", IsChecked = true };
-        var seconds = new RadioButton { GroupName = "time", Content = "By the file's own tempo (seconds)" };
-        var barOne = new RadioButton { GroupName = "start", Content = "The file's bar 1 at the start point's bar", IsChecked = true };
-        var firstNote = new RadioButton { GroupName = "start", Content = "The first note at the start point" };
+        var beats = new RadioButton { GroupName = "time", Content = "Beats on the song's grid", IsChecked = true };
+        var seconds = new RadioButton { GroupName = "time", Content = "The file's tempo" };
+        var barOne = new RadioButton { GroupName = "start", Content = "Bar 1 at the start point's bar", IsChecked = true };
+        var firstNote = new RadioButton { GroupName = "start", Content = "First note at the start point" };
         var ok = new Button { Content = "Import", Classes = { "primary" } };
         var cancel = new Button { Content = "Cancel" };
         ok.Click += (_, _) =>
@@ -49,7 +49,7 @@ public static class MidiImportDialog
                 Look.Label("Tracks", 13), split, together, drumHits,
                 Look.Label("Time", 13), beats, seconds,
                 Look.Label("Start", 13), barOne, firstNote,
-                Look.Dim("Off afterwards? Alt+Left/Right nudges the selected clip 5 ms (Shift: 1 ms), Ctrl+Alt a grid step; Ctrl+U quantises.", 11),
+                Look.Dim("Nudge later: Alt+Left/Right (5 ms), Ctrl+U quantises", 11),
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };
