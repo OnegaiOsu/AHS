@@ -97,8 +97,10 @@ public sealed partial class ProjectSession
         progress.Report(new PipelineProgress("Read the stems", 0));
         var stems = cache.TryLoad(hash);
         progress.Report(new PipelineProgress("Read the stems", 1, stems is null ? "not separated yet" : null));
-        var result = pipeline.Run(mix, progress, stems, ct);
-        if (stems is null) cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits);
+        // A project imported without stems separates nothing (stems already in the shared cache are
+        // still used: they cost nothing), and leaves the cache without stems; its grid is kept.
+        var result = pipeline.Run(mix, progress, stems, ct, separate: !refine.NoStems, knownGrid: stems is null ? cache.LoadGrid(hash) : null);
+        if (stems is null && !refine.NoStems) cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits);
         if (stems?.Grid is null) cache.SaveGrid(hash, result.Alignment.Grid);
         else if (stems.TranscribedHits is null)
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
@@ -125,6 +127,8 @@ public sealed partial class ProjectSession
     /// </summary>
     public (string Path, double Gain)? PlaybackAudio(string name)
     {
+        // Without stems the song plays whole: no drum stem to take out or play (nor cache under this song).
+        if (!Kit.Names.Any() && name is "nodrums" or "drums") return name == "nodrums" ? PlaybackAudio("song") : null;
         Func<AudioBuffer>? make = name switch
         {
             "song" => () => Mix,

@@ -27,6 +27,8 @@ public sealed record AppSettings
     public double RecordOffsetMs { get; init; }
     /// <summary>Who plays the arrangement: "browser" (Web Audio, the system output) or "native" (this output: WASAPI or ASIO).</summary>
     public string Playback { get; init; } = "native";
+    /// <summary>Split a newly imported song into stems (drums, kit). Off: no stems, no GPU work, the song plays whole.</summary>
+    public bool SeparateStems { get; init; } = true;
     /// <summary>The app's UI size (Ctrl+= and Ctrl+-): 1 is 100 %.</summary>
     public double UiScale { get; init; } = 1;
 

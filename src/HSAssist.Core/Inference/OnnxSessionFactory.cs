@@ -35,7 +35,11 @@ public sealed class OnnxSessionFactory
         GpuId = gpuId;
     }
 
-    public InferenceDevice Device { get; }
+    /// <summary>The device sessions run on: CUDA, or the CPU once CUDA could not start (no NVIDIA GPU, or no CUDA/cuDNN).</summary>
+    public InferenceDevice Device { get; private set; }
+
+    /// <summary>Why CUDA was given up for the CPU (null while on the device asked for).</summary>
+    public string? FallbackReason { get; private set; }
     public int GpuId { get; }
     public bool ExhaustiveConvSearch { get; }
     public bool ReleaseMemoryAfterRun { get; }
@@ -70,11 +74,12 @@ public sealed class OnnxSessionFactory
         {
             return new InferenceSession(modelPath, options);
         }
-        catch (OnnxRuntimeException ex) when (Device == InferenceDevice.Cuda)
+        catch (Exception ex) when (Device == InferenceDevice.Cuda && ex is OnnxRuntimeException or DllNotFoundException or EntryPointNotFoundException)
         {
-            throw new InvalidOperationException(
-                "Could not start the CUDA execution provider. Check that the CUDA 13 and cuDNN 9 " +
-                "DLL folders are on the search path (see NativeLibrarySetup).", ex);
+            // No NVIDIA GPU, or no CUDA 13 / cuDNN 9: the same models run on the CPU (slower), from now on.
+            Device = InferenceDevice.Cpu;
+            FallbackReason = ex.Message;
+            return Create(modelPath);
         }
     }
 }

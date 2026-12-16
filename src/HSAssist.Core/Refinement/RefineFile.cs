@@ -75,6 +75,9 @@ public sealed class RefineFile
     [JsonPropertyName("corrections")] public SongCorrections Corrections { get; set; } = new();
     /// <summary>Set once the project's hits are all placed hits (projects from before kept detected hits too).</summary>
     [JsonPropertyName("placedOnly")] public bool PlacedOnly { get; set; }
+
+    /// <summary>Imported without stem separation (no GPU work): no stems, the song plays whole.</summary>
+    [JsonPropertyName("noStems")] public bool NoStems { get; set; }
     /// <summary>The song this project belongs to (listed on the open screen): the project's own copy.</summary>
     [JsonPropertyName("songPath")] public string? SongPath { get; set; }
     /// <summary>Where the song was imported from (never moved or changed); its folder is searched for hitsounds.</summary>

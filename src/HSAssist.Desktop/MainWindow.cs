@@ -155,12 +155,21 @@ public sealed class MainWindow : Window
             Item("Import a song…", null, Import),
             Item("Save", "Ctrl+S", _studio.Save, Open),
             Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
+            Item("Open project folder", null, OpenProjectFolder, Open),
             Item("Export to osu!…", "Ctrl+Shift+R", () => _ = ExportOsu(), Open),
             Item("Export MIDI", null, ExportMidi, Open),
             Item("Export MP3 (what you hear)", null, ExportMp3, Open),
             Item("Settings…", "Ctrl+OemComma", OpenSettings),
             Item("Keyboard shortcuts", "Shift+OemQuestion", () => _ = Shortcuts.Show(this)),
         ];
+    }
+
+    /// <summary>The open project's folder in Explorer.</summary>
+    private void OpenProjectFolder()
+    {
+        if (_studio.Project is not { } p || !Directory.Exists(p.OutDir)) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{p.OutDir}\""))?.Dispose(); }
+        catch (System.ComponentModel.Win32Exception e) { _status.Say(e.Message); }
     }
 
     private async Task SaveAs()

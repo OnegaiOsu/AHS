@@ -82,8 +82,11 @@ public sealed class DrumPipeline : IDisposable
     /// <param name="stems">Stems saved by an earlier run of this song; when given, both separation stages are skipped.</param>
     public DrumPipelineResult Run(AudioBuffer mix, IProgress<PipelineProgress>? progress = null,
                                   PrecomputedStems? stems = null,
-                                  CancellationToken cancellationToken = default)
+                                  CancellationToken cancellationToken = default, bool separate = true, BeatGrid? knownGrid = null)
     {
+        // Without separation (a project imported without stems): no drum or kit stems; the grid
+        // check listens to the whole song's onsets instead.
+        bool skip = stems is null && !separate;
         var timings = new List<StageTiming>();
         T Stage<T>(string name, Func<IProgress<double>, T> work)
         {
@@ -96,16 +99,18 @@ public sealed class DrumPipeline : IDisposable
         }
 
         // A song opened before has its checked grid saved with its stems: no beat tracker (and no GPU model) needed.
-        var beats = stems?.Grid is null
+        var known = stems?.Grid ?? knownGrid;
+        var beats = known is null
             ? Stage(Stages[0], _ => BeatStage.Run(_beatTracker ??= _catalog.CreateBeatTracker(), mix, cancellationToken: cancellationToken))
             : null;
         if (beats is null) progress?.Report(new PipelineProgress(Stages[0], 1, "reused from the last run"));
-        var trackerGrid = beats?.Grid ?? stems!.Grid!;
+        var trackerGrid = beats?.Grid ?? known!;
 
         var members = new Dictionary<string, AudioBuffer>();
         var drums = Stage(Stages[1], stageProgress =>
         {
             if (stems is not null) return stems.Drums;
+            if (skip) return mix;
             _drumSeparator ??= CreateDrumEnsemble();
             var names = _drumSeparator.Members.Select(m => m.Separator.Info.Name).ToArray();
             var detailed = new SyncProgress<double>(f =>
@@ -120,8 +125,13 @@ public sealed class DrumPipeline : IDisposable
         });
 
         var kit = Stage(Stages[2], stageProgress => stems?.Kit
-            ?? (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator, _options.Shifts))
-                .Separate(drums, stageProgress, cancellationToken));
+            ?? (skip ? new StemSet([]) : (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator, _options.Shifts))
+                .Separate(drums, stageProgress, cancellationToken)));
+        if (skip)
+        {
+            progress?.Report(new PipelineProgress(Stages[1], 1, "skipped: imported without stems"));
+            progress?.Report(new PipelineProgress(Stages[2], 1, "skipped: imported without stems"));
+        }
         if (stems is not null)
         {
             progress?.Report(new PipelineProgress(Stages[1], 1, "reused from the last run"));
@@ -136,7 +146,7 @@ public sealed class DrumPipeline : IDisposable
         var suggested = new Lazy<SongSections>(() => SectionSuggester.Suggest(trackerGrid, kit, v1Hits, mix.DurationSeconds));
 
         // The grid check uses the onsets: their attacks were found by the same rules on every song.
-        var alignment = stems?.Grid is { } saved
+        var alignment = known is { } saved
             ? new GridAlignment(saved, 0, 0, "reused from the last run")
             : Stage(Stages[4], _ => GridAligner.AlignToHits(trackerGrid, v1Hits));
         progress?.Report(new PipelineProgress(Stages[4], 1, alignment.Note));

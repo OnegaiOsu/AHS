@@ -966,6 +966,22 @@ public static class Smoke
                 Line(job.Error is null ? $"project open ({job.Seconds:0.0} s): {string.Join(", ", job.Stages.Select(s => $"{s.Name} {s.Seconds:0.0} s"))}" : $"open failed: {job.Error}");
                 if (studio.Project is { } p)
                     Line($"{p.Lanes.Count} lanes, {p.Hits.Count} hits, placedOnly={p.Refine.PlacedOnly}, {p.Mix.DurationSeconds:0.0} s song");
+                // An import without stems: what it made, and that it plays the song whole.
+                if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTSTEMS") is { Length: > 0 } && studio.Project is not null)
+                {
+                    File.WriteAllLines(log, lines);
+                    window.Close();
+                    return;
+                }
+                if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTCHECK") is { Length: > 0 } && studio.Project is { } imported)
+                {
+                    var nodrums = imported.PlaybackAudio("nodrums");
+                    var song = imported.PlaybackAudio("song");
+                    Line($"  {(job.Error is null && !imported.Kit.Names.Any() && imported.Refine.NoStems && nodrums?.Path == song?.Path && imported.Grid.BeatTimes.Count > 100 ? "ok  " : "FAIL")} imported without stems: {imported.Kit.Names.Count()} stems, {imported.Grid.BeatTimes.Count} beats, {imported.Refine.Sections?.Count ?? 0} sections, without-drums plays {Path.GetFileName(nodrums?.Path ?? "nothing")}; separation cached: {studio.State.Stems.Has(imported.Refine.AudioHash ?? "")}");
+                    File.WriteAllLines(log, lines);
+                    window.Close();
+                    return;
+                }
                 if (Environment.GetEnvironmentVariable("HSASSIST_MIDICHECK") is { Length: > 0 } instrumentPath)
                 {
                     MidiPlayCheck(studio, instrumentPath, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
@@ -996,6 +1012,14 @@ public static class Smoke
                 };
                 timer.Start();
             };
+            if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTCHECK") is { Length: > 0 } song)
+            {
+                bool split = Environment.GetEnvironmentVariable("HSASSIST_IMPORTSTEMS") is { Length: > 0 };
+                (HSAssist.Server.AppSettings.Load() with { SeparateStems = split }).Save();
+                Line($"importing {Path.GetFileName(song)} {(split ? "with" : "without")} stems");
+                studio.ImportSong(song);
+                return;
+            }
             studio.OpenProject(folder);
         };
     }

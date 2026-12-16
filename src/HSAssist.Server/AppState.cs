@@ -53,7 +53,7 @@ public sealed class AppState
         RepositoryRoot = repositoryRoot;
         OutputRoot = Path.Combine(repositoryRoot, "out", "app");
         NativeLibrarySetup.AddGpuLibraryFolders();
-        var catalog = new ModelCatalog(Path.Combine(repositoryRoot, "models"), new OnnxSessionFactory(InferenceDevice.Cuda));
+        var catalog = new ModelCatalog(Path.Combine(repositoryRoot, "models"), new OnnxSessionFactory(Environment.GetEnvironmentVariable("HSASSIST_CPU") is { Length: > 0 } ? InferenceDevice.Cpu : InferenceDevice.Cuda));
         _pipeline = new Lazy<DrumPipeline>(() => new DrumPipeline(catalog,
             new DrumPipelineOptions(new Dictionary<string, double> { [ModelCatalog.HtDemucsDrums] = 1, [ModelCatalog.BsRoformerSw] = 1 })));
         Library = new SampleLibrary(libraryRoots);
@@ -94,6 +94,7 @@ public sealed class AppState
         new HSAssist.Core.Refinement.RefineFile
         {
             SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, InstrumentLanes = [], PlacedOnly = true,
+            NoStems = !AppSettings.Load().SeparateStems,
         }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
         return StartOpen(song, folder);
     }

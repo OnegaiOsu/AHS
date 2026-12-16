@@ -82,7 +82,10 @@ public sealed class StemCache(string root)
     public void SaveGrid(string hash, HSAssist.Core.Beats.BeatGrid grid)
     {
         lock (_gate)
+        {
+            Directory.CreateDirectory(Folder(hash));
             File.WriteAllText(GridPath(hash), JsonSerializer.Serialize(new GridFile([.. grid.BeatTimes], grid.BeatsPerBar, [.. grid.Segments], grid.DurationSeconds)));
+        }
     }
 
     /// <summary>Stores a song's stems and transcription.</summary>
