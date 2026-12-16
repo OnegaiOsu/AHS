@@ -234,7 +234,7 @@ public static class Smoke
             var r = midi.Import(track.Id, file, barStart + 0.1, new HSAssist.Server.MidiImportOptions());
             int kickHits = p.Hits.Count(h => h.Instrument == "kick" && Math.Abs(h.OutputTime - barStart) < 0.01);
             Check($"multi-channel .mid: {r.Tracks} tracks ({midi.Tracks.Count - tracksNow} new), {r.Notes} notes, {r.Hits} drum hits (a kick on bar {barStart:0.00} s: {kickHits}), no lane for {string.Join(", ", r.UnmatchedDrums)}",
-                  r.Tracks == 2 && midi.Tracks.Count == tracksNow + 1 && r.Notes == 3 && r.Hits == p.Hits.Count - hitsNow && r.Hits >= 2 && kickHits == 1);
+                  r.Tracks == 2 && midi.Tracks.Count == tracksNow + 1 && r.Notes == 3 && r.Hits >= 2 && kickHits == 1);      // a hit within 35 ms of one already there replaces it
             var importedClip = midi.SelectedClip!;
             double before = importedClip.Start;
             view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);
