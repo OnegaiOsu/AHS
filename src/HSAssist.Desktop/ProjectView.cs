@@ -63,6 +63,14 @@ public sealed class ProjectView : Grid
         Browser.IsVisible = !shown;
     }
 
+    /// <summary>The app menu's Timing: the timing editor in the detail view (shown if it was hidden).</summary>
+    public void ShowTiming()
+    {
+        if (_detailRow.Height.Value <= 0) _detailRow.Height = _detailHeight;
+        Detail.IsVisible = true;
+        Detail.ShowTiming();
+    }
+
     /// <summary>Ctrl+Alt+3 / Ctrl+Alt+4: the clip or device view; again (already showing it) hides the detail view.</summary>
     public void ToggleDetail(bool device)
     {

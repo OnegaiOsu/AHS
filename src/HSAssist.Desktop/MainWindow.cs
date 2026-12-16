@@ -158,6 +158,7 @@ public sealed class MainWindow : Window
             Item("Open project folder", null, OpenProjectFolder, Open),
             Item("Undo", "Ctrl+Z", () => Step(undo: true), () => Open() && _studio.Project?.UndoLabel is not null),
             Item("Redo", "Ctrl+Y", () => Step(undo: false), () => Open() && _studio.Project?.RedoLabel is not null),
+            Item("Timing", null, () => (_content.Content as ProjectView)?.ShowTiming(), Open),
             Item("Export to osu!…", "Ctrl+Shift+R", () => _ = ExportOsu(), Open),
             Item("Export MIDI", null, ExportMidi, Open),
             Item("Export MP3 (what you hear)", null, ExportMp3, Open),
@@ -213,6 +214,7 @@ public sealed class MainWindow : Window
     {
         if (_studio.Status?.Playing == true) _studio.Stop();
         _content.Content = new OpenScreen(_studio, OpenFolder, Import);
+        _status.ShowViews(null);
         _transport.Refresh();
     }
 
@@ -244,6 +246,7 @@ public sealed class MainWindow : Window
         view.Timeline.GhostsToggled += _ => _transport.Refresh();
         view.Timeline.RecordingChanged += _transport.ShowRecording;
         _content.Content = view;
+        _status.ShowViews(view.Detail.Selectors);
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
     }
@@ -483,6 +486,8 @@ public sealed class StatusBar : Border
 {
     private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _right = Look.Dim("", 11);
+    /// <summary>The detail view's Clip and Device selectors, at the far right as in Live.</summary>
+    private readonly ContentControl _views = new() { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _budget = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
     /// <summary>The export count was clicked: open the export.</summary>
     public event Action? ExportClicked;
@@ -495,8 +500,10 @@ public sealed class StatusBar : Border
         Background = Look.SurfaceBrush;
         BorderBrush = Look.LineBrush;
         BorderThickness = new Thickness(0, 1, 0, 0);
-        Padding = new Thickness(10, 3);
+        Padding = new Thickness(10, 2);
         var bar = new DockPanel();
+        DockPanel.SetDock(_views, Dock.Right);
+        bar.Children.Add(_views);
         DockPanel.SetDock(_right, Dock.Right);
         bar.Children.Add(_right);
         DockPanel.SetDock(_budget, Dock.Right);
@@ -521,6 +528,9 @@ public sealed class StatusBar : Border
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
     }
+
+    /// <summary>The detail view's selectors (none without a project).</summary>
+    public void ShowViews(Control? selectors) => _views.Content = selectors;
 
     /// <summary>What the osu! export needs, counted as it counts them (as the web build's status bar showed).</summary>
     public void ShowBudget(AutomationBudget? b)
