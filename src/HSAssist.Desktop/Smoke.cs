@@ -564,6 +564,9 @@ public static class Smoke
         var last = (Late: 0, Overrun: 0, Gc0: -1, Gc2: -1);
         bool sounding = false;
         int second = -1;
+        var lastStatus = DateTime.UtcNow;
+        double worstGap = 0;
+        studio.StatusChanged += _ => { double gap = (DateTime.UtcNow - lastStatus).TotalMilliseconds; if (clock.Elapsed.TotalSeconds > 2) worstGap = Math.Max(worstGap, gap); lastStatus = DateTime.UtcNow; };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
         timer.Tick += (_, _) =>
         {
@@ -575,6 +578,14 @@ public static class Smoke
                     line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  playing={s.Playing} at {s.Position:0.00} s: late {s.Late} (longest {s.MaxGapMs:0} ms), overrun {s.Overrun}, host GC gen0 {s.Gc0} gen2 {s.Gc2}, CPU {s.Cpu:0}% peak {s.CpuPeak:0}%");
                 last = (s.Late, s.Overrun, s.Gc0, s.Gc2);
             }
+            // A volume box dragged for 5 s (60 changes a second), as a hand does: what it does to the
+            // thread pool and to how often the status comes back.
+            if (Environment.GetEnvironmentVariable("HSASSIST_STORM") is { Length: > 0 } && clock.Elapsed.TotalSeconds is >= 8 and < 13)
+            {
+                for (int k = 0; k < 6; k++) studio.PreviewLevel(armed, 0.5 + 0.5 * Math.Sin(clock.Elapsed.TotalSeconds * 7 + k));
+                if (clock.Elapsed.TotalMilliseconds % 1000 < 100)
+                    line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  storm: pool threads {ThreadPool.ThreadCount}, queued {ThreadPool.PendingWorkItemCount}, status age {(DateTime.UtcNow - lastStatus).TotalMilliseconds:0} ms");
+            }
             if (taps < 3 && clock.Elapsed.TotalSeconds >= 3 + taps && studio.Status?.Playing == true)
             {
                 taps++;
@@ -584,6 +595,7 @@ public static class Smoke
             if (clock.Elapsed.TotalSeconds < 20) return;
             timer.Stop();
             var e = studio.Status;
+            line($"  longest gap between statuses while playing: {worstGap:0} ms; pool threads now {ThreadPool.ThreadCount}");
             line($"  end: output {e?.Output.Name} {e?.Output.Rate} Hz {e?.Output.LatencyMs:0} ms; late {e?.Late}, overrun {e?.Overrun}, longest gap {e?.MaxGapMs:0} ms");
             studio.Stop();
             studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
