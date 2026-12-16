@@ -54,7 +54,20 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
 
     /// <summary>Sends one request and waits for its answer, starting the host first if needed.</summary>
     /// <remarks>Never resumes on the caller's context: the engine waits on these calls from the app's UI thread.</remarks>
-    public async Task<JsonNode?> CallAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel = default)
+    public Task<JsonNode?> CallAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel = default) =>
+        CallAsync(op, args, timeout, cancel, stopWhenLate: true);
+
+    /// <summary>
+    /// How long a request may wait while the host shows it is alive (it answers the state on its pipe
+    /// thread at once): a long render or load holds the host's UI thread, and the requests queued
+    /// behind it are late, not lost.
+    /// </summary>
+    public static TimeSpan BusyLimit { get; set; } = TimeSpan.FromMinutes(15);
+
+    /// <summary>Why the host was last stopped by the app (a request that went unanswered), for the error a caller sees.</summary>
+    public string? LastStop { get; private set; }
+
+    private async Task<JsonNode?> CallAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel, bool stopWhenLate)
     {
         await EnsureStartedAsync(cancel).ConfigureAwait(false);
         int id = Interlocked.Increment(ref _nextId);
@@ -72,11 +85,19 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             catch (IOException e) { throw Crashed(op, e); }
             catch (ObjectDisposedException e) { throw Crashed(op, e); }
             finally { _write.Release(); }
-            try { return await answer.Task.WaitAsync(timeout, cancel).ConfigureAwait(false); }
-            catch (TimeoutException)
+            var started = DateTime.UtcNow;
+            while (true)
             {
-                Kill();
-                throw new PluginHostCrashedException($"The plug-in host did not answer {op} within {timeout.TotalSeconds:0} s, so it was stopped.");
+                try { return await answer.Task.WaitAsync(timeout, cancel).ConfigureAwait(false); }
+                catch (TimeoutException)
+                {
+                    if (!stopWhenLate) throw;
+                    // Busy, not stuck: the host still answers at once on its pipe thread. Wait on.
+                    if (DateTime.UtcNow - started < BusyLimit && op != Ops.LiveState && await AliveAsync().ConfigureAwait(false)) continue;
+                    LastStop = $"{op} went unanswered for {(DateTime.UtcNow - started).TotalSeconds:0} s";
+                    Kill();
+                    throw new PluginHostCrashedException($"The plug-in host did not answer {op} within {(DateTime.UtcNow - started).TotalSeconds:0} s, so it was stopped.");
+                }
             }
         }
         finally
@@ -93,7 +114,13 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     }
 
     private PluginHostCrashedException Crashed(string op, Exception? inner) =>
-        new($"The plug-in host stopped during {op}.{ExitInfo()}", inner);
+        new($"The plug-in host stopped during {op}.{ExitInfo()}{(LastStop is { } why ? $" (stopped by the app: {why})" : "")}", inner);
+
+    private async Task<bool> AliveAsync()
+    {
+        try { await CallAsync(Ops.LiveState, null, TimeSpan.FromSeconds(3), CancellationToken.None, stopWhenLate: false).ConfigureAwait(false); return true; }
+        catch (Exception e) when (e is TimeoutException or PluginHostException or PluginHostCrashedException) { return false; }
+    }
 
     private async Task EnsureStartedAsync(CancellationToken cancel)
     {
