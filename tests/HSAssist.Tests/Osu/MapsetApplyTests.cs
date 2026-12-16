@@ -144,7 +144,7 @@ public sealed class MapsetApplyTests : IDisposable
 
         Assert.Contains(plan.Files, f => f is { Name: "drum-hitnormal.wav", Action: "new" });
         Assert.Contains(plan.Files, f => f is { Name: "drum-hitnormal.ogg", Action: "remove" });
-        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "new", Kind: "preview" });
+        Assert.DoesNotContain(plan.Files, f => f.Kind == "preview");      // nothing but what the maps play
         Assert.Contains(plan.Warnings, w => w.Code == "E7");
         Assert.False(File.Exists(Path.Combine(_work, "sample-schema.json")));   // saved only by a write
     }
@@ -185,6 +185,30 @@ public sealed class MapsetApplyTests : IDisposable
     }
 
     [Fact]
+    public void An_earlier_preview_and_its_hsa_files_are_removed_and_restore_brings_them_back()
+    {
+        string previewMap = Path.Combine(_mapset, "HSAssist - Test (tester) [HSAssist preview].osu");
+        File.WriteAllText(previewMap, "old preview");
+        File.WriteAllBytes(Path.Combine(_mapset, "hsa-kick.wav"), [1, 2, 3]);
+        File.WriteAllBytes(Path.Combine(_mapset, "hsa-notes.txt"), [4]);            // not a sample: left alone
+        var original = Snapshot();
+        var plan = MapsetApply.Plan(Layers(), Options());
+        Assert.Contains(plan.Files, f => f is { Name: "hsa-kick.wav", Action: "remove" });
+        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "remove" });
+        MapsetApply.Write(plan);
+        var written = Snapshot();
+        Assert.DoesNotContain("hsa-kick.wav", written.Keys);
+        Assert.False(File.Exists(previewMap));
+        Assert.Contains("hsa-notes.txt", written.Keys);
+        // A second export finds nothing more to remove.
+        Assert.DoesNotContain(MapsetApply.Plan(Layers(), Options()).Files, f => f.Kind == "preview");
+        MapsetApply.Restore(MapsetApply.Backups(_work)[0].Folder);
+        var restored = Snapshot();
+        Assert.Equal(original.Keys.Order(), restored.Keys.Order());
+        Assert.All(original, kv => Assert.Equal(kv.Value, restored[kv.Key]));
+    }
+
+    [Fact]
     public void Write_backs_up_and_restore_puts_the_mapset_back()
     {
         var original = Snapshot();
@@ -196,7 +220,7 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.False(written.ContainsKey("drum-hitnormal.ogg"));
         string oldText = File.ReadAllText(Path.Combine(_mapset, Old));
         Assert.Contains("ApproachRate:8", oldText);                 // old map keeps AR = OD
-        Assert.Contains("BeatmapID:0", File.ReadAllText(Path.Combine(_mapset, "HSAssist - Test (tester) [HSAssist preview].osu")));
+        Assert.DoesNotContain(written.Keys, n => n.StartsWith("hsa-") || n.Contains("[HSAssist preview]"));
         Assert.True(File.Exists(Path.Combine(_work, "sample-schema.json")));
         Assert.Equal(2, result.Replaced);                           // the two difficulties
         Assert.Equal(1, result.Removed);

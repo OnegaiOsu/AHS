@@ -26,7 +26,6 @@ public static class OsuEndpoints
         public string? BaseDifficulty { get; init; }
         public CopyMode Mode { get; init; } = CopyMode.Smart;
         public bool HitsOnNoObject { get; init; }
-        public bool PreviewDifficulty { get; init; } = true;
         /// <summary>Volume levels per lane from hit velocity (0: every hit at full volume, which costs the fewest files).</summary>
         public int VelocitySteps { get; init; }
         public Dictionary<string, SlotEntry> Slots { get; init; } = [];
@@ -81,7 +80,6 @@ public static class OsuEndpoints
             WorkFolder = WorkFolder(p),
             Mode = settings.Mode,
             HitsOnNoObject = settings.HitsOnNoObject,
-            PreviewDifficulty = settings.PreviewDifficulty,
             Hitnormals = SectionHitnormals(p, settings),
             MuteSliderEnds = settings.MuteSliderEnds,
         });

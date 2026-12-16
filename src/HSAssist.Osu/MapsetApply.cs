@@ -38,8 +38,12 @@ public sealed record ApplyOptions
     /// <summary>Hits that land on no object sound through slider ticks and slider bodies (smart mode only). Off: they are dropped.</summary>
     public bool HitsOnNoObject { get; init; }
 
-    /// <summary>Also write the preview difficulty (one object per sound) into the mapset.</summary>
-    public bool PreviewDifficulty { get; init; } = true;
+    /// <summary>
+    /// Also write the preview difficulty (one object per sound, with its own hsa- sample files) into
+    /// the mapset. Off: the mapset gets only what its maps play, and a preview difficulty and hsa-
+    /// files an earlier export left there are removed (backed up).
+    /// </summary>
+    public bool PreviewDifficulty { get; init; }
 
     /// <summary>How far a hit may be from an object and still land on it.</summary>
     public double LeniencyMs { get; init; } = 5;
@@ -370,6 +374,18 @@ public static class MapsetApply
             string name = Path.GetFileName(preview.BeatmapPath);
             files.Add(new PlannedFile(name, File.Exists(Path.Combine(mapset, name)) ? "replace" : "new", "preview", preview.BeatmapPath));
             AddSamples(preview.SampleFiles, previewFolder, "preview");
+        }
+        else
+        {
+            // What an earlier export's preview left in the mapset: its difficulty and its hsa- files.
+            foreach (string path in Directory.EnumerateFiles(mapset))
+            {
+                string name = Path.GetFileName(path);
+                bool previewMap = name.EndsWith($"[{PreviewExport.DefaultDifficultyName}].osu", StringComparison.OrdinalIgnoreCase);
+                bool previewSample = name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase)
+                                     && OsuFiles.SampleFormats.Contains(Path.GetExtension(name).ToLowerInvariant());
+                if (previewMap || previewSample) files.Add(new PlannedFile(name, "remove", "preview", null));
+            }
         }
         return files;
     }

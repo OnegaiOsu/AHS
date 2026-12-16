@@ -169,15 +169,12 @@ public sealed class ExportDialog : Window
         _root.Children.Add(mode);
         var noObject = new CheckBox { Content = "Hits on no object sound through slider ticks and bodies (off: they are dropped; smart mode only)", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
-        var preview = new CheckBox { Content = "Write the preview difficulty (one object per sound, to hear every sound in the osu! editor)", IsChecked = s.PreviewDifficulty };
-        preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
         var velocity = new ComboBox { ItemsSource = new[] { "Volume from velocity: off (fewest files)", "2 steps", "4 steps (more indices and files)" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
         _root.Children.Add(noObject);
         _root.Children.Add(muteEnds);
-        _root.Children.Add(preview);
         _root.Children.Add(velocity);
 
         // ---- Dry run, write, backups ----
