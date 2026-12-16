@@ -127,6 +127,7 @@ public sealed class LaneTrack : SkiaControl
         var drawing = _editing.Drawing is { } dw && string.Equals(dw.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? dw.Times : null;
         var moving = _editing.MovingHit is { } m && string.Equals(m.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? m : ((string, double, double)?)null;
         var taken = _editing.Take.TryGetValue(Lane.Id, out var tk) ? tk.ToArray() : null;
+        bool recording = _editing.Recording && _editing.Armed.Contains(Lane.Id);
         var ghosts = _editing.GhostsOf(Lane.Id).ToArray();
         var runs = _editing.ShowGhosts && _editing.Ghosts is { } gr ? gr.Runs.Where(r => string.Equals(r.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase)).ToArray() : [];
         return (canvas, w, h) =>
@@ -171,6 +172,15 @@ public sealed class LaneTrack : SkiaControl
             {
                 using var ghost = new SKPaint { Color = colour.WithAlpha(150) };
                 foreach (double t in dr) canvas.DrawRect((float)((t - start) * pps), 4, width, h - 8, ghost);
+            }
+            if (recording)
+            {
+                // Recording into this lane: a red wash and a red edge, as Live's armed, recording track.
+                using var red = new SKPaint { Color = SKColor.Parse("#e0564e").WithAlpha(46) };
+                using var edgeRed = new SKPaint { Color = SKColor.Parse("#e0564e") };
+                canvas.DrawRect(0, 0, w, h, red);
+                canvas.DrawRect(0, 0, w, 2, edgeRed);
+                canvas.DrawRect(0, h - 2, w, 2, edgeRed);
             }
             if (ghosts.Length > 0)
             {

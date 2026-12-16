@@ -554,6 +554,8 @@ public static class Smoke
         var project = studio.Project!;
         string armed = project.Lanes[0].Id;
         timeline.Editing.Armed.Add(armed);
+        studio.Recording = true;
+        studio.RecordOn = true;
         int hitsBefore = project.Hits.Count, taps = 0;
         studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 0);      // silent, whatever the output
         line("play check: Play right after opening, 20 s");
@@ -576,8 +578,8 @@ public static class Smoke
             if (taps < 3 && clock.Elapsed.TotalSeconds >= 3 + taps && studio.Status?.Playing == true)
             {
                 taps++;
-                timeline.Key(new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.D1, KeyModifiers = Avalonia.Input.KeyModifiers.None });
-                line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  tap {taps} on {armed} at {studio.Status?.Position:0.00} s ({timeline.Editing.Take.GetValueOrDefault(armed)?.Count ?? 0} in the take)");
+                bool recorded = timeline.TryRecord(new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.D1, KeyModifiers = Avalonia.Input.KeyModifiers.None });
+                line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  tap {taps} on {armed} at {studio.Status?.Position:0.00} s ({(recorded ? "recorded" : "NOT recorded")}, {timeline.Editing.Take.GetValueOrDefault(armed)?.Count ?? 0} in the take; red overlay {(timeline.Editing.Recording ? "on" : "off")})");
             }
             if (clock.Elapsed.TotalSeconds < 20) return;
             timer.Stop();
@@ -592,6 +594,8 @@ public static class Smoke
                 project.Undo();
                 line($"  {(recorded == 3 && label.StartsWith("Record") && project.Hits.Count == hitsBefore ? "ok  " : "FAIL")} take: {recorded} hits added as \"{label}\", one undo takes all back ({project.Hits.Count - hitsBefore} left)");
                 timeline.Editing.Armed.Clear();
+                studio.RecordOn = false;
+                studio.Recording = false;
                 done();
             }, TimeSpan.FromSeconds(1.5));
         };

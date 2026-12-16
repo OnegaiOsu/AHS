@@ -123,12 +123,18 @@ public sealed class Studio : IDisposable
     public bool CountIn { get; set; }
     /// <summary>Whether any lane is armed for recording (set by the arrangement).</summary>
     public bool Recording { get; set; }
+    /// <summary>The transport's Rec switch (as Live's arrangement record): with it on, playing records the armed lanes.</summary>
+    public bool RecordOn { get; set; }
+    /// <summary>Recorded hits land on the grid (the grid bar's) instead of where they were tapped.</summary>
+    public bool QuantiseRecording { get; set; }
+    /// <summary>Recording now: Rec on, a lane armed, playing.</summary>
+    public bool IsRecording => RecordOn && Recording && _status?.Playing == true;
 
     public void PlayStop(double from)
     {
         if (Project is not { } p) return;
         bool playing = _status?.Playing == true;
-        if (!playing && CountIn && Recording)
+        if (!playing && CountIn && Recording && RecordOn)
         {
             // One bar before, with the click for that bar (then the click is as it was).
             double early = Math.Max(0, p.Grid.TimeAt(p.Grid.BeatPosition(from) - p.Grid.BeatsPerBar));

@@ -87,6 +87,8 @@ public sealed class MainWindow : Window
         // (a clicked Loop or Follow kept the keyboard focus and Space toggled it). Text fields keep it.
         AddHandler(KeyDownEvent, (_, e) =>
         {
+            // While recording, an armed lane's record key records first, whatever has the focus.
+            if (FocusManager?.GetFocusedElement() is not TextBox && _content.Content is ProjectView rv && rv.Timeline.TryRecord(e)) { e.Handled = true; return; }
             if (e.Key != Key.Space || e.KeyModifiers != KeyModifiers.None || _studio.Project is null) return;
             if (FocusManager?.GetFocusedElement() is TextBox) return;
             _studio.PlayStop(_cursor);
@@ -229,6 +231,7 @@ public sealed class MainWindow : Window
     {
         var view = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _transport.ShowCursor(t); });
         view.Timeline.GhostsToggled += _ => _transport.Refresh();
+        view.Timeline.RecordingChanged += _transport.ShowRecording;
         _content.Content = view;
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
@@ -243,6 +246,8 @@ public sealed class MainWindow : Window
     private void OnKey(object? sender, KeyEventArgs e)
     {
         if (e.Source is TextBox) return;
+        // While recording, an armed lane's record key records before any shortcut it also is.
+        if (_content.Content is ProjectView recording && recording.Timeline.TryRecord(e)) { e.Handled = true; return; }
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         switch (e.Key)
         {
@@ -287,7 +292,8 @@ public sealed class TransportBar : Border
     private readonly TextBlock _tempo = Look.Dim("");
     private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" },
-        _countIn = new() { Content = "Count-in" }, _ghosts = new() { Content = "Ghosts", IsChecked = true };
+        _countIn = new() { Content = "Count-in" }, _ghosts = new() { Content = "Ghosts", IsChecked = true },
+        _rec = new() { Content = "● Rec" }, _recQuantise = new() { Content = "Q" };
     /// <summary>The master volume (Main's volume box, kept with the project), as a lane's box.</summary>
     private readonly ContentControl _masterBox = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _masterLabel = Look.Dim("Master", 12);
@@ -323,6 +329,14 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_click, "Metronome (O)");
         ToolTip.SetTip(_countIn, "Count-in: with a lane armed (●), Play starts one bar early with the click");
         _countIn.Click += (_, _) => studio.CountIn = _countIn.IsChecked == true;
+        ToolTip.SetTip(_rec, "Record (as Live's arrangement record): with it on, playing records the armed lanes (●); each lane's record key is its number unless you pick another (right-click its ●)");
+        _rec.Click += (_, _) =>
+        {
+            studio.RecordOn = _rec.IsChecked == true;
+            if (studio.RecordOn && !studio.Recording) studio.Say("Arm a lane (its ●) to record into it.", info: true);
+        };
+        ToolTip.SetTip(_recQuantise, "Record quantisation: recorded hits land on the grid bar's grid (off: where you tapped; Ctrl+U quantises later)");
+        _recQuantise.Click += (_, _) => studio.QuantiseRecording = _recQuantise.IsChecked == true;
         ToolTip.SetTip(_ghosts, "Predictions: ghost hits where a bar you filled repeats in the stems (G). Kept with the project");
         _ghosts.Click += (_, _) => _view()?.Timeline.SetGhostsShown(_ghosts.IsChecked == true);
         _reenable.Background = new SolidColorBrush(Color.Parse("#e0564e"));
@@ -343,7 +357,7 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
         gear.Click += (_, _) => settings();
         var bar = new DockPanel { LastChildFill = false };
-        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn, Gap(4), _ghosts, Gap(10), _reenable })
+        foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn, Gap(4), _rec, Gap(2), _recQuantise, Gap(4), _ghosts, Gap(10), _reenable })
         {
             DockPanel.SetDock(c, Dock.Left);
             bar.Children.Add(c);
@@ -355,6 +369,13 @@ public sealed class TransportBar : Border
         }
         Child = bar;
         Refresh();
+    }
+
+    /// <summary>Recording now: Rec lights red.</summary>
+    public void ShowRecording(bool recording)
+    {
+        _rec.Background = recording ? new SolidColorBrush(Color.Parse("#e0564e")) : null;
+        _rec.Foreground = recording ? Brushes.Black : null;
     }
 
     public void ToggleClick() { _click.IsChecked = !(_click.IsChecked == true); _studio.Metronome = _click.IsChecked == true; _studio.ApplyMix(); }

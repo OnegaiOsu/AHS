@@ -25,6 +25,12 @@ public sealed class AutomationTarget
 /// </summary>
 public sealed class AutomationTrack(Studio studio, TimelineView view, Editing editing, string lane, AutomationTarget target) : SkiaControl
 {
+    /// <summary>
+    /// Drawn over the lane's own track (Live's automation mode, A): no background of its own, a light
+    /// wash so the curve reads over the hits; while it shows, clicks edit the curve.
+    /// </summary>
+    public bool Overlay { get; init; }
+
     private int _drag = -1;
     private bool _drawing;
 
@@ -74,8 +80,16 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         var parameter = target.Parameter;
         return (c, w, h) =>
         {
-            c.Clear(Paints.Sunken);
-            Paints.Grid(c, grid, start, pps, w, h, 1);
+            if (Overlay)
+            {
+                using var wash = new SKPaint { Color = Paints.Bg.WithAlpha(110) };
+                c.DrawRect(0, 0, w, h, wash);
+            }
+            else
+            {
+                c.Clear(Paints.Sunken);
+                Paints.Grid(c, grid, start, pps, w, h, 1);
+            }
             float Y(double v) => (float)(h - 6 - (v - min) / (max - min) * (h - 12));
             float X(double t) => (float)((t - start) * pps);
             using var line = new SKPaint { Color = Paints.LineStrong };
@@ -166,6 +180,27 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     }
 
     /// <summary>The automation lane's head: what it edits (Mixer volume, pan or pitch, or an automated plug-in parameter), the step, Clear.</summary>
+    /// <summary>The automation's controls on one line for a lane head (parameter, step, Clear), with the curve drawn over the lane.</summary>
+    public static Control Controls(Studio studio, string lane, AutomationTarget target, AutomationTrack track)
+    {
+        var head = (Border)Head(studio, lane, target, track, SKColors.Transparent);
+        var stack = (StackPanel)((DockPanel)head.Child!).Children[1];
+        var which = (ComboBox)stack.Children[0];
+        var line = (StackPanel)stack.Children[1];
+        var step = line.Children[1];
+        var clear = line.Children[2];
+        stack.Children.Clear();
+        line.Children.Clear();
+        which.Width = 112;
+        which.Height = 20;
+        ((Control)step).Width = 30;
+        ((Control)step).MinWidth = 0;
+        ((Control)clear).MinWidth = 0;
+        if (clear is Button b) { b.Padding = new Thickness(4, 0); b.Content = "Clear"; }
+        ToolTip.SetTip(which, "The curve drawn over this lane (A hides it): mixer volume, pan, pitch, or a plug-in parameter");
+        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, Height = 20, Children = { which, step, clear } };
+    }
+
     public static Control Head(Studio studio, string lane, AutomationTarget target, AutomationTrack track, SKColor colour)
     {
         var p = studio.Project!;

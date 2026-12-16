@@ -61,6 +61,12 @@ public sealed class Editing(Studio studio, TimelineView view)
     public IEnumerable<HSAssist.Core.Drums.GhostHit> GhostsOf(string lane) =>
         ShowGhosts && Ghosts is { } g ? g.Ghosts.Where(x => string.Equals(x.Lane, lane, StringComparison.OrdinalIgnoreCase)) : [];
 
+    /// <summary>Each armed lane's record key (right-click its ●): unset, the lane's number.</summary>
+    public Dictionary<string, Avalonia.Input.Key> RecordKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Recording now (Rec on, a lane armed, playing): armed lanes are shown red.</summary>
+    public bool Recording { get; set; }
+
     /// <summary>The take being recorded: taps per lane, shown on the lanes and added as one undo step when the pass ends.</summary>
     public Dictionary<string, List<double>> Take { get; } = new(StringComparer.OrdinalIgnoreCase);
 

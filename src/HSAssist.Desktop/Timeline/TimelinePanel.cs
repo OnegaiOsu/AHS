@@ -166,6 +166,10 @@ public sealed class TimelinePanel : Grid
             foreach (string stem in _heights.StemsOn) _studio.Stems[stem] = _studio.LevelOf($"stem:{stem}", 1);
             _studio.SongWithoutDrums = _heights.SongWithoutDrums;
             Editing.ShowGhosts = _heights.ShowGhosts;
+            Editing.Armed.Clear(); Editing.Armed.UnionWith(_heights.Armed);
+            Editing.RecordKeys.Clear();
+            foreach (var (lane, name) in _heights.RecordKeys) if (Enum.TryParse<Avalonia.Input.Key>(name, out var k)) Editing.RecordKeys[lane] = k;
+            _studio.Recording = Editing.Armed.Count > 0;
             if (_studio.Stems.Count > 0) _stemsOpen = true;
             Dispatcher.UIThread.Post(OnEditingChanged);
         }
@@ -185,30 +189,19 @@ public sealed class TimelinePanel : Grid
         AddStems(p);
         foreach (var lane in p.Lanes)
         {
-            AddRow(lane.Id, LaneHead(lane, ++number), new LaneTrack(_studio, _view, Editing, lane, LaneUnder), LaneHeight);
-            if (!Editing.AutomationShown.Contains(lane.Id)) continue;
-            if (!_automation.TryGetValue(lane.Id, out var target)) _automation[lane.Id] = target = new AutomationTarget();
-            var track = new AutomationTrack(_studio, _view, Editing, lane.Id, target);
-            AddRow($"auto:{lane.Id}", AutomationTrack.Head(_studio, lane.Id, target, track, Paints.Of(lane)), track, 56);
+            var (laneHead, laneTrack) = WithAutomation(lane.Id, LaneHead(lane, ++number), new LaneTrack(_studio, _view, Editing, lane, LaneUnder));
+            AddRow(lane.Id, laneHead, laneTrack, LaneHeight, minHeight: Editing.AutomationShown.Contains(lane.Id) ? 86 : 0);
         }
         foreach (var track in _studio.Midi.Tracks)
         {
             string midiLane = Midi.MidiStore.LaneOf(track.Id);
-            AddRow(midiLane, MidiHead(track, ++number), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, track.Id), LaneHeight);
-            if (!Editing.AutomationShown.Contains(midiLane)) continue;
-            // A MIDI track's automation row: volume (after its instrument), pan, pitch (semitones), and its plug-ins' parameters.
-            if (!_automation.TryGetValue(midiLane, out var midiTarget)) _automation[midiLane] = midiTarget = new AutomationTarget();
-            var midiAuto = new AutomationTrack(_studio, _view, Editing, midiLane, midiTarget);
-            AddRow($"auto:{midiLane}", AutomationTrack.Head(_studio, midiLane, midiTarget, midiAuto, Paints.Accent), midiAuto, 56);
+            // A MIDI track's automation: volume (after its instrument), pan, pitch (semitones), and its plug-ins' parameters.
+            var (midiHead, midiTrack) = WithAutomation(midiLane, MidiHead(track, ++number), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, track.Id));
+            AddRow(midiLane, midiHead, midiTrack, LaneHeight, minHeight: Editing.AutomationShown.Contains(midiLane) ? 86 : 0);
         }
         // Main (as in Live): pinned under the tracks, always in view; its fader, devices and automation ride on every lane.
-        AddRow(MainTrack.Id, MainHead(), new Border { Background = Look.SurfaceBrush, Child = new TextBlock { Text = "Main: its devices (Device tab) and automation (A) apply to every lane in playback", FontSize = 11, Foreground = Look.FaintBrush, Margin = new Thickness(8, 6) } }, 52, pinned: true);
-        if (Editing.AutomationShown.Contains(MainTrack.Id))
-        {
-            if (!_automation.TryGetValue(MainTrack.Id, out var mainTarget)) _automation[MainTrack.Id] = mainTarget = new AutomationTarget();
-            var mainAuto = new AutomationTrack(_studio, _view, Editing, MainTrack.Id, mainTarget);
-            AddRow($"auto:{MainTrack.Id}", AutomationTrack.Head(_studio, MainTrack.Id, mainTarget, mainAuto, Paints.Muted), mainAuto, 56, pinned: true);
-        }
+        var (mainHead, mainTrack) = WithAutomation(MainTrack.Id, MainHead(), new Border { Background = Look.SurfaceBrush, Child = new TextBlock { Text = "Main: its devices (Device tab) and automation (A) apply to every lane in playback", FontSize = 11, Foreground = Look.FaintBrush, Margin = new Thickness(8, 6) } });
+        AddRow(MainTrack.Id, mainHead, mainTrack, 52, pinned: true, minHeight: Editing.AutomationShown.Contains(MainTrack.Id) ? 80 : 0);
         if (Editing.Ghosts is null) FindGhostsSoon();
         if (p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0)
             AddRow(null, new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes yet: Ctrl+T adds one.", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
@@ -231,9 +224,28 @@ public sealed class TimelinePanel : Grid
     /// One track: its head on the left, its track on the right, one height. A keyed row can be resized
     /// (Alt+wheel over it, or drag the bottom edge of its head); its height is kept in view.json.
     /// </summary>
-    private void AddRow(string? key, Control head, Control track, double height, bool pinned = false)
+    /// <summary>
+    /// A track with its automation shown (A): the curve drawn over the track itself (Live's automation
+    /// mode: clicks then edit the curve), and its parameter, step and Clear on the head's last line.
+    /// </summary>
+    private (Control Head, Control Track) WithAutomation(string lane, Control head, Control track)
+    {
+        if (!Editing.AutomationShown.Contains(lane)) return (head, track);
+        if (!_automation.TryGetValue(lane, out var target)) _automation[lane] = target = new AutomationTarget();
+        var overlay = new AutomationTrack(_studio, _view, Editing, lane, target) { Overlay = true };
+        var controls = AutomationTrack.Controls(_studio, lane, target, overlay);
+        controls.Margin = new Thickness(12, 0, 2, 4);
+        var wrapped = new DockPanel { Background = Look.RaisedBrush };
+        DockPanel.SetDock(controls, Dock.Bottom);
+        wrapped.Children.Add(controls);
+        wrapped.Children.Add(head);
+        return (wrapped, new Panel { Children = { track, overlay } });
+    }
+
+    private void AddRow(string? key, Control head, Control track, double height, bool pinned = false, double minHeight = 0)
     {
         if (key is not null) height = _heights.Of(key, height);
+        height = Math.Max(height, minHeight);
         head.Height = height;
         head.ClipToBounds = true;
         var border = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1), Child = track, Height = height };
@@ -374,6 +386,8 @@ public sealed class TimelinePanel : Grid
             _heights.StemsOn = [.. _studio.Stems.Keys];
             _heights.SongWithoutDrums = _studio.SongWithoutDrums;
             _heights.ShowGhosts = Editing.ShowGhosts;
+            _heights.Armed = [.. Editing.Armed];
+            _heights.RecordKeys = Editing.RecordKeys.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
             _heights.Save();
         });
         _saveHeights.Stop();
@@ -402,7 +416,7 @@ public sealed class TimelinePanel : Grid
         foreach (var child in _tracks.Children)
         {
             double h = child.Bounds.Height;
-            if (y >= top && y < top + h) return child is Border { Child: LaneTrack t } ? t.Lane.Id : null;
+            if (y >= top && y < top + h) return child is Border { Child: LaneTrack t } ? t.Lane.Id : child is Border { Child: Panel { Children: [LaneTrack u, ..] } } ? u.Lane.Id : null;
             top += h;
         }
         return null;
@@ -577,13 +591,61 @@ public sealed class TimelinePanel : Grid
     }
 
     /// <summary>Record arm (as Live's): while playing, the lane's number key records a hit where you hear it.</summary>
-    private Border Arm(string lane, int number) => Chip("●", Editing.Armed.Contains(lane), new SolidColorBrush(Color.Parse("#e0564e")),
-        $"Arm recording: while playing, press {number} to record a {lane} hit where you hear it (quantise afterwards with Ctrl+U)", () =>
+    private Border Arm(string lane, int number)
+    {
+        string key = KeyName(RecordKeyOf(lane, number));
+        var chip = Chip("●", Editing.Armed.Contains(lane), new SolidColorBrush(Color.Parse("#e0564e")),
+            $"Arm recording: with Rec on and playing, {key} records a {lane} hit where you hear it (right-click: pick the key)", () =>
+            {
+                if (!Editing.Armed.Remove(lane)) Editing.Armed.Add(lane);
+                _studio.Recording = Editing.Armed.Count > 0;
+                SaveHeightsSoon();
+                Rebuild();
+            });
+        var pick = new MenuItem { Header = $"Record key: {key}…" };
+        pick.Click += async (_, _) =>
         {
-            if (!Editing.Armed.Remove(lane)) Editing.Armed.Add(lane);
-            _studio.Recording = Editing.Armed.Count > 0;
-            Rebuild();
-        });
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            if (await KeyPicker.Ask(owner, lane, RecordKeyOf(lane, number)) is { } chosen)
+            {
+                foreach (var other in Editing.RecordKeys.Where(kv => kv.Value == chosen && kv.Key != lane).Select(kv => kv.Key).ToList()) Editing.RecordKeys.Remove(other);
+                Editing.RecordKeys[lane] = chosen;
+                SaveHeightsSoon();
+                Rebuild();
+                Say($"{lane} records with {KeyName(chosen)}.");
+            }
+        };
+        chip.ContextMenu = new ContextMenu { ItemsSource = new[] { pick } };
+        return chip;
+    }
+
+    /// <summary>A lane's record key: the one picked, else its number (1 to 9).</summary>
+    private Avalonia.Input.Key RecordKeyOf(string lane, int number) =>
+        Editing.RecordKeys.TryGetValue(lane, out var k) ? k : number is >= 1 and <= 9 ? Avalonia.Input.Key.D0 + number : Avalonia.Input.Key.None;
+
+    public static string KeyName(Avalonia.Input.Key key) => key switch
+    {
+        >= Avalonia.Input.Key.D0 and <= Avalonia.Input.Key.D9 => ((int)(key - Avalonia.Input.Key.D0)).ToString(),
+        >= Avalonia.Input.Key.NumPad0 and <= Avalonia.Input.Key.NumPad9 => $"Num {(int)(key - Avalonia.Input.Key.NumPad0)}",
+        Avalonia.Input.Key.None => "no key",
+        _ => key.ToString(),
+    };
+
+    /// <summary>
+    /// While recording, a key that is an armed lane's record key records a hit there (before any
+    /// shortcut the same key has). Returns whether it did.
+    /// </summary>
+    public bool TryRecord(KeyEventArgs e)
+    {
+        if (!_studio.IsRecording || _studio.Project is not { } p || e.KeyModifiers.HasFlag(KeyModifiers.Control)) return false;
+        bool any = false;
+        for (int i = 0; i < p.Lanes.Count; i++)
+        {
+            string lane = p.Lanes[i].Id;
+            if (Editing.Armed.Contains(lane) && RecordKeyOf(lane, i + 1) == e.Key) { RecordLane(lane); any = true; }
+        }
+        return any;
+    }
 
     /// <summary>A line under a head's name: something on the left, boxes on the right.</summary>
     private static DockPanel Line(Control? left, params Control[] right)
@@ -786,7 +848,8 @@ public sealed class TimelinePanel : Grid
     {
         _ruler.InvalidateVisual();
         foreach (var child in _tracks.Children.Concat(_pinnedTracks.Children))
-            if (child is Border { Child: Control c }) c.InvalidateVisual();
+            if (child is Border { Child: Panel panel }) foreach (var layer in panel.Children) layer.InvalidateVisual();
+            else if (child is Border { Child: Control c }) c.InvalidateVisual();
         _playhead.InvalidateVisual();
     }
 
@@ -969,11 +1032,9 @@ public sealed class TimelinePanel : Grid
     /// Recording (a draft): while playing, lane n's number key, when that lane is armed, places a hit
     /// where it is heard now, as tapped (not snapped: Ctrl+U quantises the take afterwards).
     /// </summary>
-    private void Record(int index)
+    private void RecordLane(string lane)
     {
-        if (_studio.Project is not { } p || index >= p.Lanes.Count) return;
-        string lane = p.Lanes[index].Id;
-        if (!Editing.Armed.Contains(lane)) { Say($"Arm {lane} (its ● button) to record it with {index + 1}."); return; }
+        if (_studio.Project is not { } p) return;
         // Where it is heard now, less the tap offset in Settings (the key's and your own delay).
         double t = Math.Max(0, PlayheadTime() - _studio.RecordOffsetMs / 1000);
         if (!Editing.Take.TryGetValue(lane, out var taps)) Editing.Take[lane] = taps = [];
@@ -994,6 +1055,13 @@ public sealed class TimelinePanel : Grid
     {
         if (Editing.Take.Count == 0 || _studio.Project is not { } p) return;
         var take = Editing.Take.ToDictionary(kv => kv.Key, kv => kv.Value.ToList(), StringComparer.OrdinalIgnoreCase);
+        if (_studio.QuantiseRecording)
+        {
+            // Record quantisation (Live's): each tap onto the grid bar's grid.
+            int d = Editing.Division(p.Grid);
+            foreach (var taps in take.Values)
+                for (int i = 0; i < taps.Count; i++) taps[i] = p.Grid.TimeAt(Math.Round(p.Grid.BeatPosition(taps[i]) * d) / d);
+        }
         Editing.Take.Clear();
         try
         {
@@ -1045,6 +1113,9 @@ public sealed class TimelinePanel : Grid
     }
 
     public event Action<bool>? GhostsToggled;
+
+    /// <summary>Recording started or stopped (the transport's Rec lights up).</summary>
+    public event Action<bool>? RecordingChanged;
 
     /// <summary>After ghosts are found (the unattended check).</summary>
     public event Action<HSAssist.Core.Drums.GhostResult>? GhostsFound;
@@ -1225,9 +1296,6 @@ public sealed class TimelinePanel : Grid
             case Avalonia.Input.Key.T when ctrl: _ = NewLane(); return true;
             case Avalonia.Input.Key.E when ctrl: SplitSection(); return true;
             case Avalonia.Input.Key.U when ctrl: Quantise(); return true;
-            case >= Avalonia.Input.Key.D1 and <= Avalonia.Input.Key.D9 when !ctrl && _clock.Playing && Editing.Armed.Count > 0:
-                Record(e.Key - Avalonia.Input.Key.D1);
-                return true;
             case Avalonia.Input.Key.R when ctrl && !shift:
                 if (_studio.Project?.Lanes.FirstOrDefault(i => string.Equals(i.Id, Editing.SelectedLane, StringComparison.OrdinalIgnoreCase)) is { } lane) _ = Rename(lane);
                 return true;
@@ -1261,6 +1329,8 @@ public sealed class TimelinePanel : Grid
 
     private void OnStatus(EngineStatus s)
     {
+        bool recording = _studio.IsRecording;
+        if (recording != Editing.Recording) { Editing.Recording = recording; Redraw(); RecordingChanged?.Invoke(recording); }
         if (s.Playing)
         {
             double loudestLane = s.Meters.Where(kv => kv.Key != "song" && !kv.Key.StartsWith("stem:", StringComparison.Ordinal)).Select(kv => kv.Value).DefaultIfEmpty(0).Max();
