@@ -19,11 +19,15 @@ namespace HSAssist.Desktop.Midi;
 /// </summary>
 public sealed class PianoRollView : DockPanel
 {
+    /// <summary>The clip shown (the unattended check).</summary>
+    public string? ClipId { get; }
+
     public PianoRollView(Studio studio, MidiStore store, Editing editing, string trackId, Func<double> startPoint, TimelinePanel? timeline = null)
     {
         var p = studio.Project!;
         var track = store.Track(trackId)!;
         var clip = store.SelectedClip is { } c && store.Selected?.Track == trackId ? c : null;
+        ClipId = clip?.Id;
         var bar = new WrapPanel { Margin = new Thickness(8, 0, 8, 4) };
         SetDock(bar, Dock.Top);
         Children.Add(bar);
@@ -98,6 +102,7 @@ public sealed class PianoRollView : DockPanel
         roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };
         velocity.ValueChanged += (_, _) => { if (velocity.IsEnabled && velocity.IsFocused) roll.SetVelocity((double)(velocity.Value ?? 100) / 127); };
         foreach (var x in new Control[] { Look.Dim("Length bars"), length, loop, loopBars, earlier, later, more, fewer, fit, play, Look.Dim("Vel"), velocity, import, export }) bar.Children.Add(x);
+        bar.Children.Add(new GridBar(editing) { Margin = new Thickness(8, 2, 2, 2) });
         Children.Add(new ScrollViewer { Content = roll, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Name = "PianoScroll" });
         AttachedToVisualTree += (_, _) => roll.CentreOnNotes();
     }
@@ -112,7 +117,10 @@ public sealed class PianoRollView : DockPanel
 /// </summary>
 public sealed class PianoRoll : SkiaControl
 {
-    private const float Row = 12, Keys = 34;
+    private const float Keys = 34;
+    /// <summary>A note row's height (Alt+wheel), kept for the session.</summary>
+    private static float _row = 12;
+    private static float Row => _row;
     private static readonly string[] Names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
     private static (List<MidiNote> Notes, double Span)? _clipboard;
     private readonly Studio _studio;
@@ -145,7 +153,21 @@ public sealed class PianoRoll : SkiaControl
     private MidiClip? Edited => _store.Clip(_track, _clip);
     private double Start => Grid.TimeAt(_bar * Grid.BeatsPerBar);
     private double End => Grid.TimeAt((_bar + _bars) * Grid.BeatsPerBar);
-    private int Division => Math.Max(1, _editing.Division(Grid));
+    /// <summary>
+    /// The grid: the picked one (the grid bar), or with Auto the roll's own zoom (cells at least
+    /// 14 px apart), so the arrangement's zoom does not decide the piano roll's lines.
+    /// </summary>
+    private int Division
+    {
+        get
+        {
+            if (_editing.FixedDivision > 0) return Math.Max(1, _editing.Division(Grid));
+            double beatPx = (Bounds.Width - Keys) / Math.Max(1, _bars * Grid.BeatsPerBar);
+            int d = 1;
+            while (d < 16 && beatPx / (d * 2) >= 14) d *= 2;
+            return _editing.Triplets ? Math.Max(1, d * 3 / 2) : d;
+        }
+    }
     private double Snap(double t) => Grid.TimeAt(Math.Round(Grid.BeatPosition(t) * Division) / Division);
     private double Cell => Grid.TimeAt(Grid.BeatPosition(Start) + 1.0 / Division) - Start;
     private double X(double t) => Keys + (t - Start) / (End - Start) * (Bounds.Width - Keys);
@@ -160,6 +182,45 @@ public sealed class PianoRoll : SkiaControl
         InvalidateVisual();
     }
     public void Scroll(int direction) { _bar = Math.Max(0, _bar + direction * Math.Max(1, _bars / 2)); InvalidateVisual(); }
+
+    /// <summary>
+    /// The wheel as in the arrangement: Ctrl zooms (bars shown) around the pointer, Alt changes the
+    /// note rows' height, Shift scrolls sideways; a plain wheel scrolls the notes up and down.
+    /// </summary>
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        double dy = e.Delta.Y;
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            double x = e.GetPosition(this).X, beatAt = Grid.BeatPosition(T(x)) / Grid.BeatsPerBar;
+            int bars = Math.Clamp((int)Math.Round(_bars * (dy > 0 ? 0.8 : 1.25)) + (dy > 0 ? 0 : 1), 1, 64);
+            if (bars == _bars && dy > 0) bars = Math.Max(1, _bars - 1);
+            double fraction = (x - Keys) / Math.Max(1, Bounds.Width - Keys);
+            _bars = bars;
+            _bar = Math.Max(0, (int)Math.Round(beatAt - fraction * _bars));
+            InvalidateVisual();
+            e.Handled = true;
+        }
+        else if (e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+        {
+            double y = e.GetPosition(this).Y;
+            int pitch = PitchAt(y);
+            _row = Math.Clamp(_row + (dy > 0 ? 2 : -2), 6, 32);
+            Height = 128 * Row;
+            if (Parent is ScrollViewer scroll)          // the pitch under the pointer stays there
+                scroll.Offset = new Vector(scroll.Offset.X, Math.Max(0, (127 - pitch) * Row - (y - scroll.Offset.Y)));
+            InvalidateVisual();
+            e.Handled = true;
+        }
+        else if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) || Math.Abs(e.Delta.X) > Math.Abs(dy))
+        {
+            double d = Math.Abs(e.Delta.X) > Math.Abs(dy) ? e.Delta.X : dy;
+            _bar = Math.Max(0, _bar + (d > 0 ? -1 : 1));
+            InvalidateVisual();
+            e.Handled = true;
+        }
+        else base.OnPointerWheelChanged(e);
+    }
     public void ZoomBars(double factor) { _bars = Math.Clamp((int)Math.Round(_bars * factor), 1, 64); InvalidateVisual(); }
 
     public void CentreOnNotes()
@@ -405,6 +466,20 @@ public sealed class PianoRoll : SkiaControl
         switch (e.Key)
         {
             case Key.A when ctrl: _selected.Clear(); for (int k = 0; k < c.Notes.Count; k++) _selected.Add(k); Selected(); break;
+            case Key.U when ctrl:
+            {
+                // Quantise (Live's Ctrl+U): the selected notes' starts, or every note's, onto the grid.
+                int moved = 0;
+                SetNotes(c.Notes.Select((n, k) =>
+                {
+                    if (_selected.Count > 0 && !_selected.Contains(k)) return n;
+                    double t = Snap(c.Start + n.Time) - c.Start;
+                    if (Math.Abs(t - n.Time) > 0.0005) moved++;
+                    return n with { Time = Math.Max(0, t) };
+                }).ToList(), true);
+                _studio.Say($"Quantised: {moved} note{(moved == 1 ? "" : "s")} moved onto the grid.", info: true);
+                break;
+            }
             case Key.C when ctrl: Copy(); break;
             case Key.X when ctrl: if (Copy()) { SetNotes(c.Notes.Where((_, k) => !_selected.Contains(k)).ToList(), true); _selected.Clear(); } break;
             case Key.Delete or Key.Back: if (_selected.Count > 0) { SetNotes(c.Notes.Where((_, k) => !_selected.Contains(k)).ToList(), true); _selected.Clear(); } break;

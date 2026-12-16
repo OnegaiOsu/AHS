@@ -157,6 +157,7 @@ public static class Smoke
         var track = midi.Add();
         double barStart = p.Grid.TimeAt(4 * p.Grid.BeatsPerBar), bar = p.Grid.TimeAt(5 * p.Grid.BeatsPerBar) - barStart;
         var clip = new HSAssist.Server.MidiClip("c1", barStart, bar, [new(0, 0.1, 60, 0.8), new(bar / 2, 0.1, 64, 0.8)]);
+        double beatLen = bar / p.Grid.BeatsPerBar;
         midi.Checkpoint();
         midi.SetClips(track.Id, [clip]);
         midi.Selected = (track.Id, "c1");
@@ -176,6 +177,38 @@ public static class Smoke
         view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);
         view.Timeline.Rebuild();
         view.Detail.Show(device: false);
+        view.Timeline.View.Set(barStart - beatLen / 2, 900);      // zoomed in on the clip's first bar: grid against notes
+        // A second clip of different notes: clicking it (selecting it) opens it in the piano roll.
+        var other = new HSAssist.Server.MidiClip("c9", barStart + bar * 5, bar, [new(beatLen, 0.1, 67, 0.8)]);
+        midi.SetClips(track.Id, [.. midi.Track(track.Id)!.Clips!, other]);
+        midi.Selected = (track.Id, "c9");
+        bool opened = view.Detail.Body is Midi.PianoRollView prv && prv.ClipId == "c9";
+        Check($"a second clip opens as its own in the piano roll ({(view.Detail.Body as Midi.PianoRollView)?.ClipId ?? "none"})", opened);
+        midi.Selected = (track.Id, "c1");
+        // Grid bar: 1/16 then 1/8T, back to Auto; Ctrl+U on the clip's notes.
+        view.Timeline.Editing.SetGrid(4, false, true);
+        int sixteenth = view.Timeline.Editing.Division(p.Grid);
+        view.Timeline.Editing.SetGrid(2, true, true);
+        int eighthTriplet = view.Timeline.Editing.Division(p.Grid);
+        view.Timeline.Editing.SetGrid(0, false, true);
+        Check($"grid 1/16 = {sixteenth} cells a beat, 1/8T = {eighthTriplet}", sixteenth == 4 && eighthTriplet == 3);
+        midi.SetClip(track.Id, midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1") with { Notes = [new(0.013, 0.1, 60, 0.8), new(bar / 2 - 0.02, 0.1, 64, 0.8)] });
+        view.Timeline.Editing.SetGrid(4, false, true);
+        view.Timeline.Key(new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.U, KeyModifiers = Avalonia.Input.KeyModifiers.Control });
+        var q = midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes;
+        view.Timeline.Editing.SetGrid(0, false, true);
+        Check($"Ctrl+U on the clip: notes at {string.Join(", ", q.Select(n => $"{n.Time * 1000:0.0} ms"))} (1/16 = {beatLen / 4 * 1000:0.0} ms)",
+              Math.Abs(q[0].Time) < 0.001 && Math.Abs(q[1].Time - bar / 2) < 0.001);
+        // The grid's beats and times must be inverses (a line and a snapped note meet), and bars evenly spaced.
+        double worst = 0, worstBeat = 0;
+        for (double b = 0; b < p.Grid.BeatPosition(p.Mix.DurationSeconds) - 1; b += 0.0625)
+        {
+            double back = p.Grid.BeatPosition(p.Grid.TimeAt(b));
+            if (Math.Abs(back - b) > worst) { worst = Math.Abs(back - b); worstBeat = b; }
+        }
+        var gaps = Enumerable.Range(1, (int)(p.Grid.BeatPosition(p.Mix.DurationSeconds) / p.Grid.BeatsPerBar) - 2)
+            .Select(i => p.Grid.TimeAt(i * p.Grid.BeatsPerBar) - p.Grid.TimeAt((i - 1) * p.Grid.BeatsPerBar)).ToList();
+        line($"  grid: beat->time->beat worst {worst * 1000:0.000} milli-beats at beat {worstBeat:0.00}; bar lengths {gaps.Min() * 1000:0.00}-{gaps.Max() * 1000:0.00} ms; {p.Grid.BeatTimes.Count} beats, first at {p.Grid.BeatTimes[0] * 1000:0.0} ms");
         DispatcherTimer.RunOnce(() =>
         {
             var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);

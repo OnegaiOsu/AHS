@@ -41,6 +41,8 @@ public sealed class ProjectView : Grid
         SetRow(Detail, 2);
         Children.Add(Detail);
         Timeline.Editing.LaneSelected += () => { Detail.Refresh(); Browser.UpdateHint(); };
+        // Another MIDI clip of the same track clicked: the piano roll opens that clip (it kept the first).
+        studio.Midi.SelectionChanged += () => { if (VisualRoot is not null) Detail.Refresh(); };
         Detail.Refresh();
     }
 

@@ -96,6 +96,18 @@ public sealed class Editing(Studio studio, TimelineView view)
     }
 
     /// <summary>Ctrl+1 narrower, Ctrl+2 wider, Ctrl+3 triplets, Ctrl+4 snap on or off, Ctrl+5 back to following the zoom.</summary>
+    /// <summary>
+    /// The grid as picked on a grid bar: cells per beat (0: follows the zoom; 1 = 1/4, 2 = 1/8,
+    /// 4 = 1/16, 8 = 1/32) and triplets (1/8T, 1/16T, 1/32T; a quarter has none).
+    /// </summary>
+    public void SetGrid(int fixedDivision, bool triplets, bool snap)
+    {
+        FixedDivision = Math.Clamp(fixedDivision, 0, 16);
+        Triplets = triplets && FixedDivision != 1;
+        Snap = snap;
+        Changed?.Invoke();
+    }
+
     public string GridKey(int key)
     {
         int current = FixedDivision > 0 ? FixedDivision : Math.Max(1, Project is { } p ? view.Division(p.Grid) : 4);

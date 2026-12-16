@@ -109,9 +109,15 @@ public sealed class TimelinePanel : Grid
         Children.Add(pinnedBorder);
         SetRow(zoomHead, 3);
         Children.Add(zoomHead);
-        SetRow(_scroll, 3);
-        SetColumn(_scroll, 1);
-        Children.Add(_scroll);
+        // The scroll bar, and the grid bar at its right (as under Live's arrangement).
+        var bottom = new DockPanel();
+        var gridBar = new GridBar(Editing) { Margin = new Thickness(6, 1) };
+        DockPanel.SetDock(gridBar, Dock.Right);
+        bottom.Children.Add(gridBar);
+        bottom.Children.Add(_scroll);
+        SetRow(bottom, 3);
+        SetColumn(bottom, 1);
+        Children.Add(bottom);
 
         _scroll.Scroll += (_, e) => { if (!_syncingScroll) _view.Set(e.NewValue, _view.PxPerSec); };
         _view.Changed += OnViewChanged;
@@ -932,6 +938,17 @@ public sealed class TimelinePanel : Grid
     private void Quantise()
     {
         if (_studio.Project is not { } p) return;
+        // A MIDI track: its open clip's notes onto the grid.
+        if (Midi.MidiStore.TrackOf(Editing.SelectedLane) is { } trackId && _studio.Midi.SelectedClip is { } clip && _studio.Midi.Selected?.Track == trackId)
+        {
+            int d = Editing.Division(p.Grid);
+            double SnapNote(double t) => p.Grid.TimeAt(Math.Round(p.Grid.BeatPosition(t) * d) / d);
+            int moved = clip.Notes.Count(n => Math.Abs(SnapNote(clip.Start + n.Time) - clip.Start - n.Time) > 0.0005);
+            _studio.Midi.Checkpoint();
+            _studio.Midi.SetClip(trackId, clip with { Notes = [.. clip.Notes.Select(n => n with { Time = Math.Max(0, SnapNote(clip.Start + n.Time) - clip.Start) })] });
+            Say($"Quantised {clip.Name ?? "the clip"}: {moved} note{(moved == 1 ? "" : "s")} moved onto the grid.");
+            return;
+        }
         var lanes = Editing.Selection is null
             ? (Editing.SelectedLane is { } one && p.Instruments.Contains(one, StringComparer.OrdinalIgnoreCase) ? [one] : [])
             : (Editing.SelectionLanes ?? p.Instruments).ToList();

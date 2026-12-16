@@ -26,6 +26,8 @@ public sealed class DetailPanel : DockPanel
     private readonly Func<TimelinePanel> _timeline;
     private readonly ToggleButton _clipTab = new() { Content = "Clip", IsChecked = true }, _deviceTab = new() { Content = "Device" }, _timingTab = new() { Content = "Timing" };
     private readonly ContentControl _body = new();
+    /// <summary>What the detail view shows now (the unattended check).</summary>
+    public object? Body => _body.Content;
     private readonly TextBlock _title = Look.Label("", 13, FontWeight.SemiBold);
 
     public DetailPanel(Studio studio, Func<TimelinePanel> timeline)

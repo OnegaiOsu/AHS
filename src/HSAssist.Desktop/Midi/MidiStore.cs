@@ -13,7 +13,14 @@ public sealed class MidiStore(Studio studio)
     private readonly List<List<MidiTrack>> _undo = [], _redo = [];
     public List<MidiTrack> Tracks { get; private set; } = [];
     /// <summary>The selected clip: its track and id.</summary>
-    public (string Track, string Clip)? Selected { get; set; }
+    /// <summary>The clip open in the piano roll; another clip clicked opens that one.</summary>
+    public (string Track, string Clip)? Selected
+    {
+        get => _selected;
+        set { if (_selected == value) return; _selected = value; SelectionChanged?.Invoke(); }
+    }
+    private (string Track, string Clip)? _selected;
+    public event Action? SelectionChanged;
     public int Version { get; private set; }
     public event Action? Changed;
 

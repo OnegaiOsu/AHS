@@ -41,7 +41,8 @@ public static class Paints
         int barStep = beatPx * bpb >= 8 ? 1 : beatPx * bpb * 4 >= 8 ? 4 : 16;
         using var bar = new SKPaint { Color = LineStrong.WithAlpha(150) };
         using var beat = new SKPaint { Color = Line };
-        using var cell = new SKPaint { Color = Line.WithAlpha(90) };
+        using var cell = new SKPaint { Color = Line.WithAlpha(120) };
+        bool cellsShown = division > 1 && beatPx / division >= 5;     // denser than that is a grey wash: the beats show the grid
         int firstBeat = Math.Max(0, (int)Math.Floor(grid.BeatPosition(Math.Max(0, start))) - 1);
         int lastBeat = (int)Math.Ceiling(grid.BeatPosition(end)) + 1;
         for (int b = firstBeat; b <= lastBeat; b++)
@@ -52,7 +53,7 @@ public static class Paints
                 if (b / bpb % barStep == 0) canvas.DrawRect((float)Math.Round(x), 0, 1, height, bar);
             }
             else if (beatsShown) canvas.DrawRect((float)Math.Round(x), 0, 1, height, beat);
-            if (division > 1)
+            if (cellsShown)
                 for (int c = 1; c < division; c++)
                 {
                     float cx = (float)((grid.TimeAt(b + (double)c / division) - start) * pxPerSec);
