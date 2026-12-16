@@ -135,31 +135,6 @@ public sealed class ExportDialog : Window
                                    Column($"{MidiTracks.Played(track).Count} notes"), set, sound, Look.Dim(what, 11)));
         }
 
-        // ---- Hitnormals: per section, what objects and moments without a hitnormal play ----
-        _root.Children.Add(H("Hitnormals"));
-        _root.Children.Add(Look.Dim("Objects with no hitnormal hit. Skin, or a sample per section."));
-        foreach (var section in p.Refine.Sections is { Count: > 0 } sections ? sections.Select(x => (x.Name, x.FirstBar, x.LastBar)).ToList() : [("Song", 1, 0)])
-        {
-            string? picked = s.Hitnormals.TryGetValue(section.FirstBar, out var f) ? f : null;
-            var pick = new Button { Content = Icons.WithLabel(picked is null ? "folder" : "sample", picked is null ? "Skin" : Path.GetFileName(picked), 13), MinWidth = 160, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left };
-            ToolTip.SetTip(pick, picked ?? "Pick a sample");
-            pick.Click += async (_, _) =>
-            {
-                var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-                {
-                    Title = $"Hitnormal for {section.Name}",
-                    FileTypeFilter = [new FilePickerFileType("Audio") { Patterns = ["*.wav", "*.ogg", "*.mp3"] }],
-                });
-                if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
-                Update(s with { Hitnormals = new(s.Hitnormals) { [section.FirstBar] = path } });
-            };
-            var skin = Icons.On(new Button { IsEnabled = picked is not null, Padding = new Thickness(7, 5) }, "close", "Back to skin", 12);
-            skin.Click += (_, _) => { var next = new Dictionary<int, string>(s.Hitnormals); next.Remove(section.FirstBar); Update(s with { Hitnormals = next }); };
-            string bars = section.LastBar > 0 ? $"bars {section.FirstBar}–{section.LastBar}" : "whole song";
-            _root.Children.Add(Row(new TextBlock { Text = section.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Column(bars), pick, skin));
-        }
-
         // ---- Options ----
         _root.Children.Add(H("Options"));
         var mode = new ComboBox

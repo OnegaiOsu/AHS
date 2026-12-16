@@ -29,8 +29,8 @@ public static class OsuEndpoints
         /// <summary>Volume levels per lane from hit velocity (0: every hit at full volume, which costs the fewest files).</summary>
         public int VelocitySteps { get; init; }
         public Dictionary<string, SlotEntry> Slots { get; init; } = [];
-        /// <summary>A picked hitnormal per section, by the section's first bar; a section left out plays the skin's.</summary>
-        public Dictionary<int, string> Hitnormals { get; init; } = [];
+        /// <summary>A moment with no hitnormal hit never plays another moment's hitnormal file (the skin's plays): see StandardExportOptions.StrictHitnormals.</summary>
+        public bool StrictHitnormals { get; init; } = true;
         /// <summary>Slider ends with no hit are muted.</summary>
         public bool MuteSliderEnds { get; init; }
         /// <summary>How far a quieter sound sharing a moment may be from the loudest (osu! volume) before its level is baked into its file.</summary>
@@ -84,7 +84,7 @@ public static class OsuEndpoints
             WorkFolder = WorkFolder(p),
             Mode = settings.Mode,
             HitsOnNoObject = settings.HitsOnNoObject,
-            Hitnormals = SectionHitnormals(p, settings),
+            StrictHitnormals = settings.StrictHitnormals,
             MuteSliderEnds = settings.MuteSliderEnds,
             VolumeTolerance = settings.VolumeTolerance,
             TrimLatePeaks = settings.TrimLatePeaks,
@@ -273,22 +273,6 @@ public static class OsuEndpoints
         if (volume > 1.0001 && !notes.Any(n => n.Code == "volume-over" && n.Text.StartsWith(lane + ":")))
             notes.Add(new("volume-over", $"{lane}: louder than osu!'s 100 % green line (its box or Main's is above 0 dB); exported at 100 %."));
         return Math.Round(Math.Clamp(volume, 0.005, 1), 4);      // below 5 %: the export bakes the rest (StandardExport.BelowTheFloor)
-    }
-
-    /// <summary>The picked section hitnormals in osu! time, each section on its bar lines (a missing file is skipped).</summary>
-    public static List<SectionHitnormal> SectionHitnormals(ProjectSession p, OsuSettings settings)
-    {
-        var result = new List<SectionHitnormal>();
-        if (settings.Hitnormals.Count == 0) return result;
-        var plan = p.BarPlan();
-        var sections = p.Refine.Sections ?? [];
-        double Ms(double t) => p.Timing?.ToOsuMs(t) ?? t * 1000;
-        for (int i = 0; i < sections.Count && i < plan.Count; i++)
-            if (settings.Hitnormals.TryGetValue(sections[i].FirstBar, out string? file) && File.Exists(file))
-                result.Add(new(sections[i].Name, i == 0 ? double.MinValue : Ms(plan[i].Start), i == plan.Count - 1 ? double.MaxValue : Ms(plan[i].End), file));
-        if (sections.Count == 0 && settings.Hitnormals.TryGetValue(1, out string? whole) && File.Exists(whole))
-            result.Add(new("Song", double.MinValue, double.MaxValue, whole));
-        return result;
     }
 
     /// <summary>The project's saved osu! export settings.</summary>

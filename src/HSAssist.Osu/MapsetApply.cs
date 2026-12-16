@@ -48,11 +48,8 @@ public sealed record ApplyOptions
     /// <summary>How far a hit may be from an object and still land on it.</summary>
     public double LeniencyMs { get; init; } = 5;
 
-    /// <summary>
-    /// Sections whose objects and moments without a hitnormal play a picked sample instead of the
-    /// skin's. A section left out keeps the skin's hitnormal.
-    /// </summary>
-    public IReadOnlyList<SectionHitnormal> Hitnormals { get; init; } = [];
+    /// <summary>See <see cref="StandardExportOptions.StrictHitnormals"/>.</summary>
+    public bool StrictHitnormals { get; init; } = true;
 
     /// <summary>See <see cref="StandardExportOptions.VolumeTolerance"/>.</summary>
     public double VolumeTolerance { get; init; }
@@ -64,8 +61,6 @@ public sealed record ApplyOptions
     public bool MuteSliderEnds { get; init; }
 }
 
-/// <summary>A section's default hitnormal: from <see cref="StartMs"/> (inclusive) to <see cref="EndMs"/>, the sample in <see cref="SamplePath"/>.</summary>
-public sealed record SectionHitnormal(string Section, double StartMs, double EndMs, string SamplePath);
 
 /// <summary>What applying does to one difficulty.</summary>
 public sealed record DifficultyPlan(
@@ -160,7 +155,6 @@ public static class MapsetApply
 
         string baseName = options.BaseDifficulty ?? options.Difficulties[0];
         string basePath = Path.Combine(options.MapsetFolder, baseName);
-        layers = [.. layers, .. DefaultHitnormals(layers, options)];
         var export = StandardExport.Run(layers, new StandardExportOptions
         {
             BaseBeatmapPath = basePath,
@@ -168,6 +162,7 @@ public static class MapsetApply
             SchemaPath = stagedSchema,
             VolumeTolerance = options.VolumeTolerance,
             TrimLatePeaks = options.TrimLatePeaks,
+            StrictHitnormals = options.StrictHitnormals,
         });
         var check = ExportCheck.Run(export, layers);
 
@@ -201,44 +196,6 @@ public static class MapsetApply
         var allWarnings = Warn(options, layers, export, check, difficulties, files, warnings,
             hitsoundFolder, tickFolder, previewFolder);
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
-    }
-
-    /// <summary>
-    /// The sections' picked hitnormals as layers: at every object of the ticked difficulties (and
-    /// every moment of the lanes) in the section that has no hitnormal of its own. Slider ends are
-    /// left out when they are muted. Filed under the hitnormal lanes' sample set, else soft.
-    /// </summary>
-    internal static List<OsuLayer> DefaultHitnormals(IReadOnlyList<OsuLayer> layers, ApplyOptions options)
-    {
-        var picked = options.Hitnormals.Where(h => File.Exists(h.SamplePath)).ToList();
-        if (picked.Count == 0) return [];
-        var normals = layers.Where(l => l.Hitsound == OsuHitsound.Normal).SelectMany(l => l.TimesMs).Order().ToList();
-        var set = layers.FirstOrDefault(l => l.Hitsound == OsuHitsound.Normal)?.SampleSet ?? OsuSampleSet.Soft;
-        var times = new SortedSet<double>(layers.SelectMany(l => l.TimesMs).Select(t => Math.Round(t)));
-        foreach (string name in options.Difficulties.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            string path = Path.Combine(options.MapsetFolder, name);
-            if (!File.Exists(path) || OsuFiles.Decode(File.ReadAllText(path)).Beatmap is not { } map) continue;
-            foreach (var item in map.GetTimeline().TimelineObjects)
-            {
-                if (options.MuteSliderEnds && (item.IsSliderEnd || item.IsSpinnerEnd)) continue;
-                times.Add(Math.Round(item.Time));
-            }
-        }
-        bool HasNormal(double t)
-        {
-            int i = normals.BinarySearch(t);
-            if (i < 0) i = ~i;
-            return (i < normals.Count && Math.Abs(normals[i] - t) <= 15) || (i > 0 && Math.Abs(normals[i - 1] - t) <= 15);
-        }
-        var result = new List<OsuLayer>();
-        foreach (var section in picked)
-        {
-            var at = times.Where(t => t >= section.StartMs && t < section.EndMs && !HasNormal(t)).ToList();
-            if (at.Count > 0)
-                result.Add(new OsuLayer($"hitnormal {section.Section}", set, OsuHitsound.Normal, section.SamplePath, at) { Priority = int.MaxValue - 1 });
-        }
-        return result;
     }
 
     private static DifficultyPlan PlanDifficulty(string name, ApplyOptions options, string sourcePath,

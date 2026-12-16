@@ -92,12 +92,37 @@ public sealed class StandardExportTests : IDisposable
         new("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1500.2, 2500]) { Priority = 1, Volume = 0.5 },
     ];
 
+    // Hitsound Studio's own hitnormal rule in the older tests; the strict one has its own test.
     private StandardExportOptions Options(string output) => new()
     {
         BaseBeatmapPath = _basePath,
         OutputFolder = output,
         SchemaPath = Path.Combine(_folder, "schema.json"),
+        StrictHitnormals = false,
     };
+
+    [Fact]
+    public void A_moment_without_a_hitnormal_never_plays_another_moments_hitnormal()
+    {
+        // A kick with a clap at 1000 (index 1 gets drum-hitnormal = kick), and a clap alone at 2000 on
+        // the drum set too: strict, 2000 gets an index with no drum-hitnormal file, so the skin's plays
+        // (Hitsound Studio's rule lets such a moment share an index with a kick: 659 of 1252 moments on
+        // ITO KASHITARO played a hitnormal they had no hit for).
+        var layers = new[]
+        {
+            new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Priority = 0 },
+            new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1000, 2000]) { Priority = 1 },
+        };
+        var strict = StandardExport.Run(layers, Options(Path.Combine(_folder, "strict")) with { SchemaPath = null, StrictHitnormals = true });
+        Assert.Equal(0, strict.BorrowedHitnormals);
+        Assert.DoesNotContain(strict.SampleFiles, f => f.Contains("skin", StringComparison.OrdinalIgnoreCase));
+        // The clap-alone moment's index has no drum-hitnormal file: the skin's plays there.
+        var objects = File.ReadLines(strict.BeatmapPath).SkipWhile(l => l != "[HitObjects]").Skip(1).TakeWhile(l => l.Length > 0).ToList();
+        var lines = File.ReadLines(strict.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0)
+            .Select(l => l.Split(',')).Select(f => (Time: double.Parse(f[0], System.Globalization.CultureInfo.InvariantCulture), Index: int.Parse(f[4]))).ToList();
+        int indexAt2000 = lines.Last(l => l.Time <= 2000).Index;
+        Assert.DoesNotContain($"drum-hitnormal{(indexAt2000 == 1 ? "" : indexAt2000.ToString())}.wav", strict.SampleFiles);
+    }
 
     [Fact]
     public void Base_map_round_trips_unchanged()
@@ -156,7 +181,7 @@ public sealed class StandardExportTests : IDisposable
     public void Budget_estimate_matches_what_the_export_writes()
     {
         var layers = Layers().Append(new OsuLayer("kick 2", OsuSampleSet.Drum, OsuHitsound.Normal, _clap, [2000]) { Priority = 0 }).ToArray();
-        var estimate = StandardExport.Estimate(layers);
+        var estimate = StandardExport.Estimate(layers, strictHitnormals: false);
         var result = StandardExport.Run(layers, Options(Path.Combine(_folder, "budget")));
         Assert.Equal((result.Moments, result.CustomIndices, result.SampleFiles.Count), estimate);
     }

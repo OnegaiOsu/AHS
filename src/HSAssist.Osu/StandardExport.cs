@@ -2,6 +2,7 @@ using System.Globalization;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.HitsoundStuff;
 using Mapping_Tools.Core.Tools.HitsoundStudio;
+using Mapping_Tools.Core.Tools.HitsoundStudio.Models;
 using MtHitsound = Mapping_Tools.Core.BeatmapHelper.Enums.Hitsound;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
@@ -41,6 +42,13 @@ public sealed record StandardExportOptions
     /// </summary>
     public double VolumeTolerance { get; init; }
 
+    /// <summary>
+    /// A moment with no hitnormal hit keeps an index with no hitnormal file, so the player's skin plays
+    /// its own there. Off: Hitsound Studio's way, where "no hitnormal" fits any index and such a moment
+    /// can play another moment's hitnormal file (on ITO KASHITARO, 659 of 1252 moments did).
+    /// </summary>
+    public bool StrictHitnormals { get; init; } = true;
+
     /// <summary>Hitsound files whose first peak comes later than 5 ms are trimmed so it comes at 1 ms (the ranking rule).</summary>
     public bool TrimLatePeaks { get; init; } = true;
 }
@@ -58,7 +66,14 @@ public sealed record StandardExportResult(
     int Moments,
     int CustomIndices,
     int IndexChanges,
-    IReadOnlyList<string> Warnings);
+    IReadOnlyList<string> Warnings)
+{
+    /// <summary>
+    /// Moments with no hitnormal hit of their own that still play a hitnormal file: their custom index
+    /// was shared with a moment that has one (Mapping Tools lets an empty hitnormal fit any index).
+    /// </summary>
+    public int BorrowedHitnormals { get; init; }
+}
 
 /// <summary>
 /// The packed standard export of Mapping Tools' Hitsound Studio, run on HSAssist layers: moments
@@ -84,9 +99,10 @@ public static class StandardExport
         var engine = new HitsoundStudioEngine();
 
         // Moments with no hitnormal layer get this: no file, so osu! plays the skin's hitnormal.
-        var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, new SampleGeneratingArgs(), int.MaxValue, 1);
+        var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, (options.StrictHitnormals ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs()), int.MaxValue, 1);
         var packages = engine.ZipLayers(studioLayers, defaultSample, options.GroupingLeniencyMs).ToList();
         engine.BalanceVolumes(packages, roughness: Math.Clamp(options.VolumeTolerance, 0, 0.5), alwaysFullVolume: false);
+        KeepSkinPlain(packages);
         // A green line's volume is the map's own line volume times the moment's: the floor follows it.
         var baseTiming = OsuFiles.Decode(File.ReadAllText(options.BaseBeatmapPath)).Beatmap?.BeatmapTiming;
         BelowTheFloor(packages, t => baseTiming?.GetTimingPointAtTime(t)?.Volume ?? 100);
@@ -95,7 +111,7 @@ public static class StandardExport
             ? SchemaFile.Read(schemaPath)
             : null;
         var standard = engine.BuildStandard(packages, previous, allowGrowth: true, options.FirstCustomIndex,
-            IsValidSource, comparer);
+            s => IsValidSource(s) || s.Path == SkinHitnormal, comparer);
 
         Directory.CreateDirectory(options.OutputFolder);
         string beatmapPath = WriteBeatmap(engine, options, standard.Events);
@@ -109,7 +125,7 @@ public static class StandardExport
             standard.Events.Count,
             standard.Schema.GetCustomIndices(comparer).Count,
             CountIndexChanges(standard.Events),
-            warnings);
+            warnings) { BorrowedHitnormals = Borrowed(packages, standard, comparer) };
     }
 
     internal static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings, bool checkFile = true)
@@ -124,6 +140,20 @@ public static class StandardExport
         var args = new SampleGeneratingArgs(layer.SamplePath) { Volume = layer.Volume };
         return new HitsoundLayer(layer.Name, ToStudio(layer.SampleSet), ToStudio(layer.Hitsound), layer.Priority,
             new LayerImportArgs(), args, [.. layer.TimesMs.Select(t => Math.Round(t, MidpointRounding.AwayFromZero))]);
+    }
+
+    /// <summary>
+    /// Stands for "the skin's hitnormal" at a moment with no hitnormal hit: a requirement an index must
+    /// meet (no hitnormal file), never written as a file.
+    /// </summary>
+    internal const string SkinHitnormal = "hsassist:skin-hitnormal";
+
+    /// <summary>The skin's stand-in carries no level: after balancing it is the same requirement at every moment.</summary>
+    private static void KeepSkinPlain(IEnumerable<SamplePackage> packages)
+    {
+        foreach (var package in packages)
+            foreach (var sample in package.Samples.Where(x => x.SampleArgs.Path == SkinHitnormal))
+                sample.SampleArgs.Volume = 1;
     }
 
     private static bool IsValidSource(SampleGeneratingArgs sample) =>
@@ -174,19 +204,37 @@ public static class StandardExport
     /// counts as present). This is the budget meter's count.
     /// </summary>
     public static (int Moments, int CustomIndices, int SampleFiles) Estimate(IReadOnlyList<OsuLayer> layers,
-        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double volumeTolerance = 0)
+        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double volumeTolerance = 0, bool strictHitnormals = true)
     {
         if (layers.Count == 0) return (0, 0, 0);
         var warnings = new List<string>();
         var comparer = new SampleGeneratingArgsComparer(false);
         var engine = new HitsoundStudioEngine();
-        var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, new SampleGeneratingArgs(), int.MaxValue, 1);
+        var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, (strictHitnormals ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs()), int.MaxValue, 1);
         var packages = engine.ZipLayers(layers.Select(l => ToStudioLayer(l, warnings, checkFile: false)), defaultSample, groupingLeniencyMs).ToList();
         engine.BalanceVolumes(packages, Math.Clamp(volumeTolerance, 0, 0.5), false);
+        KeepSkinPlain(packages);
         BelowTheFloor(packages, _ => 100);
-        var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);
-        int files = standard.Schema.Count(entry => entry.Value.Any(s => !string.IsNullOrWhiteSpace(s.Path)));
+        var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);      // the skin's stand-in counts as a requirement
+        int files = standard.Schema.Count(entry => entry.Value.Any(s => !string.IsNullOrWhiteSpace(s.Path) && s.Path != SkinHitnormal));
         return (standard.Events.Count, standard.Schema.GetCustomIndices(comparer).Count, files);
+    }
+
+    private static int Borrowed(List<SamplePackage> packages, HitsoundStudioStandardResult standard, SampleGeneratingArgsComparer comparer)
+    {
+        var indices = standard.Schema.GetCustomIndices(comparer).ToDictionary(ci => ci.Index);
+        int borrowed = 0;
+        foreach (var e in standard.Events)
+        {
+            var package = packages.FirstOrDefault(p => Math.Abs(p.Time - e.Time) < 0.5);
+            if (package is null || package.Samples.Any(s => s.Hitsound == MtHitsound.Normal && !string.IsNullOrEmpty(s.SampleArgs.Path) && s.SampleArgs.Path != SkinHitnormal)) continue;
+            // A set of None follows the green line's set: any of the index's hitnormal files may play.
+            string[] sets = e.SampleSet switch { MtSampleSet.Drum => ["drum"], MtSampleSet.Soft => ["soft"], MtSampleSet.Normal => ["normal"], _ => ["normal", "soft", "drum"] };
+            if (indices.TryGetValue(e.CustomIndex, out var ci)
+                && sets.Any(set => ci.Samples.TryGetValue($"{set}-hitnormal", out var normals) && normals.Any(n => n.Path != SkinHitnormal && !string.IsNullOrEmpty(n.Path))))
+                borrowed++;
+        }
+        return borrowed;
     }
 
     /// <summary>osu!'s quietest green line, in percent.</summary>
