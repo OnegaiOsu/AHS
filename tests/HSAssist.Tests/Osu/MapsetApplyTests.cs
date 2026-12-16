@@ -150,6 +150,31 @@ public sealed class MapsetApplyTests : IDisposable
     }
 
     [Fact]
+    public void A_section_hitnormal_plays_on_every_object_without_a_kick_and_slider_ends_can_be_muted()
+    {
+        // Only a clap at 1500: the picked hitnormal goes on the circles (1000, 1500, 3000), the
+        // slider's head (2000) and its end (2250), and not where a kick already is.
+        OsuLayer[] layers = [new("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1500]) { Priority = 1 },
+                             new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [3000]) { Priority = 0 }];
+        var picked = new SectionHitnormal("Song", double.MinValue, double.MaxValue, _clap);
+        var placed = MapsetApply.DefaultHitnormals(layers, Options() with { Hitnormals = [picked] });
+        Assert.Equal([1000.0, 1500, 2000, 2250], Assert.Single(placed).TimesMs);
+        Assert.Equal(OsuSampleSet.Drum, placed[0].SampleSet);           // the kick lane's set
+        // Sections: one from 1800 on only.
+        var late = MapsetApply.DefaultHitnormals(layers, Options() with { Hitnormals = [picked with { StartMs = 1800 }] });
+        Assert.Equal([2000.0, 2250], Assert.Single(late).TimesMs);
+        // Slider ends muted: the end gets no hitnormal, and the difficulty mutes it (5 % volume).
+        var muted = Options() with { Hitnormals = [picked], MuteSliderEnds = true };
+        Assert.Equal([1000.0, 1500, 2000], Assert.Single(MapsetApply.DefaultHitnormals(layers, muted)).TimesMs);
+        var plan = MapsetApply.Plan(layers, muted);
+        string staged = Directory.EnumerateFiles(plan.StagingFolder, Normal, SearchOption.AllDirectories).Single();
+        var lines = File.ReadLines(staged).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).ToList();
+        Assert.Contains(lines, l => l.StartsWith("2250,") && l.Split(',')[5] == "5");
+        // Without a picked sample nothing is added (the skin's hitnormal plays).
+        Assert.Empty(MapsetApply.DefaultHitnormals(layers, Options()));
+    }
+
+    [Fact]
     public void Overwrite_everything_clears_the_unmatched_whistle()
     {
         var plan = MapsetApply.Plan(Layers(), Options(CopyMode.OverwriteEverything));

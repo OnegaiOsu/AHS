@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using HSAssist.Osu;
 using HSAssist.Server;
@@ -116,6 +117,32 @@ public sealed class ExportDialog : Window
                                    Look.Dim($"{hits} hits", 12), set, sound, Look.Dim(sample.Length == 0 ? "no sample" : sample, 11)));
         }
 
+        // ---- Hitnormals: per section, what objects and moments without a hitnormal play ----
+        _root.Children.Add(H("Hitnormals"));
+        _root.Children.Add(Look.Dim("Objects with no hitnormal hit. Skin, or a sample per section."));
+        foreach (var section in p.Refine.Sections is { Count: > 0 } sections ? sections.Select(x => (x.Name, x.FirstBar, x.LastBar)).ToList() : [("Song", 1, 0)])
+        {
+            string? picked = s.Hitnormals.TryGetValue(section.FirstBar, out var f) ? f : null;
+            var pick = new Button { Content = picked is null ? "Skin" : Path.GetFileName(picked), MinWidth = 160 };
+            ToolTip.SetTip(pick, picked ?? "Pick a sample");
+            pick.Click += async (_, _) =>
+            {
+                var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+                {
+                    Title = $"Hitnormal for {section.Name}",
+                    FileTypeFilter = [new FilePickerFileType("Audio") { Patterns = ["*.wav", "*.ogg", "*.mp3"] }],
+                });
+                if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+                Update(s with { Hitnormals = new(s.Hitnormals) { [section.FirstBar] = path } });
+            };
+            var skin = new Button { Content = "Skin", IsEnabled = picked is not null };
+            ToolTip.SetTip(skin, "Back to the skin's hitnormal");
+            skin.Click += (_, _) => { var next = new Dictionary<int, string>(s.Hitnormals); next.Remove(section.FirstBar); Update(s with { Hitnormals = next }); };
+            string bars = section.LastBar > 0 ? $"bars {section.FirstBar}–{section.LastBar}" : "whole song";
+            _root.Children.Add(Row(new TextBlock { Text = section.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
+                                   Look.Dim(bars, 12), pick, skin));
+        }
+
         // ---- Options ----
         _root.Children.Add(H("Options"));
         var mode = new ComboBox
@@ -131,7 +158,10 @@ public sealed class ExportDialog : Window
         preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
         var velocity = new ComboBox { ItemsSource = new[] { "Volume from velocity: off (fewest files)", "2 steps", "4 steps (more indices and files)" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
+        var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
+        muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
         _root.Children.Add(noObject);
+        _root.Children.Add(muteEnds);
         _root.Children.Add(preview);
         _root.Children.Add(velocity);
 

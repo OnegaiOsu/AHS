@@ -30,6 +30,10 @@ public static class OsuEndpoints
         /// <summary>Volume levels per lane from hit velocity (0: every hit at full volume, which costs the fewest files).</summary>
         public int VelocitySteps { get; init; }
         public Dictionary<string, SlotEntry> Slots { get; init; } = [];
+        /// <summary>A picked hitnormal per section, by the section's first bar; a section left out plays the skin's.</summary>
+        public Dictionary<int, string> Hitnormals { get; init; } = [];
+        /// <summary>Slider ends with no hit are muted.</summary>
+        public bool MuteSliderEnds { get; init; }
     }
 
     // The feature doc's example slot table, extended to every lane type.
@@ -78,6 +82,8 @@ public static class OsuEndpoints
             Mode = settings.Mode,
             HitsOnNoObject = settings.HitsOnNoObject,
             PreviewDifficulty = settings.PreviewDifficulty,
+            Hitnormals = SectionHitnormals(p, settings),
+            MuteSliderEnds = settings.MuteSliderEnds,
         });
         if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
         lock (Gate) LastPlans[p.OutDir] = plan;
@@ -242,6 +248,22 @@ public static class OsuEndpoints
                 });
         }
         return layers;
+    }
+
+    /// <summary>The picked section hitnormals in osu! time, each section on its bar lines (a missing file is skipped).</summary>
+    public static List<SectionHitnormal> SectionHitnormals(ProjectSession p, OsuSettings settings)
+    {
+        var result = new List<SectionHitnormal>();
+        if (settings.Hitnormals.Count == 0) return result;
+        var plan = p.BarPlan();
+        var sections = p.Refine.Sections ?? [];
+        double Ms(double t) => p.Timing?.ToOsuMs(t) ?? t * 1000;
+        for (int i = 0; i < sections.Count && i < plan.Count; i++)
+            if (settings.Hitnormals.TryGetValue(sections[i].FirstBar, out string? file) && File.Exists(file))
+                result.Add(new(sections[i].Name, i == 0 ? double.MinValue : Ms(plan[i].Start), i == plan.Count - 1 ? double.MaxValue : Ms(plan[i].End), file));
+        if (sections.Count == 0 && settings.Hitnormals.TryGetValue(1, out string? whole) && File.Exists(whole))
+            result.Add(new("Song", double.MinValue, double.MaxValue, whole));
+        return result;
     }
 
     /// <summary>The project's saved osu! export settings.</summary>
