@@ -84,10 +84,12 @@ public sealed class PianoRollView : DockPanel
         };
         int Bars(double seconds) => Math.Max(1, (int)Math.Round((p.Grid.BeatPosition(clip.Start + seconds) - p.Grid.BeatPosition(clip.Start)) / p.Grid.BeatsPerBar));
         double Seconds(int bars) => p.Grid.TimeAt(p.Grid.BeatPosition(clip.Start) + bars * p.Grid.BeatsPerBar) - clip.Start;
-        var length = new NumericUpDown { Minimum = 1, Maximum = 256, Value = Bars(clip.Length), Width = 96, Height = 24, FormatString = "0", Classes = { "compact" } };
+        var length = new NumericUpDown { Minimum = 1, Maximum = 256, Value = Bars(clip.Length), Width = 64, Height = 24, MinHeight = 0, ShowButtonSpinner = false, FormatString = "0", Classes = { "compact" } };
         length.ValueChanged += (_, _) => { store.Checkpoint(); store.SetClips(trackId, MidiStore.Place(track, (store.SelectedClip ?? clip) with { Length = Seconds((int)(length.Value ?? 1)) })); };
         var loop = new ToggleButton { Content = "Loop", IsChecked = clip.Loop > 0, Height = 24, MinHeight = 0, Padding = new Thickness(8, 0), FontSize = 12, Width = 52 };
-        var loopBars = new NumericUpDown { Minimum = 1, Maximum = 64, Value = clip.Loop > 0 ? Bars(clip.Loop) : 1, Width = 96, Height = 24, IsEnabled = clip.Loop > 0, FormatString = "0", Classes = { "compact" } };
+        var loopBars = new NumericUpDown { Minimum = 1, Maximum = 64, Value = clip.Loop > 0 ? Bars(clip.Loop) : 1, Width = 64, Height = 24, MinHeight = 0, ShowButtonSpinner = false, IsEnabled = clip.Loop > 0, FormatString = "0", Classes = { "compact" } };
+        ToolTip.SetTip(length, "Length in bars (wheel or arrow keys)");
+        ToolTip.SetTip(loopBars, "Loop length in bars");
         loop.Click += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = cl.Loop > 0 ? 0 : cl.Length }); };
         loopBars.ValueChanged += (_, _) => { var cl = store.SelectedClip ?? clip; store.Checkpoint(); store.SetClip(trackId, cl with { Loop = Seconds((int)(loopBars.Value ?? 1)) }); };
         // The key: its notes' rows lit (the root's most), the rest dimmed; saved with the project's view.
@@ -109,7 +111,7 @@ public sealed class PianoRollView : DockPanel
         var play = new Button { Content = Icons.Get("play", 12), Height = 24, MinHeight = 0, Padding = new Thickness(8, 0) };
         ToolTip.SetTip(play, "Play from the clip's start");
         play.Click += (_, _) => studio.Background(() => studio.Engine.Play(p, clip.Start, studio.Mix()), "Play");
-        var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 96, Height = 24, FormatString = "0", IsEnabled = false, Classes = { "compact" } };
+        var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 64, Height = 24, MinHeight = 0, ShowButtonSpinner = false, FormatString = "0", IsEnabled = false, Classes = { "compact" } };
         ToolTip.SetTip(velocity, "Velocity");
         roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };
         velocity.ValueChanged += (_, _) => { if (velocity.IsEnabled && velocity.IsFocused) roll.SetVelocity((double)(velocity.Value ?? 100) / 127); };
