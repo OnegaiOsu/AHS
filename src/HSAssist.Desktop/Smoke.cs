@@ -671,6 +671,9 @@ public static class Smoke
                         line($"  {(added.Contains("did not respond") ? "ok  " : "FAIL")} a 2.6 s freeze noted in crash.log: {added.Replace(Environment.NewLine, " ")}");
                         line($"  closing now, with the host still busy (the app should be gone within about 3 s)");
                         timer.Stop();
+                        timeline.Editing.Take.Clear();          // closing mid-take: nothing recorded into the copy
+                        timeline.Editing.Armed.Clear();
+                        studio.RecordOn = false;
                         File.WriteAllLines(Path.Combine(Path.GetTempPath(), "hsassist-busycheck.done"), ["closing"]);
                         done();
                     });
