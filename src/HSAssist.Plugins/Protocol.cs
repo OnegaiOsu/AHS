@@ -61,6 +61,10 @@ public static class Ops
     public const string LivePreview = "livePreview";
     /// <summary>Notes played now on a lane's instrument (a chord heard as it is drawn).</summary>
     public const string LiveNotes = "liveNotes";
+    /// <summary>Event: how far a bounce or render is (fraction 0..1).</summary>
+    public const string Progress = "progress";
+    /// <summary>Stops the bounce or render running now (answered at once, on the pipe thread).</summary>
+    public const string CancelRender = "cancelRender";
     public const string LiveBounce = "liveBounce";
     public const string LiveRender = "liveRender";
     public const string OpenEditor = "openEditor";

@@ -81,6 +81,10 @@ public sealed class NativeEngine : IDisposable
     {
         _plugins = plugins;
         _plugins.Host.HostStopped += () => { if (_playing) Error = "The plug-in host stopped (a plug-in crashed?); playback restarts where it was."; };
+        _plugins.Host.HostEvent += (name, message) =>
+        {
+            if (name == Ops.Progress && (double?)message["fraction"] is { } fraction) RenderProgress?.Invoke(fraction);
+        };
         _watch = new Timer(_ => Watch(), null, 250, 250);
     }
 
@@ -373,6 +377,16 @@ public sealed class NativeEngine : IDisposable
         }
         Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(separate, renderMix, 0, seconds, wav), TimeSpan.FromSeconds(1800))
             .GetAwaiter().GetResult();
+    }
+
+    /// <summary>How far a render or bounce in the host is (0..1), from its progress events.</summary>
+    public event Action<double>? RenderProgress;
+
+    /// <summary>Stops the render or bounce running in the host (it fails with "Stopped.").</summary>
+    public void CancelRender()
+    {
+        try { if (Host.Running) Call(Ops.CancelRender, null); }
+        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* nothing running */ }
     }
 
     private LiveArrangement Arrangement(ProjectSession p, MixState mix, int rate)

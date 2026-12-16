@@ -406,6 +406,27 @@ public static class Smoke
                 Check($"live vs export in {compareClock.Elapsed.TotalSeconds:0.0} s: {string.Join(", ", rows.Select(r => $"{r.Lane} {r.Hits} hits, difference {r.ResidualDb:0.0} dB"))}", rows.Count > 0);
                 string midi = studio.ExportMidi();
                 Check($"MIDI: {midi} ({new FileInfo(midi).Length} bytes)", File.Exists(midi));
+                // Progress bars: the dry run and the MP3 as jobs (reports seen, the last near 100 %), and an MP3
+                // cancelled after a second.
+                {
+                    var seen = new List<double>();
+                    void Watch() { if (studio.Job is { } j) lock (seen) seen.Add(j.Fraction); }
+                    Dispatcher.UIThread.Invoke(() => studio.JobChanged += Watch);
+                    var plan = studio.RunJob("osu! dry run", (prog, ct) => (object?)HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins, prog, ct)).GetAwaiter().GetResult();
+                    Thread.Sleep(300);                     // the last reports arrive on the UI thread
+                    double dryMax; int dryCount; lock (seen) { dryMax = seen.DefaultIfEmpty(0).Max(); dryCount = seen.Count; seen.Clear(); }
+                    var cancelled = Task.Run(async () => { await Task.Delay(1500); Dispatcher.UIThread.Post(studio.CancelJob); });
+                    var stopped = studio.RunJob("Exporting the MP3", (prog, _) =>
+                    {
+                        void Report(double f) => prog.Report(f);
+                        studio.Engine.RenderProgress += Report;
+                        try { return (object?)studio.ExportMp3(); } finally { studio.Engine.RenderProgress -= Report; }
+                    }, onCancel: studio.Engine.CancelRender).GetAwaiter().GetResult();
+                    double mp3Max; int mp3Count; lock (seen) { mp3Max = seen.DefaultIfEmpty(0).Max(); mp3Count = seen.Count; }
+                    Dispatcher.UIThread.Invoke(() => studio.JobChanged -= Watch);
+                    Check($"progress: dry run {dryCount} updates up to {dryMax * 100:0} %; an MP3 cancelled after 1.5 s at {mp3Max * 100:0} % ({mp3Count} updates): {(stopped is null ? "stopped" : "not stopped")}",
+                          plan is not null && dryCount > 2 && dryMax > 0.8 && stopped is null && mp3Count > 1);
+                }
                 var clock2 = Stopwatch.StartNew();
                 var (mp3, limited) = studio.ExportMp3();
                 Check($"MP3 in {clock2.Elapsed.TotalSeconds:0.0} s: {Path.GetFileName(mp3)} ({new FileInfo(mp3).Length / 1024} KB, peaks limited {limited:0.#} dB)", File.Exists(mp3));

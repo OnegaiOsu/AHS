@@ -168,6 +168,17 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     }
 
     public bool DeviceOpen => _output is not null;
+
+    /// <summary>Told how far a bounce is (0..1), every few thousand frames.</summary>
+    public static Action<double>? Progress { get; set; }
+
+    private static bool _cancel;
+
+    /// <summary>The bounce running now stops at its next block (from the pipe thread).</summary>
+    public static void Cancel() => Volatile.Write(ref _cancel, true);
+
+    /// <summary>A bounce starts with no cancel pending.</summary>
+    public static void ClearCancel() => Volatile.Write(ref _cancel, false);
     public bool HasMixer => _mixer is not null;
     public bool Playing => _mixer?.Playing == true;
 
@@ -374,9 +385,16 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         var watch = Stopwatch.StartNew();
         double worst = 0;
         var blocks = new List<double>(total / block + 1);
+        long lastReport = Stopwatch.GetTimestamp();
         using (var writer = new WaveFileWriter(args.Output, WaveFormat.CreateIeeeFloatWaveFormat(mixer.Rate, 2)))
             for (int done = 0; done < total; done += block)
             {
+                if (Volatile.Read(ref _cancel)) { Volatile.Write(ref _cancel, false); mixer.Stop(); throw new OperationCanceledException("Stopped."); }
+                if (Progress is { } report && Stopwatch.GetElapsedTime(lastReport).TotalMilliseconds >= 100)
+                {
+                    lastReport = Stopwatch.GetTimestamp();
+                    report((double)done / total);
+                }
                 int n = Math.Min(block, total - done);
                 long started = Stopwatch.GetTimestamp();
                 mixer.Read(buffer.AsSpan(0, n * 2));

@@ -196,18 +196,22 @@ public sealed class ExportDialog : Window
         _report.Children.Add(Look.Dim("Rendering and exporting on copies…"));
         Build();
         var p = P;
-        _ = Task.Run(() =>
+        // The window shows the job's bar too, with its own Cancel.
+        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 6, MinHeight = 6, Width = 320, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        var stop = new Button { Content = "Cancel" };
+        stop.Click += (_, _) => _studio.CancelJob();
+        _report.Children.Add(Row(bar, stop));
+        void Moved() { if (_studio.Job is { } j) bar.Value = j.Fraction; }
+        _studio.JobChanged += Moved;
+        _ = Run();
+        async Task Run()
         {
-            try
-            {
-                var (plan, layers) = OsuEndpoints.DryRun(p, _studio.Plugins);
-                Dispatcher.UIThread.Post(() => { _busy = false; _planned = true; Build(); Show(plan, layers); });
-            }
-            catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException)
-            {
-                Dispatcher.UIThread.Post(() => { _busy = false; Build(); _report.Children.Clear(); _report.Children.Add(new TextBlock { Text = e.Message, Foreground = Look.ErrorBrush, TextWrapping = TextWrapping.Wrap }); });
-            }
-        });
+            var result = await _studio.RunJob("osu! dry run", (progress, cancel) => ((ApplyPlan Plan, List<OsuLayer> Layers)?)OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel));
+            _studio.JobChanged -= Moved;
+            _busy = false;
+            if (result is { } r) { _planned = true; Build(); Show(r.Plan, r.Layers); }
+            else { Build(); _report.Children.Clear(); _report.Children.Add(new TextBlock { Text = "Stopped, or it failed: see the status bar.", Foreground = Look.ErrorBrush, TextWrapping = TextWrapping.Wrap }); }
+        }
     }
 
     private void Show(ApplyPlan plan, List<OsuLayer> layers)

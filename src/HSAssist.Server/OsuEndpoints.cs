@@ -68,12 +68,21 @@ public static class OsuEndpoints
     /// The dry run: every hit rendered and named, exported into copies in the project's staging folder,
     /// read back and checked. Nothing in the mapset changes; the write step writes exactly this plan.
     /// </summary>
-    public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins)
+    public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins,
+                                                                  IProgress<double>? progress = null, CancellationToken cancel = default)
     {
         var settings = Load(p);
         plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
         var renderNotes = new List<ApplyWarning>();
-        var layers = Layers(p, settings, true, plugins, renderNotes);
+        // Progress: the sounds rendered (most of the time), then the export on the copies.
+        int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Load(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0;
+        void Step()
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (++done % 8 == 0) progress?.Report(0.85 * Math.Min(1, done / (double)total));
+        }
+        var layers = Layers(p, settings, true, plugins, renderNotes, Step);
+        progress?.Report(0.9);
         if (layers.Count == 0) throw new InvalidOperationException("No hits with a sample to export.");
         if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
         var plan = MapsetApply.Plan(layers, new ApplyOptions
@@ -90,6 +99,7 @@ public static class OsuEndpoints
             TrimLatePeaks = settings.TrimLatePeaks,
         });
         if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
+        progress?.Report(1);
         lock (Gate) LastPlans[p.OutDir] = plan;
         return (plan, layers);
     }
@@ -168,7 +178,7 @@ public static class OsuEndpoints
     /// volume automation times the velocity step. Lane order is priority.
     /// </summary>
     internal static List<OsuLayer> Layers(ProjectSession p, OsuSettings settings, bool render = true,
-                                                                  PluginService? plugins = null, List<ApplyWarning>? notes = null)
+                                                                  PluginService? plugins = null, List<ApplyWarning>? notes = null, Action? step = null)
     {
         notes ??= [];
         var sounds = new SoundNamer(p, plugins, notes);
@@ -191,6 +201,7 @@ public static class OsuEndpoints
             int priority = order.FindIndex(id => id.Equals(lane.Key, StringComparison.OrdinalIgnoreCase));
             var placed = lane.SelectMany(h =>
                 {
+                    step?.Invoke();
                     var values = automation.At(lane.Key, h.OutputTime);
                     double volume = GreenLineVolume(p, automation, lane.Key, h.OutputTime, Step(h.Velocity, settings.VelocitySteps), notes);
                     double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
@@ -205,7 +216,7 @@ public static class OsuEndpoints
                     Volume = group.Key.Volume,
                 });
         }
-        layers.AddRange(MidiLayers(p, settings, sounds, render, plugins, notes, order.Count));
+        layers.AddRange(MidiLayers(p, settings, sounds, render, plugins, notes, order.Count, step));
         return layers;
     }
 
@@ -216,7 +227,7 @@ public static class OsuEndpoints
     /// notes share one file. A track without an instrument, or muted, is left out.
     /// </summary>
     public static List<OsuLayer> MidiLayers(ProjectSession p, OsuSettings settings, SoundNamer sounds, bool render,
-                                              PluginService? plugins, List<ApplyWarning> notes, int priority)
+                                              PluginService? plugins, List<ApplyWarning> notes, int priority, Action? step = null)
     {
         var layers = new List<OsuLayer>();
         foreach (var track in MidiTracks.Load(p).Tracks)
@@ -232,6 +243,7 @@ public static class OsuEndpoints
             var slot = SlotOf(p, settings, track.Lane);
             var placed = played.Select(n =>
             {
+                step?.Invoke();
                 var values = sounds.Automation.At(track.Lane, n.Time);
                 int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
                 // The instrument's own automated parameters at the note, rendered into it.

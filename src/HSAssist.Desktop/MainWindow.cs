@@ -50,6 +50,8 @@ public sealed class MainWindow : Window
         Scale(AppSettings.Load().UiScale, save: false);
 
         studio.Message += (text, info, reveal) => _status.Say(text, info, reveal);
+        studio.JobChanged += () => _status.ShowJob(studio.Job);
+        _status.CancelClicked += studio.CancelJob;
         studio.StatusChanged += s =>
         {
             if (!s.Playing && _wasPlaying) _cursor = s.Position;
@@ -196,18 +198,17 @@ public sealed class MainWindow : Window
         catch (Exception e) when (e is InvalidOperationException or IOException) { _status.Say(e.Message); }
     }
 
-    private void ExportMp3()
+    private async void ExportMp3()
     {
-        _status.Say("Rendering the MP3…", info: true);
-        _ = Task.Run(() =>
+        var done = await _studio.RunJob("Exporting the MP3", (progress, _) =>
         {
-            try
-            {
-                var (path, limited) = _studio.ExportMp3();
-                _studio.Say($"MP3 written: {Path.GetFileName(path)}{(limited > 0 ? $" (limited {limited:0.#} dB)" : "")}", info: true, reveal: path);
-            }
-            catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or System.Runtime.InteropServices.COMException) { _studio.Say(e.Message); }
-        });
+            void Report(double f) => progress.Report(f * 0.95);
+            _studio.Engine.RenderProgress += Report;
+            try { return ((string Path, double Limited)?)_studio.ExportMp3(); }
+            finally { _studio.Engine.RenderProgress -= Report; }
+        }, onCancel: _studio.Engine.CancelRender);
+        if (done is { } r)
+            _studio.Say($"MP3 written: {Path.GetFileName(r.Path)}{(r.Limited > 0 ? $" (limited {r.Limited:0.#} dB)" : "")}", info: true, reveal: r.Path);
     }
 
     private void ShowOpenScreen()
@@ -492,6 +493,22 @@ public sealed class StatusBar : Border
     /// <summary>The export count was clicked: open the export.</summary>
     public event Action? ExportClicked;
     private readonly Button _reveal = new() { Content = "Show in folder", FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
+    // An export or bounce running: its name, a bar, and Cancel.
+    private readonly StackPanel _job = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _jobText = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    private readonly ProgressBar _jobBar = new() { Width = 160, Height = 6, MinHeight = 6, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _jobCancel = new() { Content = "Cancel", FontSize = 11, Padding = new Thickness(8, 1) };
+    public event Action? CancelClicked;
+
+    /// <summary>Shows the running export or bounce (null hides it).</summary>
+    public void ShowJob(Studio.JobState? job)
+    {
+        _job.IsVisible = job is not null;
+        if (job is null) return;
+        _jobText.Text = $"{job.What} {job.Fraction * 100:0} %";
+        _jobBar.Value = job.Fraction;
+        _jobCancel.IsVisible = job.CanCancel;
+    }
     private string? _revealPath;
     private DateTime _infoUntil;
 
@@ -511,6 +528,12 @@ public sealed class StatusBar : Border
         _budget.Click += (_, _) => ExportClicked?.Invoke();
         DockPanel.SetDock(_reveal, Dock.Right);
         bar.Children.Add(_reveal);
+        _job.Children.Add(_jobText);
+        _job.Children.Add(_jobBar);
+        _job.Children.Add(_jobCancel);
+        _jobCancel.Click += (_, _) => CancelClicked?.Invoke();
+        DockPanel.SetDock(_job, Dock.Right);
+        bar.Children.Add(_job);
         bar.Children.Add(_message);
         _reveal.Click += (_, _) =>
         {

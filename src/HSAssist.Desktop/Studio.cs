@@ -49,6 +49,66 @@ public sealed class Studio : IDisposable
     /// <summary>A message on the status bar; <paramref name="reveal"/>: a file it can show in its folder.</summary>
     public void Say(string text, bool info = false, string? reveal = null) => Dispatcher.UIThread.Post(() => Message?.Invoke(text, info, reveal));
 
+    /// <summary>A long export or bounce running now: what, how far (0..1), and whether it can be stopped.</summary>
+    public sealed record JobState(string What, double Fraction, bool CanCancel);
+
+    /// <summary>The export or bounce running now (shown with a progress bar), or null.</summary>
+    public JobState? Job { get; private set; }
+    public event Action? JobChanged;
+    private CancellationTokenSource? _jobCancel;
+    private Action? _jobCancelAction;
+
+    /// <summary>
+    /// Runs an export or bounce off the UI thread with a progress bar (one at a time): its progress
+    /// is reported 0..1; Cancel cancels its token and calls <paramref name="onCancel"/> (a render in
+    /// the plug-in host is stopped that way). Returns its result, or default when it failed or was
+    /// cancelled (said in the status bar).
+    /// </summary>
+    public async Task<T?> RunJob<T>(string what, Func<IProgress<double>, CancellationToken, T> work, Action? onCancel = null, bool canCancel = true)
+    {
+        if (Job is not null || _jobCancel is not null) { Say($"{Job?.What ?? "An export"} is still running."); return default; }
+        var cancel = new CancellationTokenSource();
+        _jobCancel = cancel;
+        _jobCancelAction = onCancel;
+        void Set(JobState? state)
+        {
+            if (Dispatcher.UIThread.CheckAccess()) { Job = state; JobChanged?.Invoke(); }
+            else Dispatcher.UIThread.Post(() => { Job = state; JobChanged?.Invoke(); });
+        }
+        Job = new JobState(what, 0, canCancel);           // at once, so a second job is refused
+        Set(new JobState(what, 0, canCancel));
+        var progress = new Progress<double>(f => { if (Job is { } j && ReferenceEquals(_jobCancel, cancel)) Set(j with { Fraction = Math.Clamp(f, 0, 1) }); });
+        try
+        {
+            return await Task.Run(() => work(progress, cancel.Token));
+        }
+        catch (Exception e) when (cancel.IsCancellationRequested && e is OperationCanceledException or HSAssist.Plugins.PluginHostException)
+        {
+            Say($"{what}: stopped.", info: true);
+            return default;
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or InvalidDataException or UnauthorizedAccessException
+                                   or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException)
+        {
+            Say($"{what}: {e.Message}");
+            return default;
+        }
+        finally
+        {
+            _jobCancel = null;
+            _jobCancelAction = null;
+            Set(null);
+        }
+    }
+
+    /// <summary>Stops the running export or bounce.</summary>
+    public void CancelJob()
+    {
+        _jobCancel?.Cancel();
+        var stop = _jobCancelAction;
+        if (stop is not null) _ = Task.Run(stop);
+    }
+
     // ---- Opening ---------------------------------------------------------------------------
 
     public OpenJob OpenProject(string folder) => Watch(State.OpenProject(folder));

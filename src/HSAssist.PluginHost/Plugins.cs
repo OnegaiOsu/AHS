@@ -25,6 +25,7 @@ internal sealed class Plugins(Control ui) : IDisposable
     public object? HandleFast(string op)
     {
         if (op == Ops.LiveState) return Live.State();
+        if (op == Ops.CancelRender) { global::HSAssist.PluginHost.Live.LiveEngine.Cancel(); return null; }
         Interlocked.Increment(ref _stops);
         return Live.Stop();
     }
@@ -272,6 +273,14 @@ internal sealed class Plugins(Control ui) : IDisposable
 
     /// <summary>An arrangement through a throwaway offline engine, so playback on the real output carries on.</summary>
     private object? LiveRender(LiveRenderArgs args)
+    {
+        global::HSAssist.PluginHost.Live.LiveEngine.ClearCancel();
+        global::HSAssist.PluginHost.Live.LiveEngine.Progress = f => Send(Protocol.Event(Ops.Progress, new { op = Ops.LiveRender, fraction = Math.Round(f, 3) }));
+        try { return Render(args); }
+        finally { global::HSAssist.PluginHost.Live.LiveEngine.Progress = null; }
+    }
+
+    private object? Render(LiveRenderArgs args)
     {
         // Stopped: playback's own instances render it (a heavy chain is not loaded a second time).
         if (args.OnLive && Live.HasMixer && !Live.Playing)
