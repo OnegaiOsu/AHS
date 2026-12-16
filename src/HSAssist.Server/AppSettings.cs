@@ -31,6 +31,8 @@ public sealed record AppSettings
     public bool SeparateStems { get; init; } = true;
     /// <summary>The app's UI size (Ctrl+= and Ctrl+-): 1 is 100 %.</summary>
     public double UiScale { get; init; } = 1;
+    /// <summary>The colour theme: "dark" (the design system's) or "graphite" (lighter grey); applies on the next start.</summary>
+    public string Theme { get; init; } = "dark";
 
     /// <summary>%LocalAppData%\HSAssist, or HSASSIST_SETTINGS_DIR (a test instance's own settings and caches).</summary>
     public static string Folder => Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own

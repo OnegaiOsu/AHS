@@ -7,42 +7,136 @@ using Avalonia.Styling;
 namespace HSAssist.Desktop;
 
 /// <summary>
-/// The HSAssist design system's dark tokens (the same values as the web UI's index.css), as colours
-/// and brushes, and the app-wide styles built from them.
+/// One theme's colour values. Every theme has the same token names (the HSAssist design system's),
+/// so the app switches theme by swapping values: <see cref="Dark"/> is the design system as published,
+/// <see cref="Graphite"/> a lighter neutral grey with the same blue accent.
+/// </summary>
+public sealed record Palette(
+    string Id, string Name, ThemeVariant Variant,
+    string Bg, string Surface, string SurfaceRaised, string SurfaceHover, string Sunken, string PadOff, string PadOffAlt,
+    string Line, string LineStrong, string Ink, string InkMuted, string InkFaint,
+    string Accent, string AccentHover, string AccentSoft, string OnAccent,
+    string Flag, string FlagSoft, string Error, string ErrorSoft, string Positive, string PositiveSoft,
+    string Record, string Original, string OnLane, string[] Groups,
+    string KeyRoot, string KeyIn, string KeyInBlack, string KeyOut)
+{
+    /// <summary>The design system's Dark tokens, unchanged (the default).</summary>
+    public static readonly Palette Dark = new("dark", "Dark", ThemeVariant.Dark,
+        Bg: "#060606", Surface: "#121416", SurfaceRaised: "#1d1f23", SurfaceHover: "#272a2e", Sunken: "#090a0c", PadOff: "#161719", PadOffAlt: "#1c1e21",
+        Line: "#24272a", LineStrong: "#6b7177", Ink: "#f3f6ef", InkMuted: "#b3b8be", InkFaint: "#93979d",
+        Accent: "#82adfd", AccentHover: "#a1c5ff", AccentSoft: "#1d2d4c", OnAccent: "#0a111f",
+        Flag: "#ffb245", FlagSoft: "#442e0f", Error: "#f9786a", ErrorSoft: "#47211e", Positive: "#65d3a7", PositiveSoft: "#18382b",
+        Record: "#ef5146", Original: "#97a7b7", OnLane: "#0f1216",
+        Groups: ["#164547", "#4d391e", "#29452f", "#49344e", "#3a3956", "#54332d"],
+        KeyRoot: "#22304a", KeyIn: "#1d1f23", KeyInBlack: "#16181b", KeyOut: "#050506");
+
+    /// <summary>A lighter neutral grey (as Live's default look), with the blue accent instead of gold.</summary>
+    public static readonly Palette Graphite = new("graphite", "Graphite", ThemeVariant.Dark,
+        Bg: "#262626", Surface: "#313131", SurfaceRaised: "#3d3d3d", SurfaceHover: "#494949", Sunken: "#2a2a2a", PadOff: "#2e2e2e", PadOffAlt: "#343434",
+        Line: "#1e1e1e", LineStrong: "#8a8a8a", Ink: "#f0f0f0", InkMuted: "#c2c2c2", InkFaint: "#ababab",
+        Accent: "#8db8ff", AccentHover: "#a9c9ff", AccentSoft: "#34435e", OnAccent: "#0a111f",
+        Flag: "#ffb245", FlagSoft: "#5a4422", Error: "#ff8f82", ErrorSoft: "#5c3632", Positive: "#72dcb1", PositiveSoft: "#2c4a3d",
+        Record: "#ff6b5f", Original: "#a7b3bf", OnLane: "#0f1216",
+        Groups: ["#2f5658", "#5e4a2e", "#3d5a43", "#5b4760", "#4b4a68", "#66453f"],
+        KeyRoot: "#3e4c66", KeyIn: "#3a3a3a", KeyInBlack: "#333333", KeyOut: "#222222");
+
+    public static readonly Palette[] All = [Dark, Graphite];
+
+    /// <summary>The theme in the app settings (read once at start: a change applies on the next start).</summary>
+    public static readonly Palette Current = Pick();
+
+    private static Palette Pick()
+    {
+        var id = Environment.GetEnvironmentVariable("HSASSIST_THEME") is { Length: > 0 } own ? own : HSAssist.Server.AppSettings.Load().Theme;
+        return All.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Dark;
+    }
+}
+
+/// <summary>
+/// The HSAssist design system's tokens for the current theme, as colours and brushes, and the
+/// app-wide styles built from them. New UI takes its colours from here, never from a hex value.
 /// </summary>
 public static class Look
 {
-    public static readonly Color Bg = Color.Parse("#060606");
-    public static readonly Color Surface = Color.Parse("#121416");
-    public static readonly Color SurfaceRaised = Color.Parse("#1d1f23");
-    public static readonly Color SurfaceHover = Color.Parse("#272a2e");
-    public static readonly Color Sunken = Color.Parse("#090a0c");
-    public static readonly Color Line = Color.Parse("#24272a");
-    public static readonly Color LineStrong = Color.Parse("#6b7177");
-    public static readonly Color Ink = Color.Parse("#f3f6ef");
-    public static readonly Color InkMuted = Color.Parse("#b3b8be");
-    public static readonly Color InkFaint = Color.Parse("#93979d");
-    public static readonly Color Accent = Color.Parse("#82adfd");
-    public static readonly Color AccentHover = Color.Parse("#a1c5ff");
-    public static readonly Color AccentSoft = Color.Parse("#1d2d4c");
-    public static readonly Color OnAccent = Color.Parse("#0a111f");
-    public static readonly Color Flag = Color.Parse("#ffb245");
-    public static readonly Color Error = Color.Parse("#f9786a");
-    public static readonly Color Positive = Color.Parse("#65d3a7");
+    public static readonly Palette Theme = Palette.Current;
+    private static Color C(string hex) => Color.Parse(hex);
+
+    public static readonly Color Bg = C(Theme.Bg);
+    public static readonly Color Surface = C(Theme.Surface);
+    public static readonly Color SurfaceRaised = C(Theme.SurfaceRaised);
+    public static readonly Color SurfaceHover = C(Theme.SurfaceHover);
+    /// <summary>Wells that hold audio and steps: track lanes, the grid, waveforms.</summary>
+    public static readonly Color Sunken = C(Theme.Sunken);
+    /// <summary>Beat shading in a lane well (beats 1 and 3, then 2 and 4).</summary>
+    public static readonly Color PadOff = C(Theme.PadOff), PadOffAlt = C(Theme.PadOffAlt);
+    public static readonly Color Line = C(Theme.Line);
+    public static readonly Color LineStrong = C(Theme.LineStrong);
+    public static readonly Color Ink = C(Theme.Ink);
+    public static readonly Color InkMuted = C(Theme.InkMuted);
+    public static readonly Color InkFaint = C(Theme.InkFaint);
+    public static readonly Color Accent = C(Theme.Accent);
+    public static readonly Color AccentHover = C(Theme.AccentHover);
+    public static readonly Color AccentSoft = C(Theme.AccentSoft);
+    public static readonly Color OnAccent = C(Theme.OnAccent);
+    /// <summary>Doubt and warnings only.</summary>
+    public static readonly Color Flag = C(Theme.Flag), FlagSoft = C(Theme.FlagSoft);
+    /// <summary>Something failed (always with an icon and words).</summary>
+    public static readonly Color Error = C(Theme.Error), ErrorSoft = C(Theme.ErrorSoft);
+    public static readonly Color Positive = C(Theme.Positive), PositiveSoft = C(Theme.PositiveSoft);
+    /// <summary>Arm, Rec and what is being recorded (not a failure, so not <see cref="Error"/>).</summary>
+    public static readonly Color Record = C(Theme.Record);
+    /// <summary>The original audio: song and stem waveforms.</summary>
+    public static readonly Color Original = C(Theme.Original);
+    /// <summary>Text and marks on a lane, record or flag fill.</summary>
+    public static readonly Color OnLane = C(Theme.OnLane);
+    /// <summary>The playhead: ink, so it never reads as a selection.</summary>
+    public static readonly Color Playhead = Ink;
+    /// <summary>Section and pattern group tints, A to F, reused in order.</summary>
+    public static readonly Color[] Groups = Theme.Groups.Select(C).ToArray();
+    public static Color Group(int index) => Groups[((index % Groups.Length) + Groups.Length) % Groups.Length];
+    /// <summary>Meter segments: up to -12 dB, up to -3 dB, above.</summary>
+    public static readonly Color MeterLow = Positive, MeterMid = Flag, MeterHot = Error;
+    /// <summary>Piano roll rows with a key shown: the root, in the key (white and black keys), out of the key.</summary>
+    public static readonly Color KeyRoot = C(Theme.KeyRoot), KeyIn = C(Theme.KeyIn), KeyInBlack = C(Theme.KeyInBlack), KeyOut = C(Theme.KeyOut);
+
+    /// <summary>The design system's lane colours, the default of a new lane by its type.</summary>
+    public static readonly IReadOnlyDictionary<string, Color> LaneDefaults = new Dictionary<string, Color>(StringComparer.OrdinalIgnoreCase)
+    {
+        ["kick"] = C("#e1897e"), ["snare"] = C("#dd90ae"), ["clap"] = C("#c892ca"), ["hat"] = C("#84c485"), ["openhat"] = C("#bbcf7c"),
+        ["tom"] = C("#b096d9"), ["crash"] = C("#7eccdc"), ["ride"] = C("#60bdb5"), ["perc"] = C("#a9b48f"),
+    };
+
+    /// <summary>
+    /// The track colour picker: 5 rows of 14 in Live's hue order (rose to magenta, then grey), each row one
+    /// lightness (OKLCH) so clip names stay readable: <see cref="OnLane"/> text on the first four rows, ink on the last.
+    /// </summary>
+    public static readonly string[][] TrackColours =
+    [
+        ["#f19d9f", "#eca47f", "#ddae6c", "#c6b96b", "#a9c37b", "#8bc993", "#70ccae", "#5ecbcb", "#6ac5e8", "#8cbaf7", "#aab1f7", "#c6a7eb", "#e39ecc", "#b3b8be"],
+        ["#fe9498", "#fe9a65", "#f2a618", "#d0b80e", "#a0c849", "#66d37a", "#04d6a8", "#0cd1d1", "#10cafd", "#86bafe", "#a9affe", "#cc9fff", "#fa8cd7", "#e8eaed"],
+        ["#ffcccd", "#ffcfb7", "#f5d5ab", "#e4dcab", "#d1e3b4", "#bfe7c3", "#b0e9d4", "#a8e9e8", "#ade5fb", "#c4ddfe", "#d3d8fe", "#e5d1fe", "#f9cbe8", "#d4d7db"],
+        ["#d3646b", "#cf6e37", "#bb7e05", "#9f8d05", "#799a2d", "#46a359", "#05a480", "#09a0a0", "#089ac3", "#4c8edf", "#7d80df", "#a074d0", "#c367a7", "#7c8188"],
+        ["#873e42", "#844420", "#774f02", "#655904", "#4b6119", "#2a6736", "#046850", "#026565", "#04617c", "#2e598f", "#4e508e", "#654884", "#7c4069", "#4b4f55"],
+    ];
+
+    /// <summary>Text on a fill of this colour: dark on light fills, ink on dark ones.</summary>
+    public static Color TextOn(Color fill) => 0.2126 * Lin(fill.R) + 0.7152 * Lin(fill.G) + 0.0722 * Lin(fill.B) > 0.18 ? OnLane : C("#f3f6ef");
+    private static double Lin(byte v) { var x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
 
     public static IBrush Brush(Color c) => new Avalonia.Media.Immutable.ImmutableSolidColorBrush(c);
     public static readonly IBrush BgBrush = Brush(Bg), SurfaceBrush = Brush(Surface), RaisedBrush = Brush(SurfaceRaised),
         HoverBrush = Brush(SurfaceHover), SunkenBrush = Brush(Sunken), LineBrush = Brush(Line), LineStrongBrush = Brush(LineStrong),
         InkBrush = Brush(Ink), MutedBrush = Brush(InkMuted), FaintBrush = Brush(InkFaint), AccentBrush = Brush(Accent),
         AccentSoftBrush = Brush(AccentSoft), OnAccentBrush = Brush(OnAccent), FlagBrush = Brush(Flag), ErrorBrush = Brush(Error),
-        PositiveBrush = Brush(Positive);
+        PositiveBrush = Brush(Positive), RecordBrush = Brush(Record), OriginalBrush = Brush(Original), OnLaneBrush = Brush(OnLane),
+        MeterLowBrush = Brush(MeterLow), MeterMidBrush = Brush(MeterMid), MeterHotBrush = Brush(MeterHot);
 
     public static readonly FontFamily Ui = new("Segoe UI"), Mono = new("Cascadia Mono, Consolas");
 
-    /// <summary>Fluent's dark theme with the design system's colours over it.</summary>
+    /// <summary>Fluent's theme with the design system's colours over it.</summary>
     public static void Apply(Application app)
     {
-        app.RequestedThemeVariant = ThemeVariant.Dark;
+        app.RequestedThemeVariant = Theme.Variant;
         var r = app.Resources;
         r["SystemAccentColor"] = Accent;
         r["SystemAccentColorLight1"] = AccentHover;
