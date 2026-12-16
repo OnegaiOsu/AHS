@@ -97,6 +97,12 @@ public sealed class LaneTrack : SkiaControl
 
     public InstrumentEntry Lane { get; }
 
+    /// <summary>A clip's name strip (Live's clip title bar), shown when the lane is tall enough for it.</summary>
+    public const float StripHeight = 13;
+
+    /// <summary>The strip shows at this lane height and up (a folded lane is all hits).</summary>
+    public static bool HasStrip(float height) => height >= 40;
+
     /// <summary>A hit's box: a grid cell wide (between 4 and 14 px).</summary>
     public static float HitWidth(int division, double pps, double beatSeconds) =>
         (float)Math.Clamp(beatSeconds / Math.Max(1, division) * pps * 0.8, 4, 14);
@@ -200,8 +206,9 @@ public sealed class LaneTrack : SkiaControl
                     float tw = Paints.Small.MeasureText(label);
                     if (bx < free) continue;          // no room after the previous badge: this run shows none
                     free = bx + tw + 10;
-                    canvas.DrawRect(bx - 2, 0, tw + 6, 13, badgeBack);
-                    canvas.DrawText(label, bx + 1, 10, Paints.Small, badgeText);
+                    float by = HasStrip(h) ? StripHeight : 0;
+                    canvas.DrawRect(bx - 2, by, tw + 6, 13, badgeBack);
+                    canvas.DrawText(label, bx + 1, by + 10, Paints.Small, badgeText);
                 }
             }
             if (taken is { Length: > 0 })
@@ -224,30 +231,48 @@ public sealed class LaneTrack : SkiaControl
         c.Clear(Paints.Sunken);
         using var box = new SKPaint { Color = colour.WithAlpha(22) };
         using var edge = new SKPaint { Color = Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+        bool strip = HasStrip(h);
+        float top = strip ? StripHeight : 0;
+        Paints.Grid(c, grid, start, pps, w, h, division);
+        // One clip per section, as Live draws clips: a name strip in the lane's colour over a tinted body.
+        using var bar = new SKPaint { Color = colour.WithAlpha(110) };
+        using var name = new SKPaint { Color = Paints.Ink, IsAntialias = true };
         foreach (var s in plan)
         {
             float x0 = (float)((Math.Max(0, s.Start) - start) * pps), x1 = (float)((s.End - start) * pps);
             if (x1 < 0 || x0 > w) continue;
             c.DrawRect(x0 + 1, 1, x1 - x0 - 2, h - 2, box);
+            if (strip)
+            {
+                c.DrawRect(x0 + 1, 1, x1 - x0 - 2, StripHeight - 1, bar);
+                if (x1 - x0 > 24)
+                {
+                    c.Save();
+                    c.ClipRect(new SKRect(x0 + 1, 0, x1 - 3, StripHeight));
+                    c.DrawText(s.Name, Math.Max(x0, 0) + 4, StripHeight - 3, Paints.Small, name);
+                    c.Restore();
+                }
+            }
             c.DrawRect(x0 + 0.5f, 0.5f, x1 - x0 - 1, h - 1, edge);
         }
-        Paints.Grid(c, grid, start, pps, w, h, division);
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
         using var gap = new SKPaint { Color = Paints.Sunken, IsAntialias = false };
-        float full = h - 8;
+        float full = h - 8 - top;
         foreach (var hit in hits)
         {
             float x = (float)((hit.OutputTime - start) * pps);
             if (x < -width || x > w + 1) continue;
             fill.Color = hit.Silent ? colour.WithAlpha(70) : colour;
             float height = Math.Max(4, full * (float)(0.4 + 0.6 * hit.Velocity));
-            c.DrawRect(x, 4 + full - height, width, height, fill);
-            c.DrawRect(x + width - 1, 4 + full - height, 1, height, gap);      // neighbours stay apart
+            c.DrawRect(x, top + 4 + full - height, width, height, fill);
+            c.DrawRect(x + width - 1, top + 4 + full - height, 1, height, gap);      // neighbours stay apart
         }
     }
 
     // ---- Editing -----------------------------------------------------------------------------
 
+
+    private float BadgeTop() => HasStrip((float)Bounds.Height) ? StripHeight : 0;
 
     private GhostHit? GhostAt(double x)
     {
@@ -284,12 +309,19 @@ public sealed class LaneTrack : SkiaControl
         if (point.Properties.IsRightButtonPressed)
         {
             if (HitAt(x) is { } hit) Say(_editing.RemoveHit(Lane.Id, hit.Time));
-            else if (point.Position.Y < 13 && RunAt(x) is { } run) _editing.DismissGhosts(Lane.Id, run, null);      // the badge: the whole run
+            else if (point.Position.Y - BadgeTop() is >= 0 and < 13 && RunAt(x) is { } run) _editing.DismissGhosts(Lane.Id, run, null);      // the badge: the whole run
             else if (GhostAt(x) is { } ghost) _editing.DismissGhosts(Lane.Id, null, ghost);
             e.Handled = true;
             return;
         }
         if (!point.Properties.IsLeftButtonPressed) return;
+        if (HasStrip((float)Bounds.Height) && point.Position.Y < StripHeight && _studio.Project?.BarPlan().FirstOrDefault(s => t >= s.Start && t < s.End) is { } clip)
+        {
+            // A clip's name strip selects that clip (its section on this lane), as clicking a clip's title in Live.
+            _editing.Select(new Span(Math.Max(0, clip.Start), Math.Min(_view.Duration, clip.End)), [Lane.Id]);
+            e.Handled = true;
+            return;
+        }
         e.Pointer.Capture(this);
         e.Handled = true;
         if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Hit = near }; return; }
