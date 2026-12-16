@@ -217,7 +217,8 @@ public sealed record LiveState(bool Open, bool Playing, double Position, double 
 public sealed record LiveBounceArgs(double From, double Seconds, string Output, int BlockFrames = 256);
 
 /// <summary>Plays an arrangement on a separate, offline live engine (its own instances) into a float WAV: the live side of the live versus export check.</summary>
-public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output);
+/// <param name="OnLive">Render on playback's own engine and plug-ins (playback stopped: its output is let go, and the next Play opens it), not a second set of instances.</param>
+public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output, bool OnLive = false);
 
 /// <summary>How long a render lets automated parameter values settle before its sound starts.</summary>
 public static class RenderSettle

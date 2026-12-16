@@ -44,6 +44,36 @@ public sealed class StemCache(string root)
         File.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(manifest));
     }
 
+    /// <summary>One cached stem ("drums", "kit_snare"), decoded now.</summary>
+    public AudioBuffer ReadStem(string hash, string name)
+    {
+        lock (_gate)
+        {
+            var gains = Load(hash).Gains;
+            return FlacWriter.Read(Path.Combine(Folder(hash), name + ".flac"), gains.GetValueOrDefault(name, 1));
+        }
+    }
+
+    /// <summary>
+    /// The song's stems as names only (no audio decoded: placeholders of one sample), with its saved
+    /// transcription and grid; null when either is missing (then <see cref="TryLoad"/> is needed).
+    /// </summary>
+    public PrecomputedStems? TryLoadNames(string hash)
+    {
+        lock (_gate)
+        {
+            if (!Has(hash)) return null;
+            string dir = Folder(hash);
+            var names = Directory.GetFiles(dir, "kit_*.flac").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToList();
+            string transcribed = Path.Combine(dir, TranscribedHitsFile.Name);
+            var grid = LoadGrid(hash);
+            if (names.Count < 4 || !File.Exists(transcribed) || grid is null) return null;
+            static AudioBuffer Tiny() => new(44100, [new float[1], new float[1]]);
+            var kit = names.ToDictionary(name => name["kit_".Length..], _ => Tiny());
+            return new PrecomputedStems(Tiny(), new StemSet(kit), TranscribedHitsFile.Read(transcribed), grid);
+        }
+    }
+
     /// <summary>The song's stems and transcription, or null when this song was never separated.</summary>
     public PrecomputedStems? TryLoad(string hash)
     {

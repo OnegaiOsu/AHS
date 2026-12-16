@@ -346,16 +346,32 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public void RenderSong(ProjectSession p, MixState mix, string wav, int rate = 48000)
     {
-        LiveArrangement arrangement;
+        double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
+        var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false });
+        lock (_gate)
+        {
+            // Stopped, with playback's engine in the host: render on it at its own rate (its plug-ins are
+            // not loaded a second time); the next Play opens the output again. Playing: a separate engine.
+            if (!_playing && Host.Running && _rate > 0 && Host.Generation == _generation)
+            {
+                var arrangement = Arrangement(p, mix, _rate);
+                Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, renderMix, 0, seconds, wav, OnLive: true), TimeSpan.FromSeconds(1800))
+                    .GetAwaiter().GetResult();
+                _released = true;
+                _idleSince = DateTime.UtcNow;
+                _fingerprint = "";          // the render's arrangement is in the host now: the next Play sends playback's
+                return;
+            }
+        }
+        LiveArrangement separate;
         lock (_gate)
         {
             int was = _rate;
             _rate = rate;
-            try { arrangement = Arrangement(p, mix, rate); }
+            try { separate = Arrangement(p, mix, rate); }
             finally { _rate = was; }
         }
-        double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
-        Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, LiveMixOf(p, mix with { Loop = null, Metronome = false }), 0, seconds, wav), TimeSpan.FromSeconds(1800))
+        Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(separate, renderMix, 0, seconds, wav), TimeSpan.FromSeconds(1800))
             .GetAwaiter().GetResult();
     }
 

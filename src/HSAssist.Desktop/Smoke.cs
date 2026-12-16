@@ -757,6 +757,14 @@ public static class Smoke
         // Recording too: lane 1 armed, three taps (its number key) at 3, 4 and 5 s; the take is one undo step.
         var timeline = window.ProjectView!.Timeline;
         var project = studio.Project!;
+        // An MP3 first (rendered on playback's own engine while stopped): playback must start after it.
+        if (Environment.GetEnvironmentVariable("HSASSIST_MP3FIRST") is { Length: > 0 })
+        {
+            studio.Engine.Prepare(project);
+            var mp3Clock = Stopwatch.StartNew();
+            var (mp3, _) = studio.ExportMp3();
+            line($"  MP3 on the playback engine first: {Path.GetFileName(mp3)} in {mp3Clock.Elapsed.TotalSeconds:0.0} s, {new FileInfo(mp3).Length / 1024} KB");
+        }
         string armed = project.Lanes[0].Id;
         timeline.Editing.Armed.Add(armed);
         studio.Recording = true;
@@ -1069,6 +1077,13 @@ public static class Smoke
                 Line(job.Error is null ? $"project open ({job.Seconds:0.0} s): {string.Join(", ", job.Stages.Select(s => $"{s.Name} {s.Seconds:0.0} s"))}" : $"open failed: {job.Error}");
                 if (studio.Project is { } p)
                     Line($"{p.Lanes.Count} lanes, {p.Hits.Count} hits, placedOnly={p.Refine.PlacedOnly}, {p.Mix.DurationSeconds:0.0} s song");
+                if (studio.Project is { } pm)
+                {
+                    static double Mb(HSAssist.Core.Audio.AudioBuffer a) => a.Channels.Sum(c => (double)c.Length) * 4 / 1048576;
+                    GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                    var info = GC.GetGCMemoryInfo();
+                    Line($"memory after open: GC heap {info.HeapSizeBytes / 1048576.0:0} MB, committed {info.TotalCommittedBytes / 1048576.0:0} MB (LOH {GC.GetGCMemoryInfo().GenerationInfo[3].SizeAfterBytes / 1048576.0:0} MB), process private {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576.0:0} MB; song {Mb(pm.Mix):0} MB ({pm.Mix.SampleRate} Hz, {pm.Mix.ChannelCount} ch), {pm.Kit.Names.Count} kit stems (decoded when read)");
+                }
                 // An import without stems: what it made, and that it plays the song whole.
                 if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTSTEMS") is { Length: > 0 } && studio.Project is not null)
                 {
@@ -1080,7 +1095,7 @@ public static class Smoke
                 {
                     var nodrums = imported.PlaybackAudio("nodrums");
                     var song = imported.PlaybackAudio("song");
-                    Line($"  {(job.Error is null && !imported.Kit.Names.Any() && imported.Refine.NoStems && nodrums?.Path == song?.Path && imported.Grid.BeatTimes.Count > 100 ? "ok  " : "FAIL")} imported without stems: {imported.Kit.Names.Count()} stems, {imported.Grid.BeatTimes.Count} beats, {imported.Refine.Sections?.Count ?? 0} sections, without-drums plays {Path.GetFileName(nodrums?.Path ?? "nothing")}; separation cached: {studio.State.Stems.Has(imported.Refine.AudioHash ?? "")}");
+                    Line($"  {(job.Error is null && imported.Kit.Names.Count == 0 && imported.Refine.NoStems && nodrums?.Path == song?.Path && imported.Grid.BeatTimes.Count > 100 ? "ok  " : "FAIL")} imported without stems: {imported.Kit.Names.Count} stems, {imported.Grid.BeatTimes.Count} beats, {imported.Refine.Sections?.Count ?? 0} sections, without-drums plays {Path.GetFileName(nodrums?.Path ?? "nothing")}; separation cached: {studio.State.Stems.Has(imported.Refine.AudioHash ?? "")}");
                     File.WriteAllLines(log, lines);
                     window.Close();
                     return;

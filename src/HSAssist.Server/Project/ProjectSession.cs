@@ -40,8 +40,21 @@ public sealed partial class ProjectSession
         OutDir = outDir;
         Mix = result.Mix;
         DetectedGrid = result.Alignment.Grid;
-        Drums = result.DrumStem;
-        Kit = result.Kit;
+        // The stems stay in the shared cache and are read when a feature needs one (a project without
+        // stems has none: the song stands in for the drums).
+        bool cached = cache.Has(hash);
+        var drums = new WeakReference<AudioBuffer>(result.DrumStem);
+        _drums = () =>
+        {
+            lock (drums)
+            {
+                if (drums.TryGetTarget(out var known) && known.Length > 1) return known;
+                var read = cached ? cache.ReadStem(hash, "drums") : Mix;
+                drums.SetTarget(read);
+                return read;
+            }
+        };
+        Kit = new LazyStems([.. result.Kit.Names], name => cached ? cache.ReadStem(hash, "kit_" + name) : result.Kit[name]);
         V1Hits = result.TranscribedHits;
         Refine = refine;
         Refine.SongPath = audioPath;
@@ -69,8 +82,10 @@ public sealed partial class ProjectSession
     /// <summary>The project's timing in osu!'s terms, or null while it follows the detected beats.</summary>
     public TimingMap? Timing { get; private set; }
     public string TimingPath => Path.Combine(OutDir, "timing.json");
-    public AudioBuffer Drums { get; }
-    public StemSet Kit { get; }
+    private readonly Func<AudioBuffer> _drums;
+    /// <summary>The drum stem, decoded when read (see <see cref="LazyStems"/>).</summary>
+    public AudioBuffer Drums => _drums();
+    public LazyStems Kit { get; }
     /// <summary>The kit stems' onsets (for projects from before placed-only hits: the old transcription, read by their upgrade).</summary>
     public IReadOnlyList<DrumHit> V1Hits { get; }
     public RefineFile Refine { get; private set; }
@@ -95,7 +110,11 @@ public sealed partial class ProjectSession
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
         progress.Report(new PipelineProgress("Read the stems", 0));
-        var stems = cache.TryLoad(hash);
+        // Names only when the transcription and grid are saved too (nothing to work out again): the
+        // stems are decoded later, one at a time, when something reads them. A project without
+        // sections still needs them all (its sections are suggested from them).
+        bool needAudio = !File.Exists(refinePath) || refine.Sections is not { Count: > 0 };
+        var stems = (needAudio ? null : cache.TryLoadNames(hash)) ?? cache.TryLoad(hash);
         progress.Report(new PipelineProgress("Read the stems", 1, stems is null ? "not separated yet" : null));
         // A project imported without stems separates nothing (stems already in the shared cache are
         // still used: they cost nothing), and leaves the cache without stems; its grid is kept.

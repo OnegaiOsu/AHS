@@ -33,7 +33,11 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     private int _outputLatency;
     private string? _error;
     private readonly Dictionary<string, Instance> _instances = [];
-    private readonly Dictionary<string, (DateTime Modified, float[][] Data)> _audio = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Decoded files, shared by every engine in the host (playback's and the MP3 render's throwaway one,
+    /// which reads the same song and stems): requests run one at a time on the host's UI thread.
+    /// </summary>
+    private static readonly Dictionary<string, (DateTime Modified, float[][] Data)> _audio = new(StringComparer.OrdinalIgnoreCase);
     private readonly Stopwatch _sinceState = Stopwatch.StartNew();
 
     /// <summary>The live instance of a lane device (lane/device id), for its editor window and parameter list.</summary>
@@ -164,6 +168,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     }
 
     public bool DeviceOpen => _output is not null;
+    public bool HasMixer => _mixer is not null;
+    public bool Playing => _mixer?.Playing == true;
 
     public void Close()
     {
@@ -172,7 +178,6 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         _outputChoice = null;
         foreach (var i in _instances.Values) Release(i);
         _instances.Clear();
-        _audio.Clear();
     }
 
     private LiveMixer Mixer => _mixer ?? throw new InvalidOperationException("The live output is not open.");
@@ -258,6 +263,11 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             SongSeconds = a.SongSeconds, MaxLatency = maxLatency,
         };
         mixer.Load(prepared);
+        // Long files this arrangement does not play (a song or stems from before a mode or stem change)
+        // leave the cache: the arrangement before keeps its own until the audio thread lets it go.
+        var playing = new HashSet<string>(a.Stems.Select(s => s.Path).Append(a.Song ?? "").Concat(a.Hits.Select(h => h.Sample ?? "")), StringComparer.OrdinalIgnoreCase);
+        foreach (var stale in _audio.Where(kv => !playing.Contains(kv.Key) && kv.Value.Data[0].Length > rate * 5).Select(kv => kv.Key).ToList())
+            _audio.Remove(stale);
         // Instances no longer in any lane go once the audio thread has moved to the new arrangement.
         var gone = _instances.Where(kv => !used.Contains(kv.Key)).ToList();
         foreach (var (key, _) in gone) _instances.Remove(key);

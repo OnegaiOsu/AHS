@@ -273,6 +273,14 @@ internal sealed class Plugins(Control ui) : IDisposable
     /// <summary>An arrangement through a throwaway offline engine, so playback on the real output carries on.</summary>
     private object? LiveRender(LiveRenderArgs args)
     {
+        // Stopped: playback's own instances render it (a heavy chain is not loaded a second time).
+        if (args.OnLive && Live.HasMixer && !Live.Playing)
+        {
+            Live.ReleaseOutput();
+            Live.Load(args.Arrangement);
+            Live.SetMix(args.Mix);
+            return Live.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output));
+        }
         using var engine = new Live.LiveEngine(Ui);
         engine.Open(new LiveOutput("offline"));
         engine.Load(args.Arrangement);
