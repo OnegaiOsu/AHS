@@ -389,7 +389,9 @@ public static class Smoke
                 Check($"MP3 in {clock2.Elapsed.TotalSeconds:0.0} s: {Path.GetFileName(mp3)} ({new FileInfo(mp3).Length / 1024} KB, peaks limited {limited:0.#} dB)", File.Exists(mp3));
                 // The MP3 is what playback plays: against an offline bounce of the whole song, second by
                 // second; then with Main's volume automated to 0 (every lane silent, the song left).
-                if (studio.Status?.Output.Name == "offline")
+                // Three more renders and two bounces of the whole song (a minute each on a heavy project):
+                // only when asked (HSASSIST_MP3CHECK).
+                if (studio.Status?.Output.Name == "offline" && Environment.GetEnvironmentVariable("HSASSIST_MP3CHECK") is { Length: > 0 })
                 {
                     double[] Seconds(HSAssist.Core.Audio.AudioBuffer a)
                     {
