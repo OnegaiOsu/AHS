@@ -99,7 +99,11 @@ public static class Smoke
         Check("add a hit", On(b, empty - 0.01, empty + 0.01).Count == 1);
         var added = p.Hits.First(h => h.Instrument == b && Math.Abs(h.OutputTime - empty) < 0.01);
         editing.MoveHit(b, added.Time, editing.SnapTime(empty + 0.5), copy: false);
-        Check("move it half a second", On(b, empty - 0.01, empty + 0.01).Count == 0 && On(b, empty + 0.4, empty + 0.6).Count == 1);
+        double target = editing.SnapTime(empty + 0.5);       // on the grid: how far depends on the song's tempo
+        bool moved = On(b, empty - 0.01, empty + 0.01).Count == 0 && On(b, target - 0.01, target + 0.01).Count == 1;
+        if (!moved)
+            line($"    move detail: added at {empty:0.000} (hit time {added.Time:0.000}, output {added.OutputTime:0.000}), to {editing.SnapTime(empty + 0.5):0.000}; now {string.Join(", ", p.Hits.Where(h => h.Instrument == b && h.OutputTime > empty - 1 && h.OutputTime < empty + 1).Select(h => $"{h.Time:0.000}/{h.OutputTime:0.000}{(h.Silent ? " silent" : "")}"))}; song {p.Mix.DurationSeconds:0.000} s");
+        Check($"move it half a second (onto the grid at {target - empty:0.000} s later)", moved);
         studio.Undo();
         studio.Undo();
         Check($"undo both: {p.Hits.Count} hits", p.Hits.Count == all);
@@ -482,8 +486,11 @@ public static class Smoke
             autoFile.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
             HSAssist.Server.Chains.RemoveDevice(p, lane2, util.Id);
             if (unautomated is not null && automated is not null)
-                Check($"Utility gain automated to -12 dB on {lane2}: export {unautomated.ExportDb:0.0} -> {automated.ExportDb:0.0} dB, live {unautomated.LiveDb:0.0} -> {automated.LiveDb:0.0} dB, live vs export difference {automated.ResidualDb:0.0} dB",
-                      Math.Abs(unautomated.ExportDb - automated.ExportDb - 12) < 1 && Math.Abs(unautomated.LiveDb - automated.LiveDb - 12) < 1 && automated.ResidualDb < -30);
+                Check($"Utility gain automated to -12 dB on {lane2}: export {unautomated.ExportDb:0.0} -> {automated.ExportDb:0.0} dB, live {unautomated.LiveDb:0.0} -> {automated.LiveDb:0.0} dB, live vs export difference {automated.ResidualDb:0.0} dB ({unautomated.ResidualDb:0.0} dB without it)",
+                      // The gain changes must match; the live-vs-export difference only must not grow with the automation
+                      // (a lane whose chain holds a limiter or a compressor never nulls deeply: each hit is rendered alone).
+                      Math.Abs(unautomated.ExportDb - automated.ExportDb - 12) < 1 && Math.Abs(unautomated.LiveDb - automated.LiveDb - 12) < 1
+                      && automated.ResidualDb < Math.Max(-30, unautomated.ResidualDb + 3));
             else line($"  no {lane2} hits at 20-28 s: built-in automation not compared");
             var v = HSAssist.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
             Check($"Main automation on a lane: volume 80 x 50 % = {v.Volume}, pan 0.5 + 0.75 = {v.Pan}, pitch 2 - 1 = {v.Pitch}", v is { Volume: 40, Pan: 1, Pitch: 1 });
@@ -806,6 +813,13 @@ public static class Smoke
                                   ?? pars.Parameters.First(x => x.Automatable);
                         var autoPath = HSAssist.Server.AutomationEndpoints.PathOf(p);
                         var auto = HSAssist.Core.Automation.AutomationFile.Load(autoPath);
+                        // Live before any automation, for the stale-value check below.
+                        studio.SetLevel(Studio.GlobalKey, 1);
+                        studio.Engine.Prepare(p);
+                        studio.Engine.SetMix(p, studio.Mix());
+                        string firstWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-first.wav");
+                        Thread.Sleep(2500);
+                        studio.Engine.Bounce(start, 2, firstWav);
                         auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([new(0, 0)], 0, vol.Title, vol.Default));
                         auto.Save(autoPath);
                         var quiet = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
@@ -814,15 +828,18 @@ public static class Smoke
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix());
                         string liveWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-auto.wav"), plainWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-plain.wav");
+                        Thread.Sleep(2500);          // the reloaded instrument loads its sounds in the background
                         studio.Engine.Bounce(start, 2, liveWav);
                         auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
                         auto.Save(autoPath);
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix());
+                        Thread.Sleep(2500);
                         studio.Engine.Bounce(start, 2, plainWav);
                         studio.SetLevel(Studio.GlobalKey, 0);
                         double LivePeak(string f) { double v = HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x)); File.Delete(f); return v; }
-                        double liveAuto = LivePeak(liveWav), livePlain = LivePeak(plainWav);
+                        double liveAuto = LivePeak(liveWav), livePlain = LivePeak(plainWav), liveFirst = LivePeak(firstWav);
+                        line($"    live before the automation {20 * Math.Log10(liveFirst + 1e-9):0.0} dBFS, with it {20 * Math.Log10(liveAuto + 1e-9):0.0}, after it was removed {20 * Math.Log10(livePlain + 1e-9):0.0}");
                         line($"    for reference, live (offline bounce): '{vol.Title}' at 0 gives {20 * Math.Log10(liveAuto + 1e-9):0.0} dBFS against {20 * Math.Log10(livePlain + 1e-9):0.0} dBFS (a {20 * Math.Log10((liveAuto + 1e-9) / (livePlain + 1e-9)):0.0} dB change)");
                         auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
                         auto.Save(autoPath);

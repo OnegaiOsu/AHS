@@ -22,6 +22,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         public required LiveChainDevice Device;
         public required string Plugin;       // path|classId
         public required string AppliedState;
+        /// <summary>Parameters the last arrangement's automation set on this instance.</summary>
+        public HashSet<uint> Automated = [];
     }
 
     private IWavePlayer? _output;
@@ -203,6 +205,25 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         {
             lane.Delay = maxLatency - lane.Latency;
             lane.DelayLine = new float[Math.Max(1, lane.Delay) * 2];
+        }
+        // A parameter automated before and not any more would keep its last automated value (the
+        // instance lives on between loads): the device's saved state is loaded again to put it back.
+        var automatedNow = new Dictionary<string, HashSet<uint>>();
+        foreach (var h in a.Hits)
+            if (h.Lane >= 0 && h.Lane < a.Lanes.Count)
+                foreach (string k in (h.Parameters ?? []).Keys)
+                    if (k.Split(':') is [var deviceId, var id] && uint.TryParse(id, out uint pid))
+                    {
+                        string key = Key(a.Lanes[h.Lane].Id, deviceId);
+                        if (!automatedNow.TryGetValue(key, out var set)) automatedNow[key] = set = [];
+                        set.Add(pid);
+                    }
+        foreach (var (key, instance) in _instances)
+        {
+            var now = automatedNow.GetValueOrDefault(key) ?? [];
+            if (instance.Automated.Except(now).Any() && instance.Device.Plugin is { } plugin && instance.AppliedState.Length > 0)
+                plugin.LoadState(Convert.FromBase64String(instance.AppliedState));
+            instance.Automated = now;
         }
         var hits = a.Hits.Select(h =>
         {
