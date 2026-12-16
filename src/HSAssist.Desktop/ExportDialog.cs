@@ -127,7 +127,7 @@ public sealed class ExportDialog : Window
             set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
             sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
             var instrument = Chains.Load(p).Of(track.Lane).Instrument;
-            string what = track.Muted ? "muted: not exported" : instrument is null ? "no instrument: not exported" : $"{instrument.Name}, notes bounced";
+            string what = track.Muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
             _root.Children.Add(Row(new TextBlock { Text = track.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
                                    Look.Dim($"{MidiTracks.Played(track).Count} notes", 12), set, sound, Look.Dim(what, 11)));
         }
@@ -138,7 +138,7 @@ public sealed class ExportDialog : Window
         foreach (var section in p.Refine.Sections is { Count: > 0 } sections ? sections.Select(x => (x.Name, x.FirstBar, x.LastBar)).ToList() : [("Song", 1, 0)])
         {
             string? picked = s.Hitnormals.TryGetValue(section.FirstBar, out var f) ? f : null;
-            var pick = new Button { Content = picked is null ? "Skin" : Path.GetFileName(picked), MinWidth = 160 };
+            var pick = new Button { Content = Icons.WithLabel(picked is null ? "folder" : "sample", picked is null ? "Skin" : Path.GetFileName(picked), 13), MinWidth = 160, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left };
             ToolTip.SetTip(pick, picked ?? "Pick a sample");
             pick.Click += async (_, _) =>
             {
@@ -150,12 +150,11 @@ public sealed class ExportDialog : Window
                 if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
                 Update(s with { Hitnormals = new(s.Hitnormals) { [section.FirstBar] = path } });
             };
-            var skin = new Button { Content = "Skin", IsEnabled = picked is not null };
-            ToolTip.SetTip(skin, "Back to the skin's hitnormal");
+            var skin = Icons.On(new Button { IsEnabled = picked is not null, Padding = new Thickness(7, 5) }, "close", "Back to skin", 12);
             skin.Click += (_, _) => { var next = new Dictionary<int, string>(s.Hitnormals); next.Remove(section.FirstBar); Update(s with { Hitnormals = next }); };
             string bars = section.LastBar > 0 ? $"bars {section.FirstBar}–{section.LastBar}" : "whole song";
             _root.Children.Add(Row(new TextBlock { Text = section.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Look.Dim(bars, 12), pick, skin));
+                                   new TextBlock { Text = bars, FontSize = 12, Foreground = Look.MutedBrush, Width = 84, VerticalAlignment = VerticalAlignment.Center }, pick, skin));
         }
 
         // ---- Options ----
