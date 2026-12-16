@@ -1032,6 +1032,29 @@ public static class Smoke
                         double exportChange = 20 * Math.Log10(quietPeak / loudPeak), liveChange = 20 * Math.Log10((liveAuto + 1e-9) / (livePlain + 1e-9));
                         line($"  {(exportChange < -30 ? "ok  " : "FAIL")} instrument automation rendered into the export ({exportChange:0.0} dB): '{vol.Title}' at 0 gives {20 * Math.Log10(quietPeak + 1e-9):0.0} dBFS against {20 * Math.Log10(loudPeak):0.0} dBFS");
                     }
+                    // Freeze: the track rendered to audio, which then plays instead of the instrument.
+                    {
+                        static double PeakOf(string f) => HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x));
+                        studio.SetLevel(Studio.GlobalKey, 1);
+                        studio.Silenced = [.. p.Instruments];
+                        studio.PreviewLevel("song", 0);
+                        string live = Path.Combine(Path.GetTempPath(), "hsassist-freeze-live.wav"), frozenPlay = Path.Combine(Path.GetTempPath(), "hsassist-freeze-play.wav");
+                        studio.Engine.Prepare(p); studio.Engine.SetMix(p, studio.Mix());
+                        Thread.Sleep(1500);
+                        studio.Engine.Bounce(start, 3, live);
+                        var fc = Stopwatch.StartNew();
+                        Task.Run(() => studio.Engine.Freeze(p, track.Id)).Wait();
+                        long freezeMs = fc.ElapsedMilliseconds;
+                        studio.Midi.SetFrozen(track.Id, true);
+                        studio.Engine.Prepare(p); studio.Engine.SetMix(p, studio.Mix());
+                        studio.Engine.Bounce(start, 3, frozenPlay);
+                        string file = HSAssist.Server.MidiTracks.FrozenPath(p, track.Id);
+                        double liveA = PeakOf(live), frozenA = PeakOf(frozenPlay), seconds = HSAssist.Core.Audio.AudioFile.Read(file).Length / 48000.0;
+                        line($"  {(File.Exists(file) && Math.Abs(20 * Math.Log10(frozenA / liveA)) < 1.5 ? "ok  " : "FAIL")} freeze in {freezeMs} ms: {seconds:0} s of audio; playing it {20 * Math.Log10(frozenA + 1e-9):0.0} dBFS against the instrument's {20 * Math.Log10(liveA + 1e-9):0.0} dBFS");
+                        studio.Midi.SetFrozen(track.Id, false);
+                        studio.SetLevel(Studio.GlobalKey, 0);
+                        File.Delete(live); File.Delete(frozenPlay);
+                    }
                     studio.Midi.Mute(track.Id);
                     int muted = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), false, studio.Plugins, renders, 99).Count;
                     line($"  {(muted == 0 ? "ok  " : "FAIL")} a muted MIDI track exports nothing ({muted} layers)");

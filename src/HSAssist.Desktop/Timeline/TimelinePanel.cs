@@ -447,11 +447,18 @@ public sealed class TimelinePanel : Grid
         var activator = Chip(number.ToString(), !track.Muted, colour, "Track on/off", () => { _studio.Midi.Mute(track.Id); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(lane), Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane); Rebuild(); });
         var remove = Chip("icon:close", false, Look.AccentBrush, "Remove track", () => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); });
+        // Freeze: the instrument rendered to audio, which plays instead (lighter); again to unfreeze.
+        var freeze = Chip("❄", track.Frozen, Look.AccentBrush, track.Frozen ? "Frozen: click to unfreeze" : "Freeze (render to audio)", async () =>
+        {
+            if (track.Frozen) _studio.UnfreezeMidi(track.Id);
+            else await _studio.FreezeMidi(track.Id);
+            Rebuild();
+        });
         // As a lane's head: number, S; volume and pan beside the instrument; clips and notes under it.
         void PickColour(Control at) => Swatches.Picker(hex => { _studio.Midi.SetColour(track.Id, hex); Rebuild(); }).ShowAt(at);
-        var head = HeadFrame(lane, colour, PickColour, Controls(activator, solo, remove), name,
+        var head = HeadFrame(lane, colour, PickColour, Controls(activator, solo, freeze, remove), name,
             Line(Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins"), Volume(lane, 1), PanBox(lane)),
-            Detail($"{track.Clips?.Count ?? 0} clips · {notes} notes"));
+            Detail(track.Frozen ? $"frozen · {notes} notes (edits play after unfreezing)" : $"{track.Clips?.Count ?? 0} clips · {notes} notes"));
         head.PointerPressed += (_, e) =>
         {
             if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == lane) return;

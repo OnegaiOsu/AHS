@@ -322,8 +322,45 @@ public sealed class NativeEngine : IDisposable
         return text.ToString();
     }
 
-    private LiveMix LiveMixOf(ProjectSession p, MixState mix) =>
-        new(mix.Master, mix.Song, mix.Pattern, mix.Stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans);
+    private LiveMix LiveMixOf(ProjectSession p, MixState mix)
+    {
+        // A frozen MIDI track plays its audio as a stem, at its fader and the lanes' bus (Main's box).
+        var stems = new Dictionary<string, double>(mix.Stems, StringComparer.OrdinalIgnoreCase);
+        foreach (var track in MidiTracks.Load(p).Tracks.Where(t => t.Frozen && t.Id != _rendering))
+            stems[$"frozen:{track.Id}"] = track.Muted || mix.MutedLanes.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) ? 0
+                : mix.Lanes.GetValueOrDefault(track.Lane, 1) * mix.Pattern;
+        return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans);
+    }
+
+    /// <summary>The MIDI track being frozen: its instrument plays, not its frozen audio.</summary>
+    private string? _rendering;
+
+    /// <summary>
+    /// Freezes a MIDI track: the track alone (its instrument, devices with their automation, pan, Main's
+    /// devices and automation; not its fader) rendered over the song into its frozen file on the host's
+    /// own offline engine. Progress comes as <see cref="RenderProgress"/>; <see cref="CancelRender"/> stops it.
+    /// </summary>
+    public void Freeze(ProjectSession p, string trackId)
+    {
+        var track = MidiTracks.Load(p).Tracks.FirstOrDefault(t => t.Id == trackId) ?? throw new InvalidOperationException("No such MIDI track.");
+        string wav = MidiTracks.FrozenPath(p, trackId), temp = wav + ".part";
+        Directory.CreateDirectory(Path.GetDirectoryName(wav)!);
+        var others = p.Instruments.Concat(MidiTracks.Load(p).Tracks.Where(t => t.Id != trackId).Select(t => t.Lane)).ToList();
+        var alone = new MixState("pattern", null, false, 1, 0, 1, [], new() { [track.Lane] = 1 }, others, null);
+        LiveArrangement arrangement;
+        lock (_gate)
+        {
+            int was = _rate;
+            _rate = 48000;
+            _rendering = trackId;
+            try { arrangement = Arrangement(p, alone, 48000); }
+            finally { _rate = was; _rendering = null; }
+        }
+        var mix = new LiveMix(1, 0, 1, [], new() { [track.Lane] = 1 }, others, null, false);
+        Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement with { Stems = [] }, mix, 0, p.Mix.DurationSeconds + 2, temp), TimeSpan.FromSeconds(1800))
+            .GetAwaiter().GetResult();
+        File.Move(temp, wav, overwrite: true);
+    }
 
     /// <summary>Builds the host's arrangement from the project and sends it (the host keeps instances that did not change).</summary>
     /// <summary>Arrangements sent to the host, and how long the last one took (built here and loaded there), ms.</summary>
@@ -468,6 +505,13 @@ public sealed class NativeEngine : IDisposable
         // MIDI tracks: lanes whose instrument plays each note at its own pitch, length and velocity.
         foreach (var track in MidiTracks.Load(p).Tracks)
         {
+            // Frozen: its audio plays as a stem (its instrument is not loaded).
+            if (track.Frozen && track.Id != _rendering)
+            {
+                string frozen = MidiTracks.FrozenPath(p, track.Id);
+                if (File.Exists(frozen)) stems.Add(new LiveTrack($"frozen:{track.Id}", Decoded(frozen, 1)));
+                continue;
+            }
             var chain = chains.Of(track.Lane);
             if (chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
             var devices = chain.Devices.Where(d => LaneChain.Installed(d))

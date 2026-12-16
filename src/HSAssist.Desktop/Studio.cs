@@ -101,6 +101,29 @@ public sealed class Studio : IDisposable
         }
     }
 
+    /// <summary>
+    /// Freezes a MIDI track (a job with progress and Cancel): its instrument and devices rendered to
+    /// audio, which then plays instead (the instrument is not loaded). Returns whether it froze.
+    /// </summary>
+    public async Task<bool> FreezeMidi(string trackId)
+    {
+        if (Project is not { } p) return false;
+        bool? done = await RunJob($"Freezing {Midi.Track(trackId)?.Name ?? trackId}", (progress, _) =>
+        {
+            void Report(double f) => progress.Report(f);
+            Engine.RenderProgress += Report;
+            try { Engine.Freeze(p, trackId); return (bool?)true; }
+            finally { Engine.RenderProgress -= Report; }
+        }, onCancel: Engine.CancelRender);
+        if (done != true) return false;
+        Midi.SetFrozen(trackId, true);
+        Changed();
+        return true;
+    }
+
+    /// <summary>Back to the instrument (the frozen audio is kept until the next freeze).</summary>
+    public void UnfreezeMidi(string trackId) { Midi.SetFrozen(trackId, false); Changed(); }
+
     /// <summary>Stops the running export or bounce.</summary>
     public void CancelJob()
     {

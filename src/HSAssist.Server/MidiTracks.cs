@@ -20,7 +20,8 @@ public sealed record MidiClip(string Id, double Start, double Length, List<MidiN
 /// instruments such as Serum against the song; it is not part of the osu! export.
 /// </summary>
 /// <remarks><see cref="Notes"/> is only read: tracks saved before clips had their notes there in song time.</remarks>
-public sealed record MidiTrack(string Id, string Name, List<MidiClip>? Clips = null, bool Muted = false, List<MidiNote>? Notes = null, string? Colour = null)
+public sealed record MidiTrack(string Id, string Name, List<MidiClip>? Clips = null, bool Muted = false, List<MidiNote>? Notes = null, string? Colour = null,
+                               bool Frozen = false)
 {
     public string Lane => $"midi:{Id}";
 }
@@ -35,6 +36,9 @@ public static class MidiTracks
     private static readonly object Gate = new();
 
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
+
+    /// <summary>A frozen track's audio: its instrument, devices and automation rendered over the song.</summary>
+    public static string FrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", $"{trackId}.wav");
 
     public static MidiFileModel Load(ProjectSession p)
     {

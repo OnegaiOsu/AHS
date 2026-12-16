@@ -80,6 +80,9 @@ public sealed class MidiStore(Studio studio)
 
     public void Remove(string id) { Checkpoint(); Tracks = Tracks.Where(t => t.Id != id).ToList(); Write(); }
     public void Rename(string id, string name) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Name = name } : t).ToList(); Write(); }
+    /// <summary>Frozen (its rendered audio plays) or not; the audio stays on disk either way.</summary>
+    public void SetFrozen(string id, bool frozen) { Tracks = Tracks.Select(t => t.Id == id ? t with { Frozen = frozen } : t).ToList(); Write(); }
+
     /// <summary>The track's colour (#RRGGBB; null: the MIDI colour), one undo step.</summary>
     public void SetColour(string id, string? hex) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Colour = hex } : t).ToList(); Write(); }
 
