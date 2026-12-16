@@ -16,7 +16,7 @@ public sealed class GridBar : StackPanel
     private readonly Editing _editing;
     private readonly ComboBox _size = new() { Classes = { "compact" }, Height = 22, Width = 78, ItemsSource = Choices.Select(c => c.Label).ToList() };
     private readonly ToggleButton _triplet = new() { Content = "T", Padding = new Thickness(7, 0), Height = 22, MinHeight = 0, FontSize = 11 };
-    private readonly ToggleButton _snap = new() { Content = "Snap", Padding = new Thickness(7, 0), Height = 22, MinHeight = 0, FontSize = 11 };
+    private readonly ToggleButton _snap = new() { Content = Icons.Get("snap", 13), Padding = new Thickness(6, 0), Height = 22, MinHeight = 0 };
     private bool _showing;
 
     public GridBar(Editing editing)
@@ -29,9 +29,9 @@ public sealed class GridBar : StackPanel
         Children.Add(_size);
         Children.Add(_triplet);
         Children.Add(_snap);
-        ToolTip.SetTip(_size, "Grid: Auto follows the zoom; or a fixed note value (Ctrl+1 narrower, Ctrl+2 wider, Ctrl+5 Auto)");
-        ToolTip.SetTip(_triplet, "Triplet grid: 1/8T, 1/16T, 1/32T (Ctrl+3)");
-        ToolTip.SetTip(_snap, "Snap to the grid (Ctrl+4)");
+        ToolTip.SetTip(_size, "Grid (Ctrl+1/2, Ctrl+5: Auto)");
+        ToolTip.SetTip(_triplet, "Triplets (Ctrl+3)");
+        ToolTip.SetTip(_snap, "Snap (Ctrl+4)");
         _size.SelectionChanged += (_, _) => Apply();
         _triplet.Click += (_, _) => Apply();
         _snap.Click += (_, _) => Apply();

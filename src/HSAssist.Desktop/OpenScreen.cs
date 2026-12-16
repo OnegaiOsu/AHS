@@ -30,7 +30,7 @@ public sealed class OpenScreen : Border
                 row.Children.Add(when);
                 var text = new StackPanel { Spacing = 1 };
                 text.Children.Add(Look.Label(p.Name, 14, FontWeight.SemiBold));
-                text.Children.Add(Look.Dim(p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : "no lanes yet", 11));
+                text.Children.Add(Look.Dim(p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : "no lanes", 11));
                 row.Children.Add(text);
                 return row;
             }),
@@ -42,21 +42,20 @@ public sealed class OpenScreen : Border
 
         var openButton = new Button { Content = "Open", Classes = { "primary" }, IsEnabled = projects.Count > 0 };
         openButton.Click += (_, _) => OpenSelected();
-        var importButton = new Button { Content = "Import a song…" };
-        ToolTip.SetTip(importButton, "Copies the song into a new project (the original is never changed) and splits its stems");
+        var importButton = new Button { Content = Icons.WithLabel("plus", "Import a song…") };
+        ToolTip.SetTip(importButton, "The original file is not changed");
         importButton.Click += (_, _) => import();
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(openButton);
         buttons.Children.Add(importButton);
         // Stem separation is the GPU's work on import; off, a song imports in seconds on any computer.
         var stems = new CheckBox { Content = "Split stems on import", IsChecked = HSAssist.Server.AppSettings.Load().SeparateStems, VerticalAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(stems, "Drum and kit stems for the stem lanes (an NVIDIA GPU makes it quick). Off: no stems, the song plays whole");
+        ToolTip.SetTip(stems, "Drum and kit stems (uses the GPU)");
         stems.IsCheckedChanged += (_, _) => (HSAssist.Server.AppSettings.Load() with { SeparateStems = stems.IsChecked == true }).Save();
         buttons.Children.Add(stems);
 
         var column = new StackPanel { Spacing = 12, Width = 640, HorizontalAlignment = HorizontalAlignment.Center };
         column.Children.Add(Look.Label("HSAssist", 26, FontWeight.SemiBold));
-        column.Children.Add(Look.Dim("Place your own drum samples on a song's beat grid, hear them live through your plug-ins, and export osu! hitsounds.", 13));
         column.Children.Add(new Border { Height = 8 });
         column.Children.Add(Look.Label(projects.Count == 0 ? "No projects yet" : $"Projects ({projects.Count})", 14, FontWeight.SemiBold));
         if (projects.Count > 0) column.Children.Add(list);

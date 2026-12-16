@@ -189,7 +189,7 @@ public sealed class MainWindow : Window
 
     private void ExportMidi()
     {
-        try { string file = _studio.ExportMidi(); _status.Say($"MIDI written: {Path.GetFileName(file)} (with song_aligned_to_midi.wav: put both at bar 1)", info: true, reveal: file); }
+        try { string file = _studio.ExportMidi(); _status.Say($"MIDI written: {Path.GetFileName(file)}", info: true, reveal: file); }
         catch (Exception e) when (e is InvalidOperationException or IOException) { _status.Say(e.Message); }
     }
 
@@ -201,7 +201,7 @@ public sealed class MainWindow : Window
             try
             {
                 var (path, limited) = _studio.ExportMp3();
-                _studio.Say($"MP3 written: {Path.GetFileName(path)}{(limited > 0 ? $" (peaks limited by up to {limited:0.#} dB so it does not clip)" : "")}", info: true, reveal: path);
+                _studio.Say($"MP3 written: {Path.GetFileName(path)}{(limited > 0 ? $" (limited {limited:0.#} dB)" : "")}", info: true, reveal: path);
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or System.Runtime.InteropServices.COMException) { _studio.Say(e.Message); }
         });
@@ -296,19 +296,26 @@ public sealed class TransportBar : Border
     private readonly Studio _studio;
     private readonly Func<double> _cursor;
     private readonly Func<ProjectView?> _view;
-    private readonly Button _play = new() { Content = "▶ Play", Classes = { "primary" }, MinWidth = 84 };
+    private readonly Button _play = new() { Content = Icons.Get("play", 15), Classes = { "primary" }, MinWidth = 40, Padding = new Thickness(10, 5) };
     private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 15, VerticalAlignment = VerticalAlignment.Center, MinWidth = 190 };
     private readonly TextBlock _tempo = Look.Dim("");
-    private readonly Button _undo = new() { Content = "Undo" }, _redo = new() { Content = "Redo" };
-    private readonly Avalonia.Controls.Primitives.ToggleButton _loop = new() { Content = "Loop" }, _follow = new() { Content = "Follow", IsChecked = true }, _click = new() { Content = "Click" },
-        _countIn = new() { Content = "Count-in" }, _ghosts = new() { Content = "Ghosts", IsChecked = true },
-        _rec = new() { Content = "● Rec" }, _recQuantise = new() { Content = "Q" };
+    private readonly Button _undo = Icons.On(new Button { Padding = new Thickness(7, 5) }, "undo", "Undo (Ctrl+Z)"), _redo = Icons.On(new Button { Padding = new Thickness(7, 5) }, "redo", "Redo (Ctrl+Y)");
+    private readonly Avalonia.Controls.Primitives.ToggleButton _loop = Tool("loop", "solid"), _follow = Tool("follow", on: true), _click = Tool("metronome"),
+        _countIn = Tool("count-in"), _ghosts = Tool("ghost", on: true), _rec = Tool("record", "rec"), _recQuantise = Tool("quantise");
+
+    /// <summary>An icon-only transport toggle (its tooltip is set where it is wired).</summary>
+    private static Avalonia.Controls.Primitives.ToggleButton Tool(string icon, string? style = null, bool on = false)
+    {
+        var t = new Avalonia.Controls.Primitives.ToggleButton { Content = icon == "record" ? Icons.Get(icon, 12, Look.RecordBrush) : Icons.Get(icon, 15), IsChecked = on, Padding = new Thickness(7, 5) };
+        if (style is not null) t.Classes.Add(style);
+        return t;
+    }
     /// <summary>The master volume (Main's volume box, kept with the project), as a lane's box.</summary>
     private readonly ContentControl _masterBox = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _masterLabel = Look.Dim("Global", 12);
 
     /// <summary>Live's Re-Enable Automation: lit while any automated control is overridden by hand.</summary>
-    private readonly Button _reenable = new() { Content = "Re-enable automation", IsVisible = false };
+    private readonly Button _reenable = new() { Content = "Re-enable", IsVisible = false };
     private readonly TextBlock _live = Look.Dim("");
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
@@ -322,34 +329,34 @@ public sealed class TransportBar : Border
         BorderBrush = Look.LineBrush;
         BorderThickness = new Thickness(0, 0, 0, 1);
         Padding = new Thickness(10, 6);
-        var home = new Button { Content = "HSAssist ▾" };
+        var home = new Button { Content = Icons.WithLabel("menu", "HSAssist") };
         home.Flyout = new MenuFlyout { ItemsSource = menu };
-        var toStart = new Button { Content = "⏮" };
-        ToolTip.SetTip(toStart, "To the start (Home)");
+        var toStart = new Button { Content = Icons.Get("to-start", 14), Padding = new Thickness(7, 5) };
+        ToolTip.SetTip(toStart, "To start (Home)");
         toStart.Click += (_, _) => { if (studio.Project is { } p && studio.Status?.Playing == true) studio.Background(() => studio.Engine.Play(p, 0, studio.Mix()), "Play"); };
         _play.Click += (_, _) => studio.PlayStop(_cursor());
-        ToolTip.SetTip(_play, "Play or stop (Space)");
+        ToolTip.SetTip(_play, "Play / stop (Space)");
         _undo.Click += (_, _) => { studio.Undo(); Undone?.Invoke(); };
         _redo.Click += (_, _) => { studio.Redo(); Undone?.Invoke(); };
-        ToolTip.SetTip(_loop, "Loop switch: loops the brace (Ctrl+L loops the time selection)");
+        ToolTip.SetTip(_loop, "Loop (Ctrl+L)");
         _loop.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) { if (e.Loop is null) e.LoopSelection(_cursor()); else e.SwitchLoop(); } Refresh(); };
-        ToolTip.SetTip(_follow, "Scroll with the playhead while playing (F)");
+        ToolTip.SetTip(_follow, "Follow (F)");
         _follow.Click += (_, _) => { if (_view()?.Timeline.View is { } v) v.Follow = _follow.IsChecked == true; };
         ToolTip.SetTip(_click, "Metronome (O)");
-        ToolTip.SetTip(_countIn, "Count-in: with a lane armed (●), Play starts one bar early with the click");
+        ToolTip.SetTip(_countIn, "Count-in");
         _countIn.Click += (_, _) => studio.CountIn = _countIn.IsChecked == true;
-        ToolTip.SetTip(_rec, "Record (as Live's arrangement record): with it on, playing records the armed lanes (●); each lane's record key is its number unless you pick another (right-click its ●)");
+        ToolTip.SetTip(_rec, "Record");
         _rec.Click += (_, _) =>
         {
             studio.RecordOn = _rec.IsChecked == true;
-            if (studio.RecordOn && !studio.Recording) studio.Say("Arm a lane (its ●) to record into it.", info: true);
+            if (studio.RecordOn && !studio.Recording) studio.Say("Arm a lane to record.", info: true);
         };
-        ToolTip.SetTip(_recQuantise, "Record quantisation: recorded hits land on the grid bar's grid (off: where you tapped; Ctrl+U quantises later)");
+        ToolTip.SetTip(_recQuantise, "Record quantise");
         _recQuantise.Click += (_, _) => studio.QuantiseRecording = _recQuantise.IsChecked == true;
-        ToolTip.SetTip(_ghosts, "Predictions: ghost hits where a bar you filled repeats in the stems (G). Kept with the project");
+        ToolTip.SetTip(_ghosts, "Ghost hits (G)");
         _ghosts.Click += (_, _) => _view()?.Timeline.SetGhostsShown(_ghosts.IsChecked == true);
-        _reenable.Background = new SolidColorBrush(Color.Parse("#e0564e"));
-        _reenable.Foreground = Brushes.Black;
+        _reenable.Background = Look.RecordBrush;
+        _reenable.Foreground = Look.OnLaneBrush;
         _reenable.Click += (_, _) =>
         {
             if (studio.Project is not { } p) return;
@@ -359,11 +366,11 @@ public sealed class TransportBar : Border
             studio.Say($"Automation re-enabled on {n} control{(n == 1 ? "" : "s")}.", info: true);
         };
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
-        var export = new Button { Content = "Export to osu!", Classes = { "primary" } };
-        ToolTip.SetTip(export, "Export the hitsounds to an osu! mapset (Ctrl+Shift+R)");
+        var export = new Button { Content = Icons.WithLabel("export", "Export to osu!"), Classes = { "primary" } };
+        ToolTip.SetTip(export, "Ctrl+Shift+R");
         export.Click += (_, _) => (menu.First(m => m.Header as string == "Export to osu!…")).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
-        var gear = new Button { Content = "Settings" };
-        ToolTip.SetTip(gear, "Audio output and folders (Ctrl+,)");
+        var gear = new Button { Content = Icons.Get("settings", 15), Padding = new Thickness(7, 5) };
+        ToolTip.SetTip(gear, "Settings (Ctrl+,)");
         gear.Click += (_, _) => settings();
         var bar = new DockPanel { LastChildFill = false };
         foreach (var c in new Control[] { home, Gap(12), toStart, Gap(4), _play, Gap(14), _position, Gap(10), _tempo, Gap(14), _loop, Gap(4), _follow, Gap(4), _click, Gap(4), _countIn, Gap(4), _rec, Gap(2), _recQuantise, Gap(4), _ghosts, Gap(10), _reenable })
@@ -383,9 +390,11 @@ public sealed class TransportBar : Border
     /// <summary>Recording now: Rec lights red.</summary>
     public void ShowRecording(bool recording)
     {
-        _rec.Background = recording ? new SolidColorBrush(Color.Parse("#e0564e")) : null;
-        _rec.Foreground = recording ? Brushes.Black : null;
+        _rec.Classes.Set("recording", recording);
+        _rec.Content = Icons.Get("record", 12, recording ? Look.OnLaneBrush : Look.RecordBrush);
     }
+
+    private bool _playing;
 
     public void ToggleClick() { _click.IsChecked = !(_click.IsChecked == true); _studio.Metronome = _click.IsChecked == true; _studio.ApplyMix(); }
 
@@ -408,24 +417,24 @@ public sealed class TransportBar : Border
         {
             const string key = Studio.GlobalKey;
             var box = new Timeline.DragBox(Timeline.DragBox.DbOf(_studio.LevelOf(key, 1)), Timeline.DragBox.Floor, 6, 0, 0.4, Timeline.DragBox.Db, Timeline.DragBox.VolumeFill,
-                                           "Global volume, -inf to +6 dB: the song, the stems and Main together (Main's own box is all the tracks only): drag up or down, double-click for 0 dB") { Width = 44 };
+                                           "Global volume: song + Main (double-click: 0 dB)") { Width = 44 };
             box.Changed += db => _studio.PreviewLevel(key, Timeline.DragBox.LevelOf(db));
             box.Committed += db => _studio.SetLevel(key, Timeline.DragBox.LevelOf(db));
             _masterBox.Content = box;
         }
         int overridden = p is null ? 0 : AutomationEndpoints.OverriddenCount(p);
         _reenable.IsVisible = overridden > 0;
-        ToolTip.SetTip(_reenable, $"{overridden} automated control{(overridden == 1 ? " is" : "s are")} overridden by hand: click to make every one follow its automation again (one control: right-click it)");
+        ToolTip.SetTip(_reenable, $"{overridden} overridden");
         _tempo.Text = p is null ? "" : $"{Tempo(p):0.##} BPM  {p.Grid.BeatsPerBar}/4";
         ShowCursor(_cursor());
     }
 
     public void Show(EngineStatus s)
     {
-        _play.Content = s.Playing ? "■ Stop" : "▶ Play";
+        if (_playing != s.Playing) { _playing = s.Playing; _play.Content = Icons.Get(s.Playing ? "stop" : "play", s.Playing ? 14 : 15); }
         if (s.Playing || _studio.Project is not null) ShowCursor(s.Playing ? s.Position : _cursor());
-        _live.Text = s.Output.Rate > 0 ? $"Live · {s.Output.Name} · {s.Output.Rate / 1000.0:0.#} kHz · {s.Output.LatencyMs:0} ms · CPU {s.Cpu:0}%{(s.Late + s.Overrun > 0 ? $" · {s.Late + s.Overrun} dropouts" : "")}" : "Live · idle";
-        ToolTip.SetTip(_live, s.Late + s.Overrun > 0 ? $"Since the output opened: {s.Late} late callbacks (longest gap {s.MaxGapMs:0} ms), {s.Overrun} callbacks over their time" : "Live playback output");
+        _live.Text = s.Output.Rate > 0 ? $"{s.Output.Rate / 1000.0:0.#} kHz · {s.Output.LatencyMs:0} ms · CPU {s.Cpu:0}%{(s.Late + s.Overrun > 0 ? $" · {s.Late + s.Overrun} dropouts" : "")}" : "";
+        ToolTip.SetTip(_live, s.Late + s.Overrun > 0 ? $"{s.Output.Name}: {s.Late} late (longest gap {s.MaxGapMs:0} ms), {s.Overrun} over time" : s.Output.Name);
     }
 
     public void ShowCursor(double seconds)
@@ -494,7 +503,7 @@ public sealed class StatusBar : Border
         _ = Task.Run(() =>
         {
             var g = HSAssist.Core.Inference.Gpu.Query();
-            Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No NVIDIA GPU found" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
+            Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
     }
 
@@ -503,9 +512,9 @@ public sealed class StatusBar : Border
     {
         _budget.IsVisible = b is not null;
         if (b is null) return;
-        _budget.Content = $"Export: {b.Indices} custom indices, {b.SampleFiles} hitsound files, {b.Moments} moments{(b.Warnings.Count > 0 ? $" · {b.Warnings.Count} warning{(b.Warnings.Count == 1 ? "" : "s")}" : "")}";
+        _budget.Content = $"{b.Indices} indices · {b.SampleFiles} files{(b.Warnings.Count > 0 ? $" · {b.Warnings.Count} warning{(b.Warnings.Count == 1 ? "" : "s")}" : "")}";
         _budget.Foreground = b.Warnings.Count > 0 ? Look.FlagBrush : Look.MutedBrush;
-        ToolTip.SetTip(_budget, string.Join("\n", ["What the osu! export needs, counted as it counts them. Click to open the export.", .. b.Warnings]));
+        ToolTip.SetTip(_budget, string.Join("\n", [$"osu! export: {b.Indices} custom indices, {b.SampleFiles} hitsound files, {b.Moments} moments", .. b.Warnings]));
     }
 
     public void Say(string text, bool info = false, string? reveal = null)

@@ -33,7 +33,7 @@ public sealed class PianoRollView : DockPanel
         SetDock(bar, Dock.Top);
         Children.Add(bar);
         var import = new Button { Content = "Import .mid", Margin = new Thickness(2) };
-        ToolTip.SetTip(import, "A .mid file (all its tracks, its tempo map) as a new clip at the start point's bar");
+        ToolTip.SetTip(import, "Import a .mid as a new clip");
         import.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is not { } top) return;
@@ -54,7 +54,7 @@ public sealed class PianoRollView : DockPanel
         bar.Children.Add(new TextBlock { Text = instrument?.Name ?? "no instrument: double-click one in Plug-ins", Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
         if (clip is null)
         {
-            bar.Children.Add(Look.Dim((track.Clips?.Count ?? 0) == 0 ? "No clips yet: double-click in the track (or drag over it) to make one." : "Click a clip in the track to edit its notes."));
+            bar.Children.Add(Look.Dim((track.Clips?.Count ?? 0) == 0 ? "No clips (double-click the track)" : "No clip selected"));
             bar.Children.Add(import);
             bar.Children.Add(export);
             return;
@@ -92,7 +92,7 @@ public sealed class PianoRollView : DockPanel
         var root = new ComboBox { ItemsSource = Scales.Roots, SelectedItem = keyRoot, Width = 70, Margin = new Thickness(2) };
         var scale = new ComboBox { ItemsSource = Scales.Names, SelectedItem = keyScale, Width = 150, Margin = new Thickness(2) };
         ToolTip.SetTip(root, "Key: its root");
-        ToolTip.SetTip(scale, "Key: its scale; the notes in it are highlighted");
+        ToolTip.SetTip(scale, "Scale");
         void KeyPicked()
         {
             root.IsEnabled = scale.SelectedItem is string sc && sc != Scales.None;
@@ -103,19 +103,19 @@ public sealed class PianoRollView : DockPanel
         root.SelectionChanged += (_, _) => KeyPicked();
         scale.SelectionChanged += (_, _) => KeyPicked();
         root.IsEnabled = keyScale != Scales.None;
-        var play = new Button { Content = "▶ Play", Margin = new Thickness(2) };
+        var play = new Button { Content = Icons.WithLabel("play", "Play", 12), Margin = new Thickness(2) };
         play.Click += (_, _) => studio.Background(() => studio.Engine.Play(p, clip.Start, studio.Mix()), "Play");
         var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 100, Margin = new Thickness(2), FormatString = "0", IsEnabled = false };
-        ToolTip.SetTip(velocity, "Velocity of the selected notes (1-127)");
+        ToolTip.SetTip(velocity, "Velocity");
         roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };
         velocity.ValueChanged += (_, _) => { if (velocity.IsEnabled && velocity.IsFocused) roll.SetVelocity((double)(velocity.Value ?? 100) / 127); };
         // The chord maker: drawing a note places the whole chord on it; "Make chord" turns the selected notes into chords.
         var chord = new ComboBox { ItemsSource = Chords.Names, SelectedIndex = Math.Max(0, Array.IndexOf(Chords.Names, PianoRoll.Chord)), Width = 96, Margin = new Thickness(2) };
-        ToolTip.SetTip(chord, "Chord: drawing a note places this chord on it (Note = one note)");
+        ToolTip.SetTip(chord, "Chord to draw");
         var inversion = new ComboBox { ItemsSource = Chords.Inversions, SelectedIndex = PianoRoll.Inversion, Width = 80, Margin = new Thickness(2) };
-        ToolTip.SetTip(inversion, "Inversion: the lowest notes moved up an octave");
+        ToolTip.SetTip(inversion, "Inversion");
         var make = new Button { Content = "Make chord", Margin = new Thickness(2) };
-        ToolTip.SetTip(make, "Turn each selected note into the chord, with the note as its root");
+        ToolTip.SetTip(make, "Make chords from the selected notes");
         void Picked() { make.IsEnabled = PianoRoll.Chord != Chords.Single; inversion.IsEnabled = Chords.Size(PianoRoll.Chord) > 1; }
         chord.SelectionChanged += (_, _) => { if (chord.SelectedItem is string name) PianoRoll.Chord = name; Picked(); };
         inversion.SelectionChanged += (_, _) => PianoRoll.Inversion = Math.Max(0, inversion.SelectedIndex);
@@ -284,17 +284,17 @@ public sealed class PianoRoll : SkiaControl
         return (c, w, h) =>
         {
             float X(double t) => (float)(Keys + (t - start) / (end - start) * (w - Keys));
-            using var white = new SKPaint { Color = Paints.Bg };
-            using var black = new SKPaint { Color = Paints.Sunken };
-            using var keyWhite = new SKPaint { Color = Paints.Raised };
-            using var keyBlack = new SKPaint { Color = Paints.LineStrong };
+            // Rows: white and black keys' rows; with a key shown, the root's rows tinted, rows out of the key darkest.
+            using var white = new SKPaint { Color = Paints.Sk(Look.KeyIn) };
+            using var black = new SKPaint { Color = Paints.Sk(Look.KeyInBlack) };
+            using var keyWhite = new SKPaint { Color = Paints.Sk(Look.KeyboardWhite) };
+            using var keyBlack = new SKPaint { Color = Paints.Sk(Look.KeyboardBlack) };
             using var line = new SKPaint { Color = Paints.Line };
-            using var label = new SKPaint { Color = Paints.Muted, IsAntialias = true };
-            using var inKey = new SKPaint { Color = Paints.Accent.WithAlpha(38) };
-            using var rootRow = new SKPaint { Color = Paints.Accent.WithAlpha(58) };
-            using var outKey = new SKPaint { Color = SKColors.Black.WithAlpha(70) };
-            using var keyMark = new SKPaint { Color = Paints.Accent };
-            using var rootMark = new SKPaint { Color = Paints.Flag };
+            using var label = new SKPaint { Color = Paints.OnLane, IsAntialias = true };
+            using var rootRow = new SKPaint { Color = Paints.Sk(Look.KeyRoot) };
+            using var outKey = new SKPaint { Color = Paints.Sk(Look.KeyOut) };
+            using var keyMark = new SKPaint { Color = Paints.LineStrong };
+            using var rootMark = new SKPaint { Color = Paints.Accent };
             string? key = _editing.Key;
             bool keyed = Scales.Of(key) is not null;
             for (int pitch = 0; pitch < 128; pitch++)
@@ -305,9 +305,9 @@ public sealed class PianoRoll : SkiaControl
                 c.DrawRect(0, y, Keys - 2, Row - 1, isBlack ? keyBlack : keyWhite);
                 if (keyed)
                 {
-                    // In the key: the row lit and a mark on the key (the root's stronger); out of it: dimmed.
+                    // The root: its row tinted and an accent mark on the key; in the key: a grey mark; out of it: the darkest row.
                     if (Scales.IsRoot(key, pitch)) { c.DrawRect(Keys, y, w - Keys, Row, rootRow); c.DrawRect(Keys - 6, y + 1, 4, Row - 2, rootMark); }
-                    else if (Scales.InKey(key, pitch)) { c.DrawRect(Keys, y, w - Keys, Row, inKey); c.DrawRect(Keys - 6, y + 1, 4, Row - 2, keyMark); }
+                    else if (Scales.InKey(key, pitch)) c.DrawRect(Keys - 6, y + 1, 4, Row - 2, keyMark);
                     else c.DrawRect(Keys, y, w - Keys, Row, outKey);
                 }
                 if (pitch % 12 == 0) { c.DrawText($"{Names[0]}{pitch / 12 - 1}", 3, y + Row - 3, Paints.Small, label); c.DrawRect(Keys, y + Row - 1, w - Keys, 1, line); }
@@ -324,10 +324,10 @@ public sealed class PianoRoll : SkiaControl
             c.DrawRect(X(clip.Start + playsTo), 0, w, h, shade);
             using var accent = new SKPaint { Color = Paints.Accent };
             if (clip.Loop > 0) c.DrawRect(X(clip.Start), 0, X(clip.Start + playsTo) - X(clip.Start), 3, accent);
-            using var ghost = new SKPaint { Color = Paints.Accent.WithAlpha(46) };
+            using var ghost = new SKPaint { Color = Paints.Midi.WithAlpha(60) };
             foreach (var n in passes) c.DrawRect(X(n.Time), (127 - n.Pitch) * Row + 1, Math.Max(3, X(n.Time + n.Length) - X(n.Time) - 1), Row - 2, ghost);
             using var fill = new SKPaint();
-            using var outline = new SKPaint { Color = Paints.Ink, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+            using var outline = new SKPaint { Color = Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f };
             for (int i = 0; i < notes.Count; i++)
             {
                 var n = notes[i];
@@ -335,7 +335,7 @@ public sealed class PianoRoll : SkiaControl
                 if (t + n.Length < start || t > end) continue;
                 float x0 = X(t), x1 = X(t + n.Length), y = (127 - n.Pitch) * Row;
                 bool plays = n.Time >= 0 && n.Time < playsTo;
-                fill.Color = Paints.Accent.WithAlpha((byte)(255 * (plays ? 1 : 0.35) * (0.35 + 0.65 * n.Velocity)));
+                fill.Color = Paints.Midi.WithAlpha((byte)(255 * (plays ? 1 : 0.35) * (0.35 + 0.65 * n.Velocity)));
                 c.DrawRect(x0, y + 1, Math.Max(3, x1 - x0 - 1), Row - 2, fill);
                 if (selected.Contains(i)) c.DrawRect(x0 + 0.5f, y + 0.5f, Math.Max(3, x1 - x0 - 1), Row - 1, outline);
             }
@@ -346,7 +346,7 @@ public sealed class PianoRoll : SkiaControl
                 c.DrawRect((float)Math.Min(b.A.X, b.B.X), (float)Math.Min(b.A.Y, b.B.Y), (float)Math.Abs(b.B.X - b.A.X), (float)Math.Abs(b.B.Y - b.A.Y), dash);
             }
             float px = X(playhead);
-            if (px >= Keys && px <= w) { using var ph = new SKPaint { Color = Paints.Flag }; c.DrawRect(px, 0, 1, h, ph); }
+            if (px >= Keys && px <= w) { using var ph = new SKPaint { Color = Paints.Ink }; c.DrawRect(px, 0, 1, h, ph); }
         };
     }
 

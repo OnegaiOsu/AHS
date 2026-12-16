@@ -58,7 +58,7 @@ public sealed class DragBox : Control
     /// <summary>The first move of an automated control: from now on the hand wins (the dot goes grey).</summary>
     public event Action? Overriding;
 
-    private static readonly IBrush Dot = new SolidColorBrush(Color.Parse("#e0564e")), GreyDot = new SolidColorBrush(Color.Parse("#7b7b7b"));
+    private static readonly IBrush Dot = Look.RecordBrush, GreyDot = Look.FaintBrush;
 
     public double Value => _value;
 
@@ -84,11 +84,20 @@ public sealed class DragBox : Control
     public override void Render(DrawingContext context)
     {
         var r = new Rect(Bounds.Size);
-        context.FillRectangle(IsEnabled ? _fill : Look.SunkenBrush, r, 2);
-        var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Mono), 10, Brushes.Black);
+        // A well with the value as a bar (from zero where the range spans it, as pan), the number over it.
+        context.FillRectangle(Look.SunkenBrush, r, 2);
+        if (IsEnabled && _max > _min)
+        {
+            double Frac(double v) => (Math.Clamp(v, _min, _max) - _min) / (_max - _min);
+            double from = _min < 0 && _max > 0 && _min > Floor ? Frac(0) : 0, to = Frac(_value);
+            double x0 = r.Width * Math.Min(from, to), x1 = r.Width * Math.Max(from, to);
+            context.FillRectangle(_fill, new Rect(x0, 0, Math.Max(x1 - x0, from > 0 ? 1 : 0), r.Height), 2);
+        }
+        context.DrawRectangle(new Pen(Look.LineBrush, 1), r.Deflate(0.5), 2);
+        var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Mono), 10, IsEnabled ? Look.InkBrush : Look.FaintBrush);
         context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
         if (_automated != Automated.None)
-            context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Brushes.Black, 0.8), new Point(4, 4), 2.6, 2.6);
+            context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Look.SunkenBrush, 0.8), new Point(4, 4), 2.6, 2.6);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -151,7 +160,8 @@ public sealed class DragBox : Control
     /// <summary>Pan in Live's units (-50..50): C, 14L, 30R.</summary>
     public static string Pan(double v) => Math.Round(v) switch { 0 => "C", < 0 => $"{-Math.Round(v)}L", _ => $"{Math.Round(v)}R" };
 
-    public static readonly IBrush VolumeFill = new SolidColorBrush(Color.Parse("#3fb5b0")), PanFill = new SolidColorBrush(Color.Parse("#9aa4ad"));
+    /// <summary>The value bar of a volume box, and of a pan or parameter box.</summary>
+    public static readonly IBrush VolumeFill = Look.Brush(Look.SurfaceHover), PanFill = Look.Brush(Look.SurfaceHover);
 }
 
 /// <summary>
@@ -162,7 +172,7 @@ public sealed class MiniMeter : Control
 {
     private double _level, _hold;
     private DateTime _holdAt;
-    private static readonly IBrush Green = new SolidColorBrush(Color.Parse("#5fbf6a")), Yellow = new SolidColorBrush(Color.Parse("#e0c650")), Red = new SolidColorBrush(Color.Parse("#e0564e"));
+    private static readonly IBrush Green = Look.MeterLowBrush, Yellow = Look.MeterMidBrush, Red = Look.MeterHotBrush;
 
     public MiniMeter() { Width = 6; IsHitTestVisible = false; }
 
@@ -214,17 +224,10 @@ public sealed class MiniMeter : Control
     }
 }
 
-/// <summary>Live's clip colour palette, for a track's colour (right-click the head, or click its colour strip).</summary>
+/// <summary>The track colour picker (right-click the head, or click its colour strip): HSAssist's 5 x 14, in Live's hue order.</summary>
 public static class Swatches
 {
-    public static readonly string[][] Rows =
-    [
-        ["#FF94A6", "#FFA529", "#CC9927", "#F7F47C", "#BFFB00", "#1AFF2F", "#25FFA8", "#5CFFE8", "#8BC5FF", "#5480E4", "#92A7FF", "#D86CE4", "#E553A0", "#FFFFFF"],
-        ["#FF3636", "#F66C03", "#99724B", "#FFF034", "#87FF67", "#3DC300", "#00BFAF", "#19E9FF", "#10A4EE", "#007DC0", "#886CE4", "#B677C6", "#FF39D4", "#D0D0D0"],
-        ["#E2675A", "#FFA374", "#D3AD71", "#EDFFAE", "#D2E498", "#BAD074", "#9BC48D", "#D4FDE1", "#CDF1F8", "#B9C1E3", "#CDBBE4", "#AE98E5", "#E5DCE1", "#A9A9A9"],
-        ["#C6928B", "#B78256", "#99836A", "#BFBA69", "#A6BE00", "#7DB04D", "#88C2BA", "#9BB3C4", "#85A5C2", "#8393CC", "#A595B5", "#BF9FBE", "#BC7196", "#7B7B7B"],
-        ["#AF3333", "#A95131", "#724F41", "#DBC300", "#85961F", "#539F31", "#0A9C8E", "#236384", "#1A2F96", "#2F52A2", "#624BAD", "#A34BAD", "#CC2E6E", "#3C3C3C"],
-    ];
+    public static readonly string[][] Rows = Look.TrackColours;
 
     /// <summary>A flyout of swatches; <paramref name="pick"/> gets #RRGGBB, or null for the lane type's own colour.</summary>
     public static Flyout Picker(Action<string?> pick)
@@ -242,7 +245,7 @@ public static class Swatches
             }
             grid.Children.Add(line);
         }
-        var reset = new Button { Content = "The lane type's colour", FontSize = 11, Margin = new Thickness(0, 4, 0, 0) };
+        var reset = new Button { Content = "Default", FontSize = 11, Margin = new Thickness(0, 4, 0, 0) };
         reset.Click += (_, _) => { flyout.Hide(); pick(null); };
         grid.Children.Add(reset);
         flyout.Content = grid;
@@ -360,7 +363,7 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
             AutomationEndpoints.SetOverride(p, key, true);
             _checked = 0;
             studio.Changed();
-            say($"{what} automation overridden: right-click the box to re-enable it.");
+            say($"{what}: automation overridden.");
         };
         var reenable = new MenuItem { Header = "Re-enable Automation" };
         reenable.Click += (_, _) =>

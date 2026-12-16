@@ -17,6 +17,9 @@ namespace HSAssist.Desktop;
 /// </summary>
 public sealed class ExportDialog : Window
 {
+    /// <summary>A muted count or range in a fixed column, so the rows' controls line up.</summary>
+    private static TextBlock Column(string text) => new() { Text = text, FontSize = 12, Foreground = Look.MutedBrush, Width = 84, VerticalAlignment = VerticalAlignment.Center };
+
     private readonly Studio _studio;
     private readonly StackPanel _root = new() { Spacing = 10, Margin = new Thickness(16) };
     private readonly StackPanel _report = new() { Spacing = 6 };
@@ -114,7 +117,7 @@ public sealed class ExportDialog : Window
             int hits = p.Hits.Count(h => !h.Silent && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase));
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
             _root.Children.Add(Row(new TextBlock { Text = lane.Name ?? lane.Id, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Look.Dim($"{hits} hits", 12), set, sound, Look.Dim(sample.Length == 0 ? "no sample" : sample, 11)));
+                                   Column($"{hits} hits"), set, sound, Look.Dim(sample.Length == 0 ? "no sample" : sample, 11)));
         }
 
         // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
@@ -127,9 +130,9 @@ public sealed class ExportDialog : Window
             set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
             sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
             var instrument = Chains.Load(p).Of(track.Lane).Instrument;
-            string what = track.Muted ? "muted: not exported" : instrument is null ? "no instrument: not exported" : $"{instrument.Name}, notes bounced";
+            string what = track.Muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
             _root.Children.Add(Row(new TextBlock { Text = track.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Look.Dim($"{MidiTracks.Played(track).Count} notes", 12), set, sound, Look.Dim(what, 11)));
+                                   Column($"{MidiTracks.Played(track).Count} notes"), set, sound, Look.Dim(what, 11)));
         }
 
         // ---- Hitnormals: per section, what objects and moments without a hitnormal play ----
@@ -138,7 +141,7 @@ public sealed class ExportDialog : Window
         foreach (var section in p.Refine.Sections is { Count: > 0 } sections ? sections.Select(x => (x.Name, x.FirstBar, x.LastBar)).ToList() : [("Song", 1, 0)])
         {
             string? picked = s.Hitnormals.TryGetValue(section.FirstBar, out var f) ? f : null;
-            var pick = new Button { Content = picked is null ? "Skin" : Path.GetFileName(picked), MinWidth = 160 };
+            var pick = new Button { Content = Icons.WithLabel(picked is null ? "folder" : "sample", picked is null ? "Skin" : Path.GetFileName(picked), 13), MinWidth = 160, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Left };
             ToolTip.SetTip(pick, picked ?? "Pick a sample");
             pick.Click += async (_, _) =>
             {
@@ -150,12 +153,11 @@ public sealed class ExportDialog : Window
                 if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
                 Update(s with { Hitnormals = new(s.Hitnormals) { [section.FirstBar] = path } });
             };
-            var skin = new Button { Content = "Skin", IsEnabled = picked is not null };
-            ToolTip.SetTip(skin, "Back to the skin's hitnormal");
+            var skin = Icons.On(new Button { IsEnabled = picked is not null, Padding = new Thickness(7, 5) }, "close", "Back to skin", 12);
             skin.Click += (_, _) => { var next = new Dictionary<int, string>(s.Hitnormals); next.Remove(section.FirstBar); Update(s with { Hitnormals = next }); };
             string bars = section.LastBar > 0 ? $"bars {section.FirstBar}–{section.LastBar}" : "whole song";
             _root.Children.Add(Row(new TextBlock { Text = section.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Look.Dim(bars, 12), pick, skin));
+                                   Column(bars), pick, skin));
         }
 
         // ---- Options ----
@@ -167,20 +169,20 @@ public sealed class ExportDialog : Window
         };
         mode.SelectionChanged += (_, _) => { var m = mode.SelectedIndex == 0 ? CopyMode.Smart : CopyMode.OverwriteEverything; if (m != s.Mode) Update(s with { Mode = m, HitsOnNoObject = m == CopyMode.Smart && s.HitsOnNoObject }); };
         _root.Children.Add(mode);
-        var noObject = new CheckBox { Content = "Hits on no object sound through slider ticks and bodies (off: they are dropped; smart mode only)", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
+        var noObject = new CheckBox { Content = "Hits off objects play on slider ticks and bodies", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
-        var velocity = new ComboBox { ItemsSource = new[] { "Volume from velocity: off (fewest files)", "2 steps", "4 steps (more indices and files)" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
+        var velocity = new ComboBox { ItemsSource = new[] { "Velocity: off", "Velocity: 2 steps", "Velocity: 4 steps" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
         // Volume: green lines carry it; a quieter sound sharing a moment is baked only past this difference.
         double[] tolerances = [0, 0.05, 0.1, 0.2];
         var tolerance = new ComboBox
         {
-            ItemsSource = new[] { "Bake every level difference at a moment", "Bake differences over 5 %", "Bake differences over 10 %", "Bake differences over 20 %" },
+            ItemsSource = new[] { "Volume: exact", "Volume: within 5 %", "Volume: within 10 %", "Volume: within 20 %" },
             SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.VolumeTolerance) < 1e-9)), MinWidth = 300,
         };
-        ToolTip.SetTip(tolerance, "Green lines carry each moment's volume; a quieter sound at the same moment is baked into its file only past this difference");
+        ToolTip.SetTip(tolerance, "Quieter sounds at one moment get their own file past this difference");
         tolerance.SelectionChanged += (_, _) => { double t = tolerances[Math.Max(0, tolerance.SelectedIndex)]; if (Math.Abs(t - s.VolumeTolerance) > 1e-9) Update(s with { VolumeTolerance = t }); };
-        var trimPeaks = new CheckBox { Content = "Trim hitsounds whose peak is later than 5 ms", IsChecked = s.TrimLatePeaks };
+        var trimPeaks = new CheckBox { Content = "Trim late peaks (over 5 ms)", IsChecked = s.TrimLatePeaks };
         trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
@@ -193,7 +195,7 @@ public sealed class ExportDialog : Window
         // ---- Dry run, write, backups ----
         var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", Classes = { "primary" }, IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0 };
         dryRun.Click += (_, _) => DryRun();
-        _root.Children.Add(Row(dryRun, Look.Dim("Works everything out on copies in the project folder. Nothing in the mapset changes.")));
+        _root.Children.Add(Row(dryRun, Look.Dim("Dry run: the mapset is not changed.")));
         _root.Children.Add(_report);
         var backups = MapsetApply.Backups(OsuEndpoints.WorkFolder(p));
         if (backups.Count > 0)
@@ -253,12 +255,12 @@ public sealed class ExportDialog : Window
             try
             {
                 var result = OsuEndpoints.Write(P);
-                _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed. The backup can be restored here.", info: true, reveal: result.BackupFolder);
+                _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed.", info: true, reveal: result.BackupFolder);
                 _planned = false;
                 Build();
             }
             catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _studio.Say(e.Message); }
         };
-        _report.Children.Add(Row(write, Look.Dim("Backs up every file it replaces or removes first. Close the mapset in the osu! editor before writing.")));
+        _report.Children.Add(Row(write, Look.Dim("Backs up first. Close the map in the osu! editor.")));
     }
 }

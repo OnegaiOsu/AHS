@@ -115,11 +115,11 @@ public sealed class SettingsDialog : Window
         panel.Click += (_, _) =>
         {
             string name = DeviceName();
-            asioInfo.Text = "The driver's panel is open: change its buffer or clock there, then come back.";
+            asioInfo.Text = "Driver panel open.";
             studio.Background(() => studio.Engine.ShowAsioPanel(name), "ASIO control panel");
             Avalonia.Threading.DispatcherTimer.RunOnce(ReadDriver, TimeSpan.FromSeconds(2));
         };
-        ToolTip.SetTip(panel, "The driver's own settings window (buffer size, clock source, routing)");
+        ToolTip.SetTip(panel, "Driver settings");
         asioRow.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = "Sample rate", Width = 90, VerticalAlignment = VerticalAlignment.Center }, rate, panel } });
         asioRow.Children.Add(asioInfo);
         Devices();
@@ -128,9 +128,10 @@ public sealed class SettingsDialog : Window
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();
         var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = @"D:\Games\osu!\Songs" };
-        var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 70, PlaceholderText = "One folder per line (empty: the default library)" };
-        var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 54, PlaceholderText = "Extra VST3 folders, one per line (the standard folder is always searched)" };
+        var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 70, PlaceholderText = "One per line" };
+        var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 54, PlaceholderText = "One per line" };
         var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
+        var theme = new ComboBox { ItemsSource = Palette.All.Select(t => t.Name).ToList(), Width = 200, SelectedIndex = Math.Max(0, Array.FindIndex(Palette.All, t => t.Id == settings.Theme)) };
         var tail = new NumericUpDown { Minimum = 0.25m, Maximum = 30, Increment = 0.25m, Value = (decimal)settings.TailCapSeconds, FormatString = "0.##", Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
         save.Click += (_, _) =>
         {
@@ -147,31 +148,36 @@ public sealed class SettingsDialog : Window
                 AudioSampleRate = Asio() && rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count ? rates[rate.SelectedIndex] : settings.AudioSampleRate, Playback = "native",
                 OsuSongsFolder = string.IsNullOrWhiteSpace(songs.Text) ? null : songs.Text.Trim(),
                 SampleFolders = Lines(samples.Text), Vst3Folders = Lines(vst3.Text), TailCapSeconds = (double)(tail.Value ?? 5), RecordOffsetMs = (double)(offset.Value ?? 0),
+                Theme = Palette.All[Math.Max(0, theme.SelectedIndex)].Id,
             }).Save();
-            studio.Say(libraryChanged ? "Settings saved; the sample folders are read when HSAssist starts again." : "Settings saved; the next Play uses the output.", info: true);
+            bool restart = libraryChanged || Palette.All[Math.Max(0, theme.SelectedIndex)] != Look.Theme;
+            studio.Say(restart ? "Saved. Restart HSAssist to apply." : "Saved.", info: true);
             Close();
         };
 
         var form = new StackPanel { Spacing = 8, Margin = new Thickness(18) };
+        form.Children.Add(Look.Label("Look", 15, Avalonia.Media.FontWeight.SemiBold));
+        form.Children.Add(Look.Dim("Theme (applies on restart)"));
+        form.Children.Add(theme);
         form.Children.Add(Look.Label("Live playback output", 15, Avalonia.Media.FontWeight.SemiBold));
         form.Children.Add(Look.Dim("Driver"));
         form.Children.Add(driver);
         form.Children.Add(Look.Dim("Device"));
         form.Children.Add(device);
-        form.Children.Add(Look.Dim("Buffer size (smaller: less delay, more CPU)"));
+        form.Children.Add(Look.Dim("Buffer size"));
         form.Children.Add(buffer);
         form.Children.Add(asioRow);
         form.Children.Add(Look.Label("Folders", 15, Avalonia.Media.FontWeight.SemiBold));
-        form.Children.Add(Look.Dim("osu! Songs folder (the export's mapsets)"));
+        form.Children.Add(Look.Dim("osu! Songs folder"));
         form.Children.Add(songs);
         form.Children.Add(Look.Dim("Sample folders"));
         form.Children.Add(samples);
         form.Children.Add(Look.Dim("VST3 folders"));
         form.Children.Add(vst3);
         form.Children.Add(Look.Label("Recording", 15, Avalonia.Media.FontWeight.SemiBold));
-        form.Children.Add(Look.Dim("Tap offset (ms): taps land this much earlier, for the keyboard's and your own delay"));
+        form.Children.Add(Look.Dim("Tap offset (ms)"));
         form.Children.Add(offset);
-        form.Children.Add(Look.Dim("Longest a plug-in render may ring after the sample (s)"));
+        form.Children.Add(Look.Dim("Plug-in tail limit (s)"));
         form.Children.Add(tail);
         form.Children.Add(Look.Dim($"Saved in {AppSettings.FilePath}", 11));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };

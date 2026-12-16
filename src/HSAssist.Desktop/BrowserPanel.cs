@@ -58,7 +58,7 @@ public sealed class BrowserPanel : DockPanel
         SetDock(_search, Dock.Top);
         samples.Children.Add(_search);
         SetDock(_closest, Dock.Top);
-        ToolTip.SetTip(_closest, "With a kit lane (kick, snare, hats, toms, ride, crash) selected and nothing searched: the library's one-shots closest in sound to that lane's hits in its kit stem come first");
+        ToolTip.SetTip(_closest, "Sort by how close each sample sounds to the selected lane");
         samples.Children.Add(_closest);
         samples.Children.Add(_samples);
         var plugins = new DockPanel { Margin = new Thickness(8, 0), IsVisible = false };
@@ -123,7 +123,7 @@ public sealed class BrowserPanel : DockPanel
         _closest.IsCheckedChanged += (_, _) => Search();
         _plugins.KeyDown += (_, e) => { if (e.Key == Key.Enter) { AddSelectedPlugin(); e.Handled = true; } };
         _scan.Click += (_, _) => { studio.Plugins.StartScan(full: false); WatchScan(); };
-        ToolTip.SetTip(_scan, "Find new and changed VST3 plug-ins (Settings lists the folders)");
+        ToolTip.SetTip(_scan, "Rescan VST3 plug-ins");
         Search();
         UpdateHint();
     }
@@ -138,7 +138,7 @@ public sealed class BrowserPanel : DockPanel
 
     public void UpdateHint()
     {
-        _hint.Text = _lane() is { } lane ? $"Double-click (or Q) to use on {lane}." : "Click a lane, then double-click here to use a sample or a plug-in on it.";
+        _hint.Text = _lane() is { } lane ? $"Double-click: use on {lane}" : "";
         if (string.IsNullOrWhiteSpace(_search.Text) && _closest.IsChecked == true) Search();      // another lane: its closest sounds
     }
 
@@ -152,7 +152,7 @@ public sealed class BrowserPanel : DockPanel
         var p = _studio.Project;
         bool closest = query.Trim().Length == 0 && _closest.IsChecked == true && lane is not null && p is not null && SoundProximity.Applies(p, lane);
         int run = ++_searchRun;
-        if (closest) _hint.Text = $"Finding the one-shots closest in sound to {lane}…";
+        if (closest) _hint.Text = $"Matching {lane}…";
         _ = Task.Run(() =>
         {
             List<SampleEntry> found;
@@ -171,7 +171,7 @@ public sealed class BrowserPanel : DockPanel
         });
     }
 
-    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Closest in sound to {lane} first. Double-click (or Q) to use it." : "";
+    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Double-click: use on {lane}" : "";
 
     /// <summary>
     /// A highlighted sample: while the song plays, heard in place of the selected lane's own (in the
@@ -183,7 +183,7 @@ public sealed class BrowserPanel : DockPanel
         {
             _studio.Trial = new HSAssist.Server.Playback.TrialRef(lane, e.Path);
             _studio.ApplyMix();
-            _studio.Say($"In the song on {lane}: {e.Name}. Enter keeps it, Esc goes back.", info: true);
+            _studio.Say($"Trying {e.Name} on {lane} (Enter: keep, Esc: back).", info: true);
             return;
         }
         _studio.Preview(e.Path);
@@ -200,7 +200,7 @@ public sealed class BrowserPanel : DockPanel
     public void UseSelected(bool addLayer = false)
     {
         if (_samples.SelectedItem is not SampleEntry e || _lane() is not { } lane || _studio.Project is not { } p) return;
-        if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Pick a drum lane for a sample (a MIDI track plays an instrument).", info: true); return; }
+        if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Samples go on drum lanes.", info: true); return; }
         var current = p.LaneSamples(lane).Files;
         p.SetLaneSamples(lane, addLayer ? [.. current.Where(f => !string.Equals(f, e.Path, StringComparison.OrdinalIgnoreCase)), e.Path] : [e.Path]);
         if (_studio.Trial is not null) { _studio.Trial = null; _studio.ApplyMix(); }
@@ -317,7 +317,7 @@ public sealed class BrowserPanel : DockPanel
     {
         var item = _plugins.IsVisible ? _plugins.SelectedItem as PluginItem : (_pluginTree.SelectedItem as TreeViewItem)?.Tag as PluginItem;
         if (item is null || _lane() is not { } lane || _studio.Project is not { } p) return;
-        if (item.Instrument && lane == HSAssist.Server.Playback.MainTrack.Id) { _studio.Say("Main takes effects, not an instrument: pick a lane or a MIDI track for it.", info: true); return; }
+        if (item.Instrument && lane == HSAssist.Server.Playback.MainTrack.Id) { _studio.Say("Main takes effects only.", info: true); return; }
         var plugins = _studio.Plugins;
         _studio.Say($"Adding {item.Name} to {lane}…", info: true);
         _ = Task.Run(async () =>

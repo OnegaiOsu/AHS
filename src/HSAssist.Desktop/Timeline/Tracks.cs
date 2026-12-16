@@ -14,18 +14,13 @@ public static class Paints
     public static SKColor Sk(Color c, byte alpha = 255) => new(c.R, c.G, c.B, alpha);
     public static readonly SKColor Bg = Sk(Look.Bg), Surface = Sk(Look.Surface), Raised = Sk(Look.SurfaceRaised), Sunken = Sk(Look.Sunken),
         Line = Sk(Look.Line), LineStrong = Sk(Look.LineStrong), Ink = Sk(Look.Ink), Muted = Sk(Look.InkMuted), Accent = Sk(Look.Accent),
-        Flag = Sk(Look.Flag);
-    public static readonly SKColor SectionA = SKColor.Parse("#164547"), SectionB = SKColor.Parse("#4d391e");
+        Flag = Sk(Look.Flag), Record = Sk(Look.Record), Original = Sk(Look.Original), Faint = Sk(Look.InkFaint), Midi = Sk(Look.MidiDefault), OnLane = Sk(Look.OnLane);
+    /// <summary>Section tint <paramref name="index"/> (the design system's group colours, A to F in turn).</summary>
+    public static SKColor Section(int index) => Sk(Look.Group(index));
 
-    private static readonly Dictionary<string, SKColor> LaneColours = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ["kick"] = SKColor.Parse("#e1897e"), ["snare"] = SKColor.Parse("#dd90ae"), ["clap"] = SKColor.Parse("#c892ca"),
-        ["hat"] = SKColor.Parse("#84c485"), ["openhat"] = SKColor.Parse("#bbcf7c"), ["tom"] = SKColor.Parse("#b096d9"),
-        ["crash"] = SKColor.Parse("#7eccdc"), ["ride"] = SKColor.Parse("#60bdb5"), ["perc"] = SKColor.Parse("#a9b48f"),
-    };
-    public static SKColor Lane(string type) => LaneColours.TryGetValue(type, out var c) ? c : LaneColours["perc"];
+    public static SKColor Lane(string type) => Sk(Look.LaneDefaults.TryGetValue(type, out var c) ? c : Look.LaneDefaults["perc"]);
     /// <summary>A lane's colour: its own (picked from the palette), else its type's.</summary>
-    public static SKColor Of(HSAssist.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(own, out var c) ? c : Lane(lane.Type);
+    public static SKColor Of(HSAssist.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var c) ? c : Lane(lane.Type);
 
     public static readonly SKFont Small = new(SKTypeface.FromFamilyName("Segoe UI"), 11), Normal = new(SKTypeface.FromFamilyName("Segoe UI"), 12);
 
@@ -176,8 +171,8 @@ public sealed class LaneTrack : SkiaControl
             if (recording)
             {
                 // Recording into this lane: a red wash and a red edge, as Live's armed, recording track.
-                using var red = new SKPaint { Color = SKColor.Parse("#e0564e").WithAlpha(46) };
-                using var edgeRed = new SKPaint { Color = SKColor.Parse("#e0564e") };
+                using var red = new SKPaint { Color = Paints.Record.WithAlpha(46) };
+                using var edgeRed = new SKPaint { Color = Paints.Record };
                 canvas.DrawRect(0, 0, w, h, red);
                 canvas.DrawRect(0, 0, w, 2, edgeRed);
                 canvas.DrawRect(0, h - 2, w, 2, edgeRed);
@@ -212,7 +207,7 @@ public sealed class LaneTrack : SkiaControl
             if (taken is { Length: > 0 })
             {
                 // Taps of the take being recorded (added when the pass ends): outlined in the recording red.
-                using var tap = new SKPaint { Color = SKColor.Parse("#e0564e"), Style = SKPaintStyle.Stroke, StrokeWidth = 2 };
+                using var tap = new SKPaint { Color = Paints.Record, Style = SKPaintStyle.Stroke, StrokeWidth = 2 };
                 foreach (double t in taken) canvas.DrawRect((float)((t - start) * pps) + 1, 5, Math.Max(2, width - 2), h - 10, tap);
             }
             if (moving is { } mv)
@@ -226,7 +221,7 @@ public sealed class LaneTrack : SkiaControl
     private static void Draw(SKCanvas c, float w, float h, DrumHit[] hits, List<SectionPlan> plan, BeatGrid grid,
                              double start, double pps, int division, SKColor colour, float width)
     {
-        c.Clear(Paints.Bg);
+        c.Clear(Paints.Sunken);
         using var box = new SKPaint { Color = colour.WithAlpha(22) };
         using var edge = new SKPaint { Color = Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
         foreach (var s in plan)
@@ -238,7 +233,7 @@ public sealed class LaneTrack : SkiaControl
         }
         Paints.Grid(c, grid, start, pps, w, h, division);
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
-        using var gap = new SKPaint { Color = Paints.Bg, IsAntialias = false };
+        using var gap = new SKPaint { Color = Paints.Sunken, IsAntialias = false };
         float full = h - 8;
         foreach (var hit in hits)
         {
@@ -441,7 +436,7 @@ public sealed class Ruler(Studio studio, TimelineView view, Func<(double Start, 
             {
                 float x0 = (float)((Math.Max(0, plan[i].Start) - start) * pps), x1 = (float)((Math.Min(duration, plan[i].End) - start) * pps);
                 if (x1 < 0 || x0 > w) continue;
-                fill.Color = i % 2 == 0 ? Paints.SectionA : Paints.SectionB;
+                fill.Color = Paints.Section(i);
                 c.DrawRect(x0, 0, x1 - x0, SectionsHeight, fill);
                 fill.Color = Paints.Ink;
                 c.DrawRect((float)Math.Round(x0), 0, 2, SectionsHeight, fill);
@@ -491,7 +486,7 @@ public sealed class Playhead(TimelineView view, Func<double> time, Func<bool> pl
         return (c, w, h) =>
         {
             if (x < -1 || x > w + 1) return;
-            using var paint = new SKPaint { Color = moving ? Paints.Ink : Paints.Flag };
+            using var paint = new SKPaint { Color = moving ? Paints.Ink : Paints.Muted };
             c.DrawRect((float)Math.Round(x), 0, moving ? 1.5f : 1, h, paint);
         };
     }

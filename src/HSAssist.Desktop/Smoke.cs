@@ -413,10 +413,13 @@ public static class Smoke
         void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
         line("heads check:");
         string lane = p.Instruments[0];
+        // The project's own colour for the lane (a worked-on project has one): the undo below must bring it back.
+        string? colourBefore = p.Lanes[0].Colour;
+        string testColour = colourBefore == "#5480E4" ? "#E553A0" : "#5480E4";
         try
         {
-            p.SetLaneColour(lane, "#5480E4");
-            Check($"{lane} coloured #5480E4", p.Lanes[0].Colour == "#5480E4");
+            p.SetLaneColour(lane, testColour);
+            Check($"{lane} coloured {testColour}", p.Lanes[0].Colour == testColour);
             // An off-grid hit, quantised as Ctrl+U does, then both undone.
             double t = p.Grid.TimeAt(Math.Floor(p.Grid.BeatPosition(30)) + 0.37);
             p.AddHit(lane, t);
@@ -619,7 +622,7 @@ public static class Smoke
             foreach (var d in main.Devices.ToList()) HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);
             string lastEdit = p.UndoLabel ?? "";
             p.Undo();      // the colour
-            Check($"colour undone (last edit \"{lastEdit}\"; {p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour is null && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
+            Check($"colour undone (last edit \"{lastEdit}\"; {p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour == colourBefore && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
             timeline.Editing.AutomationShown.Clear();
             timeline.Rebuild();
             done();
