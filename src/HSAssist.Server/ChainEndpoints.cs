@@ -161,8 +161,6 @@ public static class ChainEndpoints
         string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..12].ToLowerInvariant();
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
         string path = Path.Combine(OsuEndpoints.WorkFolder(p), "bounce", "notes", $"{name}-n{pitch}-v{(int)Math.Round(velocity * 100)}-{key}.wav");
-        if (Environment.GetEnvironmentVariable("HSASSIST_RENDERLOG") is { Length: > 0 } log)
-            File.AppendAllText(log, $"{Path.GetFileName(path)} exists={File.Exists(path)} render={render} params={automated}{Environment.NewLine}");
         if (!render || File.Exists(path)) return path;
         if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play this track's instrument.");
         string temp = path + ".float.wav";
