@@ -187,7 +187,9 @@ public sealed class NativeEngine : IDisposable
             if (!Host.Running || p is null) { _mix = mix; return; }
             bool rebuild = _mix?.Trial != mix.Trial || _mix?.Mode != mix.Mode || !SameKeys(_mix?.Stems, mix.Stems);
             _mix = mix;
-            if (rebuild && _playing) Load(p, mix);
+            // The song is left out of the arrangement while a stem plays it: a change of mode or stems
+            // rebuilds it also while stopped, or a bounce (or the next Play) would keep the old one.
+            if (rebuild && (_playing || _project is not null)) Load(p, mix);
             Call(Ops.LiveMix, LiveMixOf(p, mix));
         }
     }

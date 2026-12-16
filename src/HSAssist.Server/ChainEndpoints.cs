@@ -145,6 +145,41 @@ public static class ChainEndpoints
         finally { File.Delete(temp); }
     }
 
+    /// <summary>
+    /// One MIDI note as the track's instrument plays it, rendered once into the bounce cache (named by
+    /// the instrument, its state, the note, the velocity to 1/100 and the length to 10 ms).
+    /// </summary>
+    public static string MidiNoteFile(ProjectSession p, PluginService? plugins, LaneChain chain, ChainDevice instrument,
+                                      int pitch, double velocity, double length, bool render, List<ApplyWarning>? notes = null)
+    {
+        var rules = Rules();
+        velocity = Math.Round(Math.Clamp(velocity, 0.01, 1), 2);
+        length = Math.Round(Math.Max(0.01, length), 2);
+        string text = FormattableString.Invariant($"midinote{ChainFile.Version}|{rules}|{instrument.Path.ToLowerInvariant()}|{instrument.ClassId}|{instrument.State}|{pitch}|{velocity}|{length}|{chain.WarmupMs}");
+        string key = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)))[..12].ToLowerInvariant();
+        string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
+        string path = Path.Combine(OsuEndpoints.WorkFolder(p), "bounce", "notes", $"{name}-n{pitch}-v{(int)Math.Round(velocity * 100)}-{key}.wav");
+        if (!render || File.Exists(path)) return path;
+        if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play this track's instrument.");
+        string temp = path + ".float.wav";
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try
+        {
+            var result = plugins.Host.CallAsync<RenderResult>(Ops.RenderNote,
+                new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State), pitch, velocity, length,
+                                   temp, rules, WarmupMs: chain.WarmupMs), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
+            if (result.PeakDb < -100)
+                notes?.Add(new("instrument-silent", $"{instrument.Name} played nothing for note {pitch}; load a sound in its window, or give it more load time."));
+            SampleBouncer.Save(path, AudioFile.Read(temp));
+            return path;
+        }
+        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
+        {
+            throw new InvalidOperationException($"{instrument.Name} failed to play note {pitch}: {e.Message}", e);
+        }
+        finally { File.Delete(temp); }
+    }
+
     /// <summary>The lane's first sample as the audition plays it into the plug-in: its sample box, at 44.1 kHz, as float WAV.</summary>
     internal static string AuditionSample(ProjectSession p, PluginService plugins, string lane)
     {

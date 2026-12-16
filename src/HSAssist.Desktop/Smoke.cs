@@ -666,6 +666,46 @@ public static class Smoke
         var clip = new HSAssist.Server.MidiClip(Midi.MidiStore.NewId(studio.Midi.Track(track.Id)!), start, 16 * beat, notes);
         studio.Midi.SetClips(track.Id, [clip]);
         studio.Background(() => studio.Engine.Prepare(p), "prepare");
+        if (Environment.GetEnvironmentVariable("HSASSIST_MIDIEXPORT") is { Length: > 0 })
+        {
+            // The osu! export's MIDI layers: every note placed at its time, equal notes sharing a file,
+            // a chord on one time, a hard-left pan and the mute honoured.
+            DispatcherTimer.RunOnce(() =>
+            {
+                try
+                {
+                    var settings = HSAssist.Server.OsuEndpoints.SettingsOf(p);
+                    var renders = new List<HSAssist.Osu.ApplyWarning>();
+                    var c1 = Stopwatch.StartNew();
+                    var sounds = new HSAssist.Server.SoundNamer(p, studio.Plugins, renders);
+                    var layers = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, sounds, true, studio.Plugins, renders, 99);
+                    long first = c1.ElapsedMilliseconds;
+                    var placed = layers.SelectMany(l => l.TimesMs).OrderBy(t => t).ToList();
+                    var expected = notes.Select(n => p.Timing?.ToOsuMs(start + n.Time) ?? (start + n.Time) * 1000).OrderBy(t => t).ToList();
+                    double worst = placed.Count == expected.Count ? placed.Zip(expected, (a, b) => Math.Abs(a - b)).Max() : double.NaN;
+                    var files = layers.Select(l => l.SamplePath).Distinct().ToList();
+                    double peak = files.Select(f => HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x))).Max();
+                    line($"  {(placed.Count == notes.Count && worst < 0.5 && files.Count == 8 && peak > 0.01 ? "ok  " : "FAIL")} MIDI export: {notes.Count} notes as {layers.Count} layers, {files.Count} files (8 pitches), placed within {worst:0.00} ms, peak {20 * Math.Log10(peak):0.0} dBFS, first render {first} ms{(renders.Count > 0 ? "; notes: " + string.Join(" / ", renders.Select(r => r.Text)) : "")}");
+                    var c2 = Stopwatch.StartNew();
+                    HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
+                    line($"  {(c2.ElapsedMilliseconds < 2000 ? "ok  " : "FAIL")} MIDI export again from the cache: {c2.ElapsedMilliseconds} ms");
+                    // Pan hard left: the files' right channel goes quiet.
+                    HSAssist.Server.AutomationEndpoints.SetPan(p, lane, -1);
+                    var left = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
+                    HSAssist.Server.AutomationEndpoints.SetPan(p, lane, 0);
+                    var a1 = HSAssist.Core.Audio.AudioFile.Read(left[0].SamplePath);
+                    double l = a1.Channels[0].Max(x => Math.Abs((double)x)), r = a1.Channels[^1].Max(x => Math.Abs((double)x));
+                    line($"  {(r < l * 0.05 ? "ok  " : "FAIL")} MIDI export panned hard left: L {20 * Math.Log10(l + 1e-9):0.0} dB, R {20 * Math.Log10(r + 1e-9):0.0} dB");
+                    studio.Midi.Mute(track.Id);
+                    int muted = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), false, studio.Plugins, renders, 99).Count;
+                    line($"  {(muted == 0 ? "ok  " : "FAIL")} a muted MIDI track exports nothing ({muted} layers)");
+                }
+                catch (Exception e) { line($"  FAIL MIDI export: {e.GetType().Name}: {e.Message}"); }
+                studio.Midi.Remove(track.Id);
+                done();
+            }, TimeSpan.FromSeconds(2));
+            return;
+        }
         if (Environment.GetEnvironmentVariable("HSASSIST_MIDIBOUNCE") is { Length: > 0 } wav)
         {
             // Offline: the MIDI lane alone into a file, for note timing (each note's onset against its time).

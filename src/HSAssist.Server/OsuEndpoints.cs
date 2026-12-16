@@ -147,6 +147,7 @@ public static class OsuEndpoints
 
     private static SlotEntry SlotOf(ProjectSession p, OsuSettings settings, string lane) =>
         settings.Slots.TryGetValue(lane, out var own) ? own
+        : lane.StartsWith("midi:", StringComparison.Ordinal) ? DefaultSlots["perc"]       // a MIDI track has no lane type
         : DefaultSlots.TryGetValue(p.TypeOf(lane), out var slot) ? slot
         : DefaultSlots["perc"];
 
@@ -194,6 +195,52 @@ public static class OsuEndpoints
                     Volume = group.Key.Volume,
                 });
         }
+        layers.AddRange(MidiLayers(p, settings, sounds, render, plugins, notes, order.Count));
+        return layers;
+    }
+
+    /// <summary>
+    /// MIDI tracks as layers, the way an instrument lane's hits are: every note rendered by the track's
+    /// instrument as a one-shot (its pitch with the pitch automation, its velocity and its length), then
+    /// through the track's devices with their automation and pan at the note, like a sample. Equal
+    /// notes share one file. A track without an instrument, or muted, is left out.
+    /// </summary>
+    public static List<OsuLayer> MidiLayers(ProjectSession p, OsuSettings settings, SoundNamer sounds, bool render,
+                                              PluginService? plugins, List<ApplyWarning> notes, int priority)
+    {
+        var layers = new List<OsuLayer>();
+        foreach (var track in MidiTracks.Load(p).Tracks)
+        {
+            var chain = sounds.Chains.Of(track.Lane);
+            var played = MidiTracks.Played(track);
+            if (track.Muted || played.Count == 0) continue;
+            if (chain.Instrument is not { Bypass: false } instrument || !LaneChain.Installed(instrument))
+            {
+                notes.Add(new("midi-no-instrument", $"{track.Name}: {(chain.Instrument is null ? "no instrument" : $"{chain.Instrument.Name} is off or not installed")}, so its {played.Count} notes are not exported."));
+                continue;
+            }
+            if (sounds.Automation.DeviceValuesAt(track.Lane, played[0].Time).Any(kv => kv.Key.Split(':')[0] == instrument.Id))
+                notes.Add(new("midi-instrument-automation", $"{track.Name}: {instrument.Name}'s own parameter automation is not in the export (its effects' automation is)."));
+            var slot = SlotOf(p, settings, track.Lane);
+            var placed = played.Select(n =>
+            {
+                var values = sounds.Automation.At(track.Lane, n.Time);
+                int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
+                string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes);
+                var flat = values with { Pitch = 0 };                       // the pitch is the note's
+                string sound = render ? sounds.Render(track.Lane, file, flat, null, n.Time) : sounds.Resolve(track.Lane, file, flat, null, n.Time).Path;
+                double volume = Math.Round(Math.Clamp(values.Volume / 100, 0.05, 1), 4);
+                double ms = p.Timing?.ToOsuMs(n.Time) ?? n.Time * 1000;
+                return (File: sound, Volume: volume, Ms: ms);
+            }).GroupBy(x => (x.File, x.Volume));
+            foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))
+                layers.Add(new OsuLayer($"{track.Name} {Path.GetFileNameWithoutExtension(group.Key.File)}", slot.Set, slot.Sound,
+                    group.Key.File, group.Select(x => x.Ms).OrderBy(t => t).ToList())
+                {
+                    Priority = priority,
+                    Volume = group.Key.Volume,
+                });
+        }
         return layers;
     }
 
@@ -214,7 +261,7 @@ public static class OsuEndpoints
 /// both use it, so they play the same files. A sound is named by everything that makes it different,
 /// so an unchanged sound is found in the bounce cache and never rendered twice.
 /// </summary>
-internal sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<ApplyWarning> notes)
+public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<ApplyWarning> notes)
 {
     private readonly ChainFile _chains = ChainEndpoints.Load(p);
     private readonly RenderRules _rules = ChainEndpoints.Rules();
