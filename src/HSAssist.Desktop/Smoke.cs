@@ -432,6 +432,28 @@ public static class Smoke
             studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
             Check($"global at -6 dB: master gain {20 * Math.Log10(master):0.0} dB; Main at -6 dB: lanes {20 * Math.Log10(withMain.Pattern / pattern0):0.0} dB, song {20 * Math.Log10(withMain.Song / song0):0.0} dB, master {20 * Math.Log10(withMain.Master):0.0} dB",
                   Math.Abs(20 * Math.Log10(master) + 6) < 0.05 && Math.Abs(20 * Math.Log10(withMain.Pattern / pattern0) + 6) < 0.05 && Math.Abs(withMain.Song - song0) < 1e-9 && Math.Abs(withMain.Master - 1) < 1e-9);
+            // The export's green-line volume: the lane's box and Main's box as heard (-6 dB each halves the
+            // amplitude), Main's volume automation multiplied in, over 0 dB capped at 100 % with a note.
+            {
+                string gl = p.Instruments[0];
+                var autoNow = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
+                var glNotes = new List<HSAssist.Osu.ApplyWarning>();
+                double t0 = 30;
+                double Amp(double v) => Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(v);
+                double glPlain = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                double laneLevel = studio.LevelOf(gl, 1), mainLevel = studio.LevelOf(HSAssist.Server.Playback.MainTrack.Id, 1);
+                studio.SetLevel(gl, laneLevel * DragBox.LevelOf(-6));
+                double laneDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                studio.SetLevel(gl, laneLevel);
+                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
+                double mainDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(6));
+                double over = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, mainLevel);
+                double Db(double a, double b) => 20 * Math.Log10(Amp(a) / Amp(b));
+                Check($"green-line volume on {gl}: {glPlain * 100:0}%; its box -6 dB -> {laneDown * 100:0}% ({Db(laneDown, glPlain):0.0} dB), Main -6 dB -> {mainDown * 100:0}% ({Db(mainDown, glPlain):0.0} dB), Main +6 dB -> {over * 100:0}% ({glNotes.Count} note)",
+                      Math.Abs(Db(laneDown, glPlain) + 6) < 0.3 && Math.Abs(Db(mainDown, glPlain) + 6) < 0.3 && (glPlain < 0.6 || over == 1 && glNotes.Count == 1));
+            }
             // Sections are drawn, looped and zoomed to on their bar lines (hits still count 30 ms early).
             if (p.Refine.Sections is { Count: > 1 } secs)
             {

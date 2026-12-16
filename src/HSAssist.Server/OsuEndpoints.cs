@@ -186,7 +186,7 @@ public static class OsuEndpoints
             var placed = lane.SelectMany(h =>
                 {
                     var values = automation.At(lane.Key, h.OutputTime);
-                    double volume = Math.Round(Math.Clamp(values.Volume / 100 * Step(h.Velocity, settings.VelocitySteps), 0.05, 1), 4);
+                    double volume = GreenLineVolume(p, automation, lane.Key, h.OutputTime, Step(h.Velocity, settings.VelocitySteps), notes);
                     double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
                     return (noteFile is not null ? [noteFile] : MixRenderer.SamplesFor(h, lane.Key, FilesOf)).Select(file => (File: SoundOf(lane.Key, file, values, trim, h.OutputTime), Volume: volume, Ms: ms));
                 })
@@ -235,7 +235,7 @@ public static class OsuEndpoints
                 string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes, own);
                 var flat = values with { Pitch = 0 };                       // the pitch is the note's
                 string sound = render ? sounds.Render(track.Lane, file, flat, null, n.Time) : sounds.Resolve(track.Lane, file, flat, null, n.Time).Path;
-                double volume = Math.Round(Math.Clamp(values.Volume / 100, 0.05, 1), 4);
+                double volume = GreenLineVolume(p, sounds.Automation, track.Lane, n.Time, 1, notes);
                 double ms = p.Timing?.ToOsuMs(n.Time) ?? n.Time * 1000;
                 return (File: sound, Volume: volume, Ms: ms);
             }).GroupBy(x => (x.File, x.Volume));
@@ -248,6 +248,25 @@ public static class OsuEndpoints
                 });
         }
         return layers;
+    }
+
+    /// <summary>
+    /// A hit's volume as osu! plays it, carried by the green line at its moment (the loudest sound of a
+    /// moment sets the line; quieter ones sharing it are baked relative to it): the lane's volume
+    /// automation, Main's volume automation, the velocity step, and the lane's and Main's faders, as
+    /// heard. The Global box is a listening level and stays out. A green line cannot go over 100 %:
+    /// louder is capped there (noted), and 5 % is osu!'s floor.
+    /// </summary>
+    public static double GreenLineVolume(ProjectSession p, AutomationFile automation, string lane, double time, double velocityStep, List<ApplyWarning> notes)
+    {
+        double automated = automation.At(lane, time).Volume / 100 * automation.At(Playback.MainTrack.Id, time).Volume / 100 * velocityStep;
+        var levels = p.Refine.Levels ?? [];
+        double Fader(string key) => levels.TryGetValue(key, out double level) ? level * level : 1;      // a head's box: position squared, as heard
+        double amplitude = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(Math.Clamp(automated, 0, 1)) * Fader(lane) * Fader(Playback.MainTrack.Id);
+        double volume = Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(amplitude);
+        if (volume > 1.0001 && !notes.Any(n => n.Code == "volume-over" && n.Text.StartsWith(lane + ":")))
+            notes.Add(new("volume-over", $"{lane}: louder than osu!'s 100 % green line (its box or Main's is above 0 dB); exported at 100 %."));
+        return Math.Round(Math.Clamp(volume, 0.05, 1), 4);
     }
 
     /// <summary>The picked section hitnormals in osu! time, each section on its bar lines (a missing file is skipped).</summary>
