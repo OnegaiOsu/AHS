@@ -25,7 +25,7 @@ public class SavedProjectsTests
     public void Lists_the_projects_folder_given_by_HSASSIST_LIST_ROOT()
     {
         if (Environment.GetEnvironmentVariable("HSASSIST_LIST_ROOT") is not { } root) return;
-        var listed = new AppState(root, []).SavedProjects();
+        var listed = new AppState(HSAssist.Core.Platform.AppPaths.ForRepository(root), []).SavedProjects();
         foreach (var p in listed) Console.WriteLine($"LISTED {Path.GetFileName(p.Folder)} | {p.Song}");
         Console.WriteLine($"LISTED COUNT {listed.Count} of {Directory.GetDirectories(Path.Combine(root, "out", "app", "projects")).Length}");
     }

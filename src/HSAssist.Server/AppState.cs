@@ -2,6 +2,7 @@ using System.Diagnostics;
 using HSAssist.Core;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
+using HSAssist.Core.Platform;
 
 namespace HSAssist.Server;
 
@@ -47,27 +48,31 @@ public sealed class AppState
 {
     private readonly Lazy<DrumPipeline> _pipeline;
 
-    public AppState(string repositoryRoot, IReadOnlyList<string> libraryRoots)
+    public AppState(AppPaths paths, IReadOnlyList<string> libraryRoots)
     {
-        RepositoryRoot = repositoryRoot;
-        OutputRoot = Path.Combine(repositoryRoot, "out", "app");
-        NativeLibrarySetup.AddGpuLibraryFolders();
-        var catalog = new ModelCatalog(Path.Combine(repositoryRoot, "models"), new OnnxSessionFactory(Environment.GetEnvironmentVariable("HSASSIST_CPU") is { Length: > 0 } ? InferenceDevice.Cpu : InferenceDevice.Cuda));
-        _pipeline = new Lazy<DrumPipeline>(() => new DrumPipeline(catalog,
+        Paths = paths;
+        OutputRoot = paths.CacheDir;
+        NativeLibrarySetup.AddGpuLibraryFolders(gpuPackFolders: paths.GpuDirs);
+        Sessions = new OnnxSessionFactory(Environment.GetEnvironmentVariable("HSASSIST_CPU") is { Length: > 0 } ? InferenceDevice.Cpu : InferenceDevice.Cuda);
+        Models = new ModelCatalog(paths.ModelDirs, Sessions);
+        _pipeline = new Lazy<DrumPipeline>(() => new DrumPipeline(Models,
             new DrumPipelineOptions(new Dictionary<string, double> { [ModelCatalog.HtDemucsDrums] = 1, [ModelCatalog.BsRoformerSw] = 1 })));
         Library = new SampleLibrary(libraryRoots);
         Stems = new StemCache(Path.Combine(OutputRoot, "stems"));
     }
 
-    public string RepositoryRoot { get; }
+    public AppPaths Paths { get; }
+    public OnnxSessionFactory Sessions { get; }
+    public ModelCatalog Models { get; }
+    /// <summary>Where derived files that can be rebuilt live (stems, sample shapes).</summary>
     public string OutputRoot { get; }
     public SampleLibrary Library { get; }
     public StemCache Stems { get; }
     public ProjectSession? Session { get; private set; }
     public OpenJob? Job { get; private set; }
 
-    /// <summary>Where projects live, one folder each (the song's copy, its stems, the project files): out\app\projects, or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>
-    public string ProjectsRoot => Environment.GetEnvironmentVariable("HSASSIST_PROJECTS_DIR") is { Length: > 0 } own ? own : Path.Combine(OutputRoot, "projects");
+    /// <summary>Where projects live, one folder each (the song's copy, its stems, the project files): Documents\HSAssist\Projects (out\app\projects from a checkout), or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>
+    public string ProjectsRoot => Paths.ProjectsDir;
 
     private static readonly string[] SongExtensions = [".flac", ".mp3", ".wav", ".ogg", ".m4a", ".aac"];
 
@@ -203,11 +208,11 @@ public sealed class AppState
     public OpenJob StartOpen(string audioPath, string? projectFolder = null)
     {
         if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
-        if (!File.Exists(audioPath)) throw new FileNotFoundException("Song not found.", audioPath);
+        if (!File.Exists(audioPath)) throw new FileNotFoundException($"The song file is missing: {audioPath}. Put it back there, or copy it into the project folder as {Path.GetFileName(audioPath)}.", audioPath);
         var job = new OpenJob(audioPath);
         Job = job;
         string folder = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(audioPath))) ?? "song";
-        string outDir = projectFolder ?? Path.Combine(OutputRoot, Safe(folder));
+        string outDir = projectFolder ?? Path.Combine(ProjectsRoot, Safe(folder));
         _ = Task.Run(() =>
         {
             try

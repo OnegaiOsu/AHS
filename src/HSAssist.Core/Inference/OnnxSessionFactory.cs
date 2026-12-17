@@ -56,27 +56,27 @@ public sealed class OnnxSessionFactory
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
         };
 
-        if (Device == InferenceDevice.Cuda)
-        {
-            using var cuda = new OrtCUDAProviderOptions();
-            cuda.UpdateOptions(new Dictionary<string, string>
-            {
-                ["device_id"] = GpuId.ToString(),
-                // Heuristic kernel choice: exhaustive search re-benchmarks every new input shape, which
-                // made the variable-length beat tracker 5x slower in testing.
-                ["cudnn_conv_algo_search"] = ExhaustiveConvSearch ? "EXHAUSTIVE" : "HEURISTIC",
-                ["arena_extend_strategy"] = "kSameAsRequested",
-            });
-            options.AppendExecutionProvider_CUDA(cuda);
-        }
-
         try
         {
+            if (Device == InferenceDevice.Cuda)
+            {
+                using var cuda = new OrtCUDAProviderOptions();
+                cuda.UpdateOptions(new Dictionary<string, string>
+                {
+                    ["device_id"] = GpuId.ToString(),
+                    // Heuristic kernel choice: exhaustive search re-benchmarks every new input shape, which
+                    // made the variable-length beat tracker 5x slower in testing.
+                    ["cudnn_conv_algo_search"] = ExhaustiveConvSearch ? "EXHAUSTIVE" : "HEURISTIC",
+                    ["arena_extend_strategy"] = "kSameAsRequested",
+                });
+                options.AppendExecutionProvider_CUDA(cuda);
+            }
             return new InferenceSession(modelPath, options);
         }
-        catch (Exception ex) when (Device == InferenceDevice.Cuda && ex is OnnxRuntimeException or DllNotFoundException or EntryPointNotFoundException)
+        catch (Exception ex) when (Device == InferenceDevice.Cuda && ex is OnnxRuntimeException or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
         {
-            // No NVIDIA GPU, or no CUDA 13 / cuDNN 9: the same models run on the CPU (slower), from now on.
+            // No NVIDIA GPU, or no CUDA 13 / cuDNN 9 (or the provider itself is not there): the same models
+            // run on the CPU (slower), from now on.
             Device = InferenceDevice.Cpu;
             FallbackReason = ex.Message;
             return Create(modelPath);

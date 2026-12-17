@@ -16,14 +16,29 @@ public sealed class ModelCatalog
     public const string BsRoformerSw = "bs_roformer_sw";
     public const string DrumSep6 = "drumsep6";
 
-    private readonly string _root;
+    private readonly IReadOnlyList<string> _roots;
     private readonly OnnxSessionFactory _sessions;
 
-    public ModelCatalog(string modelsDirectory, OnnxSessionFactory sessions)
+    public ModelCatalog(string modelsDirectory, OnnxSessionFactory sessions) : this([modelsDirectory], sessions) { }
+
+    /// <param name="modelsDirectories">Folders searched in order: the installed models, then the downloaded packs.</param>
+    public ModelCatalog(IReadOnlyList<string> modelsDirectories, OnnxSessionFactory sessions)
     {
-        _root = modelsDirectory;
+        _roots = modelsDirectories;
         _sessions = sessions;
     }
+
+    /// <summary>Whether a model's files are all there (the pipeline would not fail for it).</summary>
+    public bool Has(string id) => id switch
+    {
+        BeatThis => Exists(BeatThis, "beat_this_final0.onnx") && Exists(BeatThis, "mel-filterbank.bin"),
+        HtDemucsDrums => Exists(id, "htdemucs_ft_drums.onnx"),
+        BsRoformerSw => Exists(id, "bs_roformer_sw_fp32.onnx"),
+        DrumSep6 => Exists(id, "drumsep_mdx23c_6stem.onnx"),
+        _ => false,
+    };
+
+    private bool Exists(string id, string name) => _roots.Any(r => System.IO.File.Exists(Path.Combine(r, id, name)));
 
     public IBeatTracker CreateBeatTracker() => new BeatThisTracker(
         _sessions,
@@ -64,9 +79,19 @@ public sealed class ModelCatalog
 
     private string File(string id, string name)
     {
-        string path = Path.Combine(_root, id, name);
-        if (!System.IO.File.Exists(path))
-            throw new FileNotFoundException($"Model file for '{id}' is missing: {path}", path);
-        return path;
+        foreach (string root in _roots)
+        {
+            string path = Path.Combine(root, id, name);
+            if (System.IO.File.Exists(path)) return path;
+        }
+        string first = Path.Combine(_roots.FirstOrDefault() ?? "models", id, name);
+        throw new ModelMissingException(id, first);
     }
+}
+
+/// <summary>A model's file is not installed (a pack that was not downloaded, or deleted).</summary>
+public sealed class ModelMissingException(string modelId, string path)
+    : FileNotFoundException($"Model file for '{modelId}' is missing: {path}", path)
+{
+    public string ModelId { get; } = modelId;
 }

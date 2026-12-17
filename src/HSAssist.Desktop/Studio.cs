@@ -16,10 +16,10 @@ public sealed class Studio : IDisposable
 
     public Studio()
     {
-        string repo = FindRepositoryRoot();
+        var paths = HSAssist.Core.Platform.AppPaths.Resolve();
         var settings = AppSettings.Load();
-        var library = settings.SampleFolders.Count > 0 ? settings.SampleFolders : [@"D:\Users\Mao\Documents\Splice\Samples"];
-        State = new AppState(repo, library);
+        var library = settings.SampleFolders;
+        State = new AppState(paths, library);
         Plugins = new PluginService();
         Engine = new NativeEngine(Plugins);
         Midi = new Midi.MidiStore(this);
@@ -150,7 +150,7 @@ public sealed class Studio : IDisposable
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
-            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); MainBusNotice(); });
+            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); MainBusNotice(); if (job.Error is null && Project is { } opened) foreach (string note in opened.OpenNotes) Say(note); });
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
         return job;
@@ -425,14 +425,6 @@ public sealed class Studio : IDisposable
         if (Project is null) return;
         Project.Flush();
         Say("Project saved.", info: true);
-    }
-
-    /// <summary>The repository holding models\ and out\: up from the app's folder to HSAssist.sln, else the current folder.</summary>
-    private static string FindRepositoryRoot()
-    {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "HSAssist.sln"))) return dir.FullName;
-        return Directory.GetCurrentDirectory();
     }
 
     /// <summary>

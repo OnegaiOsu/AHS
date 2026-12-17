@@ -10,9 +10,15 @@ public static class NativeLibrarySetup
     /// <param name="cudnnBinDirectory">Folder holding <c>cudnn64_9.dll</c>; when null, the
     /// <c>CUDNN_PATH</c> environment variable and a <c>.deps/cudnn</c> folder above the app are tried.</param>
     /// <returns>The folders that were added, for logging.</returns>
-    public static IReadOnlyList<string> AddGpuLibraryFolders(string? cudnnBinDirectory = null)
+    /// <param name="gpuPackFolders">Folders the GPU pack (or a development checkout) carries the CUDA and cuDNN DLLs in; searched first.</param>
+    public static IReadOnlyList<string> AddGpuLibraryFolders(string? cudnnBinDirectory = null, IEnumerable<string>? gpuPackFolders = null)
     {
         var folders = new List<string>();
+
+        foreach (string pack in gpuPackFolders ?? [])
+            foreach (string marker in GpuMarkers)
+                if (FolderContaining(pack, marker) is { } found && !folders.Contains(found, StringComparer.OrdinalIgnoreCase))
+                    folders.Add(found);
 
         string? cudaPath = Environment.GetEnvironmentVariable("CUDA_PATH");
         if (cudaPath is not null)
@@ -33,6 +39,9 @@ public static class NativeLibrarySetup
         }
         return folders;
     }
+
+    /// <summary>One DLL of each family the CUDA provider needs; the folder holding it goes on PATH.</summary>
+    private static readonly string[] GpuMarkers = ["cudart64_13.dll", "cudnn64_9.dll", "onnxruntime_providers_cuda.dll"];
 
     private static string? FindCudnn()
     {
