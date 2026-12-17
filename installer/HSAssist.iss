@@ -53,6 +53,12 @@ Source: "{#Models}\drumsep6\drumsep_mdx23c_6stem.onnx"; DestDir: "{app}\models\d
 Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; alpha.1 shortcuts carried the old name
+Type: files; Name: "{group}\HSAssist.lnk"
+Type: files; Name: "{group}\Uninstall HSAssist.lnk"
+Type: files; Name: "{autodesktop}\HSAssist.lnk"
+
 [Icons]
 Name: "{group}\AHS"; Filename: "{app}\HSAssist.exe"
 Name: "{group}\Uninstall AHS"; Filename: "{uninstallexe}"
