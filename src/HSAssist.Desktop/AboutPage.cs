@@ -24,7 +24,8 @@ public static class AboutPage
         ("libsndfile, libogg, libvorbis (Ogg Vorbis hitsounds)", "LGPL 2.1 / BSD 3-clause"),
         ("HTDemucs drums model (shipped)", "MIT"),
         ("Beat This! beat tracker (shipped)", "MIT"),
-        ("BS-RoFormer SW and DrumSep models (optional pack)", "no stated licence: personal use, not redistributed"),
+        ("DrumSep MDX23C 6-stem model by aufr33 and jarredou (shipped)", "CC BY-NC-SA 4.0 (non-commercial, share-alike)"),
+        ("BS-RoFormer SW model (optional pack)", "no stated licence: personal use, downloaded from its own repository"),
         ("NVIDIA CUDA and cuDNN (optional GPU pack)", "NVIDIA's licence terms"),
     ];
 

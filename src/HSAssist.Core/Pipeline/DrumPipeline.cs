@@ -129,7 +129,7 @@ public sealed class DrumPipeline : IDisposable
             ?? (skip || noKitModel ? new StemSet([]) : (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator!, _options.Shifts))
                 .Separate(drums, stageProgress, cancellationToken)));
         if (noKitModel && !skip && stems is null)
-            progress?.Report(new PipelineProgress(Stages[2], 1, "skipped: the kit-split pack is not installed"));
+            progress?.Report(new PipelineProgress(Stages[2], 1, "skipped: the DrumSep model is not installed"));
         if (skip)
         {
             progress?.Report(new PipelineProgress(Stages[1], 1, "skipped: imported without stems"));

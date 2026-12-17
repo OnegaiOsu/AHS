@@ -645,11 +645,17 @@ HSAssist's own code does not include model weights; the models it runs are ONNX 
   (https://github.com/facebookresearch/demucs, MIT, Copyright (c) Meta Platforms, Inc. and affiliates).
 - Beat This! (`beat_this`), shipped with the installer: the beat tracker of Foscarin, Schlüter and Widmer
   (https://github.com/CPJKU/beat_this, MIT), converted to ONNX for HSAssist.
-- BS-RoFormer SW (`bs_roformer_sw`, 6 stems; https://huggingface.co/Ryan5453/unblend) and the DrumSep MDX23C
-  6-stem model (`drumsep6`; https://github.com/openmirlab/mdxnet-infer): no licence is stated by their authors.
-  They are not shipped with the installer and are not re-hosted by HSAssist; they are optional, for personal,
-  non-commercial use only. Settings > Components downloads BS-RoFormer SW from its own Hugging Face repository
-  to the user's PC. DrumSep has no download source: its authors publish only a PyTorch checkpoint.
+- DrumSep MDX23C 6-stem drum model (`drumsep6`), shipped with the installer. Model by aufr33 and jarredou (original
+  release https://github.com/jarredou/models/releases/tag/DrumSep, since deleted; mirrored with its inference code at
+  https://github.com/openmirlab/mdxnet-infer). Licence: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/),
+  as tagged on Intel's converted copy (https://huggingface.co/Intel/drumsep_mdx23c_jarredou_openvino; Intel converted
+  it to OpenVINO). The authors themselves state no licence; HSAssist relies on that tag. The ONNX file shipped with
+  AHS is a conversion of the model made for AHS and is distributed under the same terms: attribution to aufr33 and
+  jarredou, non-commercial use only, and share-alike (a changed or converted copy must carry the same licence).
+  No changes were made to the model other than the format conversion.
+- BS-RoFormer SW (`bs_roformer_sw`, 6 stems; https://huggingface.co/Ryan5453/unblend): no licence is stated by its
+  author. It is not shipped with the installer and is not re-hosted by AHS; it is optional, for personal,
+  non-commercial use only. Settings > Components downloads it from its own Hugging Face repository to the user's PC.
 
 ## Trademarks
 

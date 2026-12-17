@@ -85,7 +85,7 @@ public sealed class AppState
     public string ProjectsRoot => Paths.ProjectsDir;
 
     /// <summary>
-    /// The pipeline for the models installed now: the drum ensemble is HTDemucs plus BS-RoFormer when the kit-split
+    /// The pipeline for the models installed now: the drum ensemble is HTDemucs plus BS-RoFormer when the stem-cleaning
     /// pack has the latter, HTDemucs alone otherwise, and with no DrumSep the drum stem is not split into kit pieces.
     /// It is built again when a pack was installed since.
     /// </summary>

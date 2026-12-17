@@ -20,7 +20,7 @@ if (Test-Path (Join-Path $local 'dotnet.exe')) { $env:DOTNET_ROOT = $local; $env
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |
     Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $iscc) { throw 'Inno Setup 6 is not installed (winget install JRSoftware.InnoSetup).' }
-foreach ($needed in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'models\htdemucs_ft_drums', 'models\beat_this') {
+foreach ($needed in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'models\htdemucs_ft_drums', 'models\beat_this', 'models\drumsep6\drumsep_mdx23c_6stem.onnx') {
     if (-not (Test-Path (Join-Path $repo $needed))) { throw "Missing $needed in the repository." }
 }
 

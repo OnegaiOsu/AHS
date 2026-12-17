@@ -51,7 +51,7 @@ public sealed class RealSeparationTests : IDisposable
         report.Add(allLine);
         Assert.True(all.Kit.Names.Count > 0);
 
-        // Only what the installer ships: the kit-split pack is absent.
+        // Only what the installer ships: no optional pack is present.
         string shipped = Path.Combine(_work, "shipped-models");
         foreach (string id in new[] { "htdemucs_ft_drums", "beat_this" })
             foreach (string file in Directory.GetFiles(Path.Combine(models, id)))

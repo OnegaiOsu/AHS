@@ -19,21 +19,6 @@
       ]
     },
     {
-      "id": "kit-split",
-      "title": "Kit-split pack (DrumSep model)",
-      "kind": "models",
-      "description": "Splits the drum stem into kick, snare, toms, hats, ride and crash. Without it new songs get the drum stem only (one waveform behind every lane).",
-      "disabled": "No download source exists yet: the authors publish this model only as a PyTorch checkpoint, and the ONNX file used here is a separate conversion that has not been published anywhere.",
-      "files": [
-        {
-          "path": "drumsep6/drumsep_mdx23c_6stem.onnx",
-          "size": 437704024,
-          "sha256": "257ba0c285a25a292344d31c998976c15666aa3ec972ee58ed87f7cc36b78173",
-          "urls": []
-        }
-      ]
-    },
-    {
       "id": "gpu",
       "title": "GPU pack (CUDA runtime)",
       "kind": "gpu",

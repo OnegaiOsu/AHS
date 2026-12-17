@@ -8,7 +8,7 @@ using HSAssist.Core.Packs;
 namespace HSAssist.Desktop;
 
 /// <summary>
-/// Settings > Components: the downloadable packs (kit-split models, GPU libraries), whether each is installed,
+/// Settings > Components: the downloadable packs (stem-cleaning model, GPU libraries), whether each is installed,
 /// and a download button with progress; and the compute device the models run on.
 /// </summary>
 public static class ComponentsPage
@@ -19,7 +19,7 @@ public static class ComponentsPage
         page.Children.Add(new TextBlock { Text = "Components", FontSize = 15, FontWeight = FontWeight.SemiBold });
         page.Children.Add(new TextBlock
         {
-            Text = $"Installed with HSAssist: the drum separator (HTDemucs) and the beat tracker (Beat This!). Optional packs are downloaded to {studio.State.Paths.DataDir}.",
+            Text = $"Installed with HSAssist: the drum separator (HTDemucs), the kit-split model (DrumSep) and the beat tracker (Beat This!). Optional packs are downloaded to {studio.State.Paths.DataDir}.",
             FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = TextWrapping.Wrap,
         });
         page.Children.Add(Compute(studio));
