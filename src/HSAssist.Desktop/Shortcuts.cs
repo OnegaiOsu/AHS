@@ -4,55 +4,133 @@ using Avalonia.Media;
 
 namespace HSAssist.Desktop;
 
-/// <summary>Every key in the app, in one list (? or the menu shows it).</summary>
+/// <summary>
+/// Every key in the app, in one list (? or Help in the menu shows it). Each entry names, after its text, the pieces of
+/// key-handling code that make it true (<see cref="Bound"/>): a test looks for every one of them in this folder's
+/// sources, so a binding that is removed or renamed cannot stay in the list.
+/// </summary>
 public static class Shortcuts
 {
-    public static readonly (string Keys, string What)[] All =
+    /// <param name="Keys">What is pressed.</param>
+    /// <param name="What">What it does.</param>
+    /// <param name="Bound">Code that handles it (the exact text, as it appears in the source).</param>
+    public sealed record Entry(string Keys, string What, params string[] Bound);
+
+    private static Entry E(string keys, string what, params string[] bound) => new(keys, what, bound);
+
+    public static readonly (string Section, Entry[] Entries)[] Sections =
     [
-        ("Space", "Play or stop"), ("Home", "To the start"),
-        ("O", "Metronome"), ("F", "Follow the playhead"), ("+ - 0", "Zoom in, out, whole song"), ("Ctrl+wheel", "Zoom at the pointer"),
-        ("Shift+wheel", "Scroll the song"), ("Ctrl+Z / Ctrl+Y", "Undo / redo (a MIDI track's own while one is selected)"),
-        ("Ctrl+S / Ctrl+Shift+S", "Save / save as a copy"), ("Ctrl+Shift+R", "Export to osu!"), ("Ctrl+,", "Settings"), ("Ctrl+O", "Projects"),
-        ("Ctrl+T / Ctrl+Shift+T", "New lane (pick its sound) / new MIDI track"),
-        ("Click / drag (lane)", "Add a hit / select time (across lanes)"), ("Click a hit, right-click", "Remove it"), ("Drag a hit (Ctrl)", "Move it (copy it)"),
-        ("B", "Draw mode: a drag places a hit on every grid cell (also in the piano roll)"),
-        ("Ctrl+C / X / V / D", "Copy, cut, paste (at the selection, else the start point), duplicate after itself"),
-        ("Delete", "Delete the hits in the selection (or the selected clip or notes)"), ("Ctrl+A / Esc", "Select all / clear the selection"),
-        ("Ctrl+L", "Loop the selection (with none: loop on or off)"), ("Ctrl+Shift+L", "Select what the loop brace holds"),
-        ("Arrows (after clicking the brace)", "Move the loop: a grid cell, its length; Ctrl+Up/Down double or halve it"),
-        ("Ctrl+1 / 2 / 3 / 4 / 5", "Grid narrower, wider, triplets, snap on or off, follow the zoom"),
-        ("Ctrl+E", "Split the selected MIDI clip at the start point (none selected: the section)"), ("Ctrl+R", "Rename the selected lane"),
-        ("Z / X", "Zoom to the selection, loop brace or section / back"), ("Esc", "Clear the selection; with none, stop"),
-        ("Ctrl+Alt+B / 3 / 4", "Show or hide the browser, the clip view, the device view"), ("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI"),
-        ("Right-click a section", "Rename, split, merge, move its start"),
-        ("G", "Show or hide the stems' waveforms behind the lanes (the transport's waveform switch): each lane over its own stem, MIDI tracks over the song without drums"), ("Drag a lane's head", "Move the lane up or down (one undo step)"),
-        ("Ctrl+U", "Quantise the hits in the time selection (none: the focused lane, whole song)"), ("Alt+wheel", "Height of the track under the pointer (or drag a head's bottom edge)"),
-        ("Click a lane's number / colour strip", "Track on or off (mute) / its colour"), ("A", "The focused lane's (or Main's) automation row"), ("Tab", "Clip or device view"),
-        ("Q", "Use the browser's sample on the selected lane"), ("T (timing view)", "Tap along to sync the tempo"),
-        ("Piano roll", "Double-click adds a note, drag moves, Ctrl+drag copies, Up/Down a semitone (Shift: an octave), Left/Right a grid cell"),
+        ("Playing", [
+            E("Space", "Play or stop", "case Key.Space when _studio.Project is not null"),
+            E("Home", "Back to the start", "case Key.Home when _studio.Project is not null"),
+            E("Esc", "Clear the selection; with none, stop playing", "case Key.Escape when _studio.Project is not null && _studio.Status?.Playing == true", "case Avalonia.Input.Key.Escape: Editing.Select(null, null)"),
+            E("O", "Metronome on or off", "case Key.O when !ctrl && _studio.Project is not null"),
+            E("F", "Follow the playhead", "case Avalonia.Input.Key.F when !ctrl"),
+            E("Ctrl+L", "Loop the selection (with none: loop on or off)", "case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection"),
+            E("Ctrl+Shift+L", "Select what the loop brace holds", "case Avalonia.Input.Key.L when ctrl && shift"),
+            E("Arrows (after clicking the brace)", "Move the loop a grid cell (Left/Right) or its own length (Up/Down); Ctrl+Up/Down doubles or halves it", "Editing.NudgeLoop(dir, 0, 0)"),
+        ]),
+        ("Recording", [
+            E("Rec, then a lane's number", "Arm a lane with its ● button, press Rec, play: the lane's number key records a hit (right-click the ● to pick another key); Ctrl+U quantises the take", "public bool TryRecord(KeyEventArgs e)", "Arm (records on {key}; right-click: change key)"),
+        ]),
+        ("Project", [
+            E("Ctrl+O", "Projects", "case Key.O when ctrl: ShowOpenScreen()"),
+            E("Ctrl+S / Ctrl+Shift+S", "Save / save as a copy", "case Key.S when ctrl && shift: _ = SaveAs()", "case Key.S when ctrl: _studio.Save()"),
+            E("Ctrl+Shift+R", "Export to osu!", "case Key.R when ctrl && shift: _ = ExportOsu()"),
+            E("Ctrl+,", "Settings", "case Key.OemComma when ctrl: OpenSettings()"),
+            E("Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z)", "Undo / redo, whatever the last edit was", "case Key.Z when ctrl && !shift: Step(undo: true)", "case Key.Z when ctrl && shift: Step(undo: false)"),
+            E("?", "This list", "case Key.OemQuestion when shift && !ctrl"),
+        ]),
+        ("View", [
+            E("+ / - / 0", "Zoom in, out, the whole song", "case Avalonia.Input.Key.OemPlus or Avalonia.Input.Key.Add when !ctrl", "case Avalonia.Input.Key.D0 or Avalonia.Input.Key.NumPad0 when !ctrl"),
+            E("Z / X", "Zoom to the selection, loop brace or section / back to the zoom before", "case Avalonia.Input.Key.Z when !ctrl: ZoomToSelection()", "case Avalonia.Input.Key.X when !ctrl"),
+            E("Ctrl+wheel", "Zoom at the pointer", "e.KeyModifiers.HasFlag(KeyModifiers.Control)"),
+            E("Shift+wheel (or sideways)", "Scroll the song; a plain wheel over the ruler scrolls it too, over the lanes it scrolls them", "e.KeyModifiers.HasFlag(KeyModifiers.Shift) || Math.Abs(e.Delta.X)"),
+            E("Alt+wheel", "Height of the track under the pointer (or drag a head's bottom edge)", "// Alt+wheel: the height of the track under the pointer."),
+            E("G", "Show or hide the stems' waveforms behind the lanes (the transport's waveform switch): each lane over its own stem, MIDI tracks over the song without drums", "case Avalonia.Input.Key.G when !ctrl"),
+            E("A", "Show or hide the focused lane's (or Main's) automation row", "case Avalonia.Input.Key.A when !ctrl"),
+            E("Ctrl+Alt+B", "Show or hide the browser", "ctrl && alt && e.Key == Avalonia.Input.Key.B"),
+            E("Ctrl+Alt+3 / Ctrl+Alt+4", "Show the clip view / the device view (again: hide the detail view); View > Timing opens the timing editor", "e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4"),
+            E("Tab", "Switch the detail view between clip and devices", "e.Key == Avalonia.Input.Key.Tab && !ctrl"),
+            E("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI size", "case Key.OemPlus or Key.Add when ctrl: StepScale(1)", "case Key.D0 or Key.NumPad0 when ctrl: Scale(1)"),
+        ]),
+        ("Lanes and tracks", [
+            E("Ctrl+T", "New drum lane (pick its sound)", "case Avalonia.Input.Key.T when ctrl: _ = NewLane()"),
+            E("Ctrl+Shift+T", "New MIDI track", "case Avalonia.Input.Key.T when ctrl && shift"),
+            E("Ctrl+R", "Rename the selected lane", "case Avalonia.Input.Key.R when ctrl && !shift"),
+            E("Q", "Use the browser's sample on the selected lane", "e.Key == Avalonia.Input.Key.Q && !ctrl"),
+            E("Drag a lane's head", "Move the lane up or down (one undo step)", "OnHeadsPressed"),
+            E("Click a lane's number / colour strip", "Track on or off (mute) / its colour", "\"Track on/off\""),
+            E("Double-click a name", "Rename the lane or MIDI track", "laneName.DoubleTapped"),
+            E("Double-click a volume or pan box", "Back to its default", "if (e.ClickCount == 2) { TakeOver(); Set(_default)"),
+        ]),
+        ("Hits and time", [
+            E("Click / drag on a lane", "Add a hit / select time (across lanes)"),
+            E("Click a hit, or right-click it", "Remove it", "IsRightButtonPressed"),
+            E("Drag a hit (Ctrl)", "Move it (copy it)"),
+            E("B", "Draw mode: a drag places a hit on every grid cell (also in the piano roll)", "case Avalonia.Input.Key.B when !ctrl"),
+            E("Ctrl+1 / 2 / 3 / 4 / 5", "Grid finer, coarser, triplets, snap on or off, follow the zoom", "Editing.GridKey(e.Key - Avalonia.Input.Key.D0)"),
+            E("Ctrl+U", "Quantise the hits in the time selection (none: the focused lane, whole song); in the piano roll, the selected notes", "case Avalonia.Input.Key.U when ctrl: Quantise()", "case Key.U when ctrl:"),
+            E("Ctrl+C / X / V", "Copy, cut, paste (at the selection, else the start point); on a MIDI track the selected clip", "case Avalonia.Input.Key.C when ctrl: Say(Editing.Copy())", "case Avalonia.Input.Key.X when ctrl: Say(Editing.Cut())", "case Avalonia.Input.Key.V when ctrl: Say(Editing.Paste"),
+            E("Ctrl+D", "Duplicate the selection (or the selected clip) right after itself", "case Avalonia.Input.Key.D when ctrl:"),
+            E("Delete / Backspace", "Delete the hits in the selection (or the selected clip or notes)", "case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back:"),
+            E("Ctrl+A", "Select all", "case Avalonia.Input.Key.A when ctrl: Editing.SelectAll()"),
+            E("Ctrl+E", "Split the selected MIDI clip at the start point (none selected: the section)", "case Avalonia.Input.Key.E when ctrl: SplitSection()", "case Avalonia.Input.Key.E when ctrl && clip is not null"),
+            E("Alt+Left / Alt+Right", "Nudge the selected MIDI clip 5 ms (Shift: 1 ms; Ctrl+Alt: a grid step)", "e.KeyModifiers.HasFlag(KeyModifiers.Alt)"),
+            E("Right-click a section", "Rename, split, merge, move its start"),
+        ]),
+        ("Piano roll", [
+            E("Double-click", "Add a note; drag moves, Ctrl+drag copies", "e.ClickCount == 2"),
+            E("Up / Down / Left / Right", "Move the selected notes a semitone (Shift: an octave) / a grid cell", "case Key.Up or Key.Down or Key.Left or Key.Right when _selected.Count > 0"),
+            E("Ctrl+A / C / X / V / D", "Select all, copy, cut, paste, duplicate notes", "case Key.A when ctrl: _selected.Clear()", "case Key.C when ctrl: Copy()"),
+        ]),
+        ("Browser and timing", [
+            E("Enter (in the sample list)", "Use the sample on the selected lane; Esc ends an audition", "if (e.Key == Key.Enter) { UseSelected()"),
+            E("T (timing view)", "Tap along to sync the tempo", "e.Key == Avalonia.Input.Key.T && !ctrl && Detail.Tap()"),
+        ]),
     ];
 
-    public static Task Show(Window owner)
+    /// <summary>Every entry, in order.</summary>
+    public static IEnumerable<Entry> All => Sections.SelectMany(s => s.Entries);
+
+    public static Task Show(Window owner) => Build().ShowDialog(owner);
+
+    /// <summary>The dialog, not yet shown.</summary>
+    internal static Window Build()
     {
-        var list = new Grid { ColumnDefinitions = new ColumnDefinitions("220,*") };
+        var list = new Grid { ColumnDefinitions = new ColumnDefinitions("190,*") };
         int row = 0;
-        foreach (var (keys, what) in All)
+        void Add(Control key, Control what)
         {
             list.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var k = new TextBlock { Text = keys, FontFamily = Look.Mono, FontSize = 12, Margin = new Thickness(0, 3), Foreground = Look.AccentBrush };
-            var w = new TextBlock { Text = what, FontSize = 12, Margin = new Thickness(8, 3), TextWrapping = TextWrapping.Wrap };
-            Grid.SetRow(k, row);
-            Grid.SetRow(w, row);
-            Grid.SetColumn(w, 1);
-            list.Children.Add(k);
-            list.Children.Add(w);
+            Grid.SetRow(key, row);
+            Grid.SetRow(what, row);
+            Grid.SetColumn(what, 1);
+            list.Children.Add(key);
+            list.Children.Add(what);
             row++;
+        }
+        foreach (var (section, entries) in Sections)
+        {
+            var head = Look.Label(section, 12, FontWeight.SemiBold);
+            head.Margin = new Thickness(0, row == 0 ? 0 : 14, 0, 2);
+            Grid.SetColumnSpan(head, 2);
+            list.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            Grid.SetRow(head, row++);
+            list.Children.Add(head);
+            foreach (var entry in entries)
+                Add(new TextBlock { Text = entry.Keys, FontFamily = Look.Mono, FontSize = 12, Margin = new Thickness(0, 3), Foreground = Look.AccentBrush, TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = entry.What, FontSize = 12, Margin = new Thickness(8, 3), TextWrapping = TextWrapping.Wrap });
         }
         var dialog = new Window
         {
             Title = "Keyboard shortcuts", Width = 720, Height = 680, MinWidth = 480, MinHeight = 360, Background = Look.SurfaceBrush, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new ScrollViewer { Content = new Border { Padding = new Thickness(16), Child = list } },
+            Content = new ScrollViewer
+            {
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                Content = new Border { Padding = new Thickness(16), Child = list },
+            },
         };
-        return dialog.ShowDialog(owner);
+        return dialog;
     }
 }

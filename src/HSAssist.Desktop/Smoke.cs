@@ -1314,8 +1314,20 @@ public static class Smoke
                     else if (width is 900 or 700) Save($"layout-{scale * 100:0}-{width:0}");
                 }
             }
+            // The shortcut list at its smallest: nothing wider than the window, and every row reachable by scrolling.
             window.Scale(1, save: false);
             window.Width = 1500; window.Height = 900;
+            var dialog = Shortcuts.Build();
+            dialog.Width = 480; dialog.Height = 360;
+            dialog.Show(window);
+            await Task.Delay(800);
+            var scroll = (Avalonia.Controls.ScrollViewer)dialog.Content!;
+            Check($"shortcut list at {dialog.Bounds.Width:0} x {dialog.Bounds.Height:0}: content {scroll.Extent.Width:0} wide in {scroll.Viewport.Width:0}, {scroll.Extent.Height:0} tall in {scroll.Viewport.Height:0} (scrolls)", scroll.Extent.Width <= scroll.Viewport.Width + 1);
+            { using var bitmap = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height)); bitmap.Render(dialog); bitmap.Save(Path.Combine(folder, "shortcuts-minimum.png"), PngBitmapEncoderOptions.Default); }
+            dialog.Width = 720; dialog.Height = 680;
+            await Task.Delay(500);
+            { using var bitmap = new RenderTargetBitmap(new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height)); bitmap.Render(dialog); bitmap.Save(Path.Combine(folder, "shortcuts.png"), PngBitmapEncoderOptions.Default); }
+            dialog.Close();
         }
         catch (Exception e) { line($"layout check failed: {e}"); }
         done();
