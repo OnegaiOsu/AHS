@@ -16,8 +16,8 @@ public sealed class SettingsDialog : Window
     public SettingsDialog(Studio studio)
     {
         Title = "Settings";
-        Width = 600;
-        SizeToContent = SizeToContent.Height;
+        Width = 760;
+        Height = 480;
         CanResize = false;
         Background = Look.SurfaceBrush;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -32,10 +32,10 @@ public sealed class SettingsDialog : Window
         var device = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         // Buffer size in frames, as DAWs set it (settings saved before had a latency in ms: 30 ms is 1440 at 48 kHz).
         int bufferNow = settings.AudioBufferFrames > 0 ? settings.AudioBufferFrames : 1 << (int)Math.Round(Math.Log2(Math.Max(64, settings.AudioLatencyMs * 48)));
-        var buffer = new ComboBox { Width = 200 };
-        var rate = new ComboBox { Width = 200 };
+        var buffer = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
+        var rate = new ComboBox { Width = 160 };
         var panel = new Button { Content = "ASIO control panel…" };
-        var asioInfo = Look.Dim("", 11);
+        var asioInfo = new TextBlock { FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var asioRow = new StackPanel { Spacing = 6 };
         List<int> buffers = [], rates = [];
         bool Asio() => Drivers[driver.SelectedIndex].Id == "asio";
@@ -120,19 +120,19 @@ public sealed class SettingsDialog : Window
             Avalonia.Threading.DispatcherTimer.RunOnce(ReadDriver, TimeSpan.FromSeconds(2));
         };
         ToolTip.SetTip(panel, "Driver settings");
-        asioRow.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = "Sample rate", Width = 90, VerticalAlignment = VerticalAlignment.Center }, rate, panel } });
-        asioRow.Children.Add(asioInfo);
+        asioRow.Children.Add(Row("Sample rate", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { rate, panel } }));
+        asioRow.Children.Add(Row("", asioInfo));
         Devices();
 
         var save = new Button { Content = "Save", Classes = { "primary" } };
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();
         var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = @"D:\Games\osu!\Songs" };
-        var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 70, PlaceholderText = "One per line" };
-        var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 54, PlaceholderText = "One per line" };
-        var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
-        var theme = new ComboBox { ItemsSource = Palette.All.Select(t => t.Name).ToList(), Width = 200, SelectedIndex = Math.Max(0, Array.FindIndex(Palette.All, t => t.Id == settings.Theme)) };
-        var tail = new NumericUpDown { Minimum = 0.25m, Maximum = 30, Increment = 0.25m, Value = (decimal)settings.TailCapSeconds, FormatString = "0.##", Width = 140, HorizontalAlignment = HorizontalAlignment.Left };
+        var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
+        var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
+        var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+        var theme = new ComboBox { ItemsSource = Palette.All.Select(t => t.Name).ToList(), Width = 160, SelectedIndex = Math.Max(0, Array.FindIndex(Palette.All, t => t.Id == settings.Theme)) };
+        var tail = new NumericUpDown { Minimum = 0.25m, Maximum = 30, Increment = 0.25m, Value = (decimal)settings.TailCapSeconds, FormatString = "0.##", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
         save.Click += (_, _) =>
         {
             bool asio = Drivers[driver.SelectedIndex].Id == "asio";
@@ -155,35 +155,62 @@ public sealed class SettingsDialog : Window
             Close();
         };
 
-        var form = new StackPanel { Spacing = 8, Margin = new Thickness(18) };
-        form.Children.Add(Look.Label("Look", 15, Avalonia.Media.FontWeight.SemiBold));
-        form.Children.Add(Look.Dim("Theme (applies on restart)"));
-        form.Children.Add(theme);
-        form.Children.Add(Look.Label("Live playback output", 15, Avalonia.Media.FontWeight.SemiBold));
-        form.Children.Add(Look.Dim("Driver"));
-        form.Children.Add(driver);
-        form.Children.Add(Look.Dim("Device"));
-        form.Children.Add(device);
-        form.Children.Add(Look.Dim("Buffer size"));
-        form.Children.Add(buffer);
-        form.Children.Add(asioRow);
-        form.Children.Add(Look.Label("Folders", 15, Avalonia.Media.FontWeight.SemiBold));
-        form.Children.Add(Look.Dim("osu! Songs folder"));
-        form.Children.Add(songs);
-        form.Children.Add(Look.Dim("Sample folders"));
-        form.Children.Add(samples);
-        form.Children.Add(Look.Dim("VST3 folders"));
-        form.Children.Add(vst3);
-        form.Children.Add(Look.Label("Recording", 15, Avalonia.Media.FontWeight.SemiBold));
-        form.Children.Add(Look.Dim("Tap offset (ms)"));
-        form.Children.Add(offset);
-        form.Children.Add(Look.Dim("Plug-in tail limit (s)"));
-        form.Children.Add(tail);
-        form.Children.Add(Look.Dim($"Saved in {AppSettings.FilePath}", 11));
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        // As Live's Preferences: the pages on the left, the chosen page's rows on the right, Save and Cancel below.
+        Control Page(params Control[] rows)
+        {
+            var page = new StackPanel { Spacing = 10, Margin = new Thickness(20, 16, 20, 16) };
+            foreach (var r in rows) page.Children.Add(r);
+            return new ScrollViewer { Content = page };
+        }
+        var pages = new (string Name, Control Body)[]
+        {
+            ("Audio", Page(Heading("Live playback output"), Row("Driver", driver), Row("Device", device), Row("Buffer size", buffer), asioRow)),
+            ("Plug-ins", Page(Heading("Plug-ins"), Row("VST3 folders", vst3, "The standard VST3 folder is always searched."), Row("Tail limit (s)", tail, "How long a render may ring after the sample."))),
+            ("Folders", Page(Heading("Folders"), Row("osu! Songs", songs), Row("Sample folders", samples, "Read when HSAssist starts."))),
+            ("Recording", Page(Heading("Recording"), Row("Tap offset (ms)", offset, "Taps land this much earlier."))),
+            ("Look", Page(Heading("Look"), Row("Theme", theme, "Applies on restart."))),
+        };
+        var body = new ContentControl();
+        var nav = new ListBox
+        {
+            ItemsSource = pages.Select(x => x.Name).ToList(), Width = 150, Background = Look.BgBrush, BorderThickness = new Thickness(0),
+            Padding = new Thickness(0, 8),
+        };
+        nav.SelectionChanged += (_, _) => body.Content = pages[Math.Max(0, nav.SelectedIndex)].Body;
+        nav.SelectedIndex = 0;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
-        form.Children.Add(buttons);
-        Content = form;
+        var where = new TextBlock { Text = AppSettings.FilePath, FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
+        ToolTip.SetTip(where, AppSettings.FilePath);
+        var footer = new DockPanel { Margin = new Thickness(16, 10) };
+        DockPanel.SetDock(buttons, Dock.Right);
+        footer.Children.Add(buttons);
+        footer.Children.Add(where);
+        var footerBar = new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 1, 0, 0), Child = footer };
+        var navBar = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = nav };
+        var root = new DockPanel();
+        DockPanel.SetDock(footerBar, Dock.Bottom);
+        DockPanel.SetDock(navBar, Dock.Left);
+        root.Children.Add(footerBar);
+        root.Children.Add(navBar);
+        root.Children.Add(body);
+        Content = root;
+    }
+
+    /// <summary>A page's title.</summary>
+    private static TextBlock Heading(string text) => new() { Text = text, FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+
+    /// <summary>One setting: its name in a fixed column, the control beside it, and an optional short note under the control.</summary>
+    private static Control Row(string label, Control control, string? note = null)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("140,*") };
+        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = 12, VerticalAlignment = control is TextBox { AcceptsReturn: true } ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, 6, 8, 0) };
+        grid.Children.Add(name);
+        Control right = control;
+        if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush } } };
+        Grid.SetColumn(right, 1);
+        grid.Children.Add(right);
+        return grid;
     }
 }

@@ -36,6 +36,12 @@ public sealed class MainWindow : Window
         Background = Look.BgBrush;
         FontFamily = Look.Ui;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        // No separate title strip: the transport bar is the title bar, with the window's own buttons at its right.
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaTitleBarHeightHint = TransportBar.BarHeight;
+        // The menu sits where a title would: the drawn title bar shows only the three buttons.
+        Avalonia.Controls.Chrome.WindowDrawnDecorations.SetTitleBarDecorations(this,
+            Avalonia.Controls.Chrome.TitleBarDecorations.MinimizeButton | Avalonia.Controls.Chrome.TitleBarDecorations.MaximizeButton | Avalonia.Controls.Chrome.TitleBarDecorations.CloseButton);
 
         _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu(), () => _ = ExportOsu());
         _status = new StatusBar();
@@ -368,6 +374,10 @@ public sealed class TransportBar : Border
     private readonly Func<ProjectView?> _view;
     /// <summary>Every control in the bar is this tall (the design system's control size).</summary>
     public const double ControlHeight = 24;
+    /// <summary>The bar's height, which is also the window's title bar height.</summary>
+    public const double BarHeight = 32;
+    /// <summary>Room kept at the bar's right for the window's minimise, maximise and close buttons.</summary>
+    public const double CaptionButtons = 140;
     private readonly Button _play = new() { Content = Icons.Get("play", 14), Classes = { "primary" }, MinWidth = 36, Padding = new Thickness(8, 0) };
     private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _clock = new() { FontFamily = Look.Mono, FontSize = 12, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
@@ -401,8 +411,10 @@ public sealed class TransportBar : Border
         Background = Look.SurfaceBrush;
         BorderBrush = Look.LineBrush;
         BorderThickness = new Thickness(0, 0, 0, 1);
-        Height = 32;
-        Padding = new Thickness(8, 0);
+        Height = BarHeight;
+        Padding = new Thickness(8, 0, CaptionButtons, 0);
+        // Its empty space moves the window (double-click: maximise); the controls in it stay controls.
+        Avalonia.Controls.Chrome.WindowDecorationProperties.SetElementRole(this, Avalonia.Input.WindowDecorationsElementRole.TitleBar);
         // Live's menu bar, in the bar's left corner (it costs no row of its own).
         var home = new Menu { ItemsSource = menus, VerticalAlignment = VerticalAlignment.Center, Height = ControlHeight, FontSize = 12 };
         home.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<Menu>().Child().OfType<MenuItem>())
@@ -476,6 +488,7 @@ public sealed class TransportBar : Border
     private static StackPanel Group(HorizontalAlignment align, int column, params Control[] controls)
     {
         var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = align, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = false };
+        Avalonia.Controls.Chrome.WindowDecorationProperties.SetElementRole(group, Avalonia.Input.WindowDecorationsElementRole.User);
         foreach (var c in controls)
         {
             if (c is Button or Avalonia.Controls.Primitives.ToggleButton) { c.Height = ControlHeight; c.MinHeight = 0; c.VerticalAlignment = VerticalAlignment.Center; }

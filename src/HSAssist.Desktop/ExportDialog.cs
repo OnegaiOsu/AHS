@@ -21,20 +21,29 @@ public sealed class ExportDialog : Window
     private static TextBlock Column(string text) => new() { Text = text, FontSize = 12, Foreground = Look.MutedBrush, Width = 84, VerticalAlignment = VerticalAlignment.Center };
 
     private readonly Studio _studio;
-    private readonly StackPanel _root = new() { Spacing = 10, Margin = new Thickness(16) };
+    private readonly StackPanel _root = new() { Spacing = 12, Margin = new Thickness(16) };
     private readonly StackPanel _report = new() { Spacing = 6 };
+    /// <summary>The dry run's result, in a card of its own (kept: the report outlives a rebuild).</summary>
+    private readonly Border _reportCard;
+    /// <summary>The bar under the sections: Dry run, and what it does.</summary>
+    private readonly Border _footer = new() { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 10) };
     private bool _busy;
     private bool _planned;
 
     public ExportDialog(Studio studio)
     {
         _studio = studio;
+        _reportCard = new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 12), Child = _report };
         Title = "Export to osu!";
         Width = 900;
         Height = 820;
-        Background = Look.SurfaceBrush;
+        Background = Look.BgBrush;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Content = new ScrollViewer { Content = _root };
+        var layout = new DockPanel();
+        DockPanel.SetDock(_footer, Dock.Bottom);
+        layout.Children.Add(_footer);
+        layout.Children.Add(new ScrollViewer { Content = _root });
+        Content = layout;
         Build();
     }
 
@@ -49,6 +58,48 @@ public sealed class ExportDialog : Window
     }
 
     private static TextBlock H(string text) => Look.Label(text, 15, FontWeight.SemiBold);
+
+    /// <summary>One section as a card: its title (and an optional note beside it) over its rows.</summary>
+    private static Border Card(string title, string? note, params Control[] rows)
+    {
+        var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        if (note is not null) { var n = new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }; DockPanel.SetDock(n, Dock.Right); head.Children.Add(n); }
+        head.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        var body = new StackPanel { Spacing = 6, Children = { head } };
+        foreach (var r in rows) body.Children.Add(r);
+        return new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 12), Child = body };
+    }
+
+    /// <summary>The lanes table's columns: name, count, sample set, sound, what plays.</summary>
+    private const string LaneColumns = "170,80,128,128,*";
+
+    /// <summary>A table row on <see cref="LaneColumns"/>.</summary>
+    private static Grid TableRow(params Control[] cells)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(LaneColumns), MinHeight = 30 };
+        for (int i = 0; i < cells.Length; i++) { cells[i].VerticalAlignment = VerticalAlignment.Center; Grid.SetColumn(cells[i], i); grid.Children.Add(cells[i]); }
+        return grid;
+    }
+
+    /// <summary>A lane's or MIDI track's name with its colour swatch.</summary>
+    private static Control Named(string name, Color colour) => new StackPanel
+    {
+        Orientation = Orientation.Horizontal, Spacing = 8,
+        Children = { new Border { Width = 4, Height = 16, CornerRadius = new CornerRadius(1), Background = Look.Brush(colour) }, new TextBlock { Text = name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } },
+    };
+
+    /// <summary>A labelled option: its name in a fixed column, the control beside it.</summary>
+    private static Grid Option(string label, Control control)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("120,*"), MinHeight = 30 };
+        var name = new TextBlock { Text = label, FontSize = 12, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+        grid.Children.Add(name);
+        control.VerticalAlignment = VerticalAlignment.Center;
+        control.HorizontalAlignment = HorizontalAlignment.Left;
+        Grid.SetColumn(control, 1);
+        grid.Children.Add(control);
+        return grid;
+    }
     /// <summary>The last dry run's files that are panned or wide (cached by the folder's time).</summary>
     private static (string Folder, DateTime Time, (int Panned, int Total, bool WasMono) Result)? _stereo;
 
@@ -94,11 +145,9 @@ public sealed class ExportDialog : Window
         _root.Children.Clear();
 
         // ---- Mapset ----
-        _root.Children.Add(H("Mapset"));
         string? songs = OsuEndpoints.SongsFolderOf(p);
         string? mapset = s.MapsetFolder ?? OsuEndpoints.SuggestedMapsetOf(p);
-        _root.Children.Add(Look.Dim(songs is null ? "No osu! Songs folder: set it in Settings." : $"Songs folder: {songs}"));
-        var search = new TextBox { PlaceholderText = "Search mapsets (artist, title, id)", Width = 300 };
+        var search = new TextBox { PlaceholderText = "Search mapsets (artist, title, id)", Width = 260, InnerLeftContent = new Border { Padding = new Thickness(8, 0, 0, 0), Child = Icons.Get("search", 13, Look.FaintBrush) } };
         var mapsets = new ComboBox { MinWidth = 520, MaxDropDownHeight = 420 };
         var searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         int searches = 0;
@@ -135,18 +184,18 @@ public sealed class ExportDialog : Window
             string chosen = found[mapsets.SelectedIndex];
             if (!string.Equals(chosen, s.MapsetFolder, StringComparison.OrdinalIgnoreCase)) Dispatcher.UIThread.Post(() => Update(s with { MapsetFolder = chosen, Difficulties = [], BaseDifficulty = null }));
         };
-        _root.Children.Add(Row(search, mapsets));
+        var mapsetRows = new List<Control> { Row(search, mapsets) };
 
-        // ---- Difficulties ----
+        // ---- Difficulties: the ones that get the hitsounds ----
         if (mapset is not null && Directory.Exists(mapset))
         {
-            _root.Children.Add(H("Difficulties that get the hitsounds"));
             var difficulties = OsuFiles.ListDifficulties(mapset);
+            var boxes = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2 };
             foreach (var d in difficulties)
             {
                 var box = new CheckBox
                 {
-                    Content = $"{d.Version}  ·  {d.Objects} objects{(d.Error is { } e ? $"  ·  {e}" : "")}",
+                    Content = $"{d.Version}  ·  {d.Objects}{(d.Error is { } e ? $"  ·  {e}" : "")}",
                     IsChecked = s.Difficulties.Contains(d.FileName, StringComparer.OrdinalIgnoreCase), IsEnabled = d.Error is null,
                 };
                 box.IsCheckedChanged += (_, _) => Update(s with
@@ -154,61 +203,63 @@ public sealed class ExportDialog : Window
                     MapsetFolder = mapset,
                     Difficulties = box.IsChecked == true ? [.. s.Difficulties, d.FileName] : [.. s.Difficulties.Where(x => !string.Equals(x, d.FileName, StringComparison.OrdinalIgnoreCase))],
                 });
-                _root.Children.Add(box);
+                boxes.Children.Add(box);
             }
+            mapsetRows.Add(Option("Difficulties", boxes));
         }
+        _root.Children.Add(Card("Mapset", songs is null ? "No osu! Songs folder: set it in Settings" : songs, [.. mapsetRows]));
 
-        // ---- Lanes ----
-        _root.Children.Add(H("Lanes"));
-        _root.Children.Add(Look.Dim("Hits at one moment are mixed into one file. Higher lanes pick the sample set."));
+        // ---- Lanes: a table, one row per lane and MIDI track ----
+        static TextBlock Header(string text) => new() { Text = text, FontSize = 11, Foreground = Look.FaintBrush };
+        var laneRows = new List<Control> { TableRow(Header("Lane"), Header("Hits"), Header("Sample set"), Header("Sound"), Header("Plays")) };
         foreach (var lane in p.Lanes)
         {
             var slot = OsuEndpoints.SlotFor(p, s, lane.Id);
-            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 110 };
-            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 110 };
+            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 120 };
+            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 120 };
             void Save() => Update(s with { Slots = new(s.Slots) { [lane.Id] = new((OsuSampleSet)set.SelectedIndex, (OsuHitsound)sound.SelectedIndex) } });
             set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
             sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
             int hits = p.Hits.Count(h => !h.Silent && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase));
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
-            _root.Children.Add(Row(new TextBlock { Text = lane.Name ?? lane.Id, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Column($"{hits} hits"), set, sound, Look.Dim(sample.Length == 0 ? "no sample" : sample, 11)));
+            var sk = Timeline.Paints.Of(lane);
+            laneRows.Add(TableRow(Named(lane.Name ?? lane.Id, Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound,
+                                  new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = 11, Foreground = sample.Length == 0 ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
         }
 
         // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
         foreach (var track in MidiTracks.Load(p).Tracks)
         {
             var slot = OsuEndpoints.SlotFor(p, s, track.Lane);
-            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 110 };
-            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 110 };
+            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 120 };
+            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 120 };
             void Save() => Update(s with { Slots = new(s.Slots) { [track.Lane] = new((OsuSampleSet)set.SelectedIndex, (OsuHitsound)sound.SelectedIndex) } });
             set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
             sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
             var instrument = Chains.Load(p).Of(track.Lane).Instrument;
             string what = track.Muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
-            _root.Children.Add(Row(new TextBlock { Text = track.Name, Width = 120, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center },
-                                   Column($"{MidiTracks.Played(track).Count} notes"), set, sound, Look.Dim(what, 11)));
+            laneRows.Add(TableRow(Named(track.Name, Look.MidiDefault), Column($"{MidiTracks.Played(track).Count} notes"), set, sound,
+                                  new TextBlock { Text = what, FontSize = 11, Foreground = instrument is null || track.Muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
         }
+        _root.Children.Add(Card("Lanes", "Hits at one moment are mixed into one file. Higher lanes pick the sample set.", [.. laneRows]));
 
         // ---- Options ----
-        _root.Children.Add(H("Options"));
         var mode = new ComboBox
         {
             ItemsSource = new[] { "Smart: only objects that get a hitsound change", "Overwrite everything: clear every object's hitsounds first" },
-            SelectedIndex = s.Mode == CopyMode.Smart ? 0 : 1, MinWidth = 420,
+            SelectedIndex = s.Mode == CopyMode.Smart ? 0 : 1, MinWidth = 380,
         };
         mode.SelectionChanged += (_, _) => { var m = mode.SelectedIndex == 0 ? CopyMode.Smart : CopyMode.OverwriteEverything; if (m != s.Mode) Update(s with { Mode = m, HitsOnNoObject = m == CopyMode.Smart && s.HitsOnNoObject }); };
-        _root.Children.Add(mode);
         var noObject = new CheckBox { Content = "Hits off objects play on slider ticks and bodies", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
-        var velocity = new ComboBox { ItemsSource = new[] { "Velocity: off", "Velocity: 2 steps", "Velocity: 4 steps" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 300 };
+        var velocity = new ComboBox { ItemsSource = new[] { "Off", "2 steps", "4 steps" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 160 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
         // Volume: green lines carry it; a quieter sound sharing a moment is baked only past this difference.
         double[] tolerances = [0, 0.05, 0.1, 0.2];
         var tolerance = new ComboBox
         {
-            ItemsSource = new[] { "Volume: exact", "Volume: within 5 %", "Volume: within 10 %", "Volume: within 20 %" },
-            SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.VolumeTolerance) < 1e-9)), MinWidth = 300,
+            ItemsSource = new[] { "Exact", "Within 5 %", "Within 10 %", "Within 20 %" },
+            SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.VolumeTolerance) < 1e-9)), MinWidth = 160,
         };
         ToolTip.SetTip(tolerance, "Quieter sounds at one moment get their own file past this difference");
         tolerance.SelectionChanged += (_, _) => { double t = tolerances[Math.Max(0, tolerance.SelectedIndex)]; if (Math.Abs(t - s.VolumeTolerance) > 1e-9) Update(s with { VolumeTolerance = t }); };
@@ -216,15 +267,10 @@ public sealed class ExportDialog : Window
         trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
-        _root.Children.Add(noObject);
-        _root.Children.Add(muteEnds);
         // The preview difficulty: every sound on its own object, to hear them in the osu! editor (its files start with hsa-).
         var preview = new CheckBox { Content = "Write the preview difficulty (hsa- files)", IsChecked = s.PreviewDifficulty };
         ToolTip.SetTip(preview, "One object per sound, to hear each in the osu! editor; off: removed from the mapset on the next write");
         preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
-        _root.Children.Add(preview);
-        _root.Children.Add(trimPeaks);
-        _root.Children.Add(tolerance);
 
         // Sample files: WAV as they are, at a lower rate, in mono; OGG Vorbis (small, keeps the
         // timing); or MP3 (smaller, but its start silence breaks the 5 ms rule). The estimate reads
@@ -237,7 +283,7 @@ public sealed class ExportDialog : Window
             ("MP3 (not for ranked: adds ~25 ms of silence)", "mp3", 0),
         ];
         int kindIndex = Math.Max(0, Array.FindIndex(kinds, k => k.Kind == f.Kind && (k.Kind == "mp3" || k.Rate == f.SampleRate)));
-        var kind = new ComboBox { ItemsSource = kinds.Select(k => k.Name).ToList(), SelectedIndex = kindIndex, MinWidth = 300 };
+        var kind = new ComboBox { ItemsSource = kinds.Select(k => k.Name).ToList(), SelectedIndex = kindIndex, MinWidth = 260 };
         var mono = new CheckBox { Content = "Mono", IsChecked = f.Mono };
         int[] rates = [96, 128, 192, 256, 320];
         var kbps = new ComboBox { ItemsSource = rates.Select(r => $"{r} kbps").ToList(), SelectedIndex = Math.Max(0, Array.IndexOf(rates, f.Mp3Kbps)), IsVisible = f.Kind == "mp3" };
@@ -248,7 +294,7 @@ public sealed class ExportDialog : Window
             SelectedIndex = Math.Max(0, Array.FindIndex(qualities, q => Math.Abs(q - f.OggQuality) < 0.05)), IsVisible = f.Kind == "ogg",
         };
         ToolTip.SetTip(quality, "Vorbis quality (stereo at 44.1 kHz; mono takes less)");
-        var estimate = Look.Dim("", 12);
+        var estimate = new TextBlock { FontSize = 11, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap };
         SampleFormat Picked()
         {
             var k = kinds[Math.Max(0, kind.SelectedIndex)];
@@ -290,20 +336,25 @@ public sealed class ExportDialog : Window
         mono.IsCheckedChanged += (_, _) => SaveFormat();
         kbps.SelectionChanged += (_, _) => SaveFormat();
         quality.SelectionChanged += (_, _) => SaveFormat();
-        _root.Children.Add(Row(kind, mono, kbps, quality));
-        _root.Children.Add(estimate);
         Estimate();
-        _root.Children.Add(velocity);
+        var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, trimPeaks, preview } };
+        _root.Children.Add(Card("Options", null,
+            Option("Objects", mode), Option("", ticks), Option("Volume", tolerance), Option("Velocity", velocity),
+            Option("Files", Row(kind, mono, kbps, quality)), Option("", estimate)));
 
         // ---- Dry run, write, backups ----
-        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", Classes = { "primary" }, IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0 };
+        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", Classes = { "primary" }, IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96 };
         dryRun.Click += (_, _) => DryRun();
-        _root.Children.Add(Row(dryRun, Look.Dim("Dry run: the mapset is not changed.")));
-        _root.Children.Add(_report);
+        var footer = new DockPanel();
+        DockPanel.SetDock(dryRun, Dock.Right);
+        footer.Children.Add(dryRun);
+        footer.Children.Add(new TextBlock { Text = mapset is null ? "Pick a mapset" : s.Difficulties.Count == 0 ? "Tick a difficulty" : "Dry run works on copies: the mapset is not changed.", FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center });
+        _footer.Child = footer;
+        if (_report.Children.Count > 0) _root.Children.Add(_reportCard);
         var backups = MapsetApply.Backups(OsuEndpoints.WorkFolder(p));
         if (backups.Count > 0)
         {
-            _root.Children.Add(H("Backups"));
+            var backupRows = new List<Control>();
             foreach (var (folder, manifest) in backups)
             {
                 var restore = new Button { Content = manifest.Restored ? "Restored" : "Restore", IsEnabled = !manifest.Restored };
@@ -312,8 +363,9 @@ public sealed class ExportDialog : Window
                     try { MapsetApply.Restore(folder); _studio.Say("Mapset restored from the backup.", info: true); Build(); }
                     catch (Exception e) when (e is InvalidOperationException or IOException) { _studio.Say(e.Message); }
                 };
-                _root.Children.Add(Row(Look.Dim($"{manifest.Time.ToLocalTime():g} · {Path.GetFileName(manifest.MapsetFolder)} · {manifest.Created.Count} new, {manifest.Replaced.Count} replaced, {manifest.Removed.Count} removed"), restore));
+                backupRows.Add(Row(restore, Look.Dim($"{manifest.Time.ToLocalTime():g} · {Path.GetFileName(manifest.MapsetFolder)} · {manifest.Created.Count} new, {manifest.Replaced.Count} replaced, {manifest.Removed.Count} removed", 11)));
             }
+            _root.Children.Add(Card("Backups", null, [.. backupRows]));
         }
     }
 
@@ -346,7 +398,7 @@ public sealed class ExportDialog : Window
     {
         _report.Children.Clear();
         int Count(string action) => plan.Files.Count(f => f.Action == action);
-        _report.Children.Add(H("Dry run"));
+        _report.Children.Add(Look.Label("Dry run", 13, FontWeight.SemiBold));
         _report.Children.Add(Look.Label($"{plan.Check.HitsPlaced}/{plan.Check.Hits} hits placed · {plan.Export.Moments} moments · {plan.Export.CustomIndices} custom indices · {plan.Export.SampleFiles.Count} hitsound files · {Count("new")} new / {Count("replace")} replaced / {Count("remove")} removed", 13));
         _report.Children.Add(Look.Dim($"{layers.Count} layers: {string.Join(", ", layers.Take(8).Select(l => $"{l.Name} ({l.SampleSet} {l.Hitsound}, {l.TimesMs.Count})"))}{(layers.Count > 8 ? "…" : "")}", 12));
         foreach (var d in plan.Difficulties)
