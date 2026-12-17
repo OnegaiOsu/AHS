@@ -357,6 +357,16 @@ public static class Smoke
                     HSAssist.Server.OsuEndpoints.SetSettings(p, HSAssist.Server.OsuEndpoints.SettingsOf(p) with { MapsetFolder = mapset, Difficulties = [first.FileName] });
                     var clock = Stopwatch.StartNew();
                     var (plan, layers) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                    {
+                        // The green lines the hitsounds ride on, and how hot the files are.
+                        var greens = File.ReadLines(plan.Export.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0)
+                            .Select(l => l.Split(',')).Select(f => int.Parse(f[5])).OrderBy(v => v).ToList();
+                        string folder = Path.GetDirectoryName(plan.Export.BeatmapPath)!;
+                        var peaks = plan.Export.SampleFiles.Select(f => { try { var a = HSAssist.Core.Audio.AudioFile.Read(Path.Combine(folder, f)); return 20 * Math.Log10(a.Channels.Max(c => c.Max(Math.Abs)) + 1e-9); } catch (Exception) { return double.NaN; } })
+                            .Where(x => !double.IsNaN(x)).OrderBy(x => x).ToList();
+                        if (greens.Count > 0 && peaks.Count > 0)
+                            line($"    green lines: {greens.Count}, volume min {greens[0]} %, median {greens[greens.Count / 2]} %, max {greens[^1]} %; hitsound file peaks min {peaks[0]:0.0}, median {peaks[peaks.Count / 2]:0.0}, max {peaks[^1]:0.0} dBFS");
+                    }
                     Check($"osu! dry run in {clock.Elapsed.TotalSeconds:0.0} s: {layers.Count} layers, {plan.Export.Moments} moments, {plan.Export.CustomIndices} custom indices, {plan.Export.SampleFiles.Count} hitsound files, {plan.Files.Count} files would change, {plan.Warnings.Count} warnings",
                           layers.Count > 0 && plan.Export.Moments > 0);
                     // The section hitnormal and slider-end muting against the project's own export settings.

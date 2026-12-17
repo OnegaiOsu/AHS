@@ -164,14 +164,14 @@ public sealed class StandardExportTests : IDisposable
         Assert.Equal(5, check.LookupsFound);
         Assert.Equal(["normal-hitnormal"], check.MissingFiles);   // 2500 has no kick: skin hitnormal plays
         Assert.Empty(check.UnusedFiles);
-        Assert.Equal(60, check.MinVolume);
+        Assert.Equal(100, check.MinVolume);           // the base map's 60 % lines do not scale the hitsounds down
         Assert.Equal(1, check.MaxIndex);
         Assert.True(check.RoundTrip.Identical);
 
         // One index and one volume throughout, so the index rides on the red line and no green
         // line is needed (the base map's slider-velocity line is not kept in a hitsound-only map).
         var timing = File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).ToList();
-        Assert.Equal(["1000,500,4,2,1,60,1,0"], timing);
+        Assert.Equal(["1000,500,4,2,1,100,1,0"], timing);
         var objectTimes = File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[HitObjects]").Skip(1).TakeWhile(l => l.Length > 0)
             .Select(l => l.Split(',')[2]).ToList();
         Assert.Equal(["1000", "1500", "2000", "2500"], objectTimes);   // 1000.4, 1499.6 and 1500.2 rounded and grouped

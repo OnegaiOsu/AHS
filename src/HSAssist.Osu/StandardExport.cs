@@ -106,9 +106,8 @@ public static class StandardExport
         var packages = engine.ZipLayers(studioLayers, defaultSample, options.GroupingLeniencyMs).ToList();
         engine.BalanceVolumes(packages, roughness: Math.Clamp(options.VolumeTolerance, 0, 0.5), alwaysFullVolume: false);
         KeepSkinPlain(packages);
-        // A green line's volume is the map's own line volume times the moment's: the floor follows it.
-        var baseTiming = OsuFiles.Decode(File.ReadAllText(options.BaseBeatmapPath)).Beatmap?.BeatmapTiming;
-        BelowTheFloor(packages, t => baseTiming?.GetTimingPointAtTime(t)?.Volume ?? 100);
+        // The green lines carry the sounds' own volumes on a 100 % scale (see WriteBeatmap).
+        BelowTheFloor(packages, _ => 100);
 
         SampleSchema? previous = options.SchemaPath is { } schemaPath && File.Exists(schemaPath)
             ? SchemaFile.Read(schemaPath)
@@ -168,6 +167,10 @@ public static class StandardExport
     {
         var (beatmap, error, _) = OsuFiles.Decode(File.ReadAllText(options.BaseBeatmapPath));
         if (beatmap is null) throw new InvalidDataException($"{Path.GetFileName(options.BaseBeatmapPath)}: {error}");
+        // Hitsound Studio scales each green line by the base map's own line volume there; a map whose
+        // lines sit at 38 % would cap every hitsound at 38 %. The lines are the sounds' volumes as heard
+        // (100 % = the loudest a lane plays), so the base's volumes count as 100 %.
+        foreach (var point in beatmap.BeatmapTiming.TimingPoints) point.Volume = 100;
         var timingPoints = engine.BuildStandardTimingPoints(beatmap.BeatmapTiming, events).ToList();
 
         beatmap.HitObjects.Clear();

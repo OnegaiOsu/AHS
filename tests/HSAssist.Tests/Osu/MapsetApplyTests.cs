@@ -166,6 +166,16 @@ public sealed class MapsetApplyTests : IDisposable
     }
 
     [Fact]
+    public void A_difficulty_whose_lines_sit_at_60_percent_gets_its_hitsounds_at_full_volume()
+    {
+        var plan = MapsetApply.Plan(Layers(), Options());
+        string staged = Directory.EnumerateFiles(plan.StagingFolder, Normal, SearchOption.AllDirectories).Single();
+        var volumes = File.ReadLines(staged).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0)
+            .Select(l => int.Parse(l.Split(',')[5])).ToList();
+        Assert.Equal(100, volumes.Max());
+    }
+
+    [Fact]
     public void Slider_ends_with_no_hit_can_be_muted()
     {
         // Only a clap at 1500: the slider's end at 2250 gets no hit, and is muted (5 % volume).
