@@ -104,9 +104,21 @@ public sealed class AppState
     {
         string file = Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName);
         if (!File.Exists(file)) throw new FileNotFoundException("No project in that folder.", file);
-        string song = HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file)).SongPath
+        string song = SongOf(folder, HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file)))
                       ?? throw new InvalidOperationException("The project does not say which song it belongs to.");
         return StartOpen(song, folder);
+    }
+
+    /// <summary>
+    /// A project's song: the saved path, or, when that is gone (the projects folder was moved or
+    /// reached by another path), the file of the same name in the project's own folder.
+    /// </summary>
+    public static string? SongOf(string folder, HSAssist.Core.Refinement.RefineFile project)
+    {
+        if (project.SongPath is not { } saved) return null;
+        if (File.Exists(saved)) return saved;
+        string own = Path.Combine(folder, Path.GetFileName(saved.Replace('/', '\\')));
+        return File.Exists(own) ? own : saved;
     }
 
     /// <summary>Saved projects whose song is still there, most recently changed first.</summary>
@@ -119,10 +131,11 @@ public sealed class AppState
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException)
                 { return (Folder: dir, File: file, Project: (HSAssist.Core.Refinement.RefineFile?)null); }
             })
-            .Where(x => x.Project?.SongPath is { } song && File.Exists(song))
+            .Select(x => (x.Folder, x.File, x.Project, Song: x.Project is null ? null : SongOf(x.Folder, x.Project)))
+            .Where(x => x.Song is { } song && File.Exists(song))
             .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
             // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
-            .Select(x => new SavedProject(x.Folder, x.Project!.SongPath!, DisplayName(x.Folder, x.Project.SourcePath ?? x.Project.SongPath),
+            .Select(x => new SavedProject(x.Folder, x.Song!, DisplayName(x.Folder, x.Project!.SourcePath ?? x.Song),
                 x.Project.SourcePath, x.Project.InstrumentLanes?.Select(l => l.Id).ToList() ?? x.Project.Instruments, File.GetLastWriteTimeUtc(x.File)))
             .ToList();
 
