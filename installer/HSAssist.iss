@@ -1,0 +1,64 @@
+; HSAssist installer (Inno Setup 6). Built by installer\build.ps1, which publishes the app first and passes
+; the folders in with /D (Publish = the published app, Models = the models that ship, Out = where Setup goes).
+#ifndef Version
+  #define Version "0.1.0"
+#endif
+#ifndef Publish
+  #error Publish folder not given (run installer\build.ps1)
+#endif
+#ifndef Models
+  #error Models folder not given (run installer\build.ps1)
+#endif
+#ifndef Out
+  #define Out "."
+#endif
+
+[Setup]
+AppId={{6B1E5E0A-3A5C-4E57-9C6F-5B2D0B7C1A41}
+AppName=HSAssist
+AppVersion={#Version}
+AppVerName=HSAssist {#Version} alpha
+AppPublisher=HSAssist
+DefaultDirName={autopf}\HSAssist
+DefaultGroupName=HSAssist
+DisableProgramGroupPage=yes
+UninstallDisplayName=HSAssist
+UninstallDisplayIcon={app}\HSAssist.exe
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=admin
+MinVersion=10.0.17763
+Compression=lzma2/max
+SolidCompression=yes
+OutputDir={#Out}
+OutputBaseFilename=HSAssist-{#Version}-alpha-setup
+LicenseFile={#SourcePath}\..\LICENSE
+WizardStyle=modern
+CloseApplications=yes
+RestartApplications=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Shortcuts:"; Flags: unchecked
+
+[Files]
+; The app and the plug-in host (self-contained: no .NET install needed), without debug symbols.
+Source: "{#Publish}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+; Models that ship: the drum separator and the beat tracker. The kit-split and GPU packs are downloaded from Settings > Components.
+Source: "{#Models}\htdemucs_ft_drums\*"; DestDir: "{app}\models\htdemucs_ft_drums"; Flags: ignoreversion
+Source: "{#Models}\beat_this\*"; DestDir: "{app}\models\beat_this"; Flags: ignoreversion
+Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+
+[Icons]
+Name: "{group}\HSAssist"; Filename: "{app}\HSAssist.exe"
+Name: "{group}\Uninstall HSAssist"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\HSAssist"; Filename: "{app}\HSAssist.exe"; Tasks: desktopicon
+
+[Run]
+Filename: "{app}\HSAssist.exe"; Description: "Start HSAssist"; Flags: nowait postinstall skipifsilent
+
+; Uninstall removes the program folder only. Projects (Documents\HSAssist\Projects), settings and caches
+; (%LocalAppData%\HSAssist) and downloaded packs are the user's and stay.
