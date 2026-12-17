@@ -217,7 +217,7 @@ public sealed class MidiStore(Studio studio)
             foreach (var n in notes)
             {
                 double at = offset + n.Time;
-                if (at < c.Length) yield return (n with { Time = c.Start + at, Length = Math.Max(0.01, Math.Min(n.Length, c.Length - at)) }, pass);
+                if (at < c.Length - 1e-6) yield return (n with { Time = c.Start + at, Length = Math.Max(0.01, Math.Min(n.Length, c.Length - at)) }, pass);
             }
         }
     }

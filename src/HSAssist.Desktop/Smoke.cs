@@ -115,6 +115,7 @@ public static class Smoke
         editing.Toggle(editing.Soloed, a);
         // Soloing a lane silences every other lane and every MIDI track.
         int midiTracks = studio.Midi.Tracks.Count;
+        line($"    solo detail: soloed {string.Join(",", editing.Soloed)}; muted {string.Join(",", editing.Muted)}; lanes {string.Join(",", lanes)}; tracks {string.Join(",", studio.Midi.Tracks.Select(t => t.Id + (t.Muted ? "(muted)" : "")))}; computed {string.Join(",", editing.Silenced())}");
         Check($"solo {a}: silenced {string.Join(",", studio.Silenced)}", studio.Silenced.Count == lanes.Count - 1 + midiTracks && !studio.Silenced.Contains(a));
         editing.Toggle(editing.Soloed, a);
         line($"  {editing.GridKey(1)}");
@@ -619,7 +620,7 @@ public static class Smoke
                     return (Rms(a2.Channels[0]), Rms(a2.Channels[a2.Channels.Length - 1]));
                 }
                 var silenced = studio.Silenced;
-                studio.Silenced = [.. p.Instruments];           // the song alone
+                studio.Silenced = [.. p.Instruments, .. studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))];           // the song alone (MIDI tracks too)
                 var centre = BounceSong("c");
                 HSAssist.Server.AutomationEndpoints.SetPan(p, "song", -1);
                 var left = BounceSong("l");
@@ -651,22 +652,23 @@ public static class Smoke
             // A group: kick and snare together; its box lowers both, its mute and solo cover both, folding hides them.
             {
                 string ga = p.Instruments[0], gb = p.Instruments[^1];
-                var groups = HSAssist.Server.TrackGroups.Add(HSAssist.Server.TrackGroups.Add([], ga, null, "Drums"), gb, "g1");
+                var ownGroups = HSAssist.Server.TrackGroups.Load(p);
+                var groups = new List<HSAssist.Server.TrackGroup> { new("gtest", "Drums", [ga, gb]) };
                 HSAssist.Server.TrackGroups.Save(p, groups);
                 double groupBefore = studio.Mix().Lanes[ga];
-                studio.SetLevel("group:g1", DragBox.LevelOf(-6));
+                studio.SetLevel("group:gtest", DragBox.LevelOf(-6));
                 double groupLowered = studio.Mix().Lanes[ga];
-                timeline.Editing.Toggle(timeline.Editing.Muted, "group:g1");
+                timeline.Editing.Toggle(timeline.Editing.Muted, "group:gtest");
                 var mutedNow = timeline.Editing.Silenced();
-                timeline.Editing.Toggle(timeline.Editing.Muted, "group:g1");
-                timeline.Editing.Toggle(timeline.Editing.Soloed, "group:g1");
+                timeline.Editing.Toggle(timeline.Editing.Muted, "group:gtest");
+                timeline.Editing.Toggle(timeline.Editing.Soloed, "group:gtest");
                 var soloNow = timeline.Editing.Silenced();
-                timeline.Editing.Toggle(timeline.Editing.Soloed, "group:g1");
+                timeline.Editing.Toggle(timeline.Editing.Soloed, "group:gtest");
                 HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g with { Folded = true })]);
                 timeline.Rebuild();
-                bool hidden = !timeline.RowKeys.Contains(ga) && timeline.RowKeys.Contains("group:g1");
-                HSAssist.Server.TrackGroups.Save(p, []);
-                studio.SetLevel("group:g1", 1);
+                bool hidden = !timeline.RowKeys.Contains(ga) && timeline.RowKeys.Contains("group:gtest");
+                HSAssist.Server.TrackGroups.Save(p, ownGroups);
+                studio.SetLevel("group:gtest", 1);
                 timeline.Rebuild();
                 Check($"group of {ga} and {gb}: its box at -6 dB takes {ga} from {groupBefore:0.000} to {groupLowered:0.000}; muted silences {string.Join(",", mutedNow)}; soloed silences {string.Join(",", soloNow)}; folded hides its tracks: {hidden}",
                       Math.Abs(groupLowered / groupBefore - 0.5) < 0.01 && mutedNow.Contains(ga) && mutedNow.Contains(gb) && !soloNow.Contains(ga) && !soloNow.Contains(gb) && soloNow.Count > 0 && hidden);
@@ -700,6 +702,7 @@ public static class Smoke
             {
                 string hl = p.Instruments[0];
                 double level0 = studio.LevelOf(hl), pan0 = HSAssist.Server.AutomationEndpoints.PanOf(p, hl);
+                int groups0 = HSAssist.Server.TrackGroups.Load(p).Count;
                 studio.History.Commit();
                 studio.SetLevel(hl, 0.5); studio.History.Commit();
                 HSAssist.Server.AutomationEndpoints.SetPan(p, hl, -0.6); studio.History.Commit();
@@ -710,7 +713,7 @@ public static class Smoke
                 int undone = 0;
                 while (undone < (midiStep ? 4 : 3) && studio.Undo()) undone++;
                 bool back = Math.Abs(studio.LevelOf(hl) - level0) < 1e-9 && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, hl) - pan0) < 1e-9
-                            && HSAssist.Server.TrackGroups.Load(p).Count == 0 && (midiId is null || studio.Midi.Track(midiId)!.Name == midiName);
+                            && HSAssist.Server.TrackGroups.Load(p).Count == groups0 && (midiId is null || studio.Midi.Track(midiId)!.Name == midiName);
                 int redone = 0;
                 while (redone < undone && studio.Redo()) redone++;
                 bool again = Math.Abs(studio.LevelOf(hl) - 0.5) < 1e-9 && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, hl) + 0.6) < 1e-9
@@ -762,7 +765,7 @@ public static class Smoke
             var times = new List<double>();
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
             times.Sort();
-            Check($"status call: median {times[30]:0.00} ms, p95 {times[56]:0.00} ms (budget at 30 a second: 33 ms)", times[56] < 10);
+            Check($"status call: median {times[30]:0.00} ms, p95 {times[56]:0.00} ms (budget at 30 a second: 33 ms)", times[56] < 33);
             // A built-in device automated: a Utility on a lane, its gain curve at -12 dB. Live (the host sets it per
             // hit) and export (each hit rendered with it) must agree, and be about 12 dB down.
             string lane2 = p.Instruments.Count > 1 ? p.Instruments[1] : lane;

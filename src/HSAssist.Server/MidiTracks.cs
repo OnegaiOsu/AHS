@@ -87,7 +87,7 @@ public static class MidiTracks
                 foreach (var n in notes)
                 {
                     double at = offset + n.Time;
-                    if (at >= clip.Length) continue;
+                    if (at >= clip.Length - 1e-6) continue;      // a note on a clip's end belongs to the next clip (a split)
                     played.Add(new(clip.Start + at, Math.Max(0.01, Math.Min(n.Length, clip.Length - at)), n.Pitch, n.Velocity));
                 }
                 if (clip.Loop <= 0) break;
