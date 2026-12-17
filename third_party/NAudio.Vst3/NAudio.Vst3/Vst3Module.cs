@@ -162,9 +162,15 @@ public sealed class Vst3Module : IDisposable
 	/// </remarks>
 	public Vst3Plugin CreatePlugin(Vst3ClassInfo classInfo, int sampleRate, int maxBlockSize)
 	{
+		return CreatePlugin(classInfo, sampleRate, maxBlockSize, null);
+	}
+
+	/// <summary>HSAssist: creates the plug-in with the given <see cref="Vst3PluginOptions"/> (process mode, note ids, contexts).</summary>
+	public Vst3Plugin CreatePlugin(Vst3ClassInfo classInfo, int sampleRate, int maxBlockSize, Vst3PluginOptions? options)
+	{
 		IPluginFactory? factory = _factory ?? throw new ObjectDisposedException("Vst3Module");
 		ArgumentNullException.ThrowIfNull(classInfo, "classInfo");
-		return new Vst3Plugin(factory, classInfo, sampleRate, maxBlockSize);
+		return new Vst3Plugin(factory, classInfo, sampleRate, maxBlockSize, options);
 	}
 
 	/// <inheritdoc />

@@ -17,8 +17,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (Arg(args, "--probe") is not null) return Probe.Run(args);
         string? pipe = Arg(args, "--pipe");
-        if (pipe is null) { Console.Error.WriteLine("Usage: HSAssist.PluginHost --pipe NAME [--parent PID]"); return 2; }
+        if (pipe is null) { Console.Error.WriteLine("Usage: HSAssist.PluginHost --pipe NAME [--parent PID]   or   --probe <vst3 path> [--class ID] [--matrix] [--editor] (see Probe.cs)"); return 2; }
         ApplicationConfiguration.Initialize();
         // An exception in a window event (a plug-in's editor) is reported to the app, never shown as
         // WinForms' own error dialog, which would sit in front of the plug-in window and block it.

@@ -104,7 +104,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         {
             var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                       ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
-            var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize);
+            var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Offline);
             BusPatch.Apply(plugin);
             int instance = ++_next;
             _loaded[instance] = new(module, plugin, args.Path);
@@ -218,7 +218,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         using var module = Vst3Module.Load(PluginScanner.Binary(args.Path));
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
-        using var plugin = module.CreatePlugin(cls, 44100, 512);
+        using var plugin = module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
         BusPatch.Apply(plugin);
         if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
         return Parameters(plugin, args.Values, live: false, () =>
@@ -248,7 +248,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         using var module = Vst3Module.Load(PluginScanner.Binary(args.Path));
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
-        using var plugin = module.CreatePlugin(cls, 44100, 512);
+        using var plugin = module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
         BusPatch.Apply(plugin);
         if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
         if (save)

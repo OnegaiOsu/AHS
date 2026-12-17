@@ -82,10 +82,25 @@ internal sealed partial class Vst3HostParameterChanges : IParameterChanges, IDis
 		return _queuePtrs[_active[index]];
 	}
 
+	/// <summary>
+	/// Plug-in-facing: used when this object is the <c>outputParameterChanges</c> of a process call. Returns the queue for
+	/// <paramref name="id"/> (an existing one if the plug-in asked before in this block). 3.3.0 returned null, which FabFilter
+	/// plug-ins (Twin 3) dereference without a check: access violation in process().
+	/// </summary>
 	public nint AddParameterData(in uint id, out int index)
 	{
-		index = -1;
-		return IntPtr.Zero;
+		ObjectDisposedException.ThrowIf(_disposed, this);
+		for (int i = 0; i < _active.Count; i++)
+		{
+			if (_active[i].GetParameterId() == id)
+			{
+				index = i;
+				return _queuePtrs[_active[i]];
+			}
+		}
+		Vst3HostParamValueQueue queue = AcquireQueue(id);
+		index = _active.Count - 1;
+		return _queuePtrs[queue];
 	}
 
 	private void EnsureNativePointer(Vst3HostParamValueQueue queue)

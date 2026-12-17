@@ -43,9 +43,12 @@ namespace NAudio.Vst3;
 public sealed class Vst3Plugin : IDisposable
 {
 	/// <summary>An event scheduled against the plug-in's absolute sample timeline.</summary>
-	private readonly struct ScheduledEvent(long sampleTime, Event nativeEvent)
+	private readonly struct ScheduledEvent(long sampleTime, Event nativeEvent, long sequence)
 	{
 		public long SampleTime { get; } = sampleTime;
+
+		/// <summary>Order of scheduling: events at the same sample keep it (a note-off before a note-on of the same pitch).</summary>
+		public long Sequence { get; } = sequence;
 
 		public Event NativeEvent { get; } = nativeEvent;
 	}
@@ -111,6 +114,20 @@ public sealed class Vst3Plugin : IDisposable
 	private bool _scheduleSorted = true;
 
 	private long _samplePosition;
+
+	private long _scheduleSequence;
+
+	private int _noteIdCounter;
+
+	private readonly Dictionary<int, Queue<int>> _openNoteIds = new Dictionary<int, Queue<int>>();
+
+	private Vst3HostEventList? _outputEvents;
+
+	private nint _outputEventsPtr;
+
+	private Vst3HostParameterChanges? _outputChanges;
+
+	private nint _outputChangesPtr;
 
 	private readonly ConcurrentQueue<(long TargetSample, Event Ev)> _liveEvents = new ConcurrentQueue<(long, Event)>();
 
@@ -302,10 +319,56 @@ public sealed class Vst3Plugin : IDisposable
 	/// </summary>
 	public event EventHandler? LatencyChanged;
 
-	internal Vst3Plugin(IPluginFactory factory, Vst3ClassInfo classInfo, int sampleRate, int maxBlockSize)
+	/// <summary>HSAssist: how the plug-in is presented (process mode, note ids, contexts); see <see cref="Vst3PluginOptions"/>.</summary>
+	public Vst3PluginOptions Options { get; }
+
+	/// <summary>
+	/// HSAssist diagnostics: when set, called on the processing thread for each block with the events given to the plug-in
+	/// (block start sample, frames, events, count). Allocation-free once the buffer is big enough; leave null in production.
+	/// </summary>
+	public Action<long, int, Vst3EventInfo[], int>? BlockObserver { get; set; }
+
+	private Vst3EventInfo[] _observed = new Vst3EventInfo[256];
+
+	private int _observedCount;
+
+	/// <summary>What <c>IProcessContextRequirements</c> the plug-in declared (0 if it does not implement it).</summary>
+	public uint ProcessContextRequirements { get; private set; }
+
+	/// <summary>The audio and event buses the component declares, and which of them the host activated.</summary>
+	public IReadOnlyList<Vst3BusDescription> DescribeBuses()
+	{
+		List<Vst3BusDescription> list = new List<Vst3BusDescription>();
+		IComponent component = _component ?? throw new ObjectDisposedException("Vst3Plugin");
+		foreach (MediaType media in new MediaType[2] { MediaType.Audio, MediaType.Event })
+		{
+			foreach (BusDirection dir in new BusDirection[2] { BusDirection.Input, BusDirection.Output })
+			{
+				int count = component.GetBusCount(media, dir);
+				for (int i = 0; i < count; i++)
+				{
+					if (component.GetBusInfo(media, dir, i, out var info) == 0)
+					{
+						string name = DescribeBusName(info);
+						bool hostActive = media == MediaType.Audio ? (i == 0 && (dir == BusDirection.Output || _inputBusCount > 0)) : (dir == BusDirection.Input && i == 0 && _isInstrument && _eventInputActive);
+						list.Add(new Vst3BusDescription(media.ToString(), dir.ToString(), i, name, info.ChannelCount, info.BusType == BusType.Main, (info.Flags & 1) != 0, hostActive));
+					}
+				}
+			}
+		}
+		return list;
+	}
+
+	private unsafe static string DescribeBusName(BusInfo info)
+	{
+		return ReadFixedUtf16(info.Name, 128);
+	}
+
+	internal Vst3Plugin(IPluginFactory factory, Vst3ClassInfo classInfo, int sampleRate, int maxBlockSize, Vst3PluginOptions? options = null)
 	{
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sampleRate, "sampleRate");
 		ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBlockSize, "maxBlockSize");
+		Options = options ?? new Vst3PluginOptions();
 		ClassInfo = classInfo;
 		_isInstrument = classInfo.IsInstrument;
 		SampleRate = sampleRate;
@@ -363,6 +426,7 @@ public sealed class Vst3Plugin : IDisposable
 			_controller = (IEditController)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(ppv2, CreateObjectFlags.UniqueInstance);
 			Marshal.Release(ppv2);
 		}
+		ReadProcessContextRequirements(ppv, obj);
 		Marshal.Release(obj);
 		Marshal.Release(ppv);
 		_hostApp = new Vst3HostApplication();
@@ -421,7 +485,7 @@ public sealed class Vst3Plugin : IDisposable
 		NegotiateBusArrangement();
 		ProcessSetup setup = new ProcessSetup
 		{
-			ProcessMode = 2,
+			ProcessMode = (int)Options.ProcessMode,
 			SymbolicSampleSize = 0,
 			MaxSamplesPerBlock = MaxBlockSize,
 			SampleRate = SampleRate
@@ -491,6 +555,13 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			Marshal.Release(orCreateComInterfaceForObject2);
 		}
+		if (Options.OutputLists)
+		{
+			_outputChanges = new Vst3HostParameterChanges();
+			_outputChangesPtr = QueryHostInterface(_outputChanges, Vst3StandardInterfaceIds.IParameterChanges);
+			_outputEvents = new Vst3HostEventList();
+			_outputEventsPtr = QueryHostInterface(_outputEvents, Vst3StandardInterfaceIds.IEventList);
+		}
 		if (!_isInstrument)
 		{
 			return;
@@ -509,6 +580,50 @@ public sealed class Vst3Plugin : IDisposable
 		finally
 		{
 			Marshal.Release(orCreateComInterfaceForObject3);
+		}
+	}
+
+	private static nint QueryHostInterface(object host, Guid iid)
+	{
+		nint orCreateComInterfaceForObject = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(host, CreateComInterfaceFlags.None);
+		try
+		{
+			int num = Marshal.QueryInterface(orCreateComInterfaceForObject, in iid, out var ppv);
+			if (num != 0 || ppv == IntPtr.Zero)
+			{
+				throw new InvalidOperationException($"Failed to QI a host-side object (HRESULT 0x{num:X8}).");
+			}
+			return ppv;
+		}
+		finally
+		{
+			Marshal.Release(orCreateComInterfaceForObject);
+		}
+	}
+
+	private void ReadProcessContextRequirements(nint processor, nint component)
+	{
+		foreach (nint source in new nint[2] { processor, component })
+		{
+			Guid iid = Vst3StandardInterfaceIds.IProcessContextRequirements;
+			if (Marshal.QueryInterface(source, in iid, out var ppv) != 0 || ppv == IntPtr.Zero)
+			{
+				continue;
+			}
+			try
+			{
+				IProcessContextRequirements requirements = (IProcessContextRequirements)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(ppv, CreateObjectFlags.UniqueInstance);
+				ProcessContextRequirements = requirements.GetProcessContextRequirements();
+				((ComObject)(object)requirements).FinalRelease();
+				return;
+			}
+			catch
+			{
+			}
+			finally
+			{
+				Marshal.Release(ppv);
+			}
 		}
 	}
 
@@ -1173,29 +1288,55 @@ public sealed class Vst3Plugin : IDisposable
 				result2.SampleOffset = 0;
 				EmitInputEvent(result2);
 			}
+			// HSAssist: the list holds only what is still to come. 3.3.0 kept every event ever scheduled and, after
+			// each new one, sorted the list and started again from its first entry, so every earlier note-on and
+			// note-off was sent again at offset 0 of the next block (live playback schedules a note per hit).
 			if (!_scheduleSorted)
 			{
-				_scheduledEvents.Sort((ScheduledEvent a, ScheduledEvent b) => a.SampleTime.CompareTo(b.SampleTime));
+				_scheduledEvents.Sort(static (ScheduledEvent a, ScheduledEvent b) =>
+				{
+					int c = a.SampleTime.CompareTo(b.SampleTime);
+					return c != 0 ? c : a.Sequence.CompareTo(b.Sequence);
+				});
 				_scheduleSorted = true;
-				_scheduleCursor = 0;
+				if (Options.LegacyScheduleReplay)
+				{
+					_scheduleCursor = 0;
+				}
 			}
-			while (_scheduleCursor < _scheduledEvents.Count && _scheduledEvents[_scheduleCursor].SampleTime < num)
+			int emitted = (Options.LegacyScheduleReplay ? _scheduleCursor : 0);
+			while (emitted < _scheduledEvents.Count && _scheduledEvents[emitted].SampleTime < num)
 			{
-				ScheduledEvent scheduledEvent = _scheduledEvents[_scheduleCursor];
+				ScheduledEvent scheduledEvent = _scheduledEvents[emitted];
 				Event nativeEvent = scheduledEvent.NativeEvent;
 				long num2 = scheduledEvent.SampleTime - _samplePosition;
 				nativeEvent.SampleOffset = (int)((num2 < 0) ? 0 : num2);
 				EmitInputEvent(nativeEvent);
-				_scheduleCursor++;
+				emitted++;
+			}
+			if (Options.LegacyScheduleReplay)
+			{
+				_scheduleCursor = emitted;
+			}
+			else if (emitted > 0)
+			{
+				_scheduledEvents.RemoveRange(0, emitted);
 			}
 			DrainLiveEventsIntoPending();
 			DispatchPendingLiveEvents(num, numSamples);
 			inputEvents = _inputEventsPtr;
+		}
+		if (_isInstrument || Options.EffectContext)
+		{
 			processContext = BuildProcessContext(_samplePosition);
 		}
+		_outputEvents?.Clear();
+		_outputChanges?.BeginBlock();
+		BlockObserver?.Invoke(_samplePosition, numSamples, _observed, _observedCount);
+		_observedCount = 0;
 		ProcessData data = new ProcessData
 		{
-			ProcessMode = 2,
+			ProcessMode = (int)Options.ProcessMode,
 			SymbolicSampleSize = 0,
 			NumSamples = numSamples,
 			NumInputs = _inputBusCount,
@@ -1203,10 +1344,10 @@ public sealed class Vst3Plugin : IDisposable
 			Inputs = (nint)_inputBus,
 			Outputs = (nint)_outputBus,
 			InputParameterChanges = inputParameterChanges,
-			OutputParameterChanges = IntPtr.Zero,
+			OutputParameterChanges = _outputChangesPtr,
 			InputEvents = inputEvents,
-			OutputEvents = IntPtr.Zero,
-			ProcessContext = (_isInstrument ? ((nint)(&processContext)) : IntPtr.Zero)
+			OutputEvents = _outputEventsPtr,
+			ProcessContext = ((_isInstrument || Options.EffectContext) ? ((nint)(&processContext)) : IntPtr.Zero)
 		};
 		int num3 = _processor.Process(ref data);
 		if (_sysexBuffersThisBlock.Count > 0)
@@ -1267,6 +1408,7 @@ public sealed class Vst3Plugin : IDisposable
 		_scheduleCursor = 0;
 		_scheduleSorted = true;
 		_samplePosition = 0L;
+		_openNoteIds.Clear();
 	}
 
 	/// <summary>
@@ -1509,6 +1651,26 @@ public sealed class Vst3Plugin : IDisposable
 	private unsafe void EmitInputEvent(Event ev)
 	{
 		_inputEvents.Add(in ev);
+		if (BlockObserver != null)
+		{
+			if (_observedCount == _observed.Length)
+			{
+				Array.Resize(ref _observed, _observed.Length * 2);
+			}
+			int channel = -1, pitch = -1, noteId = -1;
+			float velocity = 0f;
+			if (ev.Type == 0)
+			{
+				NoteOnEvent on = *(NoteOnEvent*)ev.UnionData;
+				channel = on.Channel; pitch = on.Pitch; noteId = on.NoteId; velocity = on.Velocity;
+			}
+			else if (ev.Type == 1)
+			{
+				NoteOffEvent off = *(NoteOffEvent*)ev.UnionData;
+				channel = off.Channel; pitch = off.Pitch; noteId = off.NoteId; velocity = off.Velocity;
+			}
+			_observed[_observedCount++] = new Vst3EventInfo(ev.Type, ev.SampleOffset, channel, pitch, noteId, velocity, ev.Flags);
+		}
 		if (ev.Type == 2)
 		{
 			_sysexBuffersThisBlock.Add(((DataEvent*)ev.UnionData)->Bytes);
@@ -1626,8 +1788,12 @@ public sealed class Vst3Plugin : IDisposable
 		_musicalContext = null;
 	}
 
+	/// <summary>HSAssist: raised with the <c>RestartFlags</c> whenever the plug-in calls <c>IComponentHandler::restartComponent</c> (any thread).</summary>
+	public event Action<Vst3Plugin, int>? RestartRequested;
+
 	private void OnRestartComponent(int flags)
 	{
+		RestartRequested?.Invoke(this, flags);
 		if ((flags & 8) != 0 && _processor != null)
 		{
 			int latencySamples = (int)_processor.GetLatencySamples();
@@ -1912,7 +2078,25 @@ public sealed class Vst3Plugin : IDisposable
 	{
 		EnsureInstrument();
 		ArgumentOutOfRangeException.ThrowIfNegative(sampleTime, "sampleTime");
-		_scheduledEvents.Add(new ScheduledEvent(sampleTime, BuildNoteEvent(type, channel, pitch, velocity)));
+		int noteId = -1;
+		if (Options.UniqueNoteIds)
+		{
+			int key = (channel << 8) | (pitch & 0xFF);
+			if (type == EventType.NoteOn)
+			{
+				noteId = ++_noteIdCounter;
+				if (!_openNoteIds.TryGetValue(key, out var open))
+				{
+					_openNoteIds[key] = open = new Queue<int>();
+				}
+				open.Enqueue(noteId);
+			}
+			else if (_openNoteIds.TryGetValue(key, out var open2) && open2.Count > 0)
+			{
+				noteId = open2.Dequeue();
+			}
+		}
+		_scheduledEvents.Add(new ScheduledEvent(sampleTime, BuildNoteEvent(type, channel, pitch, velocity, noteId), ++_scheduleSequence));
 		_scheduleSorted = false;
 	}
 
@@ -1924,14 +2108,14 @@ public sealed class Vst3Plugin : IDisposable
 		}
 	}
 
-	private unsafe static Event BuildNoteEvent(EventType type, int channel, int pitch, float velocity)
+	private unsafe Event BuildNoteEvent(EventType type, int channel, int pitch, float velocity, int noteId = -1)
 	{
 		Event result = new Event
 		{
 			BusIndex = 0,
 			SampleOffset = 0,
 			PpqPosition = 0.0,
-			Flags = 1,
+			Flags = Options.EventFlags,
 			Type = (ushort)type
 		};
 		if (type == EventType.NoteOn)
@@ -1943,7 +2127,7 @@ public sealed class Vst3Plugin : IDisposable
 				Tuning = 0f,
 				Velocity = velocity,
 				Length = 0,
-				NoteId = -1
+				NoteId = noteId
 			};
 			*(NoteOnEvent*)result.UnionData = noteOnEvent;
 		}
@@ -1954,7 +2138,7 @@ public sealed class Vst3Plugin : IDisposable
 				Channel = (short)channel,
 				Pitch = (short)pitch,
 				Velocity = velocity,
-				NoteId = -1,
+				NoteId = noteId,
 				Tuning = 0f
 			};
 			*(NoteOffEvent*)result.UnionData = noteOffEvent;
@@ -1989,7 +2173,7 @@ public sealed class Vst3Plugin : IDisposable
 		double projectTimeMusic = ((SampleRate > 0) ? ((double)sampleTime / (double)SampleRate * 2.0) : 0.0);
 		return new ProcessContext
 		{
-			State = 140800u,
+			State = Options.DefaultContextPlaying ? 140802u : 140800u,
 			SampleRate = SampleRate,
 			ProjectTimeSamples = sampleTime,
 			ContinousTimeSamples = sampleTime,
@@ -2090,6 +2274,19 @@ public sealed class Vst3Plugin : IDisposable
 			Marshal.Release(_inputEventsPtr);
 			_inputEventsPtr = IntPtr.Zero;
 		}
+		if (_outputEventsPtr != IntPtr.Zero)
+		{
+			Marshal.Release(_outputEventsPtr);
+			_outputEventsPtr = IntPtr.Zero;
+		}
+		if (_outputChangesPtr != IntPtr.Zero)
+		{
+			Marshal.Release(_outputChangesPtr);
+			_outputChangesPtr = IntPtr.Zero;
+		}
+		_outputChanges?.Dispose();
+		_outputChanges = null;
+		_outputEvents = null;
 		_inputEvents = null;
 		if (_midiMappingPtr != IntPtr.Zero)
 		{

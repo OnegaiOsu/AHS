@@ -204,7 +204,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 
     /// <summary>A device on a real output runs in real time; the offline engine (a bounce or an export render) says so.</summary>
     private Vst3PluginOptions PluginOptions() =>
-        OptionsOverride?.Invoke(_outputChoice?.Driver == "offline") ?? (_outputChoice?.Driver == "offline" ? new Vst3PluginOptions() : Vst3PluginOptions.Live);
+        OptionsOverride?.Invoke(_outputChoice?.Driver == "offline") ?? (_outputChoice?.Driver == "offline" ? HostOptions.Offline : HostOptions.Live);
 
     /// <summary>
     /// Prepares an arrangement and hands it to the audio thread. Devices whose plug-in is unchanged

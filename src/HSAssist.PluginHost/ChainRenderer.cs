@@ -46,7 +46,7 @@ internal static class ChainRenderer
         using var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}.");
-        using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize);
+        using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Offline);
         BusPatch.Apply(plugin);
         if (!plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is not an instrument.");
         if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
@@ -115,7 +115,7 @@ internal static class ChainRenderer
         using var module = Vst3Module.Load(PluginScanner.Binary(device.Path));
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == device.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {device.ClassId} in {Path.GetFileName(device.Path)}.");
-        using var plugin = module.CreatePlugin(cls, rate, block);
+        using var plugin = module.CreatePlugin(cls, rate, block, HostOptions.Offline);
         BusPatch.Apply(plugin);
         if (plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is an instrument; a lane's chain takes effects (instruments come with V8).");
         if (device.State.Length > 0) plugin.LoadState(Convert.FromBase64String(device.State));
@@ -188,7 +188,7 @@ internal static class ChainRenderer
         {
             using var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
             var cls = module.GetClasses().First(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
-            using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize);
+            using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Live);
             BusPatch.Apply(plugin);
             if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
             int block = args.BlockSize, inCh = Math.Max(1, plugin.InputChannelCount), outCh = Math.Max(1, plugin.OutputChannelCount);
