@@ -46,11 +46,9 @@ internal static class SampleWriter
             var mix = Mix(valid);
             foreach (var effect in effects)
                 mix = effect.Process(mix);
+            // Fixed quietly: the tick box asked for it.
             if (trimLatePeaks && SampleChecks.FirstPeakMs(mix) is { } peakMs && peakMs > SampleChecks.MaxPeakDelayMs)
-            {
                 mix = SampleChecks.TrimToPeak(mix);
-                warnings.Add($"{key}.wav: its peak came {peakMs:0.0} ms in; trimmed so it comes at 1 ms (the 5 ms rule)");
-            }
             // A file that sums several sounds is limited (at -0.3 dBFS) instead of clipping in osu!.
             if (valid.Count > 1)
             {

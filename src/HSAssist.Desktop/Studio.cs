@@ -24,6 +24,7 @@ public sealed class Studio : IDisposable
         Engine = new NativeEngine(Plugins);
         Midi = new Midi.MidiStore(this);
         Midi.Changed += SyncPlayback;       // a note edited while playing is heard at once
+        History = new ProjectHistory(this);
         _ = Task.Run(PollEngine);
     }
 
@@ -33,6 +34,8 @@ public sealed class Studio : IDisposable
     /// <summary>The open project's MIDI tracks (clips, notes), with their own undo history.</summary>
     public Midi.MidiStore Midi { get; }
     public ProjectSession? Project => State.Session;
+    /// <summary>Undo and redo of every saved edit of the open project.</summary>
+    public ProjectHistory History { get; }
     public EngineStatus? Status => _status;
     /// <summary>Goes up with every change to the open project (an edit, undo, redo, or another project), so drawings can be cached.</summary>
     public int Version { get; private set; }
@@ -147,7 +150,7 @@ public sealed class Studio : IDisposable
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
-            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); Opened?.Invoke(job); });
+            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); });
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
         return job;
@@ -378,8 +381,8 @@ public sealed class Studio : IDisposable
 
     // ---- Edits ---------------------------------------------------------------------------
 
-    public void Undo() { if (Project?.Undo() == true) Changed(); }
-    public void Redo() { if (Project?.Redo() == true) Changed(); }
+    public bool Undo() => History.Undo();
+    public bool Redo() => History.Redo();
 
     /// <summary>After an edit of the open project.</summary>
     public void Changed()

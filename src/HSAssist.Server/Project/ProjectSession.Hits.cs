@@ -18,6 +18,7 @@ public sealed partial class ProjectSession
     /// <summary>Applies one edit as an undo step: the state before it is kept, the hits are worked out again and everything is saved.</summary>
     private void Edit(string label, Action change)
     {
+        BeforeEdit?.Invoke();
         lock (_gate)
         {
             var before = Capture(label);

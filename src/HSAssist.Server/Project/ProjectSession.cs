@@ -170,9 +170,30 @@ public sealed partial class ProjectSession
 
     // ---- Undo ----------------------------------------------------------------------------
 
+    /// <summary>Just before an edit of the project's hits, lanes or sections (the app's history closes the step before it).</summary>
+    public event Action? BeforeEdit;
+
     public bool Undo() => Step(_undo, _redo);
 
     public bool Redo() => Step(_redo, _undo);
+
+    /// <summary>
+    /// Reads the project's files again (the app's undo put an earlier state back): the refine file
+    /// with its levels, and the timing; the hits are worked out again.
+    /// </summary>
+    public void ReloadFromDisk()
+    {
+        lock (_gate)
+        {
+            Refine = RefineFile.Load(RefinePath);
+            Refine.SongPath = AudioPath;
+            Timing = LoadTiming();
+            Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
+            Recompute();
+            Refine.Save(RefinePath);
+            HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);
+        }
+    }
 
     private bool Step(List<HistoryEntry> from, List<HistoryEntry> to)
     {
@@ -223,7 +244,6 @@ public sealed partial class ProjectSession
     {
         Refine.Save(RefinePath);
         HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);
-        File.WriteAllText(HistoryPath, JsonSerializer.Serialize(new HistoryFile(_undo, _redo)));
     }
 
     public string ExportMidi()

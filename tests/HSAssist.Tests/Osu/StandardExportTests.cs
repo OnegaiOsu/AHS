@@ -232,7 +232,7 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
-    public void A_late_peak_is_trimmed_to_the_5_ms_rule_and_flagged()
+    public void A_late_peak_is_trimmed_to_the_5_ms_rule_quietly()
     {
         // 20 ms of silence, then the burst: its peak comes 20 ms in.
         string late = Path.Combine(_folder, "late.wav");
@@ -244,7 +244,7 @@ public sealed class StandardExportTests : IDisposable
         var layers = new[] { new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, late, [1000]) };
         var trimmed = StandardExport.Run(layers, Options(Path.Combine(_folder, "trim")));
         Assert.True(SampleChecks.FirstPeakMs(AudioFile.Read(Path.Combine(_folder, "trim", "drum-hitnormal.wav")))!.Value <= 1.1);
-        Assert.Contains(trimmed.Warnings, w => w.Contains("5 ms rule"));
+        Assert.DoesNotContain(trimmed.Warnings, w => w.Contains("5 ms") || w.Contains("peak"));
         var kept = StandardExport.Run(layers, Options(Path.Combine(_folder, "keep")) with { TrimLatePeaks = false, SchemaPath = null });
         Assert.Equal(File.ReadAllBytes(late), File.ReadAllBytes(Path.Combine(_folder, "keep", "drum-hitnormal.wav")));
     }

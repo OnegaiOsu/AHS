@@ -647,6 +647,28 @@ public static class Smoke
                 Check($"group of {ga} and {gb}: its box at -6 dB takes {ga} from {groupBefore:0.000} to {groupLowered:0.000}; muted silences {string.Join(",", mutedNow)}; soloed silences {string.Join(",", soloNow)}; folded hides its tracks: {hidden}",
                       Math.Abs(groupLowered / groupBefore - 0.5) < 0.01 && mutedNow.Contains(ga) && mutedNow.Contains(gb) && !soloNow.Contains(ga) && !soloNow.Contains(gb) && soloNow.Count > 0 && hidden);
             }
+            // Undo covers every saved edit: a level, a pan, a group, a MIDI track's name; each its own step, redo puts them back.
+            {
+                string hl = p.Instruments[0];
+                double level0 = studio.LevelOf(hl), pan0 = HSAssist.Server.AutomationEndpoints.PanOf(p, hl);
+                studio.History.Commit();
+                studio.SetLevel(hl, 0.5); studio.History.Commit();
+                HSAssist.Server.AutomationEndpoints.SetPan(p, hl, -0.6); studio.History.Commit();
+                HSAssist.Server.TrackGroups.Save(p, HSAssist.Server.TrackGroups.Add([], hl, null, "Undo test")); studio.History.Commit();
+                bool midiStep = studio.Midi.Tracks.Count > 0;
+                string? midiId = midiStep ? studio.Midi.Tracks[0].Id : null, midiName = midiStep ? studio.Midi.Tracks[0].Name : null;
+                if (midiId is not null) studio.Midi.Rename(midiId, "Undo test");
+                int undone = 0;
+                while (undone < (midiStep ? 4 : 3) && studio.Undo()) undone++;
+                bool back = Math.Abs(studio.LevelOf(hl) - level0) < 1e-9 && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, hl) - pan0) < 1e-9
+                            && HSAssist.Server.TrackGroups.Load(p).Count == 0 && (midiId is null || studio.Midi.Track(midiId)!.Name == midiName);
+                int redone = 0;
+                while (redone < undone && studio.Redo()) redone++;
+                bool again = Math.Abs(studio.LevelOf(hl) - 0.5) < 1e-9 && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, hl) + 0.6) < 1e-9
+                             && HSAssist.Server.TrackGroups.Load(p).Count == 1 && (midiId is null || studio.Midi.Track(midiId)!.Name == "Undo test");
+                while (undone-- > 0) studio.Undo();
+                Check($"undo history: level, pan, group{(midiStep ? ", MIDI rename" : "")} undone one step each ({back}), redone ({again}), undone again", back && again);
+            }
             // Global: the master (song, stems, Main); Main: the lanes only.
             double pattern0 = studio.Mix().Pattern, song0 = studio.Mix().Song;
             studio.SetLevel(Studio.GlobalKey, DragBox.LevelOf(-6));

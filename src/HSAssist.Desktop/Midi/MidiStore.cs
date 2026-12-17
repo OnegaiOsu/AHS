@@ -36,6 +36,14 @@ public sealed class MidiStore(Studio studio)
         Bump();
     }
 
+    /// <summary>The tracks read again from midi.json (the app's undo put an earlier state back); the selection stays if it still exists.</summary>
+    public void Reload()
+    {
+        Tracks = studio.Project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
+        if (Selected is { } s && Clip(s.Track, s.Clip) is null) Selected = null;
+        Bump();
+    }
+
     private void Bump() { Version++; Changed?.Invoke(); }
 
     private void Write()
@@ -47,6 +55,7 @@ public sealed class MidiStore(Studio studio)
     /// <summary>One undo step: the tracks as they are now, before an edit (or a drag).</summary>
     public void Checkpoint()
     {
+        studio.History.Commit();
         _undo.Add([.. Tracks]);
         if (_undo.Count > 200) _undo.RemoveAt(0);
         _redo.Clear();

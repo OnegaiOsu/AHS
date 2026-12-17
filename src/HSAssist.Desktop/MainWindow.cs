@@ -107,13 +107,11 @@ public sealed class MainWindow : Window
     /// <summary>The status bar's export count, a moment after the last edit (counted off the UI thread).</summary>
     private void CountBudget() { _budgetTimer.Stop(); _budgetTimer.Start(); }
 
-    /// <summary>Undo or redo: of the MIDI tracks while one is selected (they keep their own history), else of the project.</summary>
+    /// <summary>Undo or redo of the project's last edit, whatever it was (hits, MIDI, devices, automation, levels...).</summary>
     private void Step(bool undo)
     {
         var view = _content.Content as ProjectView;
-        if (Midi.MidiStore.TrackOf(view?.Timeline.Editing.SelectedLane) is not null && (undo ? _studio.Midi.Undo() : _studio.Midi.Redo())) { view?.Refresh(); return; }
-        if (undo) _studio.Undo(); else _studio.Redo();
-        view?.Refresh();
+        if (undo ? _studio.Undo() : _studio.Redo()) view?.Refresh();
     }
 
     /// <summary>The open project's view, if one is showing.</summary>
