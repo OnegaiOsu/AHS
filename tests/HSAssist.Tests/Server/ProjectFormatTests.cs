@@ -25,7 +25,7 @@ public sealed class ProjectFormatTests : IDisposable
     {
         var newer = new RefineFile { FormatVersion = ProjectFormat.Current + 1 };
         var e = Assert.Throws<ProjectFormat.NewerFormatException>(() => ProjectFormat.Prepare(_folder, newer));
-        Assert.Contains("newer HSAssist", e.Message);
+        Assert.Contains("newer AHS", e.Message);
         Assert.Contains($"{ProjectFormat.Current + 1}", e.Message);
         Assert.False(Directory.Exists(Path.Combine(_folder, ProjectFormat.BackupsFolder)));       // nothing was touched
     }

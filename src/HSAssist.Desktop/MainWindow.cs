@@ -28,7 +28,7 @@ public sealed class MainWindow : Window
     public MainWindow(Studio studio)
     {
         _studio = studio;
-        Title = "HSAssist";
+        Title = "AHS";
         Width = 1500;
         Height = 900;
         MinWidth = 900;       // until the bar is measured: then UpdateMinimums sets the real ones
@@ -195,7 +195,6 @@ public sealed class MainWindow : Window
         [
             Top("File",
                 Item("Projects…", "Ctrl+O", ShowOpenScreen),
-                Item("Import a song…", null, Import),
                 Line,
                 Item("Save", "Ctrl+S", _studio.Save, Open),
                 Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
@@ -334,7 +333,7 @@ public sealed class MainWindow : Window
         view.Timeline.RecordingChanged += _transport.ShowRecording;
         _content.Content = view;
         _transport.Refresh();
-        Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
+        Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - AHS" : "AHS";
     }
 
     private async void OpenSettings()

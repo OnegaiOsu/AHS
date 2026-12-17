@@ -80,7 +80,7 @@ public sealed class ModelPacksTests : IDisposable
         for (int i = 0; i < 400 && !job.Finished; i++) Thread.Sleep(25);
         Assert.True(job.Finished);
         Assert.NotNull(job.Error);
-        Assert.Contains("Reinstalling HSAssist", job.Error);
+        Assert.Contains("Reinstalling AHS", job.Error);
         Assert.DoesNotContain(".onnx", job.Error);
     }
 }

@@ -34,11 +34,11 @@ public static class AboutPage
     public static Control Build(Studio studio)
     {
         var page = new StackPanel { Spacing = 8, Margin = new Thickness(20, 16, 20, 16) };
-        page.Children.Add(new TextBlock { Text = "HSAssist", FontSize = 18, FontWeight = FontWeight.SemiBold });
+        page.Children.Add(new TextBlock { Text = "AHS | Another Hitsound Software", FontSize = 18, FontWeight = FontWeight.SemiBold });
         page.Children.Add(new TextBlock { Text = $"Version {Version} (alpha)", Foreground = Look.MutedBrush, FontSize = 12 });
         page.Children.Add(new TextBlock
         {
-            Text = "HSAssist is free software under the MIT licence. It is built on the components below, each under its own licence; "
+            Text = "AHS is free software under the MIT licence. It is built on the components below, each under its own licence; "
                  + "the full texts are in THIRD-PARTY-NOTICES.md next to the program.",
             FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
         });

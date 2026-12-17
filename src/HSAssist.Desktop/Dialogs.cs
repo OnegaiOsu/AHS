@@ -16,7 +16,7 @@ public static class Prompt
         var box = new TextBox { Text = value, MinWidth = 360 };
         var dialog = new Window
         {
-            Title = "HSAssist", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, Background = Look.SurfaceBrush,
+            Title = "AHS", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, Background = Look.SurfaceBrush,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         var ok = new Button { Content = "OK", Classes = { "primary" } };

@@ -92,7 +92,7 @@ internal static class SampleWriter
     internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources)
     {
         if (sources.Any(s => Math.Abs(s.Panning) > 1e-12 || Math.Abs(s.PitchShift) > 1e-12 || s.UsesSoundFont))
-            throw new NotSupportedException("Pan, pitch and SoundFonts are baked into HSAssist's own renders, not applied at export.");
+            throw new NotSupportedException("Pan, pitch and SoundFonts are baked into AHS's own renders, not applied at export.");
 
         var clips = sources.Select(s => (Audio: AudioFile.Read(s.Path), Gain: (float)AudioVolume.ToAmplitude(s.Volume))).ToList();
         int rate = clips.Max(c => c.Audio.SampleRate);

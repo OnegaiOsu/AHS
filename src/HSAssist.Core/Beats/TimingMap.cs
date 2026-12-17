@@ -12,7 +12,7 @@ public sealed record RedLine(double OffsetMs, double MsPerBeat, int Meter = 4)
 /// <summary>Where a project's timing came from.</summary>
 public static class TimingSources
 {
-    /// <summary>The beat grid HSAssist detected in the song.</summary>
+    /// <summary>The beat grid AHS detected in the song.</summary>
     public const string Detected = "detected";
     /// <summary>Lifted from a difficulty of the song's osu! mapset.</summary>
     public const string Osu = "osu";

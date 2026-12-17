@@ -21,7 +21,7 @@ public static class ProjectFormat
 
     /// <summary>The project was saved by a newer HSAssist.</summary>
     public sealed class NewerFormatException(int found) : InvalidOperationException(
-        $"This project was saved by a newer HSAssist (project format {found}; this version reads up to {Current}). Update HSAssist to open it.")
+        $"This project was saved by a newer AHS (project format {found}; this version reads up to {Current}). Update AHS to open it.")
     {
         public int Found { get; } = found;
     }

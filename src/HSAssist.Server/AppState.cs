@@ -111,7 +111,7 @@ public sealed class AppState
     {
         var pack = Packs.Packs.FirstOrDefault(p => p.Files.Any(f => f.Path.StartsWith(e.ModelId + "/", StringComparison.OrdinalIgnoreCase)));
         return pack is null
-            ? $"A model file HSAssist needs ({e.ModelId}) is missing, so the song cannot be separated. Reinstalling HSAssist restores it."
+            ? $"A model file AHS needs ({e.ModelId}) is missing, so the song cannot be separated. Reinstalling AHS restores it."
             : $"The {pack.Title} is not installed, so the song cannot be separated. Download it in Settings > Components.";
     }
 
@@ -127,7 +127,7 @@ public sealed class AppState
         if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
         if (!File.Exists(sourcePath)) throw new FileNotFoundException("Song not found.", sourcePath);
         if (!SongExtensions.Contains(Path.GetExtension(sourcePath).ToLowerInvariant()))
-            throw new InvalidOperationException($"HSAssist opens {string.Join(", ", SongExtensions)} files.");
+            throw new InvalidOperationException($"AHS opens {string.Join(", ", SongExtensions)} files.");
         string hash;
         using (var stream = File.OpenRead(sourcePath)) hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
         string name = Safe(ProjectName(sourcePath));
