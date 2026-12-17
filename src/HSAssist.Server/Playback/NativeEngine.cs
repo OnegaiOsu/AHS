@@ -433,8 +433,8 @@ public sealed class NativeEngine : IDisposable
         var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
         var clips = ClipEndpoints.Load(p);
         var laneIds = p.Instruments.ToList();
-        // Main: its devices follow every lane's own (one instance per lane: osu! plays each hit's file
-        // alone, so this is how the export will hear it too); its automation rides on every lane's.
+        // Main, as in a DAW: one device chain on every lane and group summed (the host runs it after them);
+        // its automation rides on every lane's and its devices' parameters are set as hits start.
         // Groups: a group with devices is a bus (its lanes are summed, its devices run on the sum, Main'"'"'s devices follow them);
         // a group without any only carries its level. A track being frozen is rendered alone, outside its group.
         var groupsNow = _rendering is null ? TrackGroups.Load(p) : [];
@@ -448,7 +448,7 @@ public sealed class NativeEngine : IDisposable
         {
             var chain = chains.Of(id);
             var devices = chain.Devices.Where(d => LaneChain.Installed(d))
-                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).Concat(Bussed(GroupKeyOf(id)) ? [] : mainDevices).ToList();
+                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
             var instrument = chain.Instrument is { } i && LaneChain.Installed(i) ? new LiveDevice(i.Id, i.Path, i.ClassId, i.State, i.Bypass) : null;
             return new LiveLane(id, devices, instrument, chain.Note, chain.LengthSeconds, GroupKeyOf(id));
         }).ToList();
@@ -521,7 +521,7 @@ public sealed class NativeEngine : IDisposable
             var chain = chains.Of(track.Lane);
             if (chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
             var devices = chain.Devices.Where(d => LaneChain.Installed(d))
-                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).Concat(Bussed(GroupKeyOf(track.Lane)) ? [] : mainDevices).ToList();
+                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
             lanes.Add(new LiveLane(track.Lane, devices, new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, instrument.Bypass), Group: GroupKeyOf(track.Lane)));
             if (track.Muted) continue;
             int index = lanes.Count - 1;
@@ -541,8 +541,8 @@ public sealed class NativeEngine : IDisposable
             }
         }
         var buses = groupsNow.Where(g => lanes.Any(l => l.Group == g.Key)).Select(g =>
-            new LiveGroup(g.Key, Bussed(g.Key) ? [.. chains.Of(g.Key).Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)), .. mainDevices] : [])).ToList();
-        return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses);
+            new LiveGroup(g.Key, Bussed(g.Key) ? [.. chains.Of(g.Key).Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass))] : [])).ToList();
+        return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses, new LiveGroup(MainTrack.Id, mainDevices));
     }
 
     /// <summary>A file as float stereo WAV at the output's rate (and a gain), decoded once into the work folder.</summary>

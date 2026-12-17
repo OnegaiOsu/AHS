@@ -5,7 +5,8 @@ namespace HSAssist.Server.Playback;
 /// <summary>
 /// The Main track (as in Live): one fader, one device chain and one automation lane over every lane.
 /// Its chain is stored under the lane id "main" in chains.json and its curves under "main" in
-/// automation.json. Live playback applies it to every lane; the osu! export does not use it yet.
+/// automation.json. Live playback runs its devices once, on every lane and group summed (as in a DAW),
+/// and the osu! export renders every sound through them after its track's and its group's devices.
 /// </summary>
 public static class MainTrack
 {

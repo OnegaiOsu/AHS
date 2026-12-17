@@ -526,6 +526,12 @@ public sealed class DeviceView : ScrollViewer
             var ahead = new DragBox(s.LookaheadMs, 0.1, 10, 1.5, 0.05, Text, DragBox.PanFill, "Look-ahead (ms)") { Width = 52 };
             ahead.Committed += v => Save(System.Text.Json.JsonSerializer.Serialize((System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(state, json) ?? s) with { LookaheadMs = Math.Round(v, 2) }, json));
             Row("Look-ahead ms", ahead);
+            // Live: how far the limiter turned the sound down since the last status (while playing).
+            var reduction = new TextBlock { FontFamily = Look.Mono, FontSize = 11, Text = "0.0", Foreground = Look.MutedBrush };
+            void ShowReduction(HSAssist.Server.Playback.EngineStatus st) { if (st.Playing) reduction.Text = st.Meters.GetValueOrDefault($"gr:{_lane}/{d.Id}").ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
+            AttachedToVisualTree += (_, _) => _studio.StatusChanged += ShowReduction;
+            DetachedFromVisualTree += (_, _) => _studio.StatusChanged -= ShowReduction;
+            Row("Reduction dB", reduction);
         }
         return panel;
     }

@@ -150,10 +150,27 @@ public sealed class Studio : IDisposable
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
-            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); });
+            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); MainBusNotice(); });
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
         return job;
+    }
+
+    /// <summary>
+    /// Main's devices used to run once per lane; now they run once on everything summed. A project that has some
+    /// is told once (a limiter or compressor on Main sounds different now), then a marker in its folder keeps quiet.
+    /// </summary>
+    private void MainBusNotice()
+    {
+        if (Project is not { } p) return;
+        try
+        {
+            string marker = Path.Combine(p.OutDir, "main-bus.noted");
+            if (File.Exists(marker) || HSAssist.Server.Chains.Load(p).Of(MainTrack.Id).Devices.Count == 0) return;
+            File.WriteAllText(marker, "Main's devices run once on everything summed (as in a DAW), not once per lane.");
+            Say("Main's devices now run once on everything summed, as in a DAW (before, each track had its own copy). A limiter or compressor on Main will sound different from earlier versions of this project; the export applies them to each sound.", info: true);
+        }
+        catch (IOException) { /* noted next time */ }
     }
 
     // ---- Playback --------------------------------------------------------------------------

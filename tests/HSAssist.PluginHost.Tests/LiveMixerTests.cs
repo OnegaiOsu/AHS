@@ -73,6 +73,42 @@ public sealed class LiveMixerTests
         Assert.True(prepared.Groups[0].Meter > 0.09f);
     }
 
+    private static LiveChainDevice MainLimiter(double ceilingDb)
+    {
+        var device = new LiveChainDevice { Id = "lim", Native = NativeProcessor.Create("native:limiter", $"{{\"ceilingDb\":{ceilingDb},\"releaseMs\":60,\"lookaheadMs\":1.5}}", Rate), Bypass = false };
+        device.Allocate(LiveMixer.Chunk);
+        return device;
+    }
+
+    [Fact]
+    public void Mains_devices_run_once_on_every_track_summed_not_once_per_track()
+    {
+        // Two tracks of 0.6 are 1.2 together. One limiter at -6 dB (0.5) on the sum holds the sum at 0.5;
+        // a limiter per track would have let each through at 0.5 and summed to 1.0.
+        var loud = new[] { Enumerable.Repeat(0.6f, 2000).ToArray(), Enumerable.Repeat(0.6f, 2000).ToArray() };
+        var hits = new[] { new LiveHitState(0, 0, loud, 0, 2000, 1, 1, 1, 1, []), new LiveHitState(0, 1, loud, 0, 2000, 1, 1, 1, 1, []) };
+        var main = new LiveGroupState { Id = "main", Devices = [MainLimiter(-6.0206)] };
+        var prepared = new LivePrepared
+        {
+            Rate = Rate, Lanes = [Lane(), new LiveLaneState { Id = "snare", Devices = [], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2] }],
+            Main = main, Hits = hits, MaxLatency = main.Latency, SongSeconds = 10,
+        };
+        var output = Read(Start(prepared, GroupMix()), 1900);
+        var tail = output.Skip(2 * 400).Take(2 * 1000).ToArray();           // after the look-ahead has settled
+        Assert.InRange(tail.Max(Math.Abs), 0.45f, 0.5013f);
+        Assert.True(main.Meter > 0.4f);                                       // Main's meter is the sum after its devices
+    }
+
+    [Fact]
+    public void A_limiter_reports_how_far_it_turned_the_sound_down()
+    {
+        var limiter = NativeProcessor.Create("native:limiter", "{\"ceilingDb\":-6.0206,\"releaseMs\":60,\"lookaheadMs\":1.5}", Rate)!;
+        var l = Enumerable.Repeat(1f, 480).ToArray(); var r = (float[])l.Clone();
+        limiter.Process(l, r, 480);
+        Assert.InRange(limiter.TakeReductionDb(), 5.9f, 6.1f);
+        Assert.Equal(0, limiter.TakeReductionDb());
+    }
+
     [Fact]
     public void A_group_without_devices_only_carries_its_level_over_its_tracks()
     {

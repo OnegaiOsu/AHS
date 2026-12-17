@@ -219,6 +219,7 @@ public static class OsuEndpoints
         notes ??= [];
         var sounds = new SoundNamer(p, plugins, notes);
         sounds.ReportMissing();
+        sounds.ReportBaking();
         var order = p.Instruments.ToList();
         var automation = sounds.Automation;
         var clips = sounds.Clips;
@@ -354,23 +355,39 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     public ChainFile Chains => _chains;
 
     /// <summary>
-    /// The chain a lane's sounds go through: the lane's own devices, then its group's (as playback
-    /// runs the group's devices on its tracks). Each sound is rendered alone through both: osu! plays
-    /// every hit's file by itself, so the group's devices cannot see the tracks summed.
+    /// The chain a lane's sounds go through, as playback runs them: the lane's own devices, then its
+    /// group's, then Main's. Each sound is rendered alone through all of them: osu! plays every hit's
+    /// file by itself, so a group's or Main's devices never see the tracks summed.
     /// </summary>
     public LaneChain ChainOf(string lane)
     {
         var own = _chains.Of(lane);
-        return TrackGroups.Of(_groups, lane) is { } group && _chains.Of(group.Key).Devices is { Count: > 0 } shared
-            ? own with { Devices = [.. own.Devices, .. shared] }
-            : own;
+        var devices = own.Devices.ToList();
+        if (TrackGroups.Of(_groups, lane) is { } group) devices.AddRange(_chains.Of(group.Key).Devices);
+        if (!lane.Equals(Playback.MainTrack.Id, StringComparison.OrdinalIgnoreCase)) devices.AddRange(_chains.Of(Playback.MainTrack.Id).Devices);
+        return devices.Count == own.Devices.Count ? own : own with { Devices = devices };
+    }
+
+    /// <summary>
+    /// What the export cannot do the way playback does: devices of a group or Main run on each sound by
+    /// itself. Reverb, EQ and saturation come out the same; anything that reacts to the whole mix does not.
+    /// </summary>
+    public void ReportBaking()
+    {
+        void Report(string where, LaneChain chain)
+        {
+            if (chain.Active.Count == 0) return;
+            notes.Add(new("bake-approx", $"{where}: {string.Join(", ", chain.Active.Select(d => d.Name))} run on each exported sound by itself (osu! plays every sound's file alone). Reverb, EQ and saturation come out as in playback; compressors, limiters and anything that reacts to the whole mix will not."));
+        }
+        Report("Main", _chains.Of(Playback.MainTrack.Id));
+        foreach (var group in _groups) Report($"Group {group.Name}", _chains.Of(group.Key));
     }
 
     public void ReportMissing()
     {
         foreach (var (laneId, chain) in _chains.Lanes)
             foreach (var missing in chain.Missing)
-                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); {(laneId.StartsWith("group:", StringComparison.Ordinal) ? "the group's tracks are" : "the lane is")} exported without it."));
+                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); {(laneId.StartsWith("group:", StringComparison.Ordinal) ? "the group's tracks are" : laneId == Playback.MainTrack.Id ? "every lane is" : "the lane is")} exported without it."));
     }
 
     /// <summary>
@@ -414,7 +431,9 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     {
         var chain = ChainOf(lane);
         var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins
-        var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
+        var mainIds = _chains.Of(Playback.MainTrack.Id).Active.Select(d => d.Id).ToHashSet();
+        var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0]))
+            .Concat(lane.Equals(Playback.MainTrack.Id, StringComparison.OrdinalIgnoreCase) ? [] : Automation.DeviceValuesAt(Playback.MainTrack.Id, time).Where(kv => mainIds.Contains(kv.Key.Split(':')[0]))).ToList();
         string? key = chain.Key(_rules) is { } chainKey
             ? deviceValues.Count == 0 ? chainKey : chainKey + "|s" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
             : null;

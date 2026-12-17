@@ -106,6 +106,27 @@ public sealed class GroupChainExportTests : IDisposable
     }
 
     [Fact]
+    public void Mains_devices_come_last_for_every_track_and_are_reported_as_approximate()
+    {
+        var p = Open();
+        TrackGroups.Save(p, [new("g1", "A", ["kick"])]);
+        var plain = Sound(new SoundNamer(p, null, []), "hat").Path;
+        Assert.Equal("one-shot.wav", plain);
+        Chain(p, "main", Utility("m1", 0.3));
+        var notes = new List<ApplyWarning>();
+        var sounds = new SoundNamer(p, null, notes);
+        var hat = Sound(sounds, "hat");
+        Assert.NotEqual("one-shot.wav", hat.Path);
+        Assert.NotNull(hat.Render);
+        Assert.Equal(hat.Path, Sound(sounds, "snare").Path);                       // the same Main chain on the same sound: one file
+        Chain(p, "group:g1", Utility("u1", 0.4));
+        var kick = new SoundNamer(p, null, []).ChainOf("kick");
+        Assert.Equal(["u1", "m1"], kick.Devices.Select(d => d.Id));                // the group's, then Main's
+        sounds.ReportBaking();
+        Assert.Contains(notes, n => n.Code == "bake-approx" && n.Text.StartsWith("Main:"));
+    }
+
+    [Fact]
     public void A_group_that_is_gone_takes_its_devices_with_it()
     {
         var p = Open();

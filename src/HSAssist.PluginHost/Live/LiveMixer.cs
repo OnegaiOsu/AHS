@@ -90,6 +90,8 @@ internal sealed class LivePrepared
     public float[]? StemMeters;
     public LiveLaneState[] Lanes { get; init; } = [];
     public LiveGroupState[] Groups { get; init; } = [];
+    /// <summary>Main: the devices on every lane and group summed (the pattern), then its level; its meter is the sum's.</summary>
+    public LiveGroupState? Main { get; init; }
     public LiveHitState[] Hits { get; init; } = [];
     public (long Frame, bool Downbeat)[] Clicks { get; init; } = [];
     public long SongFrames => Song?[0].Length ?? (long)(SongSeconds * Rate);
@@ -140,7 +142,7 @@ internal sealed class LiveMixer : ISampleProvider
     private static (float L, float R) Balance(double pan) => ((float)Math.Min(1, 1 - Math.Clamp(pan, -1, 1)), (float)Math.Min(1, 1 + Math.Clamp(pan, -1, 1)));
 
     private readonly Voice[] _voices = Enumerable.Range(0, MaxVoices).Select(_ => new Voice()).ToArray();
-    private readonly float[] _busL = new float[Chunk], _busR = new float[Chunk], _directL = new float[Chunk], _directR = new float[Chunk];
+    private readonly float[] _patL = new float[Chunk], _patR = new float[Chunk], _busL = new float[Chunk], _busR = new float[Chunk], _directL = new float[Chunk], _directR = new float[Chunk];
     private readonly float[][] _clickHigh, _clickLow;
     private volatile LivePrepared? _prepared;
     private volatile Gains _gains;
@@ -284,7 +286,7 @@ internal sealed class LiveMixer : ISampleProvider
     {
         var p = _prepared;
         var g = _gains;
-        Array.Clear(_busL, 0, n); Array.Clear(_busR, 0, n); Array.Clear(_directL, 0, n); Array.Clear(_directR, 0, n);
+        Array.Clear(_patL, 0, n); Array.Clear(_patR, 0, n); Array.Clear(_busL, 0, n); Array.Clear(_busR, 0, n); Array.Clear(_directL, 0, n); Array.Clear(_directR, 0, n);
         if (_stopVoices)
         {
             foreach (var v in _voices) v.Active = false;
@@ -405,13 +407,13 @@ internal sealed class LiveMixer : ISampleProvider
             if (lane.Instrument is { Bypass: false } instrument) RunDevice(instrument, lane.L, lane.R, n, instrumentOnly: true);
             foreach (var device in lane.Devices)
                 if (!device.Bypass) RunDevice(device, lane.L, lane.R, n, instrumentOnly: false);
-            // A lane in a group: into the group's bus when it has devices (its level and Main's follow the
-            // bus's devices); else its group's level is over its own, as before groups had devices.
+            // A lane in a group: into the group's bus when it has devices (its level follows the bus's
+            // devices); else its group's level is over its own. All of it then goes to Main's sum.
             var group = lane.Group >= 0 && lane.Group < p.Groups.Length ? p.Groups[lane.Group] : null;
             float groupGain = group is not null && lane.Group < g.Groups.Length ? g.Groups[lane.Group] : 1;
-            float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * (group is { Bus: true } ? 1 : groupGain * g.Pattern);
-            var toL = group is { Bus: true } ? group.L : _busL;
-            var toR = group is { Bus: true } ? group.R : _busR;
+            float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * (group is { Bus: true } ? 1 : groupGain);
+            var toL = group is { Bus: true } ? group.L : _patL;
+            var toR = group is { Bus: true } ? group.R : _patR;
             float glide = 1f / (0.002f * Rate);
             float meter = lane.Meter;
             for (int i = 0; i < n; i++)
@@ -440,7 +442,7 @@ internal sealed class LiveMixer : ISampleProvider
             if (!group.Bus) continue;
             foreach (var device in group.Devices)
                 if (!device.Bypass) RunDevice(device, group.L, group.R, n, instrumentOnly: false);
-            float gain = (b < g.Groups.Length ? g.Groups[b] : 1) * g.Pattern;
+            float gain = b < g.Groups.Length ? g.Groups[b] : 1;
             float meter = group.Meter;
             for (int i = 0; i < n; i++)
             {
@@ -453,12 +455,25 @@ internal sealed class LiveMixer : ISampleProvider
                     group.DelayAt = (group.DelayAt + 1) % group.Delay;
                     left = dl; right = dr;
                 }
-                _busL[i] += left; _busR[i] += right;
+                _patL[i] += left; _patR[i] += right;
                 float level = Math.Max(Math.Abs(left), Math.Abs(right));
                 if (level > meter) meter = level;
             }
             group.Meter = meter;
         }
+        // Main, as in a DAW: its devices on everything summed, then its level (the pattern bus), into the mix.
+        if (p.Main is { } main)
+            foreach (var device in main.Devices)
+                if (!device.Bypass) RunDevice(device, _patL, _patR, n, instrumentOnly: false);
+        float mainMeter = p.Main?.Meter ?? 0;
+        for (int i = 0; i < n; i++)
+        {
+            float left = _patL[i] * g.Pattern, right = _patR[i] * g.Pattern;
+            _busL[i] += left; _busR[i] += right;
+            float level = Math.Max(Math.Abs(left), Math.Abs(right));
+            if (level > mainMeter) mainMeter = level;
+        }
+        if (p.Main is { } m) m.Meter = mainMeter;
         Finish(output, n, g);
     }
 

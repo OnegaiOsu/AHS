@@ -903,7 +903,7 @@ public sealed class TimelinePanel : Grid
         grid.Children.Add(strip);
         Grid.SetColumn(lines, 1);
         grid.Children.Add(lines);
-        // Every head has a meter: lanes and MIDI tracks, the song, the stems; Main shows the loudest lane.
+        // Every head has a meter: lanes and MIDI tracks, groups, the song, the stems, Main (the sum after its devices).
         {
             var meter = new MiniMeter { Margin = new Thickness(0, 4, 3, 4) };
             _meters[key] = meter;
@@ -1560,9 +1560,8 @@ public sealed class TimelinePanel : Grid
         if (recording != Editing.Recording) { Editing.Recording = recording; Redraw(); RecordingChanged?.Invoke(recording); }
         if (s.Playing)
         {
-            double loudestLane = s.Meters.Where(kv => kv.Key != "song" && !kv.Key.StartsWith("stem:", StringComparison.Ordinal)).Select(kv => kv.Value).DefaultIfEmpty(0).Max();
             foreach (var (key, meter) in _meters)
-                meter.Push(key == MainTrack.Id ? loudestLane : s.Meters.GetValueOrDefault(key));
+                meter.Push(s.Meters.GetValueOrDefault(key));      // Main's is its own: the sum after its devices
         }
         if (!_animating && _meters.Values.Any(m => !m.Quiet)) Animate();
         if (_simulated) return;

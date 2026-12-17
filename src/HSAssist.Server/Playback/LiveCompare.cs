@@ -25,6 +25,8 @@ public static class LiveCompare
         var notes = new List<ApplyWarning>();
         var sounds = new SoundNamer(p, plugins, notes);
         var chains = ChainEndpoints.Load(p);
+        var groups = TrackGroups.Load(p);
+        LiveDevice Live(ChainDevice d) => new(d.Id, d.Path, d.ClassId, d.State, d.Bypass);
         var automation = sounds.Automation;
         var clips = sounds.Clips;
         string folder = Path.Combine(OsuEndpoints.WorkFolder(p), "compare");
@@ -39,6 +41,7 @@ public static class LiveCompare
                                          && h.OutputTime >= start - 1 && h.OutputTime < start + seconds).ToList();
             if (hits.Count == 0) continue;
             var chain = chains.Of(lane);
+            var group = TrackGroups.Of(groups, lane);
             string? note = ChainEndpoints.NoteFile(p, plugins, lane, render: true, notes);
             var box = clips.GetValueOrDefault(lane);
             int frames = (int)(seconds * Rate);
@@ -67,7 +70,9 @@ public static class LiveCompare
                 }
                 // Live: the same hit into the lane's chain (pan before the chain, as live plays it).
                 var activeIds = chain.Active.Select(d => d.Id).ToHashSet();
-                var parameters = automation.DeviceValuesAt(lane, h.OutputTime).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToDictionary(kv => kv.Key, kv => kv.Value);
+                var mainIds = chains.Of(MainTrack.Id).Active.Select(d => d.Id).ToHashSet();
+                var parameters = automation.DeviceValuesAt(lane, h.OutputTime).Where(kv => activeIds.Contains(kv.Key.Split(':')[0]))
+                    .Concat(automation.DeviceValuesAt(MainTrack.Id, h.OutputTime).Where(kv => mainIds.Contains(kv.Key.Split(':')[0]))).ToDictionary(kv => kv.Key, kv => kv.Value);
                 double step = Math.Pow(2, values.Pitch / 12);
                 if (chain.Instrument is { Bypass: false } && note is not null)
                     liveHits.Add(new(h.OutputTime, 0, null, 0, 0, gain * left, gain * right, step, (float)chain.Velocity, parameters));
@@ -82,11 +87,16 @@ public static class LiveCompare
             }
             var devices = chain.Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
             var instrument = chain.Instrument is { } inst && LaneChain.Installed(inst) ? new LiveDevice(inst.Id, inst.Path, inst.ClassId, inst.State, inst.Bypass) : null;
-            var arrangement = new LiveArrangement(null, [], [new LiveLane(lane, devices, instrument, chain.Note, chain.LengthSeconds)], liveHits, [], 4, start + seconds + 1);
+            // The lane as playback has it: its devices, its group's (a bus when it has devices), then Main's on the sum.
+            var groupDevices = group is null ? [] : chains.Of(group.Key).Devices.Where(d => LaneChain.Installed(d)).Select(Live).ToList();
+            var liveGroups = group is null ? null : new List<LiveGroup> { new(group.Key, groupDevices) };
+            var mainDevices = chains.Of(MainTrack.Id).Devices.Where(d => LaneChain.Installed(d)).Select(Live).ToList();
+            var arrangement = new LiveArrangement(null, [], [new LiveLane(lane, devices, instrument, chain.Note, chain.LengthSeconds, group?.Key)], liveHits, [], 4, start + seconds + 1,
+                                                  liveGroups, new LiveGroup(MainTrack.Id, mainDevices));
             string liveFile = Path.Combine(folder, $"live-{string.Concat(lane.Where(char.IsLetterOrDigit))}.wav");
             // The live side starts a second early so plug-ins and tails are in the state they would be.
             double lead = Math.Min(1, start);
-            plugins.Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, new LiveMix(1, 0, 1, [], new() { [lane] = 1 }, [], null, false),
+            plugins.Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, new LiveMix(1, 0, 1, [], new() { [lane] = 1, [group?.Key ?? "-"] = 1 }, [], null, false),
                 start - lead, seconds + lead, liveFile), TimeSpan.FromSeconds(300)).GetAwaiter().GetResult();
             var live = AudioFile.Read(liveFile).ToStereo();
             int skip = (int)(lead * Rate);

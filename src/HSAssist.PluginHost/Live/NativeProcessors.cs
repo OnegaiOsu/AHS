@@ -10,6 +10,9 @@ namespace HSAssist.PluginHost.Live;
 internal abstract class NativeProcessor
 {
     public virtual int Latency => 0;
+
+    /// <summary>The most this device turned the level down since the last call, dB (a limiter's gain reduction); 0 for the others.</summary>
+    public virtual float TakeReductionDb() => 0;
     public abstract void Process(float[] l, float[] r, int n);
 
     /// <summary>
@@ -89,6 +92,7 @@ internal sealed class LimiterProcessor : NativeProcessor
     private readonly float[] _dl, _dr, _need;
     private int _at, _needAt;
     private float _gain = 1;
+    private float _lowest = 1;
 
     public LimiterProcessor(LimiterSettings s, int rate)
     {
@@ -103,6 +107,13 @@ internal sealed class LimiterProcessor : NativeProcessor
 
     public override int Latency => _ahead;
 
+    public override float TakeReductionDb()
+    {
+        float low = _lowest;
+        _lowest = 1;
+        return low >= 1 ? 0 : (float)(-20 * Math.Log10(Math.Max(low, 1e-6f)));
+    }
+
     public override void Process(float[] l, float[] r, int n)
     {
         for (int i = 0; i < n; i++)
@@ -113,6 +124,7 @@ internal sealed class LimiterProcessor : NativeProcessor
             float lowest = 1;
             for (int k = 0; k < _need.Length; k++) lowest = Math.Min(lowest, _need[k]);
             _gain = lowest < _gain ? lowest : Math.Min(lowest, _gain + _release);
+            if (_gain < _lowest) _lowest = _gain;
             float outL = _dl[_at], outR = _dr[_at];
             _dl[_at] = l[i]; _dr[_at] = r[i];
             _at = (_at + 1) % _ahead;
