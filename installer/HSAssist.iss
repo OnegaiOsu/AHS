@@ -15,14 +15,14 @@
 
 [Setup]
 AppId={{6B1E5E0A-3A5C-4E57-9C6F-5B2D0B7C1A41}
-AppName=HSAssist
+AppName=AHS - Another Hitsound Software
 AppVersion={#Version}
-AppVerName=HSAssist {#Version} alpha
-AppPublisher=HSAssist
+AppVerName=AHS - Another Hitsound Software {#Version} alpha
+AppPublisher=AHS
 DefaultDirName={autopf}\HSAssist
 DefaultGroupName=HSAssist
 DisableProgramGroupPage=yes
-UninstallDisplayName=HSAssist
+UninstallDisplayName=AHS - Another Hitsound Software
 UninstallDisplayIcon={app}\HSAssist.exe
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -31,7 +31,7 @@ MinVersion=10.0.17763
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir={#Out}
-OutputBaseFilename=HSAssist-{#Version}-alpha-setup
+OutputBaseFilename=AHS-{#Version}-alpha-setup
 LicenseFile={#SourcePath}\..\LICENSE
 WizardStyle=modern
 CloseApplications=yes
@@ -54,12 +54,12 @@ Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\HSAssist"; Filename: "{app}\HSAssist.exe"
-Name: "{group}\Uninstall HSAssist"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\HSAssist"; Filename: "{app}\HSAssist.exe"; Tasks: desktopicon
+Name: "{group}\AHS"; Filename: "{app}\HSAssist.exe"
+Name: "{group}\Uninstall AHS"; Filename: "{uninstallexe}"
+Name: "{autodesktop}\AHS"; Filename: "{app}\HSAssist.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\HSAssist.exe"; Description: "Start HSAssist"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\HSAssist.exe"; Description: "Start AHS"; Flags: nowait postinstall skipifsilent
 
 ; Uninstall removes the program folder only. Projects (Documents\HSAssist\Projects), settings and caches
 ; (%LocalAppData%\HSAssist) and downloaded packs are the user's and stay.

@@ -1,6 +1,6 @@
-# Third-party notices
+# AHS | Another Hitsound Software: third-party notices
 
-HSAssist is MIT licensed (see LICENSE). It is built on the components below, each under its own licence, and
+AHS is MIT licensed (see LICENSE). It is built on the components below, each under its own licence, and
 runs models whose licences are listed in the last section. The NuGet package licences were read from each
 package's own metadata (its licence expression and licence files), not assumed.
 

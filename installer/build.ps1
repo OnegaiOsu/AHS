@@ -39,5 +39,5 @@ Remove-Item (Join-Path $publish 'onnxruntime_providers_shared.lib'), (Join-Path 
 $setupOut = Join-Path $Out 'installer'
 & $iscc "/DVersion=$Version" "/DPublish=$publish" "/DModels=$(Join-Path $repo 'models')" "/DOut=$setupOut" (Join-Path $PSScriptRoot 'HSAssist.iss')
 if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
-$setup = Get-ChildItem $setupOut -Filter 'HSAssist-*-setup.exe' | Sort-Object LastWriteTime | Select-Object -Last 1
+$setup = Get-ChildItem $setupOut -Filter 'AHS-*-setup.exe' | Sort-Object LastWriteTime | Select-Object -Last 1
 '{0}: {1:N0} MB, built in {2:N0} s' -f $setup.FullName, ($setup.Length / 1MB), $timer.Elapsed.TotalSeconds
