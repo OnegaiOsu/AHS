@@ -81,6 +81,23 @@ public sealed class Editing(Studio studio, TimelineView view)
     public bool Snap { get; private set; } = true;
 
     private (double Length, Dictionary<string, List<double>> Lanes)? _clipboard;
+    private HSAssist.Core.Automation.AutomationSlice? _automationClipboard;
+
+    /// <summary>The selected lanes' automation over a range (copied with the hits).</summary>
+    private HSAssist.Core.Automation.AutomationSlice? AutomationIn(IEnumerable<string> lanes, Span s) =>
+        Project is { } p ? HSAssist.Core.Automation.AutomationSlice.Of(HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p)), lanes, s.Start, s.End) : null;
+
+    /// <summary>Writes copied automation at <paramref name="at"/>, each copied lane onto its target; returns how many curves.</summary>
+    private int PasteAutomation(HSAssist.Core.Automation.AutomationSlice? slice, double at, IReadOnlyDictionary<string, string> lanes)
+    {
+        if (slice is not { CurveCount: > 0 } || Project is not { } p) return 0;
+        var file = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
+        int n = slice.PasteInto(file, at, lanes);
+        if (n > 0) { file.Save(AutomationEndpoints.PathOf(p)); studio.Changed(); }
+        return n;
+    }
+
+    private static string AutomationNote(int curves) => curves > 0 ? $" and {curves} automation curve{(curves == 1 ? "" : "s")}" : "";
 
     public event Action? Changed;
 
@@ -171,7 +188,8 @@ public sealed class Editing(Studio studio, TimelineView view)
     {
         if (Selection is not { } s) return "Select a time range first.";
         _clipboard = (s.Length, HitsIn(Lanes, s, 0));
-        return $"Copied {Count(_clipboard.Value.Lanes)} hits from {_clipboard.Value.Lanes.Count} lane(s).";
+        _automationClipboard = AutomationIn(Lanes, s);
+        return $"Copied {Count(_clipboard.Value.Lanes)} hits from {_clipboard.Value.Lanes.Count} lane(s){AutomationNote(_automationClipboard?.CurveCount ?? 0)}.";
     }
 
     public string Cut()
@@ -193,12 +211,15 @@ public sealed class Editing(Studio studio, TimelineView view)
         if (_clipboard is not { } clip) return "Nothing copied.";
         double at = Selection?.Start ?? SnapTime(playhead);
         var copied = clip.Lanes.ToList();
-        var targets = copied.Count == 1 && SelectedLane is { } lane && LaneIds.Contains(lane, StringComparer.OrdinalIgnoreCase)
-            ? [new KeyValuePair<string, List<double>>(lane, copied[0].Value)]
+        bool one = copied.Count == 1 && SelectedLane is { } lane && LaneIds.Contains(lane, StringComparer.OrdinalIgnoreCase);
+        var targets = one
+            ? [new KeyValuePair<string, List<double>>(SelectedLane!, copied[0].Value)]
             : copied.Where(c => LaneIds.Contains(c.Key, StringComparer.OrdinalIgnoreCase)).ToList();
         if (targets.Count == 0) return "Select a lane to paste into.";
         var lanes = targets.ToDictionary(t => t.Key, t => t.Value.Select(x => x + at).ToList());
-        string message = Edit(p => $"Pasted {p.PasteHits(lanes, at, at + clip.Length)} hits.");
+        var onto = one ? new Dictionary<string, string> { [copied[0].Key] = SelectedLane! } : targets.ToDictionary(t => t.Key, t => t.Key);
+        string message = Edit(p => $"Pasted {p.PasteHits(lanes, at, at + clip.Length)} hits");
+        message += AutomationNote(PasteAutomation(_automationClipboard, at, onto)) + ".";
         Select(new Span(at, at + clip.Length), lanes.Keys.ToList());
         return message;
     }
@@ -209,7 +230,9 @@ public sealed class Editing(Studio studio, TimelineView view)
         if (Selection is not { } s)
             return SelectedLane is { } lane ? Edit(p => $"Duplicated {lane} as {p.DuplicateInstrument(lane)}.") : "";
         var copy = HitsIn(Lanes, s, s.End);
-        string message = Edit(p => $"Duplicated {p.PasteHits(copy, s.End, s.End + s.Length)} hits.");
+        var automation = AutomationIn(Lanes, s);
+        string message = Edit(p => $"Duplicated {p.PasteHits(copy, s.End, s.End + s.Length)} hits");
+        message += AutomationNote(PasteAutomation(automation, s.End, Lanes.ToDictionary(l => l, l => l, StringComparer.OrdinalIgnoreCase))) + ".";
         Select(new Span(s.End, s.End + s.Length), SelectionLanes);
         return message;
     }
@@ -219,7 +242,9 @@ public sealed class Editing(Studio studio, TimelineView view)
     {
         if (Selection is not { } s || Math.Abs(offset) < 0.002) return "";
         var moved = HitsIn(Lanes, s, s.Start + offset);
-        string message = Edit(p => $"{(copy ? "Copied" : "Moved")} {p.PasteHits(moved, s.Start + offset, s.End + offset, copy ? null : s.Start, copy ? null : s.End)} hits.");
+        var automation = copy ? AutomationIn(Lanes, s) : null;
+        string message = Edit(p => $"{(copy ? "Copied" : "Moved")} {p.PasteHits(moved, s.Start + offset, s.End + offset, copy ? null : s.Start, copy ? null : s.End)} hits");
+        message += AutomationNote(PasteAutomation(automation, s.Start + offset, Lanes.ToDictionary(l => l, l => l, StringComparer.OrdinalIgnoreCase))) + ".";
         Select(new Span(s.Start + offset, s.End + offset), SelectionLanes);
         return message;
     }

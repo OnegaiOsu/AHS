@@ -145,7 +145,12 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         int hit = PointAt(points, at, min, max);
         var props = e.GetCurrentPoint(this).Properties;
         e.Handled = true;
-        if (props.IsRightButtonPressed) { if (hit >= 0) { points.RemoveAt(hit); Save(points); } return; }
+        if (props.IsRightButtonPressed)
+        {
+            if (hit >= 0) { points.RemoveAt(hit); Save(points); }
+            else CurveMenu(points, min, max).Open(this);
+            return;
+        }
         if (!props.IsLeftButtonPressed) return;
         if (e.ClickCount == 2 && hit >= 0) { points[hit] = points[hit] with { Hold = !points[hit].Hold }; Save(points); return; }
         e.Pointer.Capture(this);
@@ -159,6 +164,25 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         _drag = insert;
         _drawing = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         Save(points);
+    }
+
+    /// <summary>A whole curve copied (any lane, any parameter): its points and the range its values were in.</summary>
+    private static (List<AutomationPoint> Points, double Min, double Max, string What)? _copied;
+
+    /// <summary>Right-click on the curve's empty space: copy this curve, or paste the copied one over it (values carried across ranges).</summary>
+    private ContextMenu CurveMenu(List<AutomationPoint> points, double min, double max)
+    {
+        string what = target.DeviceKey ?? target.Parameter.ToString();
+        var copy = new MenuItem { Header = $"Copy this curve ({points.Count} points)", IsEnabled = points.Count > 0 };
+        copy.Click += (_, _) => _copied = ([.. points], min, max, $"{lane} {what}");
+        var paste = new MenuItem { Header = _copied is { } c ? $"Paste {c.What} here" : "Paste a curve here", IsEnabled = _copied is not null };
+        paste.Click += (_, _) =>
+        {
+            if (_copied is not { } from) return;
+            double Map(double v) => max - min < 1e-12 || from.Max - from.Min < 1e-12 ? v : min + (v - from.Min) / (from.Max - from.Min) * (max - min);
+            Save([.. from.Points.Select(pt => pt with { Value = Math.Clamp(Map(pt.Value), min, max) })]);
+        };
+        return new ContextMenu { ItemsSource = new[] { copy, paste } };
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
