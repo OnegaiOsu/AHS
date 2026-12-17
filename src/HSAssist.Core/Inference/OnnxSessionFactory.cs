@@ -40,6 +40,9 @@ public sealed class OnnxSessionFactory
 
     /// <summary>Why CUDA was given up for the CPU (null while on the device asked for).</summary>
     public string? FallbackReason { get; private set; }
+    /// <summary>How many sessions were created (a model was run, rather than saved stems reused).</summary>
+    public int SessionsCreated => Volatile.Read(ref _created);
+    private int _created;
     public int GpuId { get; }
     public bool ExhaustiveConvSearch { get; }
     public bool ReleaseMemoryAfterRun { get; }
@@ -56,6 +59,9 @@ public sealed class OnnxSessionFactory
             LogSeverityLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR,
         };
 
+        Interlocked.Increment(ref _created);
+        // The full graph optimiser runs out of memory loading the larger models on the CPU ("bad allocation").
+        if (Device == InferenceDevice.Cpu) { options.GraphOptimizationLevel = GraphOptimizationLevel.ORT_ENABLE_BASIC; options.EnableCpuMemArena = false; options.EnableMemoryPattern = false; }
         try
         {
             if (Device == InferenceDevice.Cuda)

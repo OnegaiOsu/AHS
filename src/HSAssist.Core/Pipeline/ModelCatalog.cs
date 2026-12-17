@@ -38,6 +38,17 @@ public sealed class ModelCatalog
         _ => false,
     };
 
+    /// <summary>
+    /// Creates the beat tracker's session once, so a machine with no usable GPU has fallen back to the CPU
+    /// (see <see cref="OnnxSessionFactory.Device"/>) before the pipeline is chosen. Does nothing when the model is missing.
+    /// </summary>
+    public void ProbeDevice()
+    {
+        if (!Has(BeatThis)) return;
+        try { _sessions.Create(File(BeatThis, "beat_this_final0.onnx")).Dispose(); }
+        catch (Exception e) when (e is Microsoft.ML.OnnxRuntime.OnnxRuntimeException or DllNotFoundException) { /* the real run reports it */ }
+    }
+
     private bool Exists(string id, string name) => _roots.Any(r => System.IO.File.Exists(Path.Combine(r, id, name)));
 
     public IBeatTracker CreateBeatTracker() => new BeatThisTracker(

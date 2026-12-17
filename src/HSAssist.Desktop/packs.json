@@ -26,9 +26,27 @@
       "id": "gpu",
       "title": "GPU pack (CUDA runtime)",
       "kind": "gpu",
-      "description": "The NVIDIA CUDA 13 runtime libraries for GPU separation. Without it, separation runs on the CPU (slower). The cuDNN 9 files are added to this list once their source is decided.",
+      "description": "The NVIDIA CUDA 13 runtime libraries and ONNX Runtime's CUDA provider for GPU separation (ONNX Runtime is loaded from the pack when it is installed, because the provider must sit beside it). Without it, separation runs on the CPU (slower). The cuDNN 9 files are added to this list once their source is decided.",
       "disabled": "No download source is set up yet.",
       "files": [
+        {
+          "path": "onnxruntime_providers_cuda.dll",
+          "size": 195548512,
+          "sha256": "a101b256c0dc39280542b517d911e006bde3719aaf5b3e7ad8b5af74642b967f",
+          "urls": []
+        },
+        {
+          "path": "onnxruntime_providers_shared.dll",
+          "size": 21816,
+          "sha256": "c65bec36d453ae3439c6eeac993d6c989c1328a0ae11e079c9cdd9f7fbc6eec9",
+          "urls": []
+        },
+        {
+          "path": "onnxruntime.dll",
+          "size": 21034296,
+          "sha256": "482ef0ced4d3dd035e61066e8672bae02b32ab835dc49a2ffc154809c94149c6",
+          "urls": []
+        },
         {
           "path": "cudart64_13.dll",
           "size": 555120,

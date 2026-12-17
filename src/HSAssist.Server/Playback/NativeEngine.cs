@@ -494,13 +494,17 @@ public sealed class NativeEngine : IDisposable
     /// <summary>chains.json parsed again only when the file changed (it is megabytes of plug-in states); read-only here.</summary>
     private (string Stamp, ChainFile File)? _chainsCache;
 
-    private ChainFile CachedChains(ProjectSession p)
+    private ChainFile CachedChains(ProjectSession p) => CachedChains(ChainEndpoints.PathOf(p), ref _chainsCache);
+
+    /// <summary>A project without a chains.json (a new one) has no chains: empty, and nothing cached until the file exists.</summary>
+    internal static ChainFile CachedChains(string path, ref (string Stamp, ChainFile File)? cache)
     {
-        var info = new FileInfo(ChainEndpoints.PathOf(p));
+        var info = new FileInfo(path);
+        if (!info.Exists) { cache = null; return ChainFile.Load(path); }
         string stamp = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
-        if (_chainsCache is { } c && c.Stamp == stamp) return c.File;
-        var file = ChainEndpoints.Load(p);
-        _chainsCache = info.Exists ? (stamp, file) : null;
+        if (cache is { } c && c.Stamp == stamp) return c.File;
+        var file = ChainFile.Load(path);
+        cache = (stamp, file);
         return file;
     }
 

@@ -40,6 +40,29 @@ public static class NativeLibrarySetup
         return folders;
     }
 
+    private static bool _resolverSet;
+
+    /// <summary>
+    /// ONNX Runtime finds its CUDA provider next to onnxruntime.dll, and a program folder under Program Files cannot be
+    /// written to. When the GPU pack carries onnxruntime.dll with the provider beside it (in one of the folders given),
+    /// ONNX Runtime is loaded from there instead, so the provider is found. Returns the DLL used, or null (the program's own, CPU only).
+    /// </summary>
+    public static string? PreferGpuRuntime(IEnumerable<string> gpuPackFolders)
+    {
+        string? dll = gpuPackFolders.Where(Directory.Exists)
+            .SelectMany(f => Directory.EnumerateFiles(f, "onnxruntime.dll", SearchOption.AllDirectories))
+            .FirstOrDefault(f => File.Exists(Path.Combine(Path.GetDirectoryName(f)!, "onnxruntime_providers_cuda.dll")));
+        if (dll is null) return null;
+        lock (typeof(NativeLibrarySetup))
+        {
+            if (_resolverSet) return dll;
+            _resolverSet = true;
+            System.Runtime.InteropServices.NativeLibrary.SetDllImportResolver(typeof(Microsoft.ML.OnnxRuntime.OrtEnv).Assembly,
+                (name, _, _) => name == "onnxruntime" ? System.Runtime.InteropServices.NativeLibrary.Load(dll) : IntPtr.Zero);
+        }
+        return dll;
+    }
+
     /// <summary>One DLL of each family the CUDA provider needs; the folder holding it goes on PATH.</summary>
     private static readonly string[] GpuMarkers = ["cudart64_13.dll", "cudnn64_9.dll", "onnxruntime_providers_cuda.dll"];
 

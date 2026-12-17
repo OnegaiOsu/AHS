@@ -21,6 +21,10 @@ public sealed class OpenJob
     public string AudioPath { get; }
     public string? Error { get; set; }
     public bool Finished { get; set; }
+    /// <summary>Models ran for this song and they ran on the CPU (no usable NVIDIA GPU, or CPU asked for): a song takes several times longer.</summary>
+    public bool RanOnCpu { get; set; }
+    /// <summary>Why the GPU was not used, when it was tried and failed.</summary>
+    public string? CpuReason { get; set; }
     public double Seconds => _clock.Elapsed.TotalSeconds;
 
     public void Report(PipelineProgress p)
@@ -56,6 +60,7 @@ public sealed class AppState
         Paths = paths;
         OutputRoot = paths.CacheDir;
         NativeLibrarySetup.AddGpuLibraryFolders(gpuPackFolders: paths.GpuDirs);
+        NativeLibrarySetup.PreferGpuRuntime(paths.GpuDirs);
         Sessions = new OnnxSessionFactory(Environment.GetEnvironmentVariable("HSASSIST_CPU") is { Length: > 0 } ? InferenceDevice.Cpu : InferenceDevice.Cuda);
         Models = new ModelCatalog(paths.ModelDirs, Sessions);
         string manifest = Path.Combine(paths.InstallDir, PackManifest.FileName);
@@ -88,8 +93,10 @@ public sealed class AppState
     {
         lock (_pipelineGate)
         {
-            bool bs = Models.Has(ModelCatalog.BsRoformerSw), kit = Models.Has(ModelCatalog.DrumSep6);
-            string kind = $"{bs}/{kit}";
+            if (Sessions.Device == InferenceDevice.Cuda) Models.ProbeDevice();
+            // BS-RoFormer runs out of memory on the CPU (a 20 s clip fails with "bad allocation") and is slow there: CPU runs use HTDemucs alone.
+            bool bs = Models.Has(ModelCatalog.BsRoformerSw) && Sessions.Device == InferenceDevice.Cuda, kit = Models.Has(ModelCatalog.DrumSep6);
+            string kind = $"{bs}/{kit}/{Sessions.Device}";
             if (_pipeline is not null && kind == _pipelineKind) return _pipeline;
             _pipeline?.Dispose();
             var ensemble = new Dictionary<string, double> { [ModelCatalog.HtDemucsDrums] = 1 };
@@ -251,6 +258,7 @@ public sealed class AppState
         string outDir = projectFolder ?? Path.Combine(ProjectsRoot, Safe(folder));
         _ = Task.Run(() =>
         {
+            int created = Sessions.SessionsCreated;
             try
             {
                 Session = ProjectSession.Open(audioPath, outDir, PipelineNow(), new SyncProgress<PipelineProgress>(job.Report),
@@ -266,6 +274,8 @@ public sealed class AppState
             }
             finally
             {
+                job.RanOnCpu = Sessions.SessionsCreated > created && Sessions.Device == InferenceDevice.Cpu;
+                job.CpuReason = Sessions.FallbackReason;
                 // The models (and their GPU memory) are only needed to open a song: let them go until the next one.
                 lock (_pipelineGate) _pipeline?.ReleaseModels();
                 job.Finished = true;

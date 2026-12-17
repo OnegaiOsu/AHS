@@ -139,7 +139,12 @@ public sealed class Studio : IDisposable
 
     public OpenJob OpenProject(string folder) => Watch(State.OpenProject(folder));
 
-    public OpenJob ImportSong(string path) => Watch(State.NewProject(path));
+    public OpenJob ImportSong(string path)
+    {
+        if (State.Sessions.Device == HSAssist.Core.Inference.InferenceDevice.Cpu && AppSettings.Load().SeparateStems)
+            Say("Separating on the CPU: a song takes several minutes. A GPU is several times faster (Settings > Components).", info: true);
+        return Watch(State.NewProject(path));
+    }
 
     /// <summary>Waits for the job off the UI thread; then readies live playback in the background, so the first Play starts at once.</summary>
     private OpenJob Watch(OpenJob job)
@@ -150,11 +155,18 @@ public sealed class Studio : IDisposable
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
-            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); MainBusNotice(); if (job.Error is null && Project is { } opened) foreach (string note in opened.OpenNotes) Say(note); });
+            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); MainBusNotice(); if (job.Error is null && Project is { } opened) foreach (string note in opened.OpenNotes) Say(note); if (job.RanOnCpu) Say(CpuNotice(job)); });
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
         return job;
     }
+
+    /// <summary>What the status bar says after a song was separated on the CPU.</summary>
+    internal static string CpuNotice(OpenJob job) =>
+        (job.CpuReason is { } why
+            ? $"No usable NVIDIA GPU was found ({(why.Length > 110 ? why[..110] + "…" : why)}), so this song was separated on the CPU. "
+            : "This song was separated on the CPU. ")
+        + $"That took {job.Seconds / 60:0.#} min; a GPU does it several times faster (Settings > Components).";
 
     /// <summary>
     /// Main's devices used to run once per lane; now they run once on everything summed. A project that has some
