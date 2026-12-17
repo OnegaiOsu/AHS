@@ -283,6 +283,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         _outputChoice = null;
         foreach (var i in _instances.Values) Release(i);
         _instances.Clear();
+        _last = null;
     }
 
     private LiveMixer Mixer => _mixer ?? throw new InvalidOperationException("The live output is not open.");
@@ -302,7 +303,18 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// keep their live instance (a changed state is loaded into it); new ones are created at the
     /// engine's rate; ones no longer used are let go once the audio thread is past them.
     /// </summary>
+    private LiveArrangement? _last;
+    private int _revision;
+
     public object? Load(LiveArrangement a)
+    {
+        a = ArrangementDelta.Resolve(_last, _revision, a);
+        _loadAudio = new(StringComparer.OrdinalIgnoreCase);
+        try { return LoadResolved(a); }
+        finally { _loadAudio = null; }
+    }
+
+    private object? LoadResolved(LiveArrangement a)
     {
         var mixer = Mixer;
         int rate = mixer.Rate;
@@ -430,7 +442,9 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             };
             timer.Start();
         }
-        return new { maxLatency, hits = hits.Length, lanes = lanes.Count, instances = _instances.Count };
+        _last = a;
+        int revision = ++_revision;
+        return new { maxLatency, hits = hits.Length, lanes = lanes.Count, instances = _instances.Count, revision };
     }
 
     private static bool LaneChainInstalled(string path) => Directory.Exists(path) || File.Exists(path);
@@ -481,6 +495,17 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 
     /// <summary>A float WAV at the engine's rate, as two channels (kept while unchanged on disk).</summary>
     private float[][] Audio(string path)
+    {
+        // Within one load a file is checked on disk once (an arrangement names the same few samples for thousands of hits).
+        if (_loadAudio is not null && _loadAudio.TryGetValue(path, out var seen)) return seen;
+        var data0 = AudioChecked(path);
+        _loadAudio?.TryAdd(path, data0);
+        return data0;
+    }
+
+    private Dictionary<string, float[][]>? _loadAudio;
+
+    private float[][] AudioChecked(string path)
     {
         var modified = File.GetLastWriteTimeUtc(path);
         if (_audio.TryGetValue(path, out var known) && known.Modified == modified) return known.Data;

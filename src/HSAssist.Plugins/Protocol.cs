@@ -203,9 +203,17 @@ public sealed record LiveHit(double Time, int Lane, string? Sample, int Start, i
 
 public sealed record LiveTrack(string Name, string Path);
 
-/// <summary>Everything a play needs; audio files are float WAV at the engine's rate.</summary>
+/// <summary>
+/// Everything a play needs; audio files are float WAV at the engine's rate. A patch (<see cref="KeepLanes"/> or
+/// <see cref="KeepGroups"/>) leaves out what did not change since <see cref="BaseRevision"/>: the named lanes come as bare
+/// ids without devices or hits, and the host takes them from the arrangement it holds.
+/// </summary>
 public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<LiveLane> Lanes, List<LiveHit> Hits,
-                                     List<double> Beats, int BeatsPerBar, double SongSeconds, List<LiveGroup>? Groups = null, LiveGroup? Main = null);
+                                     List<double> Beats, int BeatsPerBar, double SongSeconds, List<LiveGroup>? Groups = null, LiveGroup? Main = null,
+                                     List<string>? KeepLanes = null, bool KeepGroups = false, int BaseRevision = 0);
+
+/// <summary>What the host answers to a loaded arrangement: which revision it now holds (a patch names the one it builds on).</summary>
+public sealed record LiveLoadResult(int Revision = 0);
 
 /// <summary>Gains (linear, squared from the sliders), lane mutes, the loop and the click.</summary>
 public sealed record LiveMix(double Master, double Song, double Pattern, Dictionary<string, double> Stems, Dictionary<string, double> Lanes,

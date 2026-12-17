@@ -104,7 +104,7 @@ public sealed class NativeEngine : IDisposable
         _idleSince = DateTime.MaxValue;
         var s = AppSettings.Load();
         var opened = Call<LiveOpenResult>(Ops.LiveOpen, new LiveOutput(s.AudioDriver, s.AudioDevice, s.AudioLatencyMs, s.AudioBufferFrames, s.AudioSampleRate), TimeSpan.FromSeconds(30));
-        if (opened.SampleRate != _rate || _generation != Host.Generation) _fingerprint = "";
+        if (opened.SampleRate != _rate || _generation != Host.Generation) { _fingerprint = ""; _sent = null; }
         _rate = opened.SampleRate;
         _generation = Host.Generation;
     }
@@ -311,7 +311,7 @@ public sealed class NativeEngine : IDisposable
     }
 
     /// <summary>What the arrangement is made of: the project's saved files and its hits.</summary>
-    private static string Fingerprint(ProjectSession p)
+    private string Fingerprint(ProjectSession p)
     {
         var text = new StringBuilder();
         // view.json (track heights) changes nothing heard.
@@ -319,6 +319,7 @@ public sealed class NativeEngine : IDisposable
             text.Append(f).Append(File.GetLastWriteTimeUtc(f).Ticks).Append('|');
         var hits = p.Hits;
         text.Append(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(hits)).Append(':').Append(hits.Count);
+        text.Append("|live").Append(_liveVersion);
         return text.ToString();
     }
 
@@ -378,7 +379,41 @@ public sealed class NativeEngine : IDisposable
     private void LoadArrangement(ProjectSession p, MixState mix)
     {
         _fingerprint = Fingerprint(p);
-        Call(Ops.LiveLoad, Arrangement(p, mix, _rate), Slow);
+        var arrangement = Arrangement(p, mix, _rate);
+        SendArrangement(arrangement);
+    }
+
+    /// <summary>What the host holds of what was sent: lane stamps and its revision, so an edit goes as the lanes that changed.</summary>
+    private ArrangementDelta.Sent? _sent;
+    /// <summary>Arrangements sent whole and as patches, and the bytes-saving lanes kept out of the last patch (the checks).</summary>
+    public int FullSends { get; private set; }
+    public int PatchSends { get; private set; }
+    public int LastKeptLanes { get; private set; }
+
+    private void SendArrangement(LiveArrangement arrangement)
+    {
+        var stamps = ArrangementDelta.LaneStamps(arrangement);
+        long groups = ArrangementDelta.GroupsStamp(arrangement);
+        int generation = Host.Generation;
+        var patch = ArrangementDelta.MakePatch(arrangement, stamps, groups, _sent, generation);
+        LiveLoadResult result;
+        if (patch is not null)
+        {
+            try
+            {
+                result = Call<LiveLoadResult>(Ops.LiveLoad, patch, Slow);
+                PatchSends++;
+                LastKeptLanes = patch.KeepLanes?.Count ?? 0;
+                _sent = new(stamps, groups, result.Revision, generation);
+                return;
+            }
+            catch (PluginHostException e) when (e.Message.Contains(ArrangementDelta.NeedFull, StringComparison.Ordinal)) { /* the host holds something else: the whole one */ }
+        }
+        _sent = null;
+        result = Call<LiveLoadResult>(Ops.LiveLoad, arrangement, Slow);
+        FullSends++;
+        LastKeptLanes = 0;
+        _sent = new(stamps, groups, result.Revision, generation);
     }
 
     /// <summary>
@@ -429,8 +464,46 @@ public sealed class NativeEngine : IDisposable
 
     private LiveArrangement Arrangement(ProjectSession p, MixState mix, int rate)
     {
-        var chains = ChainEndpoints.Load(p);
-        var automation = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
+        _memo = new(StringComparer.OrdinalIgnoreCase);
+        try { return BuildArrangement(p, mix, rate); }
+        finally { _memo = null; }
+    }
+
+    private AutomationFile? _liveAutomation;
+    private string? _liveFor;
+    private int _liveVersion;
+
+    /// <summary>
+    /// An automation edit still being dragged: playback follows this in-memory curve (null: the file again) without the
+    /// editor writing automation.json on every pointer move. The caller saves the file once, on release.
+    /// </summary>
+    public void SetLiveAutomation(AutomationFile? file, ProjectSession? project = null)
+    {
+        _liveAutomation = file;
+        _liveFor = file is null ? null : project?.OutDir;
+        Interlocked.Increment(ref _liveVersion);
+    }
+
+    /// <summary>While an arrangement is built: each sample file is looked up (its decoded copy, whether it exists) once, not once per hit.</summary>
+    private Dictionary<string, string?>? _memo;
+
+    /// <summary>chains.json parsed again only when the file changed (it is megabytes of plug-in states); read-only here.</summary>
+    private (string Stamp, ChainFile File)? _chainsCache;
+
+    private ChainFile CachedChains(ProjectSession p)
+    {
+        var info = new FileInfo(ChainEndpoints.PathOf(p));
+        string stamp = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
+        if (_chainsCache is { } c && c.Stamp == stamp) return c.File;
+        var file = ChainEndpoints.Load(p);
+        _chainsCache = info.Exists ? (stamp, file) : null;
+        return file;
+    }
+
+    private LiveArrangement BuildArrangement(ProjectSession p, MixState mix, int rate)
+    {
+        var chains = CachedChains(p);
+        var automation = (_liveFor == p.OutDir ? _liveAutomation : null) ?? AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
         var clips = ClipEndpoints.Load(p);
         var laneIds = p.Instruments.ToList();
         // Main, as in a DAW: one device chain on every lane and group summed (the host runs it after them);
@@ -497,7 +570,7 @@ public sealed class NativeEngine : IDisposable
                 var box = trial ? null : clips.GetValueOrDefault(lane);
                 foreach (string file in files)
                 {
-                    if (!File.Exists(file)) continue;
+                    if (!ExistsMemo(file)) continue;
                     string decoded;
                     try { decoded = Decoded(file, 1); }
                     catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { continue; }
@@ -545,8 +618,27 @@ public sealed class NativeEngine : IDisposable
         return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses, new LiveGroup(MainTrack.Id, mainDevices));
     }
 
+    private bool ExistsMemo(string file)
+    {
+        if (_memo is null) return File.Exists(file);
+        string key = "exists|" + file;
+        if (_memo.TryGetValue(key, out var v)) return v is not null;
+        bool exists = File.Exists(file);
+        _memo[key] = exists ? "1" : null;
+        return exists;
+    }
+
     /// <summary>A file as float stereo WAV at the output's rate (and a gain), decoded once into the work folder.</summary>
     private string Decoded(string path, double gain)
+    {
+        string memoKey = $"{path}|{gain:R}";
+        if (_memo is not null && _memo.TryGetValue(memoKey, out var known) && known is not null) return known;
+        string decoded = DecodedUncached(path, gain);
+        if (_memo is not null) _memo[memoKey] = decoded;
+        return decoded;
+    }
+
+    private string DecodedUncached(string path, double gain)
     {
         var info = new FileInfo(path);
         string key = $"{Path.GetFullPath(path).ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{_rate}|{gain:R}";
