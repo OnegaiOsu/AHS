@@ -3,7 +3,7 @@ using HSAssist.Core.Audio;
 namespace HSAssist.Server;
 
 /// <summary>
-/// A song's kit stems by name, decoded only when a feature reads one (ghosts, closest sounds, a stem's
+/// A song's kit stems by name, decoded only when a feature reads one (closest sounds, a stem's
 /// playback file) and let go once it is done with it: kept whole they were most of the app's memory.
 /// </summary>
 public sealed class LazyStems(IReadOnlyList<string> names, Func<string, AudioBuffer> load)

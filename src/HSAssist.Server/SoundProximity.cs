@@ -24,7 +24,7 @@ public static class SoundProximity
 
     /// <summary>The basic kit lanes this works on (a "perc" lane has no kit stem of its own).</summary>
     public static bool Applies(ProjectSession p, string lane) =>
-        p.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase)) is { } e && e.Type != "perc" && Ghosts.StemOf(p, e.Type) is not null;
+        p.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase)) is { } e && e.Type != "perc" && StemMap.StemOf(p, e.Type) is not null;
 
     /// <summary>The library's one-shots described (the first time: read from the cache, describing only what is new).</summary>
     public static IReadOnlyList<SampleShape> Library(AppState s)
@@ -57,7 +57,7 @@ public static class SoundProximity
     private static float[]? Target(ProjectSession p, string lane)
     {
         var entry = p.Lanes.First(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase));
-        if (Ghosts.StemOf(p, entry.Type) is not { } stemName || stemName == "drums") return null;
+        if (StemMap.StemOf(p, entry.Type) is not { } stemName || stemName == "drums") return null;
         var own = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase)).Select(h => h.OutputTime).ToList();
         string key = $"{stemName}|{own.Count}|{own.Sum():F3}";
         var cache = Targets.GetOrCreateValue(p);

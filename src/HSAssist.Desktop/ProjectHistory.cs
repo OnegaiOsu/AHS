@@ -6,7 +6,7 @@ namespace HSAssist.Desktop;
 /// <summary>
 /// Undo and redo of everything saved in the project: hits, lanes and samples, sections, levels and
 /// pans (refine.json), automation, devices and their settings (chains.json), sample trims
-/// (clips.json), ghost notes, groups, MIDI tracks and notes, timing. It watches the project's files
+/// (clips.json), groups, MIDI tracks and notes, timing. It watches the project's files
 /// rather than each edit, so an edit made anywhere is a step; an edit is one step once the files
 /// have stayed still for a moment (a drag is one step, not one per move).
 /// </summary>
@@ -14,7 +14,7 @@ public sealed class ProjectHistory
 {
     /// <summary>The files a step holds (view, history, exports and the derived hits.json are not edits).</summary>
     public static readonly string[] Files =
-        ["refine.json", "automation.json", "chains.json", "clips.json", "ghosts.json", TrackGroups.FileName, "midi.json", "timing.json"];
+        ["refine.json", "automation.json", "chains.json", "clips.json", TrackGroups.FileName, "midi.json", "timing.json"];
 
     private const int Max = 300;
     private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(350);

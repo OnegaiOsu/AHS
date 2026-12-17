@@ -168,7 +168,7 @@ public sealed class MainWindow : Window
 
     /// <summary>
     /// The menus, as Live's menu bar: File (projects, saving, exports, settings), Edit (undo, the
-    /// clipboard, sections, quantise), Create (lanes and MIDI tracks), View (the views, follow, ghosts,
+    /// clipboard, sections, quantise), Create (lanes and MIDI tracks), View (the views, follow, stem waveforms,
     /// zoom, UI size) and Help. An item with a key does what that key does, through the same handler.
     /// </summary>
     private MenuItem[] Menu()
@@ -233,7 +233,7 @@ public sealed class MainWindow : Window
                 Item("Timing", null, () => (_content.Content as ProjectView)?.ShowTiming(), Open),
                 Line,
                 KeyItem("Automation", "A"),
-                KeyItem("Ghost hits", "G"),
+                KeyItem("Stem waveforms", "G"),
                 KeyItem("Follow", "F"),
                 Line,
                 KeyItem("Zoom in", "OemPlus"),
@@ -330,7 +330,7 @@ public sealed class MainWindow : Window
     private void ShowProject()
     {
         var view = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _transport.ShowCursor(t); });
-        view.Timeline.GhostsToggled += _ => _transport.Refresh();
+        view.Timeline.WaveformsToggled += _ => _transport.Refresh();
         view.Timeline.RecordingChanged += _transport.ShowRecording;
         _content.Content = view;
         _transport.Refresh();
@@ -383,7 +383,7 @@ public sealed class MainWindow : Window
 
 /// <summary>
 /// The control bar, one 32 px row grouped as in Live: the menus, tempo and metronome on the left;
-/// transport, position, loop and Follow in the middle; ghosts, the output, the global volume,
+/// transport, position, loop and Follow in the middle; the waveform switch, the output, the global volume,
 /// export and settings on the right. Undo and redo are in the menu and on Ctrl+Z / Ctrl+Y.
 /// </summary>
 public sealed class TransportBar : Border
@@ -403,7 +403,7 @@ public sealed class TransportBar : Border
     private readonly TextBlock _tempo = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _meter = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = Tool("loop", "solid"), _follow = Tool("follow", on: true), _click = Tool("metronome"),
-        _countIn = Tool("count-in"), _ghosts = Tool("ghost", on: true), _rec = Tool("record", "rec"), _recQuantise = Tool("quantise");
+        _countIn = Tool("count-in"), _waves = Tool("waveform", on: true), _rec = Tool("record", "rec"), _recQuantise = Tool("quantise");
 
     /// <summary>An icon-only transport toggle (its tooltip is set where it is wired).</summary>
     private static Avalonia.Controls.Primitives.ToggleButton Tool(string icon, string? style = null, bool on = false)
@@ -464,8 +464,8 @@ public sealed class TransportBar : Border
         };
         ToolTip.SetTip(_recQuantise, "Record quantise");
         _recQuantise.Click += (_, _) => studio.QuantiseRecording = _recQuantise.IsChecked == true;
-        ToolTip.SetTip(_ghosts, "Ghost hits (G)");
-        _ghosts.Click += (_, _) => _view()?.Timeline.SetGhostsShown(_ghosts.IsChecked == true);
+        ToolTip.SetTip(_waves, "Stem waveforms behind the lanes (G)");
+        _waves.Click += (_, _) => _view()?.Timeline.SetWaveformsShown(_waves.IsChecked == true);
         _reenable.Background = Look.RecordBrush;
         _reenable.Foreground = Look.OnLaneBrush;
         _reenable.Click += (_, _) =>
@@ -494,7 +494,7 @@ public sealed class TransportBar : Border
         [
             [home, Gap(16), _tempo, _bpmLabel, Gap(6), _meter, Gap(12), _click, _countIn],
             [toStart, _play, _rec, _recQuantise, Gap(12), _position, Gap(8), _clock, Gap(16), _loop, _follow],
-            [_ghosts, _reenable, Gap(12), _live, Gap(12), _masterLabel, _masterBox, Gap(12), export, gear],
+            [_waves, _reenable, Gap(12), _live, Gap(12), _masterLabel, _masterBox, Gap(12), export, gear],
         ];
         foreach (var g in groups) { _layout.Children.Add(Group(g)); _parts.Add(g); }
         foreach (var (c, step) in new (Control, int)[] { (_live, 1), (_clock, 2), (_masterLabel, 2), (_bpmLabel, 2), (_countIn, 3), (_recQuantise, 3), (_meter, 3), (_tempo, 5), (_click, 5) })
@@ -624,7 +624,7 @@ public sealed class TransportBar : Border
         var p = _studio.Project;
         _play.IsEnabled = p is not null;
         _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
-        _ghosts.IsChecked = _view()?.Timeline.Editing.ShowGhosts != false;
+        _waves.IsChecked = _view()?.Timeline.Editing.Overlay?.Shown != false;
         // The global box: the song, the stems and Main together (built again, so it follows undo).
         if (p is null) _masterBox.Content = null;
         else

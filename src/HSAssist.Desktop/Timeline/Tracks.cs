@@ -73,7 +73,7 @@ public sealed class LaneTrack : SkiaControl
     private readonly Editing _editing;
     private readonly Func<Avalonia.Input.PointerEventArgs, string?> _laneUnder;
     private SKPicture? _picture;
-    private (int View, int Project, float W, float H, int Division) _key;
+    private (int View, int Project, float W, float H, int Division, int Wave) _key;
     private Gesture? _gesture;
 
     private sealed class Gesture
@@ -132,17 +132,18 @@ public sealed class LaneTrack : SkiaControl
         var moving = _editing.MovingHit is { } m && string.Equals(m.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? m : ((string, double, double)?)null;
         var taken = _editing.Take.TryGetValue(Lane.Id, out var tk) ? tk.ToArray() : null;
         bool recording = _editing.Recording && _editing.Armed.Contains(Lane.Id);
-        var ghosts = _editing.GhostsOf(Lane.Id).ToArray();
-        var runs = _editing.ShowGhosts && _editing.Ghosts is { } gr ? gr.Runs.Where(r => string.Equals(r.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase)).ToArray() : [];
+        // The stem this lane is heard in, drawn faintly behind its hits (null while hidden or still loading).
+        var wave = _editing.Overlay?.For(Lane.Id);
+        int waveVersion = _editing.Overlay is { Shown: true } overlay ? overlay.Version : -1;
         return (canvas, w, h) =>
         {
-            var key = (viewVersion, projectVersion, w, h, division);
+            var key = (viewVersion, projectVersion, w, h, division, waveVersion);
             if (_picture is null || key != _key)
             {
                 _picture?.Dispose();
                 using var recorder = new SKPictureRecorder();
                 var c = recorder.BeginRecording(new SKRect(0, 0, w, h));
-                Draw(c, w, h, hits, plan, grid, start, pps, division, colour, width);
+                Draw(c, w, h, hits, plan, grid, start, pps, division, colour, width, wave);
                 _picture = recorder.EndRecording();
                 _key = key;
             }
@@ -166,16 +167,16 @@ public sealed class LaneTrack : SkiaControl
                 canvas.DrawRect((float)Math.Round(x1) - 2, 0, 2, h, edge);
                 if (dragging is { } d)
                 {
-                    using var ghost = new SKPaint { Color = colour.WithAlpha(140) };
+                    using var preview = new SKPaint { Color = colour.WithAlpha(140) };
                     foreach (var hit in hits)
                         if (s.Contains(hit.OutputTime + 0.0005))
-                            canvas.DrawRect((float)((hit.OutputTime + d.Offset - start) * pps), 4, width, h - 8, ghost);
+                            canvas.DrawRect((float)((hit.OutputTime + d.Offset - start) * pps), 4, width, h - 8, preview);
                 }
             }
             if (drawing is { } dr)
             {
-                using var ghost = new SKPaint { Color = colour.WithAlpha(150) };
-                foreach (double t in dr) canvas.DrawRect((float)((t - start) * pps), 4, width, h - 8, ghost);
+                using var preview = new SKPaint { Color = colour.WithAlpha(150) };
+                foreach (double t in dr) canvas.DrawRect((float)((t - start) * pps), 4, width, h - 8, preview);
             }
             if (recording)
             {
@@ -186,34 +187,6 @@ public sealed class LaneTrack : SkiaControl
                 canvas.DrawRect(0, 0, w, 2, edgeRed);
                 canvas.DrawRect(0, h - 2, w, 2, edgeRed);
             }
-            if (ghosts.Length > 0)
-            {
-                // Ghost hits: a dashed outline in the lane's colour, fainter where the stem's evidence is weaker.
-                using var dash = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, PathEffect = SKPathEffect.CreateDash([3, 2], 0), IsAntialias = true };
-                foreach (var gh in ghosts)
-                {
-                    float gx = (float)((gh.Time - start) * pps);
-                    if (gx < -width || gx > w + 1) continue;
-                    dash.Color = colour.WithAlpha((byte)(70 + 170 * Math.Clamp(gh.Confidence, 0, 1)));
-                    canvas.DrawRect(gx + 0.75f, 4.75f, Math.Max(2, width - 1.5f), h - 9.5f, dash);
-                }
-                // Each run's badge on its first bar: where its pattern comes from.
-                using var badgeText = new SKPaint { Color = colour, IsAntialias = true };
-                using var badgeBack = new SKPaint { Color = Paints.Bg.WithAlpha(200) };
-                float free = float.MinValue;
-                foreach (var r in runs.OrderBy(r => r.FirstBar))
-                {
-                    float bx = (float)((grid.TimeAt(r.FirstBar * grid.BeatsPerBar) - start) * pps) + 2;
-                    if (bx > w || bx < -200) continue;
-                    string label = r.FirstBar == r.LastBar ? $"from bar {r.SeedBar + 1}" : $"from bar {r.SeedBar + 1} · {r.FirstBar + 1}–{r.LastBar + 1}";
-                    float tw = Paints.Small.MeasureText(label);
-                    if (bx < free) continue;          // no room after the previous badge: this run shows none
-                    free = bx + tw + 10;
-                    float by = HasStrip(h) ? StripHeight : 0;
-                    canvas.DrawRect(bx - 2, by, tw + 6, 13, badgeBack);
-                    canvas.DrawText(label, bx + 1, by + 10, Paints.Small, badgeText);
-                }
-            }
             if (taken is { Length: > 0 })
             {
                 // Taps of the take being recorded (added when the pass ends): outlined in the recording red.
@@ -222,16 +195,24 @@ public sealed class LaneTrack : SkiaControl
             }
             if (moving is { } mv)
             {
-                using var ghost = new SKPaint { Color = colour.WithAlpha(150) };
-                canvas.DrawRect((float)((mv.Item3 - start) * pps), 4, width, h - 8, ghost);
+                using var preview = new SKPaint { Color = colour.WithAlpha(150) };
+                canvas.DrawRect((float)((mv.Item3 - start) * pps), 4, width, h - 8, preview);
             }
         };
     }
 
     private static void Draw(SKCanvas c, float w, float h, DrumHit[] hits, List<SectionPlan> plan, BeatGrid grid,
-                             double start, double pps, int division, SKColor colour, float width)
+                             double start, double pps, int division, SKColor colour, float width, Waveform? wave)
     {
         c.Clear(Paints.Sunken);
+        if (wave is not null)
+        {
+            // The stem's waveform, faint, in the lane's colour: under the grid, the clip's tint and the hits.
+            c.Save();
+            c.Translate(0, 1);
+            wave.Draw(c, start, pps, w, h - 2, colour.WithAlpha(72));
+            c.Restore();
+        }
         using var box = new SKPaint { Color = colour.WithAlpha(22) };
         using var edge = new SKPaint { Color = Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
         bool strip = HasStrip(h);
@@ -265,25 +246,6 @@ public sealed class LaneTrack : SkiaControl
     // ---- Editing -----------------------------------------------------------------------------
 
 
-    private float BadgeTop() => HasStrip((float)Bounds.Height) ? StripHeight : 0;
-
-    private GhostHit? GhostAt(double x)
-    {
-        if (_studio.Project is not { } p) return null;
-        float width = HitWidth(_editing.Division(p.Grid), _view.PxPerSec, BeatSeconds(p.Grid));
-        double t = _view.Time(x);
-        return _editing.GhostsOf(Lane.Id).Where(g => (t - g.Time) * _view.PxPerSec is >= -3 and var dx && dx <= width + 3)
-                       .OrderBy(g => Math.Abs(g.Time - t)).FirstOrDefault();
-    }
-
-    private GhostRun? RunAt(double x)
-    {
-        if (_studio.Project is not { } p || !_editing.ShowGhosts || _editing.Ghosts is not { } g) return null;
-        double t = _view.Time(x);
-        int bar = (int)Math.Floor(p.Grid.BeatPosition(t) / p.Grid.BeatsPerBar);
-        return g.Runs.FirstOrDefault(r => string.Equals(r.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) && bar >= r.FirstBar && bar <= r.LastBar);
-    }
-
     private DrumHit? HitAt(double x)
     {
         if (_studio.Project is not { } p) return null;
@@ -302,8 +264,6 @@ public sealed class LaneTrack : SkiaControl
         if (point.Properties.IsRightButtonPressed)
         {
             if (HitAt(x) is { } hit) Say(_editing.RemoveHit(Lane.Id, hit.Time));
-            else if (point.Position.Y - BadgeTop() is >= 0 and < 13 && RunAt(x) is { } run) _editing.DismissGhosts(Lane.Id, run, null);      // the badge: the whole run
-            else if (GhostAt(x) is { } ghost) _editing.DismissGhosts(Lane.Id, null, ghost);
             e.Handled = true;
             return;
         }
@@ -318,7 +278,6 @@ public sealed class LaneTrack : SkiaControl
         e.Pointer.Capture(this);
         e.Handled = true;
         if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Hit = near }; return; }
-        if (GhostAt(x) is { } accept) { e.Pointer.Capture(null); _editing.AcceptGhosts([accept]); return; }
         if (_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(t)) { _gesture = new Gesture { Kind = "selection", DownX = x, DownTime = t }; return; }
         _gesture = new Gesture { Kind = _editing.DrawMode ? "draw" : "select", DownX = x, DownTime = t };
     }
@@ -336,7 +295,7 @@ public sealed class LaneTrack : SkiaControl
         {
             case "draw":
             {
-                // Every grid cell the pointer crosses gets a hit (shown as a ghost until release).
+                // Every grid cell the pointer crosses gets a hit (shown faintly until release).
                 double a = Math.Min(g.DownTime, t), b = Math.Max(g.DownTime, t);
                 g.Drawn.Clear();
                 for (double c = _editing.SnapTime(a); c <= b + 1e-6; c = _editing.SnapTime(c + Math.Max(0.01, CellSeconds())))

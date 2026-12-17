@@ -66,6 +66,7 @@ public sealed partial class ProjectSession
                 .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
         LoadHistory();
         UpgradeToPlacedHits();
+        DropRetiredFiles();
         Recompute();
     }
 
@@ -73,6 +74,10 @@ public sealed partial class ProjectSession
     public string Hash { get; }
 
     public string AudioPath { get; }
+    /// <summary>The song's folder in the shared stem cache (its stems, and the waveform peaks made from them).</summary>
+    public string StemFolder => _cache.Folder(Hash);
+    /// <summary>A stem's file in the shared cache and the factor that restores its level ("drums", "kit_snare"); null when it is not cached.</summary>
+    public (string Path, double Gain)? StemFile(string name) => _cache.FileOf(Hash, name);
     public string OutDir { get; }
     public AudioBuffer Mix { get; }
     /// <summary>The grid the editor shows and hits snap to: the project's timing, else the detected beats.</summary>

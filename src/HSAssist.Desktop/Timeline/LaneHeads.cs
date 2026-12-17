@@ -279,7 +279,7 @@ public sealed class RowHeights
                 StemsOn = saved.StemsOn ?? [];
                 Automation = saved.Automation ?? [];
                 SongWithoutDrums = saved.SongWithoutDrums;
-                ShowGhosts = saved.ShowGhosts ?? true;
+                ShowWaveforms = saved.ShowWaveforms ?? true;
                 Armed = saved.Armed ?? [];
                 RecordKeys = saved.RecordKeys ?? [];
                 Key = saved.Key;
@@ -291,7 +291,7 @@ public sealed class RowHeights
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     private sealed record ViewFile(Dictionary<string, double>? Heights, List<string>? Muted = null, List<string>? Soloed = null,
-                                   List<string>? StemsOn = null, List<string>? Automation = null, bool SongWithoutDrums = false, bool? ShowGhosts = null,
+                                   List<string>? StemsOn = null, List<string>? Automation = null, bool SongWithoutDrums = false, bool? ShowWaveforms = null,
                                    List<string>? Armed = null, Dictionary<string, string>? RecordKeys = null, string? Key = null);
 
     public List<string> Muted { get; set; } = [];
@@ -299,8 +299,8 @@ public sealed class RowHeights
     public List<string> StemsOn { get; set; } = [];
     public List<string> Automation { get; set; } = [];
     public bool SongWithoutDrums { get; set; }
-    /// <summary>Pattern ghost hits (predictions) shown: G, or the transport's Ghosts switch.</summary>
-    public bool ShowGhosts { get; set; } = true;
+    /// <summary>The stem waveforms behind the lanes shown: G, or the transport's Waveform switch.</summary>
+    public bool ShowWaveforms { get; set; } = true;
     /// <summary>Lanes armed for recording, and each one's record key (a key name).</summary>
     public List<string> Armed { get; set; } = [];
     public Dictionary<string, string> RecordKeys { get; set; } = [];
@@ -318,7 +318,7 @@ public sealed class RowHeights
     public void Save()
     {
         if (_path is null) return;
-        try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowGhosts, Armed, RecordKeys, Key), Json)); }
+        try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

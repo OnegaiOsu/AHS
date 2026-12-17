@@ -13,6 +13,21 @@ namespace HSAssist.Server;
 /// <summary>Projects from before placed-only hits: their one-time upgrade.</summary>
 public sealed partial class ProjectSession
 {
+    /// <summary>
+    /// Files of features that were taken out. The pattern ghost hits (their dismissed bars and hits, ghosts.json) are
+    /// gone with the feature; a project that has the file loses it when it opens. Nothing else reads it.
+    /// </summary>
+    internal static readonly string[] RetiredFiles = ["ghosts.json"];
+
+    private void DropRetiredFiles()
+    {
+        foreach (string name in RetiredFiles)
+        {
+            try { File.Delete(Path.Combine(OutDir, name)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }      // a locked file stays: it is never read
+        }
+    }
+
     // ---- Projects from before placed-only hits -----------------------------------------------
 
     /// <summary>

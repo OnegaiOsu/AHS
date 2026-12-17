@@ -35,7 +35,6 @@ public sealed class TimelinePanel : Grid
     private readonly Playhead _playhead;
     private readonly Overview _overview;
     private readonly ScrollViewer _vertical;
-    private Waveform? _wave;
     private (double Position, long At, bool Playing) _clock;
     private bool _animating, _simulated;
     /// <summary>The brace was clicked last: the arrows move it.</summary>
@@ -123,10 +122,8 @@ public sealed class TimelinePanel : Grid
         _view.Changed += OnViewChanged;
         _tracks.SizeChanged += (_, e) => _view.SetWidth(e.NewSize.Width);
         studio.StatusChanged += OnStatus;
-        // Ghost hits: found again a moment after any edit (off the UI thread), accepted or dismissed on the lanes.
-        studio.ProjectChanged += FindGhostsSoon;
-        Editing.GhostAccepted += AcceptGhosts;
-        Editing.GhostDismissed += DismissGhost;
+        // The stems' waveforms behind the lanes (G): their peaks load on a worker thread and redraw the lanes when they arrive.
+        Editing.Overlay = new StemOverlay(Redraw);
         Editing.Changed += OnEditingChanged;
         studio.Midi.Changed += Redraw;
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -165,7 +162,7 @@ public sealed class TimelinePanel : Grid
             _studio.Stems.Clear();
             foreach (string stem in _heights.StemsOn) _studio.Stems[stem] = _studio.LevelOf($"stem:{stem}", 1);
             _studio.SongWithoutDrums = _heights.SongWithoutDrums;
-            Editing.ShowGhosts = _heights.ShowGhosts;
+            Editing.Overlay!.Shown = _heights.ShowWaveforms;
             Editing.Armed.Clear(); Editing.Armed.UnionWith(_heights.Armed);
             Editing.Key = _heights.Key;
             Editing.RecordKeys.Clear();
@@ -177,16 +174,8 @@ public sealed class TimelinePanel : Grid
         else SaveHeightsSoon();      // a rebuild follows every switch on a head: keep what it shows
         int number = 0;
         _view.Duration = p.Mix.DurationSeconds;
-        if (_wave is null)
-        {
-            var mix = p.Mix;
-            _ = Task.Run(() =>
-            {
-                var wave = new Waveform(mix);
-                Dispatcher.UIThread.Post(() => { _wave = wave; Redraw(); });
-            });
-        }
-        AddRow("song", SongHead(), new WaveTrack(_studio, _view, () => _wave, Look.Original), SongHeight);
+        Editing.Overlay!.Reset(p);
+        AddRow("song", SongHead(), new WaveTrack(_studio, _view, () => Editing.Overlay.Row(StemMap.Song), Look.Original), SongHeight);
         AddStems(p);
         var groups = HSAssist.Server.TrackGroups.Load(p);
         // A track that was deleted leaves its group (a group with none left goes, with its devices).
@@ -221,7 +210,6 @@ public sealed class TimelinePanel : Grid
         // Main (as in Live): pinned under the tracks, always in view; its fader, devices and automation ride on every lane.
         var (mainHead, mainTrack) = WithAutomation(MainTrack.Id, MainHead(), new Border { Background = Look.SurfaceBrush });
         AddRow(MainTrack.Id, mainHead, mainTrack, 52, pinned: true, minHeight: Editing.AutomationShown.Contains(MainTrack.Id) ? 80 : 0);
-        if (Editing.Ghosts is null) FindGhostsSoon();
         if (p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0)
             AddRow(null, new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes (Ctrl+T)", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
                    new Border { Background = Look.BgBrush }, LaneHeight);
@@ -470,7 +458,7 @@ public sealed class TimelinePanel : Grid
             _heights.Automation = [.. Editing.AutomationShown];
             _heights.StemsOn = [.. _studio.Stems.Keys];
             _heights.SongWithoutDrums = _studio.SongWithoutDrums;
-            _heights.ShowGhosts = Editing.ShowGhosts;
+            _heights.ShowWaveforms = Editing.Overlay!.Shown;
             _heights.Armed = [.. Editing.Armed];
             _heights.Key = Editing.Key;
             _heights.RecordKeys = Editing.RecordKeys.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
@@ -561,7 +549,6 @@ public sealed class TimelinePanel : Grid
     }
 
     private bool _stemsOpen;
-    private readonly Dictionary<string, Waveform?> _stemWaves = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// The stems group (click to open): the drum stem and each kit stem as audio tracks, muted until
@@ -577,12 +564,6 @@ public sealed class TimelinePanel : Grid
         if (!_stemsOpen) return;
         foreach (string name in names)
         {
-            if (!_stemWaves.ContainsKey(name))
-            {
-                _stemWaves[name] = null;
-                var audio = name == "drums" ? p.Drums : p.Kit[name[4..]];
-                _ = Task.Run(() => { var w = new Waveform(audio); Dispatcher.UIThread.Post(() => { _stemWaves[name] = w; Redraw(); }); });
-            }
             bool on = _studio.Stems.ContainsKey(name);
             var unmute = Chip(on ? "On" : "Off", on, Look.AccentSoftBrush, on ? "On (mutes the song)" : "Off", () =>
             {
@@ -597,7 +578,7 @@ public sealed class TimelinePanel : Grid
             string label = name == "drums" ? "Drum stem" : $"{Capital(name[4..])} stem";
             var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
             head.Background = Look.SurfaceBrush;
-            AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, () => _stemWaves.GetValueOrDefault(name), on ? Look.Original : Look.LineStrong), 52);
+            AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, () => Editing.Overlay!.Row(name), on ? Look.Original : Look.LineStrong), 52);
         }
     }
 
@@ -1307,80 +1288,22 @@ public sealed class TimelinePanel : Grid
         Redraw();
     }
 
-    // ---- Pattern ghost hits ------------------------------------------------------------------
+    // ---- Stem waveforms ----------------------------------------------------------------------
 
-    private DispatcherTimer? _ghostTimer;
-    private int _ghostRun;
-
-    private void FindGhostsSoon()
+    /// <summary>The stem waveforms behind the lanes on or off: G, or the transport's Waveform switch; kept with the project.</summary>
+    public void SetWaveformsShown(bool shown)
     {
-        _ghostTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (_, _) => { _ghostTimer!.Stop(); FindGhosts(); });
-        _ghostTimer.Stop();
-        _ghostTimer.Start();
-    }
-
-    private void FindGhosts()
-    {
-        if (_studio.Project is not { } p || VisualRoot is null) return;      // a closed project's arrangement does nothing
-        int run = ++_ghostRun;
-        _ = Task.Run(() =>
-        {
-            try
-            {
-                var clock = Stopwatch.StartNew();
-                var found = Ghosts.Find(p);
-                App.Trace($"ghosts: {found.Ghosts.Count} in {found.Runs.Count} runs, {clock.ElapsedMilliseconds} ms");
-                Dispatcher.UIThread.Post(() => { if (run == _ghostRun && _studio.Project == p) { Editing.Ghosts = found; GhostsFound?.Invoke(found); Redraw(); } });
-            }
-            catch (Exception e) when (e is InvalidOperationException or ArgumentException or KeyNotFoundException) { App.Trace($"ghosts: {e.Message}"); }
-        });
-    }
-
-    /// <summary>Predictions (ghost hits) on or off: G, or the transport's Ghosts switch; kept with the project.</summary>
-    public void SetGhostsShown(bool shown)
-    {
-        Editing.ShowGhosts = shown;
-        Say(shown ? $"Ghost hits on ({Editing.Ghosts?.Ghosts.Count ?? 0})." : "Ghost hits off.");
-        GhostsToggled?.Invoke(shown);
+        Editing.Overlay!.Shown = shown;
+        Say(shown ? "Stem waveforms on." : "Stem waveforms off.");
+        WaveformsToggled?.Invoke(shown);
         SaveHeightsSoon();
         Redraw();
     }
 
-    public event Action<bool>? GhostsToggled;
+    public event Action<bool>? WaveformsToggled;
 
     /// <summary>Recording started or stopped (the transport's Rec lights up).</summary>
     public event Action<bool>? RecordingChanged;
-
-    /// <summary>After ghosts are found (the unattended check).</summary>
-    public event Action<HSAssist.Core.Drums.GhostResult>? GhostsFound;
-
-    private IEnumerable<HSAssist.Core.Drums.GhostHit> GhostsIn(Span s) =>
-        (Editing.SelectionLanes ?? _studio.Project?.Instruments ?? []).SelectMany(Editing.GhostsOf).Where(g => s.Contains(g.Time));
-
-    /// <summary>Ghosts become hits (one undo step).</summary>
-    public void AcceptGhosts(IReadOnlyList<HSAssist.Core.Drums.GhostHit> ghosts)
-    {
-        if (_studio.Project is not { } p || ghosts.Count == 0) { if (ghosts.Count == 0) Say("No ghost hits there."); return; }
-        try
-        {
-            int n = Ghosts.Accept(p, ghosts);
-            _studio.Changed();
-            Say($"{n} ghost hit{(n == 1 ? "" : "s")} accepted (one undo step).");
-        }
-        catch (ArgumentException e) { _studio.Say(e.Message); }
-    }
-
-    private void DismissGhost(string lane, HSAssist.Core.Drums.GhostRun? run, HSAssist.Core.Drums.GhostHit? ghost)
-    {
-        if (_studio.Project is not { } p) return;
-        if (run is not null)
-        {
-            Ghosts.Dismiss(p, Enumerable.Range(run.FirstBar, run.LastBar - run.FirstBar + 1).Select(b => (lane, b)), []);
-            Say($"Ghosts dismissed on {lane}, bars {run.FirstBar + 1}–{run.LastBar + 1}.");
-        }
-        else if (ghost is not null) Ghosts.Dismiss(p, [], [(lane, ghost.Time)]);
-        FindGhostsSoon();
-    }
 
     /// <summary>Ctrl+E: the section at the start point split there (on a bar line).</summary>
     private void SplitSection()
@@ -1479,23 +1402,10 @@ public sealed class TimelinePanel : Grid
                 return true;
             case Avalonia.Input.Key.A when ctrl: Editing.SelectAll(); return true;
             case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back:
-                if (Editing.Selection is { } del && _studio.Project is { } dp)
-                {
-                    // Ghosts in the selection are dismissed with the hits deleted there.
-                    var gone = GhostsIn(del).ToList();
-                    if (gone.Count > 0) { Ghosts.Dismiss(dp, [], gone.Select(g => (g.Lane, g.Time))); FindGhostsSoon(); }
-                }
                 Say(Editing.Delete());
                 return true;
             case Avalonia.Input.Key.G when !ctrl:
-                SetGhostsShown(!Editing.ShowGhosts);
-                return true;
-            case Avalonia.Input.Key.Enter when ctrl:
-                // Every ghost on the focused lane.
-                if (Editing.SelectedLane is { } gl) AcceptGhosts([.. Editing.GhostsOf(gl)]);
-                return true;
-            case Avalonia.Input.Key.Enter when Editing.Selection is { } acc:
-                AcceptGhosts([.. GhostsIn(acc)]);
+                SetWaveformsShown(!Editing.Overlay!.Shown);
                 return true;
             case Avalonia.Input.Key.Escape: Editing.Select(null, null); return true;
             case Avalonia.Input.Key.L when ctrl && shift: Editing.SelectLoop(); return true;

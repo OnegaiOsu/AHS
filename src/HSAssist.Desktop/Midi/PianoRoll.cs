@@ -471,8 +471,8 @@ public sealed class PianoRoll : SkiaControl
             c.DrawRect(X(clip.Start + playsTo), 0, w, h, shade);
             using var accent = new SKPaint { Color = Paints.Accent };
             if (clip.Loop > 0) c.DrawRect(X(clip.Start), 0, X(clip.Start + playsTo) - X(clip.Start), 3, accent);
-            using var ghost = new SKPaint { Color = Paints.Midi.WithAlpha(60) };
-            foreach (var n in passes) c.DrawRect(X(n.Time), (127 - n.Pitch) * Row + 1, Math.Max(3, X(n.Time + n.Length) - X(n.Time) - 1), Row - 2, ghost);
+            using var passing = new SKPaint { Color = Paints.Midi.WithAlpha(60) };
+            foreach (var n in passes) c.DrawRect(X(n.Time), (127 - n.Pitch) * Row + 1, Math.Max(3, X(n.Time + n.Length) - X(n.Time) - 1), Row - 2, passing);
             using var fill = new SKPaint();
             using var outline = new SKPaint { Color = Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f };
             for (int i = 0; i < notes.Count; i++)

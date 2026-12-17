@@ -44,6 +44,16 @@ public sealed class StemCache(string root)
         File.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(manifest));
     }
 
+    /// <summary>A cached stem's file ("drums", "kit_snare") and the factor that restores its level, or null when it is not cached.</summary>
+    public (string Path, double Gain)? FileOf(string hash, string name)
+    {
+        lock (_gate)
+        {
+            string path = Path.Combine(Folder(hash), name + ".flac");
+            return File.Exists(path) ? (path, Load(hash).Gains.GetValueOrDefault(name, 1)) : null;
+        }
+    }
+
     /// <summary>One cached stem ("drums", "kit_snare"), decoded now.</summary>
     public AudioBuffer ReadStem(string hash, string name)
     {

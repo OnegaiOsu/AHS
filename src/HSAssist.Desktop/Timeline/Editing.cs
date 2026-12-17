@@ -49,19 +49,8 @@ public sealed class Editing(Studio studio, TimelineView view)
     /// <summary>The project's key ("A Minor"), highlighted in the piano roll; null for none. Saved with the view.</summary>
     public string? Key { get; set; }
 
-    /// <summary>Pattern ghost hits (suggestions from the lanes' own bars and the kit stems); G shows or hides them.</summary>
-    public HSAssist.Core.Drums.GhostResult? Ghosts { get; set; }
-    public bool ShowGhosts { get; set; } = true;
-
-    /// <summary>A ghost clicked (accept it) or right-clicked (dismiss it, or its badge's whole run).</summary>
-    public event Action<IReadOnlyList<HSAssist.Core.Drums.GhostHit>>? GhostAccepted;
-    public event Action<string, HSAssist.Core.Drums.GhostRun?, HSAssist.Core.Drums.GhostHit?>? GhostDismissed;
-    public void AcceptGhosts(IReadOnlyList<HSAssist.Core.Drums.GhostHit> ghosts) => GhostAccepted?.Invoke(ghosts);
-    public void DismissGhosts(string lane, HSAssist.Core.Drums.GhostRun? run, HSAssist.Core.Drums.GhostHit? ghost) => GhostDismissed?.Invoke(lane, run, ghost);
-
-    /// <summary>The ghosts of a lane (none while hidden).</summary>
-    public IEnumerable<HSAssist.Core.Drums.GhostHit> GhostsOf(string lane) =>
-        ShowGhosts && Ghosts is { } g ? g.Ghosts.Where(x => string.Equals(x.Lane, lane, StringComparison.OrdinalIgnoreCase)) : [];
+    /// <summary>The stem waveforms behind the lanes (G shows or hides them); made by the timeline.</summary>
+    public StemOverlay? Overlay { get; set; }
 
     /// <summary>Each armed lane's record key (right-click its ●): unset, the lane's number.</summary>
     public Dictionary<string, Avalonia.Input.Key> RecordKeys { get; } = new(StringComparer.OrdinalIgnoreCase);

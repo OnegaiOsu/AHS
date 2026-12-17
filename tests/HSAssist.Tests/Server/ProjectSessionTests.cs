@@ -43,6 +43,27 @@ public sealed class ProjectSessionTests : IDisposable
         p.Hits.Select(h => (h.Instrument!, Math.Round(h.OutputTime, 3))).ToList();
 
     [Fact]
+    public void The_files_of_the_removed_ghost_hits_go_when_a_project_opens_and_nothing_else_does()
+    {
+        File.WriteAllText(Path.Combine(_folder, "ghosts.json"), "{\"bars\":[{\"lane\":\"kick\",\"bar\":3}]}");
+        File.WriteAllText(Path.Combine(_folder, "view.json"), "{\"showGhosts\":false}");
+        var p = Open(Empty());
+        Assert.False(File.Exists(Path.Combine(_folder, "ghosts.json")));
+        Assert.True(File.Exists(Path.Combine(_folder, "view.json")));       // the view file keeps loading: an unknown field is ignored
+        Assert.Empty(p.Hits);
+    }
+
+    [Fact]
+    public void Each_lane_is_drawn_over_its_own_stem_else_the_drums_else_the_song()
+    {
+        var p = Open(Empty());                      // the kit has a kick stem only
+        Assert.Equal("kit_kick", StemMap.OverlayOfLane(p, "kick"));
+        Assert.Equal("drums", StemMap.OverlayOfLane(p, "snare"));      // no snare stem: the drum stem
+        Assert.Equal("drums", StemMap.OverlayOfLane(p, "perc"));
+        Assert.Equal("nodrums", StemMap.OverlayOfMidiTrack(p));
+    }
+
+    [Fact]
     public void A_project_from_before_keeps_every_hit_it_showed_as_placed_hits()
     {
         // Old model: the kick lane used detected hits (one rejected, one added by hand, one confirmed),

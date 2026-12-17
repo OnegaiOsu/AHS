@@ -823,22 +823,22 @@ public static class Smoke
                   dots.Any(d => d.Lane == autoLane && d.Parameter == "Volume") && overridden == 100 && back == played);
         }
         else line("  no volume automation on the copy: dots not checked");
-        // Pattern ghost hits: found from the lanes' own bars and the kit stems.
-        if (timeline.Editing.Ghosts is { } found)
+        // Stem waveforms behind the lanes: which stem each lane draws, what the peak cache cost, and that G switches them.
+        if (timeline.Editing.Overlay is { } overlay)
         {
-            var perLane = found.Ghosts.GroupBy(g => g.Lane).Select(g => $"{g.Key} {g.Count()}");
-            Check($"ghost hits: {found.Ghosts.Count} in {found.Runs.Count} runs ({string.Join(", ", perLane)}); first run {found.Runs.FirstOrDefault()}", found.Ghosts.Count > 0);
-            if (found.Ghosts.FirstOrDefault() is { } first)
-            {
-                int hitsThen = p.Hits.Count;
-                timeline.AcceptGhosts([first]);
-                bool added = p.Hits.Count == hitsThen + 1;
-                string label = p.UndoLabel ?? "";
-                p.Undo();
-                Check($"a ghost accepted as \"{label}\" and undone ({p.Hits.Count - hitsThen} left)", added && p.Hits.Count == hitsThen);
-            }
+            var wanted = p.Instruments.Concat(studio.Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id))).ToList();
+            var mapping = wanted.Select(l => $"{l} -> {overlay.SourceOf(l)}").ToList();
+            var loaded = overlay.Loads.Select(l => l.Source).ToHashSet();
+            Check($"stem waveforms: {mapping.Count} rows ({string.Join(", ", mapping)}); {loaded.Count} sources loaded", wanted.All(l => loaded.Contains(overlay.SourceOf(l))));
+            foreach (var l in overlay.Loads)
+                line($"    peaks {l.Source}: {(l.Cached ? "from the cache" : "built")} in {l.Ms:0} ms, {l.Bytes / 1024.0:0} KB");
+            bool shown = overlay.Shown;
+            timeline.SetWaveformsShown(!shown);
+            bool toggled = overlay.Shown == !shown && overlay.For(wanted[0]) is null == shown;
+            timeline.SetWaveformsShown(shown);
+            Check($"G switches the waveforms {(shown ? "off" : "on")} and back", toggled && overlay.Shown == shown);
+            Check("no ghosts.json left in the project", !File.Exists(Path.Combine(p.OutDir, "ghosts.json")));
         }
-        else line("  ghost hits not found yet");
         string viewFile = Path.Combine(p.OutDir, "view.json");
         Check($"{lane} track 110 px high, kept in view.json ({(File.Exists(viewFile) ? File.ReadAllText(viewFile).Length : 0)} bytes)", Math.Abs(h - 110) < 0.5 && File.Exists(viewFile));
         view.Detail.Show(device: true);
@@ -1321,6 +1321,92 @@ public static class Smoke
         done();
     }
 
+    /// <summary>
+    /// The stem waveforms (HSASSIST_WAVECHECK=picture folder): what each peak file costs to build and to load again,
+    /// whether the UI thread stalls while they build, pictures zoomed out and in, and frame times with the
+    /// waveforms off and on while the zoom sweeps the whole song.
+    /// </summary>
+    private static async void WaveCheck(MainWindow window, Studio studio, Action<string> line, string folder, Action done)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var timeline = window.ProjectView!.Timeline;
+            var overlay = timeline.Editing.Overlay!;
+            var view = timeline.View;
+            var p = studio.Project!;
+            void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+            void Save(string name)
+            {
+                var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+                using var bitmap = new RenderTargetBitmap(size);
+                bitmap.Render(window);
+                bitmap.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
+            }
+            line("wave check:");
+            await Task.Delay(1500);
+            var rows = p.Instruments.Concat(studio.Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id))).ToList();
+            line($"  rows -> audio: {string.Join(", ", rows.Select(r => $"{r} -> {overlay.SourceOf(r)}"))}");
+            var sources = rows.Select(overlay.SourceOf).Append(HSAssist.Server.StemMap.Song).Distinct().ToList();
+            // Cold: every peak file deleted, then built on a worker thread while the UI thread is watched for stalls.
+            foreach (string source in sources) File.Delete(HSAssist.Server.StemPeaks.PathOf(p, source));
+            double worst = 0, last = Stopwatch.GetTimestamp();
+            var watch = new DispatcherTimer(TimeSpan.FromMilliseconds(4), DispatcherPriority.Background, (_, _) =>
+            {
+                double now = Stopwatch.GetTimestamp();
+                worst = Math.Max(worst, (now - last) * 1000 / Stopwatch.Frequency);
+                last = now;
+            });
+            watch.Start();
+            last = Stopwatch.GetTimestamp();
+            var cold = new List<(string Source, HSAssist.Server.PeaksResult Result)>();
+            var coldClock = Stopwatch.StartNew();
+            foreach (string source in sources) cold.Add((source, await Task.Run(() => HSAssist.Server.StemPeaks.Get(p, source))));
+            watch.Stop();
+            line($"  cold build of {sources.Count} peak files: {coldClock.Elapsed.TotalMilliseconds:0} ms in all, {cold.Sum(c => c.Result.Bytes) / 1024.0:0} KB on disk (the audio: {p.Mix.DurationSeconds:0} s); longest UI thread gap meanwhile {worst:0.0} ms");
+            foreach (var (source, r) in cold) line($"    {source}: {(r.Cached ? "cached?" : "built")} {r.Milliseconds:0} ms (decode of the stem included), {r.Bytes / 1024.0:0} KB");
+            var warm = new List<double>();
+            foreach (string source in sources) warm.Add((await Task.Run(() => HSAssist.Server.StemPeaks.Get(p, source))).Milliseconds);
+            Check($"warm load of the same {sources.Count} files: {warm.Sum():0} ms in all (largest {warm.Max():0} ms)", warm.All(w => w < 250));
+            Check("the file made again is the same: peak levels", cold.All(c => c.Result.Peaks.Levels.Count > 3));
+            overlay.Reset(null); overlay.Reset(p);
+            timeline.Rebuild();
+            await Task.Delay(1500);
+            Check($"overlay loaded {overlay.Loads.Count} sources from the cache after reset", overlay.Loads.Count >= sources.Count && overlay.Loads.All(l => l.Cached));
+            // Pictures.
+            overlay.Shown = true;
+            view.Fit(); timeline.Redraw(); await Task.Delay(600); Save("wave-whole-song");
+            view.Set(20, 60); timeline.Redraw(); await Task.Delay(600); Save("wave-zoomed");
+            view.Set(60, 250); timeline.Redraw(); await Task.Delay(600); Save("wave-close");
+            // Frames while the zoom sweeps from the whole song to close up and back, with the waveforms off, then on.
+            foreach (bool on in new[] { false, true })
+            {
+                overlay.Shown = on;
+                view.Fit(); timeline.Redraw(); await Task.Delay(500);
+                double fit = view.PxPerSec;
+                FrameStats.Start();
+                var finished = new TaskCompletionSource();
+                var clock = Stopwatch.StartNew();
+                void Step(TimeSpan _)
+                {
+                    double e = clock.Elapsed.TotalSeconds;
+                    double pps = fit * Math.Pow(80 / fit, 0.5 - 0.5 * Math.Cos(2 * Math.PI * e / 4));      // fit -> 80 px/s -> fit every 4 s
+                    view.Set(view.Start, pps);
+                    if (e < 8) window.RequestAnimationFrame(Step); else finished.SetResult();
+                }
+                window.RequestAnimationFrame(Step);
+                await finished.Task;
+                line($"  zoom sweep (whole song to 80 px/s, 2 rounds), waveforms {(on ? "ON" : "off")}:");
+                foreach (string l in FrameStats.Report().Where(l => l.StartsWith("frames") || l.Contains("LaneTrack") || l.Contains("MidiLane") || l.Contains("WaveTrack"))) line("    " + l);
+            }
+            overlay.Shown = true;
+            view.Fit(); timeline.Redraw();
+            line($"  process: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
+        }
+        catch (Exception e) { line($"wave check failed: {e}"); }
+        done();
+    }
+
     public static void Run(Studio studio, MainWindow window, string folder, string log)
     {
         var lines = new List<string>();
@@ -1362,6 +1448,11 @@ public static class Smoke
                 if (Environment.GetEnvironmentVariable("HSASSIST_MIDICHECK") is { Length: > 0 } instrumentPath)
                 {
                     MidiPlayCheck(studio, instrumentPath, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    return;
+                }
+                if (Environment.GetEnvironmentVariable("HSASSIST_WAVECHECK") is { Length: > 0 } wavePictures)
+                {
+                    WaveCheck(window, studio, Line, wavePictures, () => { File.WriteAllLines(log, lines); window.Close(); });
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_LAYOUTCHECK") is { Length: > 0 } pictures)

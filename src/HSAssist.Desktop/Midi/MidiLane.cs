@@ -34,16 +34,25 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         string? selected = store.Selected is { } s && s.Track == trackId ? s.Clip : null;
         bool muted = track.Muted;
         var colour = track.Colour is { } own && SKColor.TryParse(own, out var parsed) ? parsed : Paints.Midi;
+        // What the track is heard over, drawn faintly behind its clips: the song without its drums (null while hidden or loading).
+        var wave = editing.Overlay?.For(MidiStore.LaneOf(trackId));
         return (c, w, h) =>
         {
             c.Clear(Paints.Sunken);
+            if (wave is not null)
+            {
+                c.Save();
+                c.Translate(0, 1);
+                wave.Draw(c, start, pps, w, h - 2, colour.WithAlpha(72));
+                c.Restore();
+            }
             Paints.Grid(c, grid, start, pps, w, h, 0);
             float X(double t) => (float)((t - start) * pps);
-            void Draw(MidiClip clip, bool ghost)
+            void Draw(MidiClip clip, bool faded)
             {
                 float x0 = X(clip.Start), x1 = X(clip.Start + clip.Length);
                 if (x1 < 0 || x0 > w) return;
-                byte a = ghost ? (byte)120 : (byte)255;
+                byte a = faded ? (byte)120 : (byte)255;
                 using var body = new SKPaint { Color = Paints.Raised.WithAlpha(a) };
                 using var head = new SKPaint { Color = (muted ? Paints.LineStrong : colour).WithAlpha(a) };
                 c.DrawRect(x0, 0, x1 - x0, h, body);
@@ -61,7 +70,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                     c.DrawRect(X(n.Time), Header + 2 + (high - n.Pitch) / (float)rows * (body2 - 2), Math.Max(2, (float)(n.Length * pps)), Math.Max(2, body2 / rows), note);
                 }
                 c.Restore();
-                using var edge = new SKPaint { Color = clip.Id == selected && !ghost ? Paints.Ink : Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+                using var edge = new SKPaint { Color = clip.Id == selected && !faded ? Paints.Ink : Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
                 c.DrawRect(x0 + 0.5f, 0.5f, Math.Max(1, x1 - x0 - 1), h - 1, edge);
             }
             foreach (var clip in clips)
