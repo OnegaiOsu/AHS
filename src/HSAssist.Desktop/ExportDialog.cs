@@ -49,6 +49,18 @@ public sealed class ExportDialog : Window
     }
 
     private static TextBlock H(string text) => Look.Label(text, 15, FontWeight.SemiBold);
+    /// <summary>A sample file's length, rate and channels (WAV and MP3 by their header; OGG decoded).</summary>
+    private static (double Seconds, int Rate, int Channels) Measure(string file)
+    {
+        if (file.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase))
+        {
+            var audio = HSAssist.Core.Audio.AudioFile.Read(file);
+            return (audio.Length / (double)audio.SampleRate, audio.SampleRate, audio.ChannelCount);
+        }
+        using var reader = new NAudio.Wave.AudioFileReader(file);
+        return (reader.TotalTime.TotalSeconds, reader.WaveFormat.SampleRate, reader.WaveFormat.Channels);
+    }
+
     private static StackPanel Row(params Control[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; foreach (var i in items) r.Children.Add(i); return r; }
 
     private void Build()
@@ -171,32 +183,50 @@ public sealed class ExportDialog : Window
         _root.Children.Add(trimPeaks);
         _root.Children.Add(tolerance);
 
-        // Sample files: WAV as they are, at a lower rate, in mono; or MP3 (smaller, but its start
-        // silence breaks the 5 ms rule). The estimate reads the last dry run's files.
+        // Sample files: WAV as they are, at a lower rate, in mono; OGG Vorbis (small, keeps the
+        // timing); or MP3 (smaller, but its start silence breaks the 5 ms rule). The estimate reads
+        // the last dry run's files.
         var f = s.Format;
-        string[] kinds = ["WAV, as they are", "WAV 44.1 kHz", "WAV 22.05 kHz", "MP3 (not for ranked: adds ~25 ms of silence)"];
-        int kindIndex = f.Kind == "mp3" ? 3 : f.SampleRate switch { 44100 => 1, 22050 => 2, _ => 0 };
-        var kind = new ComboBox { ItemsSource = kinds, SelectedIndex = kindIndex, MinWidth = 300 };
+        (string Name, string Kind, int Rate)[] kinds =
+        [
+            ("WAV, as they are", "wav", 0), ("WAV 44.1 kHz", "wav", 44100), ("WAV 22.05 kHz", "wav", 22050),
+            ("OGG Vorbis", "ogg", 0), ("OGG Vorbis 22.05 kHz", "ogg", 22050),
+            ("MP3 (not for ranked: adds ~25 ms of silence)", "mp3", 0),
+        ];
+        int kindIndex = Math.Max(0, Array.FindIndex(kinds, k => k.Kind == f.Kind && (k.Kind == "mp3" || k.Rate == f.SampleRate)));
+        var kind = new ComboBox { ItemsSource = kinds.Select(k => k.Name).ToList(), SelectedIndex = kindIndex, MinWidth = 300 };
         var mono = new CheckBox { Content = "Mono", IsChecked = f.Mono };
         int[] rates = [96, 128, 192, 256, 320];
         var kbps = new ComboBox { ItemsSource = rates.Select(r => $"{r} kbps").ToList(), SelectedIndex = Math.Max(0, Array.IndexOf(rates, f.Mp3Kbps)), IsVisible = f.Kind == "mp3" };
+        double[] qualities = [0, 0.2, 0.4, 0.6, 0.8, 1.0];
+        var quality = new ComboBox
+        {
+            ItemsSource = qualities.Select(q => $"Quality {q * 10:0} (~{SampleFormat.OggKbps(q):0} kbps)").ToList(),
+            SelectedIndex = Math.Max(0, Array.FindIndex(qualities, q => Math.Abs(q - f.OggQuality) < 0.05)), IsVisible = f.Kind == "ogg",
+        };
+        ToolTip.SetTip(quality, "Vorbis quality (stereo at 44.1 kHz; mono takes less)");
         var estimate = Look.Dim("", 12);
-        SampleFormat Picked() => new(kind.SelectedIndex == 3 ? "mp3" : "wav", kind.SelectedIndex switch { 1 => 44100, 2 => 22050, _ => 0 }, mono.IsChecked == true, rates[Math.Max(0, kbps.SelectedIndex)]);
+        SampleFormat Picked()
+        {
+            var k = kinds[Math.Max(0, kind.SelectedIndex)];
+            return new(k.Kind, k.Rate, mono.IsChecked == true, rates[Math.Max(0, kbps.SelectedIndex)], qualities[Math.Max(0, quality.SelectedIndex)]);
+        }
         void Estimate()
         {
             var picked = Picked();
             kbps.IsVisible = picked.Kind == "mp3";
+            quality.IsVisible = picked.Kind == "ogg";
             string staged = Path.Combine(OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
             if (!Directory.Exists(staged)) { estimate.Text = "Estimated size: after a dry run"; return; }
             long now = 0, then = 0;
             int files = 0;
-            foreach (string file in Directory.EnumerateFiles(staged).Where(x => x.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) || x.EndsWith(".mp3", StringComparison.OrdinalIgnoreCase)))
+            foreach (string file in Directory.EnumerateFiles(staged).Where(x => new[] { ".wav", ".mp3", ".ogg" }.Contains(Path.GetExtension(x).ToLowerInvariant())))
             {
                 try
                 {
-                    using var reader = new NAudio.Wave.AudioFileReader(file);
+                    var (seconds, rate, channels) = Measure(file);
                     now += new FileInfo(file).Length;
-                    then += picked.EstimateBytes(reader.TotalTime.TotalSeconds, reader.WaveFormat.SampleRate, reader.WaveFormat.Channels);
+                    then += picked.EstimateBytes(seconds, rate, channels);
                     files++;
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException) { }
@@ -207,7 +237,8 @@ public sealed class ExportDialog : Window
         kind.SelectionChanged += (_, _) => SaveFormat();
         mono.IsCheckedChanged += (_, _) => SaveFormat();
         kbps.SelectionChanged += (_, _) => SaveFormat();
-        _root.Children.Add(Row(kind, mono, kbps));
+        quality.SelectionChanged += (_, _) => SaveFormat();
+        _root.Children.Add(Row(kind, mono, kbps, quality));
         _root.Children.Add(estimate);
         Estimate();
         _root.Children.Add(velocity);

@@ -18,4 +18,8 @@
     <InternalsVisibleTo Include="HSAssist.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- libsndfile 1.2.2 (LGPL-2.1, with libvorbis) for writing Ogg Vorbis; third_party/libsndfile/COPYING. -->
+    <None Include="..\..\third_party\libsndfile\libsndfile_x64.dll" Link="libsndfile_x64.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

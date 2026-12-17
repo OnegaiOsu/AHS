@@ -384,7 +384,10 @@ public static class Smoke
                     if (Environment.GetEnvironmentVariable("HSASSIST_FORMATS") is { Length: > 0 })
                     {
                         var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
-                        foreach (var fmt in new[] { HSAssist.Osu.SampleFormat.Default, new HSAssist.Osu.SampleFormat("wav", 44100, true), new HSAssist.Osu.SampleFormat("wav", 22050, true), new HSAssist.Osu.SampleFormat("mp3", Mp3Kbps: 192) })
+                        List<(double, int, int)> asIs = [];
+                        foreach (var fmt in new[] { HSAssist.Osu.SampleFormat.Default, new HSAssist.Osu.SampleFormat("wav", 44100, true), new HSAssist.Osu.SampleFormat("wav", 22050, true), new HSAssist.Osu.SampleFormat("mp3", Mp3Kbps: 192),
+                                                  new HSAssist.Osu.SampleFormat("ogg", OggQuality: 0.4), new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.4), new HSAssist.Osu.SampleFormat("ogg", 22050, true, OggQuality: 0.4),
+                                                  new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.0), new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.8) })
                         {
                             HSAssist.Server.OsuEndpoints.SetSettings(p, kept with { Format = fmt });
                             var c3 = Stopwatch.StartNew();
@@ -392,7 +395,10 @@ public static class Smoke
                             string folder = Path.Combine(HSAssist.Server.OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
                             long bytes = pl.Export.SampleFiles.Sum(f => new FileInfo(Path.Combine(folder, f)).Length);
                             int late = pl.Warnings.Count(w => w.Text.Contains("later than 5 ms"));
-                            line($"    format {fmt.Kind} {(fmt.SampleRate > 0 ? $"{fmt.SampleRate} Hz" : "as is")}{(fmt.Mono ? " mono" : "")}{(fmt.Kind == "mp3" ? $" {fmt.Mp3Kbps} kbps" : "")}: {pl.Export.SampleFiles.Count} files, {bytes / 1048576.0:0.00} MB, {late} files with the peak later than 5 ms ({c3.Elapsed.TotalSeconds:0.0} s)");
+                            // The window's estimate from the uncompressed files of the first run (as is).
+                            if (fmt == HSAssist.Osu.SampleFormat.Default) asIs = pl.Export.SampleFiles.Select(f => HSAssist.Core.Audio.AudioFile.Read(Path.Combine(folder, f))).Select(a => (a.Length / (double)a.SampleRate, a.SampleRate, a.ChannelCount)).ToList();
+                            double estimated = asIs.Sum(a => fmt.EstimateBytes(a.Item1, a.Item2, a.Item3)) / 1048576.0;
+                            line($"    estimate {estimated:0.00} MB; format {fmt.Kind}{(fmt.Kind == "ogg" ? $" q{fmt.OggQuality * 10:0}" : "")} {(fmt.SampleRate > 0 ? $"{fmt.SampleRate} Hz" : "as is")}{(fmt.Mono ? " mono" : "")}{(fmt.Kind == "mp3" ? $" {fmt.Mp3Kbps} kbps" : "")}: {pl.Export.SampleFiles.Count} files, {bytes / 1048576.0:0.00} MB, {late} files with the peak later than 5 ms ({c3.Elapsed.TotalSeconds:0.0} s)");
                         }
                         HSAssist.Server.OsuEndpoints.SetSettings(p, kept);
                     }

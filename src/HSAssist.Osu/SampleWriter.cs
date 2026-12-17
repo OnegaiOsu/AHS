@@ -60,7 +60,13 @@ internal static class SampleWriter
                     warnings.Add($"{key}.wav: {valid.Count} sounds summed peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
             }
             if (format.Mono && mix.ChannelCount > 1) mix = Mono(mix);
-            if (format.Kind == "wav" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);
+            if (format.Kind is "wav" or "ogg" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);
+            if (format.Kind == "ogg")
+            {
+                OggWriter.Write(Path.Combine(folder, key + ".ogg"), mix, format.OggQuality);
+                written.Add(key + ".ogg");
+                continue;
+            }
             if (format.Kind == "mp3")
             {
                 Mp3Writer.Write(Path.Combine(folder, key + ".mp3"), mix, format.Mp3Kbps * 1000);

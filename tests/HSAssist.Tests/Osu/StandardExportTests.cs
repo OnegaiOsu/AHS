@@ -286,6 +286,14 @@ public sealed class StandardExportTests : IDisposable
         var mp3 = StandardExport.Run(layers, Options(Path.Combine(_folder, "mp3")) with { SchemaPath = null, Format = new SampleFormat("mp3", Mp3Kbps: 128) });
         Assert.Equal(["normal-hitclap.mp3"], mp3.SampleFiles);
         Assert.Contains(SampleChecks.Check(Path.Combine(_folder, "mp3", "normal-hitclap.mp3")), problem => problem.Contains("later than 5 ms"));
+        // OGG Vorbis keeps the timing: same length back, the peak still within 5 ms.
+        var ogg = StandardExport.Run(layers, Options(Path.Combine(_folder, "ogg")) with { SchemaPath = null, Format = new SampleFormat("ogg", OggQuality: 0.4) });
+        Assert.Equal(["normal-hitclap.ogg"], ogg.SampleFiles);
+        string oggFile = Path.Combine(_folder, "ogg", "normal-hitclap.ogg");
+        Assert.DoesNotContain(SampleChecks.Check(oggFile), problem => problem.Contains("later than 5 ms"));
+        var back = HSAssist.Core.Audio.AudioFile.Read(oggFile);
+        Assert.InRange(back.Length, 0.1 * 48000 - 64, 0.1 * 48000 + 64);
+        Assert.True(new FileInfo(oggFile).Length < new FileInfo(Path.Combine(_folder, "small", "normal-hitclap.wav")).Length * 4);
     }
 
     [Fact]

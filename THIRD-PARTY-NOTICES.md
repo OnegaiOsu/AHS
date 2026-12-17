@@ -31,3 +31,11 @@ THE SOFTWARE.
 Source: https://github.com/naudio/NAudio (NuGet package NAudio.Vst3 3.3.0), used only by the plug-in host (src/HSAssist.PluginHost). The host builds a patched copy of NAudio.Vst3 3.3.0 in third_party/NAudio.Vst3 (decompiled from the release, with a fix to the VST3 event size; see its README.md); NAudio.Core and NAudio.Midi 3.3.0 come from NuGet. Copyright © Mark Heath 2026. MIT licence (https://licenses.nuget.org/MIT); the permission notice is the same text as the one above.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.
+
+## libsndfile 1.2.2 (with libogg and libvorbis)
+
+`third_party/libsndfile/libsndfile_x64.dll`, used to write Ogg Vorbis hitsound files. Copyright (C)
+Erik de Castro Lopo and contributors; licensed under the GNU Lesser General Public License 2.1
+(`third_party/libsndfile/COPYING`). It is loaded as a separate library and can be replaced with
+another build of libsndfile 1.2.x. Source: https://github.com/libsndfile/libsndfile. The bundled
+libogg and libvorbis are under the BSD 3-clause license (Xiph.Org Foundation).
