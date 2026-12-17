@@ -55,8 +55,6 @@ public sealed class OpenScreen : Border
         buttons.Children.Add(stems);
 
         var column = new StackPanel { Spacing = 12, Width = 640, HorizontalAlignment = HorizontalAlignment.Center };
-        column.Children.Add(Look.Label("AHS", 26, FontWeight.SemiBold));
-        column.Children.Add(new Border { Height = 8 });
         column.Children.Add(Look.Label(projects.Count == 0 ? "No projects yet" : $"Projects ({projects.Count})", 14, FontWeight.SemiBold));
         if (projects.Count > 0) column.Children.Add(list);
         column.Children.Add(buttons);

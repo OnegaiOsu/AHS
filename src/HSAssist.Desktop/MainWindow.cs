@@ -195,6 +195,7 @@ public sealed class MainWindow : Window
         [
             Top("File",
                 Item("Projects…", "Ctrl+O", ShowOpenScreen),
+                Item("Import a song…", null, Import),
                 Line,
                 Item("Save", "Ctrl+S", _studio.Save, Open),
                 Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
