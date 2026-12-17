@@ -127,6 +127,16 @@ public sealed class MidiStore(Studio studio)
         Write();
     }
 
+    /// <summary>The tracks in a new order (a group dragged moves them all), one undo step.</summary>
+    public void Reorder(IReadOnlyList<string> ids)
+    {
+        var ordered = ids.Select(Track).OfType<MidiTrack>().Distinct().ToList();
+        if (ordered.Count != Tracks.Count || ordered.Select(t => t.Id).SequenceEqual(Tracks.Select(t => t.Id))) return;
+        Checkpoint();
+        Tracks = ordered;
+        Write();
+    }
+
     public void Mute(string id) { Tracks = Tracks.Select(t => t.Id == id ? t with { Muted = !t.Muted } : t).ToList(); Write(); }
 
     public bool Undo() => Step(_undo, _redo);

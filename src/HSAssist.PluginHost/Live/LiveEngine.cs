@@ -40,16 +40,50 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     private static readonly Dictionary<string, (DateTime Modified, float[][] Data)> _audio = new(StringComparer.OrdinalIgnoreCase);
     private readonly Stopwatch _sinceState = Stopwatch.StartNew();
 
-    /// <summary>The live instance of a lane device (lane/device id), for its editor window and parameter list.</summary>
+    /// <summary>Main's lane id: its devices run once per lane (one instance each), keyed by that lane.</summary>
+    internal const string MainLane = "main";
+
+    /// <summary>
+    /// The live instance of a lane device (lane/device id), for its editor window and parameter list. A
+    /// Main device has one instance per lane: its window edits the first one and <see cref="Mirror"/>
+    /// carries each change to the others, so Main's devices answer while playing.
+    /// </summary>
     public Vst3Plugin? InstanceOf(string lane, string device) =>
-        _instances.TryGetValue(Key(lane, device), out var i) ? i.Device.Plugin : null;
+        lane == MainLane ? MainInstances(device).Select(i => i.Device.Plugin).FirstOrDefault(p => p is not null)
+            : _instances.TryGetValue(Key(lane, device), out var i) ? i.Device.Plugin : null;
+
+    private IEnumerable<Instance> MainInstances(string device) =>
+        _instances.Where(kv => kv.Key.EndsWith("/" + device, StringComparison.Ordinal) && !kv.Key.StartsWith(MainLane + "/", StringComparison.Ordinal)).Select(kv => kv.Value);
 
     private static void Release(Instance i) { i.Device.Plugin?.Dispose(); i.Module?.Dispose(); }
 
     /// <summary>Marks a live instance's state as current (its window changed it), so a reload does not overwrite it.</summary>
     public void Adopt(string lane, string device, string state)
     {
-        if (_instances.TryGetValue(Key(lane, device), out var i)) i.AppliedState = state;
+        if (lane == MainLane)
+        {
+            var all = MainInstances(device).ToList();
+            var source = all.FirstOrDefault(i => i.Device.Plugin is not null);
+            foreach (var i in all)
+            {
+                if (i != source && i.Device.Plugin is { } plugin && state.Length > 0 && i.AppliedState != state) plugin.LoadState(Convert.FromBase64String(state));
+                i.AppliedState = state;
+            }
+            return;
+        }
+        if (_instances.TryGetValue(Key(lane, device), out var one)) one.AppliedState = state;
+    }
+
+    /// <summary>
+    /// A Main device whose window is open: its state now goes to the instances on the other lanes, so
+    /// what is moved in the window is heard on every lane at once.
+    /// </summary>
+    public void Mirror(string device)
+    {
+        var all = MainInstances(device).Where(i => i.Device.Plugin is not null).ToList();
+        if (all.Count < 2) return;
+        string state = Convert.ToBase64String(all[0].Device.Plugin!.SaveState());
+        if (state != all[0].AppliedState) Adopt(MainLane, device, state);
     }
 
     private static string Key(string lane, string device) => $"{lane}/{device}";

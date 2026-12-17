@@ -55,6 +55,47 @@ public static class TrackGroups
         return rest.Select(g => g.Id == groupId ? g with { Members = [.. g.Members, lane] } : g).Where(g => g.Members.Count > 0).ToList();
     }
 
+    /// <summary>
+    /// The order's units from the top: a lane outside every group is one, a group (its members of this
+    /// order, gathered at its first member) is one.
+    /// </summary>
+    public static List<(string Key, List<string> Lanes)> Units(IReadOnlyList<string> order, IReadOnlyList<TrackGroup> groups)
+    {
+        var units = new List<(string, List<string>)>();
+        foreach (string lane in order)
+        {
+            var group = Of(groups, lane);
+            if (group is null) { units.Add((lane, [lane])); continue; }
+            if (units.FirstOrDefault(u => u.Item1 == group.Key) is { Item2: { } members } known) { members.Add(lane); continue; }
+            units.Add((group.Key, [lane]));
+        }
+        return units;
+    }
+
+    /// <summary>
+    /// A drag in the track list: <paramref name="subject"/> (a lane, or a group's key) moves to place
+    /// <paramref name="index"/> among the other units of the list. A group moves whole, its tracks
+    /// together and in their order; a lane outside any group lands between units, never inside a group;
+    /// a lane of a group moves among its group's tracks only (use the lane's menu to change its group).
+    /// </summary>
+    public static List<string> Move(IReadOnlyList<string> order, IReadOnlyList<TrackGroup> groups, string subject, int index)
+    {
+        var units = Units(order, groups);
+        var own = Of(groups, subject);
+        if (own is not null && units.FirstOrDefault(u => u.Key == own.Key) is var unit && unit.Lanes is { Count: > 1 } && subject != own.Key)
+        {
+            var rest = unit.Lanes.Where(l => !string.Equals(l, subject, StringComparison.OrdinalIgnoreCase)).ToList();
+            rest.Insert(Math.Clamp(index, 0, rest.Count), unit.Lanes.First(l => string.Equals(l, subject, StringComparison.OrdinalIgnoreCase)));
+            return units.SelectMany(u => u.Key == own.Key ? rest : u.Lanes).ToList();
+        }
+        int at = units.FindIndex(u => string.Equals(u.Key, own is not null && subject != own.Key ? own.Key : subject, StringComparison.OrdinalIgnoreCase));
+        if (at < 0) return [.. order];
+        var moving = units[at];
+        units.RemoveAt(at);
+        units.Insert(Math.Clamp(index, 0, units.Count), moving);
+        return units.SelectMany(u => u.Lanes).ToList();
+    }
+
     /// <summary>A lane out of its group (an empty group goes).</summary>
     public static List<TrackGroup> Remove(List<TrackGroup> groups, string lane) =>
         groups.Select(g => g with { Members = [.. g.Members.Where(m => !string.Equals(m, lane, StringComparison.OrdinalIgnoreCase))] })

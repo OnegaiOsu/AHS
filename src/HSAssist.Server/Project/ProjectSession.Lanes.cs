@@ -84,6 +84,19 @@ public sealed partial class ProjectSession
         });
     }
 
+    /// <summary>The lanes in a new order (every lane once; a group dragged moves them all); one undo step.</summary>
+    public void SetLaneOrder(IReadOnlyList<string> ids)
+    {
+        var lanes = Lanes.ToList();
+        var ordered = ids.Select(id => lanes.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase))).OfType<InstrumentEntry>().Distinct().ToList();
+        if (ordered.Count != lanes.Count || ordered.Select(l => l.Id).SequenceEqual(lanes.Select(l => l.Id))) return;
+        Edit("Move lanes", () =>
+        {
+            Refine.InstrumentLanes = ordered;
+            Refine.Instruments = null;
+        });
+    }
+
     /// <summary>
     /// A copy of a lane right under it, as Live duplicates a track: its hits, samples, level, note and
     /// colour (its devices, automation, pan and trims are copied by <see cref="LaneCopy"/>). One undo step.

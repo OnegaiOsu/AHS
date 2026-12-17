@@ -308,18 +308,41 @@ public sealed class TimelinePanel : Grid
     private readonly Border _dropLine = new() { Height = 3, Background = Look.AccentBrush, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false, IsVisible = false };
     private (string Lane, double DownY, bool Dragging)? _laneDrag;
 
-    /// <summary>The lanes' blocks (a lane's row and its automation row) from the top: lane, top, bottom.</summary>
-    private List<(string Lane, double Top, double Bottom)> LaneBlocks()
+    /// <summary>One draggable thing in the track list: a lane, or a group (its head and its shown tracks), with where it sits.</summary>
+    private sealed record Block(string Key, double Top, double Bottom, string? Group, bool Midi);
+
+    /// <summary>
+    /// The blocks from the top: each lane or MIDI track (with its automation row), each group's head (a
+    /// group block also covers its shown tracks, and each of those tracks is a block of its own too).
+    /// </summary>
+    private List<Block> Blocks()
     {
-        var blocks = new List<(string, double, double)>();
+        var blocks = new List<Block>();
         var lanes = _studio.Project?.Instruments ?? [];
+        var groups = _studio.Project is { } p ? HSAssist.Server.TrackGroups.Load(p) : [];
         double y = 0;
+        int open = -1;                // the group block the rows are inside of
         foreach (var row in _rows.Where(r => !r.Pinned))
         {
             double h = row.Track.Bounds.Height;
-            if (row.Key is { } k && (lanes.Contains(k, StringComparer.OrdinalIgnoreCase) || Midi.MidiStore.TrackOf(k) is not null)) blocks.Add((k, y, y + h));
-            else if (row.Key is { } a && a.StartsWith("auto:") && blocks.Count > 0 && string.Equals(blocks[^1].Item1, a[5..], StringComparison.OrdinalIgnoreCase))
-                blocks[^1] = (blocks[^1].Item1, blocks[^1].Item2, y + h);
+            string? k = row.Key;
+            if (k is not null && k.StartsWith("group:", StringComparison.Ordinal) && groups.FirstOrDefault(g => g.Key == k) is { } g)
+            {
+                blocks.Add(new Block(k, y, y + h, null, Midi.MidiStore.TrackOf(g.Members[0]) is not null));
+                open = blocks.Count - 1;
+            }
+            else if (k is not null && (lanes.Contains(k, StringComparer.OrdinalIgnoreCase) || Midi.MidiStore.TrackOf(k) is not null))
+            {
+                string? own = HSAssist.Server.TrackGroups.Of(groups, k)?.Key;
+                blocks.Add(new Block(k, y, y + h, own, Midi.MidiStore.TrackOf(k) is not null));
+                if (own is not null && open >= 0 && blocks[open].Key == own) blocks[open] = blocks[open] with { Bottom = y + h };
+                else open = -1;
+            }
+            else if (k is not null && k.StartsWith("auto:", StringComparison.Ordinal) && blocks.Count > 0 && string.Equals(blocks[^1].Key, k[5..], StringComparison.OrdinalIgnoreCase))
+            {
+                blocks[^1] = blocks[^1] with { Bottom = y + h };
+                if (blocks[^1].Group is { } own && open >= 0 && blocks[open].Key == own) blocks[open] = blocks[open] with { Bottom = y + h };
+            }
             y += h;
         }
         return blocks;
@@ -332,17 +355,26 @@ public sealed class TimelinePanel : Grid
         for (var v = e.Source as Avalonia.Visual; v is not null && v != _heads; v = v.GetVisualParent())
             if (v is DragBox or Button or ToggleButton or ComboBox or TextBox or NumericUpDown or Slider || (v is InputElement { Cursor: not null } && v is Border)) return;
         double y = e.GetPosition(_heads).Y;
-        var block = LaneBlocks().FirstOrDefault(b => y >= b.Top && y < b.Bottom);
-        _laneDrag = block.Lane is null ? null : (block.Lane, y, false);
+        // A group's head drags the whole group; a track's head, the track (a track inside a group's block is its own block).
+        var all = Blocks();
+        var block = all.Where(b => y >= b.Top && y < b.Bottom).OrderBy(b => b.Bottom - b.Top).FirstOrDefault();
+        _laneDrag = block is null ? null : (block.Key, y, false);
     }
 
-    private int DropIndex(double y, string lane, out double lineY)
+    /// <summary>
+    /// Where a drag of a lane (or a group's key) would land: its index among the other units of its kind
+    /// (a group counts as one; a track of a group moves among its group's tracks only) and where the line goes.
+    /// </summary>
+    private int DropIndex(double y, string subject, out double lineY)
     {
-        // Lanes move among lanes, MIDI tracks among MIDI tracks.
-        bool midi = Midi.MidiStore.TrackOf(lane) is not null;
-        var others = LaneBlocks().Where(b => !string.Equals(b.Lane, lane, StringComparison.OrdinalIgnoreCase) && (Midi.MidiStore.TrackOf(b.Lane) is not null) == midi).ToList();
+        var all = Blocks();
+        var self = all.FirstOrDefault(b => string.Equals(b.Key, subject, StringComparison.OrdinalIgnoreCase));
+        bool midi = self?.Midi ?? Midi.MidiStore.TrackOf(subject) is not null;
+        var others = self?.Group is { } own
+            ? all.Where(b => b.Group == own && !string.Equals(b.Key, subject, StringComparison.OrdinalIgnoreCase)).ToList()
+            : all.Where(b => b.Group is null && !string.Equals(b.Key, subject, StringComparison.OrdinalIgnoreCase) && b.Midi == midi).ToList();
         int index = others.Count(b => (b.Top + b.Bottom) / 2 < y);
-        lineY = others.Count == 0 ? 0 : index < others.Count ? others[index].Top : others[^1].Bottom;
+        lineY = others.Count == 0 ? self?.Top ?? 0 : index < others.Count ? others[index].Top : others[^1].Bottom;
         return index;
     }
 
@@ -372,7 +404,32 @@ public sealed class TimelinePanel : Grid
         e.Pointer.Capture(null);
         e.Handled = true;
         int index = DropIndex(e.GetPosition(_heads).Y, d.Lane, out _);
-        MoveLane(d.Lane, index);
+        MoveUnit(d.Lane, index);
+    }
+
+    /// <summary>
+    /// A drag's drop: a lane or a whole group (its key) to a place among the other units of its kind, one
+    /// undo step. A group's tracks go with it, in their order; groups stay together after any move.
+    /// </summary>
+    public void MoveUnit(string subject, int index)
+    {
+        if (_studio.Project is not { } p) return;
+        var groups = HSAssist.Server.TrackGroups.Load(p);
+        bool midi = subject.StartsWith("group:", StringComparison.Ordinal)
+            ? groups.FirstOrDefault(g => g.Key == subject) is { } g && Midi.MidiStore.TrackOf(g.Members[0]) is not null
+            : Midi.MidiStore.TrackOf(subject) is not null;
+        try
+        {
+            if (midi)
+            {
+                var order = _studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id)).ToList();
+                _studio.Midi.Reorder(HSAssist.Server.TrackGroups.Move(order, groups, subject, index).Select(l => Midi.MidiStore.TrackOf(l)!).ToList());
+            }
+            else p.SetLaneOrder(HSAssist.Server.TrackGroups.Move(p.Instruments, groups, subject, index));
+            _studio.Changed();
+            Rebuild();
+        }
+        catch (ArgumentException e) { _studio.Say(e.Message); }
     }
 
     /// <summary>A lane moved to a place among the lanes (one undo step; the order is the project's).</summary>
@@ -720,6 +777,13 @@ public sealed class TimelinePanel : Grid
         var solo = Chip("S", Editing.Soloed.Contains(group.Key), Look.AccentBrush, "Solo the group", () => { Editing.Toggle(Editing.Soloed, group.Key); Rebuild(); });
         var ungroup = Chip("icon:close", false, Look.AccentBrush, "Ungroup (the tracks stay)", () => Save(gs => gs.Where(g => g.Id != group.Id).ToList()));
         var head = new DockPanel { Background = Look.RaisedBrush };
+        // A group takes no devices: pressing its head lets go of the selected track, so a device is not added to a track the user has left.
+        head.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane is null) return;
+            Editing.SelectedLane = null;
+            Rebuild();
+        };
         var line = new DockPanel { Margin = new Thickness(4, 2) };
         DockPanel.SetDock(fold, Dock.Left);
         line.Children.Add(fold);

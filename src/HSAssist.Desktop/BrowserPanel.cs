@@ -360,7 +360,12 @@ public sealed class BrowserPanel : DockPanel
     private void AddSelectedPlugin()
     {
         var item = _plugins.IsVisible ? _plugins.SelectedItem as PluginItem : (_pluginTree.SelectedItem as TreeViewItem)?.Tag as PluginItem;
-        if (item is null || _lane() is not { } lane || _studio.Project is not { } p) return;
+        if (item is null || _studio.Project is not { } p) return;
+        if (_lane() is not { } lane)
+        {
+            _studio.Say("Select a track (or Main) first: a device goes on the selected track. A group has no devices of its own.", info: true);
+            return;
+        }
         if (item.Instrument && lane == HSAssist.Server.Playback.MainTrack.Id) { _studio.Say("Main takes effects only.", info: true); return; }
         var plugins = _studio.Plugins;
         _studio.Say($"Adding {item.Name} to {lane}…", info: true);

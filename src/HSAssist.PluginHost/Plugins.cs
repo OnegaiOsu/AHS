@@ -184,8 +184,17 @@ internal sealed class Plugins(Control ui) : IDisposable
         }
         var live = args.Lane is { } lane && args.Device is { } device ? Live.InstanceOf(lane, device) : null;
         var editor = new EditorWindow(args, live);
+        // A Main device runs on every lane: while its window is open, what is changed in it is carried to them.
+        System.Windows.Forms.Timer? mirror = null;
+        if (live is not null && args.Lane == global::HSAssist.PluginHost.Live.LiveEngine.MainLane && args.Device is { } mainDevice)
+        {
+            mirror = new System.Windows.Forms.Timer { Interval = 120 };
+            mirror.Tick += (_, _) => { try { Live.Mirror(mainDevice); } catch (Exception) { /* the next tick */ } };
+            mirror.Start();
+        }
         editor.ClosedWithState += (window, state) =>
         {
+            mirror?.Dispose();
             _editors.Remove(window.Key);
             if (window.Shared && args.Lane is { } l && args.Device is { } d) Live.Adopt(l, d, state);
             Send(Protocol.Event(Ops.EditorClosed, new { key = window.Key, state }));
