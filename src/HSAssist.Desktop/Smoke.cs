@@ -381,6 +381,20 @@ public static class Smoke
                         HSAssist.Server.OsuEndpoints.SetSettings(p, own);
                     }
                     // Sample formats: the set's hitsound files and their 5 ms problems per format.
+                    // The preview difficulty: a normal difficulty with the export's own hitsounds and green lines, no hsa- files.
+                    {
+                        var keptSettings = HSAssist.Server.OsuEndpoints.SettingsOf(p);
+                        HSAssist.Server.OsuEndpoints.SetSettings(p, keptSettings with { PreviewDifficulty = true });
+                        var (pv, _) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                        HSAssist.Server.OsuEndpoints.SetSettings(p, keptSettings);
+                        var previewFile = pv.Files.FirstOrDefault(f => f.Kind == "preview" && f.Action != "remove");
+                        string previewText = previewFile?.Source is { } src ? File.ReadAllText(src) : "";
+                        int greens = previewText.Split('\n').SkipWhile(l => l.Trim() != "[TimingPoints]").Skip(1).TakeWhile(l => l.Trim().Length > 0).Count(l => l.Split(',').ElementAtOrDefault(6) == "0");
+                        int hsaWritten = pv.Files.Count(f => f.Action != "remove" && f.Name.StartsWith("hsa-", StringComparison.OrdinalIgnoreCase));
+                        int hsaRemoved = pv.Files.Count(f => f.Action == "remove" && f.Name.StartsWith("hsa-", StringComparison.OrdinalIgnoreCase));
+                        Check($"preview difficulty: {pv.Preview?.Objects} circles for {pv.Export.Moments} hitsound moments, {greens} green lines, {hsaWritten} hsa- files written, {hsaRemoved} old ones to remove",
+                              pv.Preview is { } pr && pr.Objects == pv.Export.Moments && greens > 0 && hsaWritten == 0);
+                    }
                     // Mapset search: words in any order, punctuation ignored, the folder's id too.
                     {
                         string mapsetName = Path.GetFileName(HSAssist.Server.OsuEndpoints.SettingsOf(p).MapsetFolder ?? "");

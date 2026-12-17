@@ -154,7 +154,14 @@ public sealed class MapsetApplyTests : IDisposable
     {
         var plan = MapsetApply.Plan(Layers(), Options() with { PreviewDifficulty = true });
         Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "new", Kind: "preview" });
-        Assert.Contains(plan.Files, f => f.Kind == "preview" && f.Name.StartsWith("hsa-"));
+        // A normal difficulty: no hsa- files of its own; it plays the export's files, sets, indices and green-line volumes.
+        Assert.DoesNotContain(plan.Files, f => f.Action != "remove" && f.Name.StartsWith("hsa-"));
+        var preview = File.ReadAllText(plan.Files.Single(f => f.Kind == "preview" && f.Action == "new").Source!);
+        var hitsounds = File.ReadAllText(plan.Export.BeatmapPath);
+        string Section(string text, string name) => string.Join('\n', text.Split('\n').SkipWhile(l => l.Trim() != name).Skip(1).TakeWhile(l => l.Trim().Length > 0 && !l.StartsWith('[')));
+        Assert.Equal(Section(hitsounds, "[HitObjects]"), Section(preview, "[HitObjects]"));
+        Assert.Equal(Section(hitsounds, "[TimingPoints]"), Section(preview, "[TimingPoints]"));
+        Assert.Contains("Version:HSAssist preview", preview);
         Assert.DoesNotContain(MapsetApply.Plan(Layers(), Options()).Files, f => f.Kind == "preview");
     }
 

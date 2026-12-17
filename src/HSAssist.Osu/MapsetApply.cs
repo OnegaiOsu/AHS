@@ -194,7 +194,7 @@ public static class MapsetApply
 
         var warnings = new List<string>();
         var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings);
-        var preview = options.PreviewDifficulty ? PreviewExport.Run(layers, basePath, previewFolder) : null;
+        var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
         var files = PlanFiles(options.MapsetFolder, difficulties, difficultyFolder, export, hitsoundFolder, tickFiles, tickFolder, preview, previewFolder);
         var allWarnings = Warn(options, layers, export, check, difficulties, files, warnings,
@@ -338,23 +338,18 @@ public static class MapsetApply
 
         AddSamples(export.SampleFiles, hitsoundFolder, "sample");
         AddSamples(tickFiles, tickFolder, "tick sample");
+        string? previewName = preview is null ? null : Path.GetFileName(preview.BeatmapPath);
         if (preview is not null)
+            files.Add(new PlannedFile(previewName!, File.Exists(Path.Combine(mapset, previewName!)) ? "replace" : "new", "preview", preview.BeatmapPath));
+        // What earlier exports' previews left in the mapset: their hsa- sample files always (the preview
+        // plays the export's own files now), and the preview difficulty when it is off.
+        foreach (string path in Directory.EnumerateFiles(mapset))
         {
-            string name = Path.GetFileName(preview.BeatmapPath);
-            files.Add(new PlannedFile(name, File.Exists(Path.Combine(mapset, name)) ? "replace" : "new", "preview", preview.BeatmapPath));
-            AddSamples(preview.SampleFiles, previewFolder, "preview");
-        }
-        else
-        {
-            // What an earlier export's preview left in the mapset: its difficulty and its hsa- files.
-            foreach (string path in Directory.EnumerateFiles(mapset))
-            {
-                string name = Path.GetFileName(path);
-                bool previewMap = name.EndsWith($"[{PreviewExport.DefaultDifficultyName}].osu", StringComparison.OrdinalIgnoreCase);
-                bool previewSample = name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase)
-                                     && OsuFiles.SampleFormats.Contains(Path.GetExtension(name).ToLowerInvariant());
-                if (previewMap || previewSample) files.Add(new PlannedFile(name, "remove", "preview", null));
-            }
+            string name = Path.GetFileName(path);
+            bool previewMap = preview is null && name.EndsWith($"[{PreviewExport.DefaultDifficultyName}].osu", StringComparison.OrdinalIgnoreCase);
+            bool previewSample = name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase)
+                                 && OsuFiles.SampleFormats.Contains(Path.GetExtension(name).ToLowerInvariant());
+            if (previewMap || previewSample) files.Add(new PlannedFile(name, "remove", "preview", null));
         }
         return files;
     }
