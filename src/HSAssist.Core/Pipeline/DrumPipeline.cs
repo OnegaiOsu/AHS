@@ -8,11 +8,11 @@ using HSAssist.Core.Separation;
 namespace HSAssist.Core.Pipeline;
 
 /// <param name="DrumEnsemble">Separator id to weight for the drum stem; one entry means no ensemble.</param>
-/// <param name="KitSeparator">Separator id that splits the drum stem into kit pieces.</param>
+/// <param name="KitSeparator">Separator id that splits the drum stem into kit pieces; null: not installed, the drum stem stands in for every lane.</param>
 /// <param name="Shifts">Random-shift passes per separator (quality over speed when above 1).</param>
 public sealed record DrumPipelineOptions(
     IReadOnlyDictionary<string, double> DrumEnsemble,
-    string KitSeparator = ModelCatalog.DrumSep6,
+    string? KitSeparator = ModelCatalog.DrumSep6,
     int Shifts = 1,
     QuantizeOptions? Quantize = null);
 
@@ -124,9 +124,12 @@ public sealed class DrumPipeline : IDisposable
             finally { _drumSeparator.MemberSeparated -= Keep; }
         });
 
+        bool noKitModel = _options.KitSeparator is null;
         var kit = Stage(Stages[2], stageProgress => stems?.Kit
-            ?? (skip ? new StemSet([]) : (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator, _options.Shifts))
+            ?? (skip || noKitModel ? new StemSet([]) : (_kitSeparator ??= _catalog.CreateSeparator(_options.KitSeparator!, _options.Shifts))
                 .Separate(drums, stageProgress, cancellationToken)));
+        if (noKitModel && !skip && stems is null)
+            progress?.Report(new PipelineProgress(Stages[2], 1, "skipped: the kit-split pack is not installed"));
         if (skip)
         {
             progress?.Report(new PipelineProgress(Stages[1], 1, "skipped: imported without stems"));

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using HSAssist.Core;
 using HSAssist.Core.Inference;
+using HSAssist.Core.Packs;
 using HSAssist.Core.Pipeline;
 using HSAssist.Core.Platform;
 
@@ -46,7 +47,9 @@ public sealed record SavedProject(string Folder, string Song, string Name, strin
 /// <summary>The app's single-user state: models, the sample library, the open song and the running job.</summary>
 public sealed class AppState
 {
-    private readonly Lazy<DrumPipeline> _pipeline;
+    private DrumPipeline? _pipeline;
+    private string _pipelineKind = "";
+    private readonly object _pipelineGate = new();
 
     public AppState(AppPaths paths, IReadOnlyList<string> libraryRoots)
     {
@@ -55,13 +58,15 @@ public sealed class AppState
         NativeLibrarySetup.AddGpuLibraryFolders(gpuPackFolders: paths.GpuDirs);
         Sessions = new OnnxSessionFactory(Environment.GetEnvironmentVariable("HSASSIST_CPU") is { Length: > 0 } ? InferenceDevice.Cpu : InferenceDevice.Cuda);
         Models = new ModelCatalog(paths.ModelDirs, Sessions);
-        _pipeline = new Lazy<DrumPipeline>(() => new DrumPipeline(Models,
-            new DrumPipelineOptions(new Dictionary<string, double> { [ModelCatalog.HtDemucsDrums] = 1, [ModelCatalog.BsRoformerSw] = 1 })));
+        string manifest = Path.Combine(paths.InstallDir, PackManifest.FileName);
+        Packs = File.Exists(manifest) ? PackManifest.Load(manifest) : new PackManifest(1, []);
         Library = new SampleLibrary(libraryRoots);
         Stems = new StemCache(Path.Combine(OutputRoot, "stems"));
     }
 
     public AppPaths Paths { get; }
+    /// <summary>The downloadable components (packs.json beside the program).</summary>
+    public PackManifest Packs { get; }
     public OnnxSessionFactory Sessions { get; }
     public ModelCatalog Models { get; }
     /// <summary>Where derived files that can be rebuilt live (stems, sample shapes).</summary>
@@ -73,6 +78,35 @@ public sealed class AppState
 
     /// <summary>Where projects live, one folder each (the song's copy, its stems, the project files): Documents\HSAssist\Projects (out\app\projects from a checkout), or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>
     public string ProjectsRoot => Paths.ProjectsDir;
+
+    /// <summary>
+    /// The pipeline for the models installed now: the drum ensemble is HTDemucs plus BS-RoFormer when the kit-split
+    /// pack has the latter, HTDemucs alone otherwise, and with no DrumSep the drum stem is not split into kit pieces.
+    /// It is built again when a pack was installed since.
+    /// </summary>
+    private DrumPipeline PipelineNow()
+    {
+        lock (_pipelineGate)
+        {
+            bool bs = Models.Has(ModelCatalog.BsRoformerSw), kit = Models.Has(ModelCatalog.DrumSep6);
+            string kind = $"{bs}/{kit}";
+            if (_pipeline is not null && kind == _pipelineKind) return _pipeline;
+            _pipeline?.Dispose();
+            var ensemble = new Dictionary<string, double> { [ModelCatalog.HtDemucsDrums] = 1 };
+            if (bs) ensemble[ModelCatalog.BsRoformerSw] = 1;
+            _pipelineKind = kind;
+            return _pipeline = new DrumPipeline(Models, new DrumPipelineOptions(ensemble, KitSeparator: kit ? ModelCatalog.DrumSep6 : null));
+        }
+    }
+
+    /// <summary>What a failed open says when a model file is not there: which pack to download, or to reinstall.</summary>
+    public string MissingModelMessage(ModelMissingException e)
+    {
+        var pack = Packs.Packs.FirstOrDefault(p => p.Files.Any(f => f.Path.StartsWith(e.ModelId + "/", StringComparison.OrdinalIgnoreCase)));
+        return pack is null
+            ? $"A model file HSAssist needs ({e.ModelId}) is missing, so the song cannot be separated. Reinstalling HSAssist restores it."
+            : $"The {pack.Title} is not installed, so the song cannot be separated. Download it in Settings > Components.";
+    }
 
     private static readonly string[] SongExtensions = [".flac", ".mp3", ".wav", ".ogg", ".m4a", ".aac"];
 
@@ -219,8 +253,12 @@ public sealed class AppState
         {
             try
             {
-                Session = ProjectSession.Open(audioPath, outDir, _pipeline.Value, new SyncProgress<PipelineProgress>(job.Report),
+                Session = ProjectSession.Open(audioPath, outDir, PipelineNow(), new SyncProgress<PipelineProgress>(job.Report),
                                               Stems, CancellationToken.None);
+            }
+            catch (ModelMissingException ex)
+            {
+                job.Error = MissingModelMessage(ex);
             }
             catch (Exception ex)
             {
@@ -229,7 +267,7 @@ public sealed class AppState
             finally
             {
                 // The models (and their GPU memory) are only needed to open a song: let them go until the next one.
-                if (_pipeline.IsValueCreated) _pipeline.Value.ReleaseModels();
+                lock (_pipelineGate) _pipeline?.ReleaseModels();
                 job.Finished = true;
             }
         });

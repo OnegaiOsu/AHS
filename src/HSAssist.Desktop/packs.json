@@ -1,0 +1,71 @@
+{
+  "version": 1,
+  "packs": [
+    {
+      "id": "kit-split",
+      "title": "Kit-split pack (DrumSep and BS-RoFormer models)",
+      "kind": "models",
+      "description": "Splits the drum stem into kick, snare, toms, hats, ride and crash and cleans the drum stem with a second model. Without it new songs get the drum stem only (one waveform behind every lane).",
+      "disabled": "No download source is set up yet: these weights have no stated licence for redistribution, so none is bundled or re-hosted. Add a source URL here once the authors allow it.",
+      "files": [
+        {
+          "path": "drumsep6/drumsep_mdx23c_6stem.onnx",
+          "size": 437704024,
+          "sha256": "257ba0c285a25a292344d31c998976c15666aa3ec972ee58ed87f7cc36b78173",
+          "urls": []
+        },
+        {
+          "path": "bs_roformer_sw/bs_roformer_sw_fp32.onnx",
+          "size": 700419210,
+          "sha256": "09585bc2a70dec895ff8a2dd316314850cce4e620304eb46d6926a4e62d12461",
+          "urls": []
+        }
+      ]
+    },
+    {
+      "id": "gpu",
+      "title": "GPU pack (CUDA runtime)",
+      "kind": "gpu",
+      "description": "The NVIDIA CUDA 13 runtime libraries for GPU separation. Without it, separation runs on the CPU (slower). The cuDNN 9 files are added to this list once their source is decided.",
+      "disabled": "No download source is set up yet.",
+      "files": [
+        {
+          "path": "cudart64_13.dll",
+          "size": 555120,
+          "sha256": "7c50bf7f7398b5d1b654af19ff6a679988cf251cab677dbd8abac69fa1cce310",
+          "urls": []
+        },
+        {
+          "path": "cublas64_13.dll",
+          "size": 51571824,
+          "sha256": "b181c4ffb454840a49f802169d8826617841875607a2e2ba14ef9650e348c456",
+          "urls": []
+        },
+        {
+          "path": "cublasLt64_13.dll",
+          "size": 453003888,
+          "sha256": "182baf9b1846630c2462cccdae744367b8ff4d2965651deb41a2beefb53f1de5",
+          "urls": []
+        },
+        {
+          "path": "cufft64_12.dll",
+          "size": 290169456,
+          "sha256": "efa8c802536dc8f88f820f634ece5fe49e46b96a29f17f12754acf0ad2f222bb",
+          "urls": []
+        },
+        {
+          "path": "nvrtc64_130_0.dll",
+          "size": 94861936,
+          "sha256": "d9adefe6df8a585ddbfabeab4a3a374d7601faf32d31316df933be71bcb14240",
+          "urls": []
+        },
+        {
+          "path": "nvrtc-builtins64_132.dll",
+          "size": 4535408,
+          "sha256": "b1a3f27ae868e40b2fd6b846bae9488478d735b35fe96baf5d1808ebde2ff12f",
+          "urls": []
+        }
+      ]
+    }
+  ]
+}

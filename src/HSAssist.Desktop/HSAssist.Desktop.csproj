@@ -39,6 +39,11 @@
   </Target>
 
   <ItemGroup>
+    <!-- The downloadable packs (kit-split models, GPU libraries): ids, files, checksums and mirrors. -->
+    <Content Include="packs.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="HSAssist.Tests" />
   </ItemGroup>
 

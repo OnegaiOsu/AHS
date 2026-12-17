@@ -169,6 +169,7 @@ public sealed class SettingsDialog : Window
             ("Folders", Page(Heading("Folders"), Row("osu! Songs", songs), Row("Sample folders", samples, "Read when HSAssist starts."))),
             ("Recording", Page(Heading("Recording"), Row("Tap offset (ms)", offset, "Taps land this much earlier."))),
             ("Look", Page(Heading("Look"), Row("Theme", theme, "Applies on restart."))),
+            ("Components", ComponentsPage.Build(studio)),
         };
         var body = new ContentControl();
         var nav = new ListBox
