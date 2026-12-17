@@ -9,7 +9,7 @@ namespace HSAssist.Desktop;
 /// <summary>
 /// One theme's colour values. Every theme has the same token names (the HSAssist design system's),
 /// so the app switches theme by swapping values: <see cref="Graphite"/> (the default) is a lighter neutral
-/// grey with the blue accent, <see cref="Dark"/> the design system as published.
+/// grey with gold highlights, <see cref="Dark"/> the design system as published (blue accent).
 /// </summary>
 public sealed record Palette(
     string Id, string Name, ThemeVariant Variant,
@@ -30,15 +30,15 @@ public sealed record Palette(
         Groups: ["#164547", "#4d391e", "#29452f", "#49344e", "#3a3956", "#54332d"],
         KeyRoot: "#22304a", KeyIn: "#1d1f23", KeyInBlack: "#16181b", KeyOut: "#050506");
 
-    /// <summary>A lighter neutral grey (as Live's default look), with the blue accent instead of gold: the default.</summary>
+    /// <summary>A lighter neutral grey with gold highlights, as Live's default look: the default. Doubt (flag) turns orange so it never reads as a highlight.</summary>
     public static readonly Palette Graphite = new("graphite", "Graphite", ThemeVariant.Dark,
         Bg: "#262626", Surface: "#313131", SurfaceRaised: "#3d3d3d", SurfaceHover: "#494949", Sunken: "#2a2a2a", PadOff: "#2e2e2e", PadOffAlt: "#343434",
         Line: "#1e1e1e", LineStrong: "#8a8a8a", Ink: "#f0f0f0", InkMuted: "#c2c2c2", InkFaint: "#ababab",
-        Accent: "#8db8ff", AccentHover: "#a9c9ff", AccentSoft: "#34435e", OnAccent: "#0a111f",
-        Flag: "#ffb245", FlagSoft: "#5a4422", Error: "#ff8f82", ErrorSoft: "#5c3632", Positive: "#72dcb1", PositiveSoft: "#2c4a3d",
+        Accent: "#f2b450", AccentHover: "#ffc76a", AccentSoft: "#574729", OnAccent: "#1c1407",
+        Flag: "#ff7a45", FlagSoft: "#5a2f1e", Error: "#ff7b7b", ErrorSoft: "#5c2a2a", Positive: "#72dcb1", PositiveSoft: "#2c4a3d",
         Record: "#ff6b5f", Original: "#a7b3bf", OnLane: "#0f1216",
         Groups: ["#2f5658", "#5e4a2e", "#3d5a43", "#5b4760", "#4b4a68", "#66453f"],
-        KeyRoot: "#3e4c66", KeyIn: "#3a3a3a", KeyInBlack: "#333333", KeyOut: "#222222");
+        KeyRoot: "#5a4b2c", KeyIn: "#3a3a3a", KeyInBlack: "#333333", KeyOut: "#222222");
 
     public static readonly Palette[] All = [Dark, Graphite];
 
@@ -101,7 +101,7 @@ public static class Look
     /// <summary>The piano roll's keyboard: white and black keys, as on a real keyboard in every theme.</summary>
     public static readonly Color KeyboardWhite = C("#d4d7db"), KeyboardBlack = C("#1b1c1e");
 
-    /// <summary>A MIDI track's colour (violet: not the accent's blue, so a track never reads as selected).</summary>
+    /// <summary>A MIDI track's colour (violet: neither theme's accent, so a track never reads as selected).</summary>
     public static readonly Color MidiDefault = C("#c6a7eb");
     public static readonly IBrush MidiBrush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(MidiDefault);
 
