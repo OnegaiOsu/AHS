@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using HSAssist.Core;
-using HSAssist.Core.Audio;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
 

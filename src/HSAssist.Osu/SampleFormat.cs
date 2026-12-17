@@ -13,8 +13,6 @@ public sealed record SampleFormat(string Kind = "wav", int SampleRate = 0, bool 
     /// <summary>The file as it is (a lone source copied, mixes at their own rate).</summary>
     public bool Untouched => Kind == "wav" && SampleRate == 0 && !Mono;
 
-    public string Extension => Kind switch { "mp3" => ".mp3", "ogg" => ".ogg", _ => ".wav" };
-
     /// <summary>Vorbis's nominal bit rate at a quality, per channel pair at 44.1 kHz (libvorbis's table).</summary>
     public static double OggKbps(double quality) =>
         Interpolate(quality, [(0, 64), (0.1, 80), (0.2, 96), (0.3, 112), (0.4, 128), (0.5, 160), (0.6, 192), (0.7, 224), (0.8, 256), (0.9, 320), (1.0, 500)]);

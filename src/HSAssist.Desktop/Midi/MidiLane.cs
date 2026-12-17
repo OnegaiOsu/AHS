@@ -1,4 +1,3 @@
-using Avalonia;
 using Avalonia.Input;
 using HSAssist.Core.Beats;
 using HSAssist.Desktop.Timeline;
@@ -17,8 +16,6 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
 {
     private const float Header = 12, Edge = 6;
     private (string Mode, MidiClip Original, double DownX, double DownTime, bool Moved, MidiClip Draft, bool Copy)? _drag;
-
-    public string TrackId => trackId;
 
     private MidiTrack? Track => store.Track(trackId);
 

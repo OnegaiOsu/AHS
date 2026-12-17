@@ -1,6 +1,5 @@
 using HSAssist.Core.Drums;
 using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
 using HSAssist.Core.Refinement;
 using HSAssist.Osu;
 using HSAssist.Plugins;

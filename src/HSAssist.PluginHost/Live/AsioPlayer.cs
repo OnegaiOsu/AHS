@@ -10,9 +10,6 @@ internal sealed class AsioPlayer(AsioDevice device, int? bufferFrames) : IWavePl
 {
     private bool _stopRequested;
 
-    /// <summary>The buffer asked of the driver (null: its preferred one).</summary>
-    public int? RequestedBuffer => bufferFrames;
-
     /// <summary>The driver asked the host to reset (it changed or refused its buffer). Raised on the driver's thread.</summary>
     public event Action? ResetRequested;
 

@@ -1,5 +1,4 @@
 using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Models;
 using HSAssist.Core.Separation;
@@ -15,7 +14,6 @@ public sealed class ModelCatalog
     public const string BeatThis = "beat_this";
     public const string HtDemucsDrums = "htdemucs_ft_drums";
     public const string BsRoformerSw = "bs_roformer_sw";
-    public const string DrumSep4 = "drumsep";
     public const string DrumSep6 = "drumsep6";
 
     private readonly string _root;

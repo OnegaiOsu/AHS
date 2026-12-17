@@ -262,8 +262,6 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         return null;
     }
 
-    public bool DeviceOpen => _output is not null;
-
     /// <summary>Told how far a bounce is (0..1), every few thousand frames.</summary>
     public static Action<double>? Progress { get; set; }
 

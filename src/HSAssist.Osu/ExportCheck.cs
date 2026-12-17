@@ -1,4 +1,3 @@
-using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.BeatmapHelper.Serialization;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 

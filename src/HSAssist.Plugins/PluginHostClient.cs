@@ -29,7 +29,6 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     private Process? _process;
     private NamedPipeServerStream? _pipe;
     private StreamWriter? _writer;
-    private Task? _reader;
     private int _nextId;
     private volatile bool _connected;
 
@@ -163,7 +162,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             _writer = new StreamWriter(pipe, utf8, 1 << 16, leaveOpen: true) { NewLine = "\n" };
             var reader = new StreamReader(pipe, utf8, false, 1 << 16, leaveOpen: true);
             _connected = true;
-            _reader = Task.Run(() => ReadLoop(reader, process));
+            _ = Task.Run(() => ReadLoop(reader, process));
         }
         finally
         {

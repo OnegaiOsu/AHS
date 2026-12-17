@@ -1,8 +1,4 @@
-using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Layout;
-using Avalonia.Media;
-using HSAssist.Server;
 
 namespace HSAssist.Desktop;
 
@@ -12,8 +8,6 @@ namespace HSAssist.Desktop;
 /// </summary>
 public sealed class ProjectView : Grid
 {
-    private readonly Studio _studio;
-
     /// <summary>
     /// The least the open project's layout is given (in the window's own pixels, before the UI size): the
     /// browser, the divide, and the arrangement (a lane head and room for its track) across; the
@@ -25,7 +19,6 @@ public sealed class ProjectView : Grid
 
     public ProjectView(Studio studio, Func<double> cursor, Action<double> setCursor)
     {
-        _studio = studio;
         ColumnDefinitions = new ColumnDefinitions("270,4,*");
         RowDefinitions = new RowDefinitions("*,4,230");
         ColumnDefinitions[0].MinWidth = BrowserMinimum;

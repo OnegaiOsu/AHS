@@ -1,6 +1,5 @@
 using HSAssist.Plugins;
 using NAudio.Vst3;
-using Xunit;
 
 namespace HSAssist.PluginHost.Tests;
 

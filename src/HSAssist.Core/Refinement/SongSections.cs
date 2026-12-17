@@ -51,26 +51,6 @@ public sealed class SongSections
         _sections.Insert(i + 1, new Section(bar, section.LastBar, name ?? $"{section.Name} (2)"));
     }
 
-    /// <summary>Joins section <paramref name="index"/> with the one after it, keeping the first one's name.</summary>
-    public void MergeWithNext(int index)
-    {
-        if (index < 0 || index + 1 >= _sections.Count) throw new ArgumentOutOfRangeException(nameof(index));
-        _sections[index] = _sections[index] with { LastBar = _sections[index + 1].LastBar };
-        _sections.RemoveAt(index + 1);
-    }
-
-    /// <summary>Moves the cut in front of section <paramref name="index"/> so that section starts at <paramref name="firstBar"/>.</summary>
-    public void MoveCut(int index, int firstBar)
-    {
-        if (index <= 0 || index >= _sections.Count) throw new ArgumentOutOfRangeException(nameof(index));
-        var before = _sections[index - 1];
-        var section = _sections[index];
-        if (firstBar <= before.FirstBar || firstBar > section.LastBar)
-            throw new ArgumentOutOfRangeException(nameof(firstBar), "A cut must leave both sections at least one bar long.");
-        _sections[index - 1] = before with { LastBar = firstBar - 1 };
-        _sections[index] = section with { FirstBar = firstBar };
-    }
-
     public void Rename(int index, string name) => _sections[index] = _sections[index] with { Name = name };
 
     private void Validate()

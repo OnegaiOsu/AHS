@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using HSAssist.Core.Drums;
 using HSAssist.Server;
 
 namespace HSAssist.Desktop;

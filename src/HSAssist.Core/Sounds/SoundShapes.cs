@@ -1,4 +1,3 @@
-using HSAssist.Core.Audio;
 using HSAssist.Core.Refinement;
 
 namespace HSAssist.Core.Sounds;

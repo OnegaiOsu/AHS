@@ -1008,14 +1008,6 @@ public sealed class TimelinePanel : Grid
         return item;
     }
 
-    private static ToggleButton Toggle(string label, string tip, bool on, Action toggle)
-    {
-        var b = new ToggleButton { Content = label, IsChecked = on, Padding = new Thickness(6, 0), FontSize = 11, MinWidth = 22, Height = 20 };
-        ToolTip.SetTip(b, tip);
-        b.Click += (_, _) => toggle();
-        return b;
-    }
-
     /// <summary>A lane edit (one undo step), then the lanes are built again.</summary>
     private void Run(Action<HSAssist.Server.ProjectSession> change)
     {

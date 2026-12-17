@@ -1278,7 +1278,7 @@ public static class Smoke
     /// transport bar's groups must not overlap or leave the bar, and the window must stop at its minimum; the
     /// first and the last picture of each size are saved.
     /// </summary>
-    private static async void LayoutCheck(MainWindow window, Studio studio, Action<string> line, string folder, Action done)
+    private static async void LayoutCheck(MainWindow window, Action<string> line, string folder, Action done)
     {
         try
         {
@@ -1457,7 +1457,7 @@ public static class Smoke
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_LAYOUTCHECK") is { Length: > 0 } pictures)
                 {
-                    LayoutCheck(window, studio, Line, pictures, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    LayoutCheck(window, Line, pictures, () => { File.WriteAllLines(log, lines); window.Close(); });
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_PLAYCHECK") is { Length: > 0 })

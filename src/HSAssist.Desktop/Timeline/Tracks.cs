@@ -1,9 +1,7 @@
-using Avalonia;
 using Avalonia.Media;
 using HSAssist.Core.Beats;
 using HSAssist.Core.Drums;
 using HSAssist.Core.Refinement;
-using HSAssist.Server;
 using SkiaSharp;
 
 namespace HSAssist.Desktop.Timeline;
@@ -96,15 +94,6 @@ public sealed class LaneTrack : SkiaControl
     }
 
     public InstrumentEntry Lane { get; }
-
-    /// <summary>A clip's name strip (Live's clip title bar), shown when the lane is tall enough for it.</summary>
-    public const float StripHeight = 13;
-
-    /// <summary>
-    /// No strip: a lane is one clip over the whole song, not split at the sections (they show on the
-    /// ruler). Kept as a switch so the layout code stays in one place.
-    /// </summary>
-    public static bool HasStrip(float height) => false;
 
     /// <summary>A hit's box: a grid cell wide (between 4 and 14 px).</summary>
     public static float HitWidth(int division, double pps, double beatSeconds) =>
@@ -215,8 +204,6 @@ public sealed class LaneTrack : SkiaControl
         }
         using var box = new SKPaint { Color = colour.WithAlpha(22) };
         using var edge = new SKPaint { Color = Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
-        bool strip = HasStrip(h);
-        float top = strip ? StripHeight : 0;
         Paints.Grid(c, grid, start, pps, w, h, division);
         // One clip over the whole song (not split at the sections, which show on the ruler).
         if (plan.Count > 0)
@@ -231,15 +218,15 @@ public sealed class LaneTrack : SkiaControl
         }
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
         using var gap = new SKPaint { Color = Paints.Sunken, IsAntialias = false };
-        float full = h - 8 - top;
+        float full = h - 8;
         foreach (var hit in hits)
         {
             float x = (float)((hit.OutputTime - start) * pps);
             if (x < -width || x > w + 1) continue;
             fill.Color = hit.Silent ? colour.WithAlpha(70) : colour;
             float height = Math.Max(4, full * (float)(0.4 + 0.6 * hit.Velocity));
-            c.DrawRect(x, top + 4 + full - height, width, height, fill);
-            c.DrawRect(x + width - 1, top + 4 + full - height, 1, height, gap);      // neighbours stay apart
+            c.DrawRect(x, 4 + full - height, width, height, fill);
+            c.DrawRect(x + width - 1, 4 + full - height, 1, height, gap);      // neighbours stay apart
         }
     }
 
@@ -268,13 +255,6 @@ public sealed class LaneTrack : SkiaControl
             return;
         }
         if (!point.Properties.IsLeftButtonPressed) return;
-        if (HasStrip((float)Bounds.Height) && point.Position.Y < StripHeight && _studio.Project?.BarPlan().FirstOrDefault(s => t >= s.Start && t < s.End) is { } clip)
-        {
-            // A clip's name strip selects that clip (its section on this lane), as clicking a clip's title in Live.
-            _editing.Select(new Span(Math.Max(0, clip.Start), Math.Min(_view.Duration, clip.End)), [Lane.Id]);
-            e.Handled = true;
-            return;
-        }
         e.Pointer.Capture(this);
         e.Handled = true;
         if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Hit = near }; return; }

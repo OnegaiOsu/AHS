@@ -352,7 +352,6 @@ public sealed class PianoRoll : SkiaControl
         }
         else base.OnPointerWheelChanged(e);
     }
-    public void ZoomBars(double factor) { _bars = Math.Clamp((int)Math.Round(_bars * factor), 1, 64); InvalidateVisual(); }
 
     public void CentreOnNotes()
     {

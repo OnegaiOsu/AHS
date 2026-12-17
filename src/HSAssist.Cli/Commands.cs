@@ -1,14 +1,10 @@
 using System.Diagnostics;
 using System.Text.Json;
-using HSAssist.Core;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Midi;
 using HSAssist.Core.Evaluation;
 using HSAssist.Core.Inference;
 using HSAssist.Core.Pipeline;
-using HSAssist.Core.Separation;
 
 namespace HSAssist.Cli;
 
@@ -73,9 +69,6 @@ public static partial class Commands
         AudioFile.WriteWav(Path.Combine(outDir, "beats_click.wav"), BeatStage.RenderClicks(mix, grid));
         Console.WriteLine($"  wrote {outDir}");
     }
-
-    private const string DecodeStage = "Decode audio";
-    private const string WriteStage = "Write MIDI and audio";
 
     private static Dictionary<string, BeatScore> ScoreAgainst(OsuTimingReference reference, BeatAnalysis beats)
     {

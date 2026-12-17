@@ -23,7 +23,6 @@ public static class MelFeatures
         .Select(i => 0.5 - 0.5 * Math.Cos(2 * Math.PI * i / NFft)).ToArray();
 
     public static int FrameOf(double seconds) => (int)Math.Round(seconds / FrameSeconds);
-    public static double TimeOf(int frame) => frame * FrameSeconds;
 
     /// <summary>Mel magnitude spectrogram of <paramref name="audio"/> (any rate, any channels).</summary>
     public static MelSpectrogram Compute(AudioBuffer audio) =>

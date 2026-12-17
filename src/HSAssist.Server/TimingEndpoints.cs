@@ -1,4 +1,3 @@
-using System.Text.Json;
 using HSAssist.Core.Beats;
 using HSAssist.Osu;
 
@@ -10,23 +9,6 @@ namespace HSAssist.Server;
 /// </summary>
 public static class TimingEndpoints
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
-
-    private static object View(ProjectSession p, TimingMap? timing)
-    {
-        var shown = timing ?? TimingMap.FromBeatGrid(p.DetectedGrid);
-        return new
-        {
-            timing = shown,
-            following = timing is null ? "detected" : timing.Source,
-            candidates = p.OsuTimingCandidates(),
-            scores = Scores(p, shown),
-            hits = p.Hits.Count(h => !h.Silent),
-            offGrid = p.Hits.Count(h => !h.Silent && h.Flag == "off-grid"),
-            duration = p.Mix.DurationSeconds,
-        };
-    }
 
     /// <summary>Takes a difficulty's red lines, with the audio offset estimated from the detected beats (0 when unclear).</summary>
     public static void Lift(ProjectSession p, string path)

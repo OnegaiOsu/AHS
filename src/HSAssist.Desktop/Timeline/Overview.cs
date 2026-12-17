@@ -1,4 +1,3 @@
-using HSAssist.Server;
 using SkiaSharp;
 
 namespace HSAssist.Desktop.Timeline;

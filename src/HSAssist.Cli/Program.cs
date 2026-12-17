@@ -1,9 +1,6 @@
 using System.Diagnostics;
 using HSAssist.Cli;
-using System.Globalization;
-using HSAssist.Core.Drums;
 using HSAssist.Core.Inference;
-using HSAssist.Core.Pipeline;
 
 var arguments = CommandLine.Parse(args);
 if (arguments.Command == "osu")

@@ -196,9 +196,8 @@ public static class MapsetApply
         var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings);
         var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
-        var files = PlanFiles(options.MapsetFolder, difficulties, difficultyFolder, export, hitsoundFolder, tickFiles, tickFolder, preview, previewFolder);
-        var allWarnings = Warn(options, layers, export, check, difficulties, files, warnings,
-            hitsoundFolder, tickFolder, previewFolder);
+        var files = PlanFiles(options.MapsetFolder, difficulties, difficultyFolder, export, hitsoundFolder, tickFiles, tickFolder, preview);
+        var allWarnings = Warn(options, export, check, difficulties, files, warnings);
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
     }
 
@@ -314,7 +313,7 @@ public static class MapsetApply
 
     private static List<PlannedFile> PlanFiles(string mapset, IReadOnlyList<DifficultyPlan> difficulties, string difficultyFolder,
         StandardExportResult export, string hitsoundFolder, IReadOnlyList<string> tickFiles, string tickFolder,
-        PreviewExportResult? preview, string previewFolder)
+        PreviewExportResult? preview)
     {
         var files = new List<PlannedFile>();
         foreach (var d in difficulties.Where(d => d.WillWrite))
@@ -354,9 +353,9 @@ public static class MapsetApply
         return files;
     }
 
-    private static List<ApplyWarning> Warn(ApplyOptions options, IReadOnlyList<OsuLayer> layers, StandardExportResult export,
+    private static List<ApplyWarning> Warn(ApplyOptions options, StandardExportResult export,
         ExportCheckResult check, IReadOnlyList<DifficultyPlan> difficulties, IReadOnlyList<PlannedFile> files,
-        List<string> tickWarnings, string hitsoundFolder, string tickFolder, string previewFolder)
+        List<string> tickWarnings)
     {
         var warnings = new List<ApplyWarning>();
 

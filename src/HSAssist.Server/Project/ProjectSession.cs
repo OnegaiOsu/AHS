@@ -5,8 +5,6 @@ using HSAssist.Core.Drums;
 using HSAssist.Core.Midi;
 using HSAssist.Core.Pipeline;
 using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
 
 namespace HSAssist.Server;
 
@@ -19,7 +17,6 @@ namespace HSAssist.Server;
 public sealed partial class ProjectSession
 {
     private const int MaxHistory = 100;
-    public const string TranscribedName = TranscribedHitsFile.Name;
 
     private readonly object _gate = new();
     private readonly StemCache _cache;

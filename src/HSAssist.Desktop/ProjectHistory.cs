@@ -39,9 +39,6 @@ public sealed class ProjectHistory
         _timer.Start();
     }
 
-    public int UndoCount => _undo.Count + (_pending ? 1 : 0);
-    public int RedoCount => _redo.Count;
-
     /// <summary>A project opened (or closed): its history starts empty.</summary>
     public void Reset()
     {

@@ -140,9 +140,6 @@ public sealed class SampleLibrary
     }
 
 
-    /// <summary>The tags a WAV gets from its file and folder names (for samples outside the library too).</summary>
-    public static string[] TagsOf(string path) => ToEntry(path).Tags;
-
     private static SampleEntry ToEntry(string path)
     {
         string name = System.IO.Path.GetFileNameWithoutExtension(path);

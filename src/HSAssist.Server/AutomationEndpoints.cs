@@ -1,8 +1,5 @@
 using HSAssist.Core.Drums;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using HSAssist.Core.Automation;
-using HSAssist.Core.Refinement;
 using HSAssist.Osu;
 
 namespace HSAssist.Server;
@@ -14,11 +11,6 @@ namespace HSAssist.Server;
 /// </summary>
 public static class AutomationEndpoints
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
-    {
-        Converters = { new JsonStringEnumConverter() },
-    };
-
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, AutomationFile.DefaultName);
 
     private static readonly object PanGate = new();
@@ -75,18 +67,6 @@ public static class AutomationEndpoints
             file.Save(PathOf(p));
         }
     }
-
-    private static object View(ProjectSession p) => new
-    {
-        lanes = AutomationFile.Load(PathOf(p)).Lanes,
-        devices = AutomationFile.Load(PathOf(p)).Devices,
-        ranges = Enum.GetValues<AutomationParameter>().ToDictionary(x => x.ToString(), x =>
-        {
-            var (min, max, @default, step) = AutomationFile.Range(x);
-            return new { min, max, @default, step };
-        }),
-        budget = Budget(p),
-    };
 
     /// <summary>The budget meter (D6): distinct sounds per lane, and what the export would need in all.</summary>
     public static AutomationBudget BudgetOf(ProjectSession p) => (AutomationBudget)Budget(p);

@@ -1,8 +1,4 @@
 using Mapping_Tools.Core.BeatmapHelper;
-using Mapping_Tools.Core.HitsoundStuff;
-using Mapping_Tools.Core.Tools.HitsoundStudio;
-using MtHitsound = Mapping_Tools.Core.BeatmapHelper.Enums.Hitsound;
-using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
 namespace HSAssist.Osu;
 

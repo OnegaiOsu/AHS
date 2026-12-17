@@ -4,7 +4,6 @@ using HSAssist.Core.Automation;
 using HSAssist.Server;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;

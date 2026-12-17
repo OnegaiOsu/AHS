@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using HSAssist.Osu;
 using HSAssist.Server;
@@ -58,8 +57,6 @@ public sealed class ExportDialog : Window
         _planned = false;
         Build();
     }
-
-    private static TextBlock H(string text) => Look.Label(text, 15, FontWeight.SemiBold);
 
     /// <summary>One section as a card: its title (and an optional note beside it) over its rows.</summary>
     private static Border Card(string title, string? note, params Control[] rows)

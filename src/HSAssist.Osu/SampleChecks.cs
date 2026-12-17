@@ -27,13 +27,12 @@ public static class SampleChecks
 
         var problems = new List<string>();
         double lengthMs = 1000.0 * audio.Length / audio.SampleRate;
-        int peakAt = 0;
         float peak = 0;
         for (int c = 0; c < audio.ChannelCount; c++)
         {
             var data = audio.Channels[c];
             for (int i = 0; i < data.Length; i++)
-                if (Math.Abs(data[i]) > peak) { peak = Math.Abs(data[i]); peakAt = i; }
+                if (Math.Abs(data[i]) > peak) peak = Math.Abs(data[i]);
         }
 
         if (peak == 0)
