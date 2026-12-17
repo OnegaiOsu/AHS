@@ -100,8 +100,11 @@ public sealed class LaneTrack : SkiaControl
     /// <summary>A clip's name strip (Live's clip title bar), shown when the lane is tall enough for it.</summary>
     public const float StripHeight = 13;
 
-    /// <summary>The strip shows at this lane height and up (a folded lane is all hits).</summary>
-    public static bool HasStrip(float height) => height >= 40;
+    /// <summary>
+    /// No strip: a lane is one clip over the whole song, not split at the sections (they show on the
+    /// ruler). Kept as a switch so the layout code stays in one place.
+    /// </summary>
+    public static bool HasStrip(float height) => false;
 
     /// <summary>A hit's box: a grid cell wide (between 4 and 14 px).</summary>
     public static float HitWidth(int division, double pps, double beatSeconds) =>
@@ -234,26 +237,16 @@ public sealed class LaneTrack : SkiaControl
         bool strip = HasStrip(h);
         float top = strip ? StripHeight : 0;
         Paints.Grid(c, grid, start, pps, w, h, division);
-        // One clip per section, as Live draws clips: a name strip in the lane's colour over a tinted body.
-        using var bar = new SKPaint { Color = colour.WithAlpha(110) };
-        using var name = new SKPaint { Color = Paints.Ink, IsAntialias = true };
-        foreach (var s in plan)
+        // One clip over the whole song (not split at the sections, which show on the ruler).
+        if (plan.Count > 0)
         {
-            float x0 = (float)((Math.Max(0, s.Start) - start) * pps), x1 = (float)((s.End - start) * pps);
-            if (x1 < 0 || x0 > w) continue;
-            c.DrawRect(x0 + 1, 1, x1 - x0 - 2, h - 2, box);
-            if (strip)
+            float x0 = (float)((Math.Max(0, plan[0].Start) - start) * pps), x1 = (float)((plan[^1].End - start) * pps);
+            if (x1 >= 0 && x0 <= w)
             {
-                c.DrawRect(x0 + 1, 1, x1 - x0 - 2, StripHeight - 1, bar);
-                if (x1 - x0 > 24)
-                {
-                    c.Save();
-                    c.ClipRect(new SKRect(x0 + 1, 0, x1 - 3, StripHeight));
-                    c.DrawText(s.Name, Math.Max(x0, 0) + 4, StripHeight - 3, Paints.Small, name);
-                    c.Restore();
-                }
+                x0 = Math.Max(x0, -2); x1 = Math.Min(x1, w + 2);
+                c.DrawRect(x0 + 1, 1, x1 - x0 - 2, h - 2, box);
+                c.DrawRect(x0 + 0.5f, 0.5f, x1 - x0 - 1, h - 1, edge);
             }
-            c.DrawRect(x0 + 0.5f, 0.5f, x1 - x0 - 1, h - 1, edge);
         }
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
         using var gap = new SKPaint { Color = Paints.Sunken, IsAntialias = false };

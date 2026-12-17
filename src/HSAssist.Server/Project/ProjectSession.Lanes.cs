@@ -84,11 +84,34 @@ public sealed partial class ProjectSession
         });
     }
 
+    /// <summary>
+    /// A copy of a lane right under it, as Live duplicates a track: its hits, samples, level, note and
+    /// colour (its devices, automation, pan and trims are copied by <see cref="LaneCopy"/>). One undo step.
+    /// </summary>
     public string DuplicateInstrument(string id)
     {
         var entry = Entry(id);
-        int n = Lanes.Count(l => l.Type == entry.Type) + 1;
-        return AddInstrument(entry.Type, entry.Name is { } name ? $"{name} {n}" : null, entry.Note, entry.Colour);
+        lock (_gate)
+        {
+            string type = entry.Type, copy = type;
+            for (int n = 2; Lanes.Any(l => l.Id.Equals(copy, StringComparison.OrdinalIgnoreCase)); n++) copy = $"{type}-{n}";
+            string label = entry.Name ?? (char.ToUpperInvariant(type[0]) + type[1..]);
+            int count = Lanes.Count(l => l.Type == type) + 1;
+            var added = new InstrumentEntry { Id = copy, Type = type, Name = $"{label} {count}", Note = entry.Note, Colour = entry.Colour };
+            Edit($"Duplicate {label}", () =>
+            {
+                var lanes = Lanes.ToList();
+                lanes.Insert(lanes.FindIndex(l => l.Id == entry.Id) + 1, added);
+                Refine.InstrumentLanes = lanes;
+                Refine.Instruments = null;
+                if (Refine.Corrections.TryGetValue(entry.Id, out var hits))
+                    Refine.Corrections[copy] = new LaneCorrections { Hits = [.. hits.Hits] };
+                if (Refine.LaneSamples.TryGetValue(entry.Id, out var samples)) Refine.LaneSamples[copy] = [.. samples];
+                if (Refine.AutoSamples.TryGetValue(entry.Id, out var auto)) Refine.AutoSamples[copy] = auto;
+                if (Refine.Levels?.TryGetValue(entry.Id, out double level) == true) Refine.Levels[copy] = level;
+            });
+            return copy;
+        }
     }
 
     /// <summary>A lane's own colour (#RRGGBB), or null for its type's.</summary>

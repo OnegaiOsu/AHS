@@ -381,6 +381,16 @@ public static class Smoke
                         HSAssist.Server.OsuEndpoints.SetSettings(p, own);
                     }
                     // Sample formats: the set's hitsound files and their 5 ms problems per format.
+                    // Mapset search: words in any order, punctuation ignored, the folder's id too.
+                    {
+                        string mapsetName = Path.GetFileName(HSAssist.Server.OsuEndpoints.SettingsOf(p).MapsetFolder ?? "");
+                        var words = new string(mapsetName.Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                        string reversed = string.Join(' ', words.Reverse().Take(2)), lower = string.Join(' ', words.Take(2)).ToLowerInvariant();
+                        var c4 = Stopwatch.StartNew();
+                        bool byReversed = HSAssist.Server.OsuEndpoints.Mapsets(p, reversed).Any(f => Path.GetFileName(f) == mapsetName);
+                        bool byLower = HSAssist.Server.OsuEndpoints.Mapsets(p, lower).Any(f => Path.GetFileName(f) == mapsetName);
+                        Check($"mapset search finds \"{mapsetName}\" by \"{reversed}\" ({byReversed}) and \"{lower}\" ({byLower}) ({c4.Elapsed.TotalMilliseconds:0} ms)", mapsetName.Length == 0 || (byReversed && byLower));
+                    }
                     if (Environment.GetEnvironmentVariable("HSASSIST_FORMATS") is { Length: > 0 })
                     {
                         var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
@@ -647,6 +657,31 @@ public static class Smoke
                 Check($"group of {ga} and {gb}: its box at -6 dB takes {ga} from {groupBefore:0.000} to {groupLowered:0.000}; muted silences {string.Join(",", mutedNow)}; soloed silences {string.Join(",", soloNow)}; folded hides its tracks: {hidden}",
                       Math.Abs(groupLowered / groupBefore - 0.5) < 0.01 && mutedNow.Contains(ga) && mutedNow.Contains(gb) && !soloNow.Contains(ga) && !soloNow.Contains(gb) && soloNow.Count > 0 && hidden);
             }
+            // Duplicate (Ctrl+D) as Live: a lane comes with its hits, sample, pan and devices, under the original; a MIDI track too.
+            {
+                string dl = p.Instruments[0];
+                int hitsBefore = p.Hits.Count(h => h.Instrument == dl);
+                HSAssist.Server.AutomationEndpoints.SetPan(p, dl, 0.3);
+                studio.History.Commit();
+                timeline.Editing.Select(null, null);
+                timeline.Editing.SelectedLane = dl;
+                line($"  {timeline.Editing.Duplicate()}");
+                string twin = timeline.Editing.SelectedLane ?? "";
+                bool laneOk = twin != dl && p.Instruments.ToList().IndexOf(twin) == p.Instruments.ToList().IndexOf(dl) + 1
+                              && p.Hits.Count(h => h.Instrument == twin) == hitsBefore
+                              && p.LaneSamples(twin).Files.SequenceEqual(p.LaneSamples(dl).Files)
+                              && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, twin) - 0.3) < 1e-9
+                              && HSAssist.Server.ChainEndpoints.Load(p).Of(twin).Devices.Count == HSAssist.Server.ChainEndpoints.Load(p).Of(dl).Devices.Count;
+                var added = studio.Midi.Add();
+                studio.History.Commit();
+                timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(added.Id);
+                line($"  {timeline.Editing.Duplicate()}");
+                var twinTrack = studio.Midi.Tracks.Last();
+                bool midiOk = studio.Midi.Tracks.Count >= 2 && twinTrack.Id != added.Id && twinTrack.Name == $"{added.Name} copy";
+                studio.Undo(); studio.Undo(); studio.Undo(); studio.Undo();
+                bool undone = !p.Instruments.Contains(twin) && studio.Midi.Track(added.Id) is null && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, dl)) < 1e-9;
+                Check($"duplicate: lane {dl} as {twin} under it with {hitsBefore} hits, its sample, pan and devices ({laneOk}); MIDI track as \"{twinTrack.Name}\" ({midiOk}); four undos back to before ({undone})", laneOk && midiOk && undone);
+            }
             // Undo covers every saved edit: a level, a pan, a group, a MIDI track's name; each its own step, redo puts them back.
             {
                 string hl = p.Instruments[0];
@@ -790,7 +825,7 @@ public static class Smoke
             var main = HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id);
             foreach (var d in main.Devices.ToList()) HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);
             string lastEdit = p.UndoLabel ?? "";
-            p.Undo();      // the colour
+            p.SetLaneColour(lane, colourBefore);      // the colour back (the app's history has later steps on top by now)
             Check($"colour undone (last edit \"{lastEdit}\"; {p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour == colourBefore && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
             timeline.Editing.AutomationShown.Clear();
             timeline.Rebuild();

@@ -479,7 +479,20 @@ public sealed class TimelinePanel : Grid
             Editing.SelectedLane = lane;
             Rebuild();
         };
-        head.ContextMenu = new ContextMenu { ItemsSource = GroupItems(lane).ToArray() };
+        // The same menu as a sample lane's (the colour is picked by clicking the colour strip).
+        head.ContextMenu = new ContextMenu
+        {
+            ItemsSource = new[]
+            {
+                Item("Rename…", async () =>
+                {
+                    if (TopLevel.GetTopLevel(this) is not Window owner) return;
+                    if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } n) { _studio.Midi.Rename(track.Id, n); Rebuild(); }
+                }),
+                Item("Duplicate the track", () => { if (_studio.Midi.Duplicate(track.Id) is { } copy) { Editing.SelectedLane = Midi.MidiStore.LaneOf(copy.Id); _studio.Changed(); Rebuild(); } }),
+                Item("Remove the track", () => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); }),
+            }.Concat(GroupItems(lane)).ToArray(),
+        };
         return head;
     }
 
@@ -902,7 +915,9 @@ public sealed class TimelinePanel : Grid
         ToolTip.SetTip(detail, sample ?? "Drop a .wav here");
         void PickColour(Control at) => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(at);
         // As Live's head: number, S and arm on the name's line; volume and pan under them, the sample beside.
-        var head = HeadFrame(lane.Id, colour, PickColour, Controls(activator, solo, Arm(lane.Id, number)), HeadName(lane.Name ?? Capital(lane.Id)),
+        var laneName = HeadName(lane.Name ?? Capital(lane.Id));
+        laneName.DoubleTapped += (_, _) => _ = Rename(lane);       // as a MIDI track's name
+        var head = HeadFrame(lane.Id, colour, PickColour, Controls(activator, solo, Arm(lane.Id, number)), laneName,
                              Line(detail, Volume(lane.Id, 1), PanBox(lane.Id)), null);
         head.PointerPressed += (_, e) =>
         {
@@ -915,9 +930,8 @@ public sealed class TimelinePanel : Grid
             ItemsSource = new[]
             {
                 Item("Rename…", () => _ = Rename(lane)),
-                Item("Colour…", () => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(head)),
                 Item("Sample…", () => _ = PickSample(lane.Id)),
-                Item("Duplicate the lane", () => Run(p2 => Editing.SelectedLane = p2.DuplicateInstrument(lane.Id))),
+                Item("Duplicate the lane", () => Run(p2 => { string copy = p2.DuplicateInstrument(lane.Id); HSAssist.Server.LaneCopy.Copy(p2, lane.Id, copy); Editing.SelectedLane = copy; })),
                 Item("Remove the lane", () => Run(p2 => p2.RemoveInstrument(lane.Id))),
             }.Concat(GroupItems(lane.Id)).ToArray(),
         };

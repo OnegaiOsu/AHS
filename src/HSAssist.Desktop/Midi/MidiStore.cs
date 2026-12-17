@@ -87,6 +87,27 @@ public sealed class MidiStore(Studio studio)
         return added;
     }
 
+    /// <summary>
+    /// A copy of a track right under it, as Live duplicates a track: its clips and notes, colour and
+    /// level; its instrument, devices, automation and pan come along through <see cref="LaneCopy"/>. One undo step.
+    /// </summary>
+    public MidiTrack? Duplicate(string id)
+    {
+        if (Track(id) is not { } track || studio.Project is not { } p) return null;
+        Checkpoint();
+        int n = 1;
+        while (Tracks.Any(t => t.Id == $"m{n}")) n++;
+        var copy = track with { Id = $"m{n}", Name = $"{track.Name} copy", Frozen = false };
+        var list = Tracks.ToList();
+        list.Insert(list.FindIndex(t => t.Id == id) + 1, copy);
+        Tracks = list;
+        string from = LaneOf(id), to = LaneOf(copy.Id);
+        LaneCopy.Copy(p, from, to);
+        if (p.Refine.Levels?.TryGetValue(from, out double level) == true) studio.SetLevel(to, level);
+        Write();
+        return copy;
+    }
+
     public void Remove(string id) { Checkpoint(); Tracks = Tracks.Where(t => t.Id != id).ToList(); Write(); }
     public void Rename(string id, string name) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Name = name } : t).ToList(); Write(); }
     /// <summary>Frozen (its rendered audio plays) or not; the audio stays on disk either way.</summary>

@@ -187,6 +187,8 @@ public sealed partial class ProjectSession
         {
             Refine = RefineFile.Load(RefinePath);
             Refine.SongPath = AudioPath;
+            _undo.Clear();      // its own steps no longer match the files
+            _redo.Clear();
             Timing = LoadTiming();
             Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
             Recompute();

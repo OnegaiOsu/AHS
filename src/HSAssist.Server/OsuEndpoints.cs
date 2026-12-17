@@ -127,14 +127,44 @@ public static class OsuEndpoints
     }
 
     /// <summary>Mapset folders in the osu! Songs folder whose name has every word of <paramref name="query"/>.</summary>
-    public static List<string> Mapsets(ProjectSession p, string query)
+    /// <summary>
+    /// Mapset folders matching every word of <paramref name="query"/> (in any order, punctuation and
+    /// case ignored: "ito replica", "kashitaro", "310934"), best first: a folder whose name starts
+    /// with the query, then by name. The Songs folder is listed once and kept for a minute.
+    /// </summary>
+    public static List<string> Mapsets(ProjectSession p, string query, int take = 60)
     {
         string? songs = SongsFolder(p, Load(p));
         if (songs is null || !Directory.Exists(songs)) return [];
-        var words = query.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        return Directory.EnumerateDirectories(songs).Where(d => words.All(w => Path.GetFileName(d).Contains(w, StringComparison.OrdinalIgnoreCase)))
-            .OrderBy(d => Path.GetFileName(d), StringComparer.OrdinalIgnoreCase).Take(40).ToList();
+        var all = SongFolders(songs);
+        var words = Words(query);
+        if (words.Length == 0) return all.Take(take).Select(x => x.Path).ToList();
+        string joined = string.Join(' ', words);
+        return all.Where(x => words.All(w => x.Key.Contains(w, StringComparison.Ordinal)))
+            .OrderBy(x => x.Key.StartsWith(joined, StringComparison.Ordinal) || x.Key.Contains(" " + joined, StringComparison.Ordinal) ? 0 : 1)
+            .ThenBy(x => Path.GetFileName(x.Path), StringComparer.OrdinalIgnoreCase)
+            .Take(take).Select(x => x.Path).ToList();
     }
+
+    private static readonly object SongsGate = new();
+    private static (string Folder, DateTime At, List<(string Path, string Key)> List)? _songs;
+
+    private static List<(string Path, string Key)> SongFolders(string songs)
+    {
+        lock (SongsGate)
+        {
+            if (_songs is { } c && c.Folder == songs && DateTime.UtcNow - c.At < TimeSpan.FromMinutes(1)) return c.List;
+            var list = Directory.EnumerateDirectories(songs)
+                .Select(d => (Path: d, Key: string.Join(' ', Words(Path.GetFileName(d)))))
+                .OrderBy(x => Path.GetFileName(x.Path), StringComparer.OrdinalIgnoreCase).ToList();
+            _songs = (songs, DateTime.UtcNow, list);
+            return list;
+        }
+    }
+
+    /// <summary>Lower-case words, punctuation dropped ("ITO KASHITARO - Replica" → ito kashitaro replica).</summary>
+    private static string[] Words(string text) =>
+        new string(text.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries);
 
     public static string WorkFolder(ProjectSession p) => Path.Combine(p.OutDir, "osu");
 

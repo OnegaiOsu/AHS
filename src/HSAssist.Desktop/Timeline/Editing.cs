@@ -228,7 +228,18 @@ public sealed class Editing(Studio studio, TimelineView view)
     public string Duplicate()
     {
         if (Selection is not { } s)
-            return SelectedLane is { } lane ? Edit(p => $"Duplicated {lane} as {p.DuplicateInstrument(lane)}.") : "";
+        {
+            if (SelectedLane is not { } lane) return "";
+            // A MIDI track or a lane: copied with everything it has (Live's Ctrl+D on a track).
+            if (Midi.MidiStore.TrackOf(lane) is { } track)
+            {
+                if (studio.Midi.Duplicate(track) is not { } twinTrack) return "";
+                SelectedLane = Midi.MidiStore.LaneOf(twinTrack.Id);
+                studio.Changed();
+                return $"Duplicated the MIDI track as {twinTrack.Name}.";
+            }
+            return Edit(p => { string twin = p.DuplicateInstrument(lane); LaneCopy.Copy(p, lane, twin); SelectedLane = twin; return $"Duplicated {lane} as {twin}."; });
+        }
         var copy = HitsIn(Lanes, s, s.End);
         var automation = AutomationIn(Lanes, s);
         string message = Edit(p => $"Duplicated {p.PasteHits(copy, s.End, s.End + s.Length)} hits");

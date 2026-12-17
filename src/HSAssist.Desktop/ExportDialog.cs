@@ -98,21 +98,40 @@ public sealed class ExportDialog : Window
         string? songs = OsuEndpoints.SongsFolderOf(p);
         string? mapset = s.MapsetFolder ?? OsuEndpoints.SuggestedMapsetOf(p);
         _root.Children.Add(Look.Dim(songs is null ? "No osu! Songs folder: set it in Settings." : $"Songs folder: {songs}"));
-        var search = new TextBox { PlaceholderText = "Search mapsets", Width = 300 };
-        var mapsets = new ComboBox { MinWidth = 520 };
-        void Find()
+        var search = new TextBox { PlaceholderText = "Search mapsets (artist, title, id)", Width = 300 };
+        var mapsets = new ComboBox { MinWidth = 520, MaxDropDownHeight = 420 };
+        var searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        int searches = 0;
+        // The list: the chosen mapset when nothing is typed; while typing, the matches, opened under the box
+        // (the folder is listed off the UI thread, once a minute at most).
+        void Show(List<string> found, bool typed)
         {
-            var found = OsuEndpoints.Mapsets(p, search.Text ?? "");
-            if (mapset is not null && !found.Contains(mapset, StringComparer.OrdinalIgnoreCase)) found.Insert(0, mapset);
-            mapsets.ItemsSource = found.Select(Path.GetFileName).ToList();
+            if (!typed && mapset is not null && !found.Contains(mapset, StringComparer.OrdinalIgnoreCase)) found.Insert(0, mapset);
             mapsets.Tag = found;
-            mapsets.SelectedIndex = mapset is null ? -1 : found.FindIndex(f => string.Equals(f, mapset, StringComparison.OrdinalIgnoreCase));
+            mapsets.ItemsSource = found.Count > 0 ? found.Select(Path.GetFileName).ToList() : ["No mapset matches"];
+            mapsets.SelectedIndex = typed ? -1 : found.FindIndex(f => string.Equals(f, mapset, StringComparison.OrdinalIgnoreCase));
+            if (typed && search.IsFocused) mapsets.IsDropDownOpen = found.Count > 0;
+        }
+        async void Find()
+        {
+            searchTimer.Stop();
+            string query = search.Text ?? "";
+            int mine = ++searches;
+            var found = await Task.Run(() => OsuEndpoints.Mapsets(p, query));
+            if (mine == searches) Show(found, query.Trim().Length > 0);
         }
         Find();
-        search.TextChanged += (_, _) => Find();
+        searchTimer.Tick += (_, _) => Find();
+        search.TextChanged += (_, _) => { searchTimer.Stop(); searchTimer.Start(); };
+        search.KeyDown += (_, e) =>
+        {
+            // Down goes into the list; Enter takes the first match.
+            if (e.Key == Avalonia.Input.Key.Down && mapsets.ItemCount > 0) { mapsets.IsDropDownOpen = true; mapsets.Focus(); e.Handled = true; }
+            if (e.Key == Avalonia.Input.Key.Enter && mapsets.Tag is List<string> { Count: > 0 }) { mapsets.SelectedIndex = 0; e.Handled = true; }
+        };
         mapsets.SelectionChanged += (_, _) =>
         {
-            if (mapsets.Tag is not List<string> found || mapsets.SelectedIndex < 0) return;
+            if (mapsets.Tag is not List<string> found || mapsets.SelectedIndex < 0 || mapsets.SelectedIndex >= found.Count) return;
             string chosen = found[mapsets.SelectedIndex];
             if (!string.Equals(chosen, s.MapsetFolder, StringComparison.OrdinalIgnoreCase)) Dispatcher.UIThread.Post(() => Update(s with { MapsetFolder = chosen, Difficulties = [], BaseDifficulty = null }));
         };
