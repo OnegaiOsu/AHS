@@ -344,6 +344,7 @@ public static class OsuEndpoints
 public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<ApplyWarning> notes)
 {
     private readonly ChainFile _chains = ChainEndpoints.Load(p);
+    private readonly List<TrackGroup> _groups = TrackGroups.Load(p);
     private readonly RenderRules _rules = ChainEndpoints.Rules();
     private readonly string _bounces = Path.Combine(OsuEndpoints.WorkFolder(p), "bounce");
     private readonly Dictionary<(string, double, double, SampleTrim?, string?), (string Path, Func<string>? Render)> _sounds = [];
@@ -352,11 +353,24 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     public Dictionary<string, SampleTrim> Clips { get; } = ClipEndpoints.Load(p);
     public ChainFile Chains => _chains;
 
+    /// <summary>
+    /// The chain a lane's sounds go through: the lane's own devices, then its group's (as playback
+    /// runs the group's devices on its tracks). Each sound is rendered alone through both: osu! plays
+    /// every hit's file by itself, so the group's devices cannot see the tracks summed.
+    /// </summary>
+    public LaneChain ChainOf(string lane)
+    {
+        var own = _chains.Of(lane);
+        return TrackGroups.Of(_groups, lane) is { } group && _chains.Of(group.Key).Devices is { Count: > 0 } shared
+            ? own with { Devices = [.. own.Devices, .. shared] }
+            : own;
+    }
+
     public void ReportMissing()
     {
         foreach (var (laneId, chain) in _chains.Lanes)
             foreach (var missing in chain.Missing)
-                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); the lane is exported without it."));
+                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); {(laneId.StartsWith("group:", StringComparison.Ordinal) ? "the group's tracks are" : "the lane is")} exported without it."));
     }
 
     /// <summary>
@@ -365,7 +379,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     /// </summary>
     public (string Path, Func<string>? Render) Resolve(string lane, string file, AutomationValues v, SampleTrim? trim, double time)
     {
-        var chain = _chains.Of(lane);
+        var chain = ChainOf(lane);
         var (key, deviceValues) = ChainKeyAt(lane, time);
         if (v.NeutralSound && trim is null && key is null) return (file, null);
         var id = (file, v.Pan, v.Pitch, trim, key);
@@ -398,7 +412,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     /// </summary>
     private (string? Key, List<KeyValuePair<string, double>> DeviceValues) ChainKeyAt(string lane, double time)
     {
-        var chain = _chains.Of(lane);
+        var chain = ChainOf(lane);
         var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins
         var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0])).ToList();
         string? key = chain.Key(_rules) is { } chainKey

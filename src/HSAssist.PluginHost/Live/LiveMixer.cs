@@ -38,6 +38,8 @@ internal sealed class LiveLaneState
     public int Note { get; init; }
     public int NoteFrames { get; init; }
     public float[] L = [], R = [];
+    /// <summary>The lane's group (index in <see cref="LivePrepared.Groups"/>), or -1.</summary>
+    public int Group = -1;
     /// <summary>The level after the chain: the latest hit's (osu! volume), glided to over 2 ms.</summary>
     public float PostGain = 1, PostTarget = 1;
     /// <summary>An instrument lane's pan (left and right gains, from its latest note), applied after its chain.</summary>
@@ -52,6 +54,24 @@ internal sealed class LiveLaneState
     public int DelayAt;
 
     public int Latency => (Instrument?.Latency ?? 0) + Devices.Sum(d => d.Latency);
+}
+
+/// <summary>
+/// A group of lanes on the audio thread. With devices it is a bus: its lanes' output is summed here, the
+/// devices run on the sum, then the group's level (and Main's), a delay that lines it up with the slowest
+/// path, and it joins the mix. Without devices it only carries the group's level over its lanes.
+/// </summary>
+internal sealed class LiveGroupState
+{
+    public required string Id { get; init; }
+    public required LiveChainDevice[] Devices { get; init; }
+    public bool Bus => Devices.Length > 0;
+    public float[] L = [], R = [];
+    public float Meter;
+    public float[] DelayLine = [];
+    public int Delay;
+    public int DelayAt;
+    public int Latency => Devices.Sum(d => d.Latency);
 }
 
 /// <summary>A hit ready for the audio thread: frame, lane, data and how it plays, and the automated parameters it sets.</summary>
@@ -69,6 +89,7 @@ internal sealed class LivePrepared
     public float SongMeter;
     public float[]? StemMeters;
     public LiveLaneState[] Lanes { get; init; } = [];
+    public LiveGroupState[] Groups { get; init; } = [];
     public LiveHitState[] Hits { get; init; } = [];
     public (long Frame, bool Downbeat)[] Clicks { get; init; } = [];
     public long SongFrames => Song?[0].Length ?? (long)(SongSeconds * Rate);
@@ -109,6 +130,8 @@ internal sealed class LiveMixer : ISampleProvider
 
     private sealed record Gains(float Master, float Song, float Pattern, float[] Stems, float[] Lanes, bool[] Muted, long[]? Loop, bool Metronome)
     {
+        /// <summary>Each group's level (its box), by the prepared groups.</summary>
+        public float[] Groups = [];
         /// <summary>The song's and each stem's pan as left and right gains (1, 1: centre).</summary>
         public float SongL = 1, SongR = 1;
         public float[] StemL = [], StemR = [];
@@ -189,6 +212,7 @@ internal sealed class LiveMixer : ISampleProvider
             lanes.Select(l => mix.MutedLanes.Contains(l.Id, StringComparer.OrdinalIgnoreCase)).ToArray(),
             mix.Loop is [var a, var b] && b > a ? [(long)(a * Rate), (long)(b * Rate)] : null, mix.Metronome)
         {
+            Groups = (p?.Groups ?? []).Select(grp => (float)(mix.Lanes.TryGetValue(grp.Id, out double g) ? g : 1)).ToArray(),
             SongL = Balance(mix.Pans?.GetValueOrDefault("song") ?? 0).L,
             SongR = Balance(mix.Pans?.GetValueOrDefault("song") ?? 0).R,
             StemL = (p?.Stems ?? []).Select(s => Balance(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).L).ToArray(),
@@ -292,6 +316,7 @@ internal sealed class LiveMixer : ISampleProvider
         }
         if (p is null) { Finish(output, n, g); return; }
         foreach (var lane in p.Lanes) { Array.Clear(lane.L, 0, n); Array.Clear(lane.R, 0, n); }
+        foreach (var group in p.Groups) if (group.Bus) { Array.Clear(group.L, 0, n); Array.Clear(group.R, 0, n); }
 
         if (_seek)
         {
@@ -377,10 +402,16 @@ internal sealed class LiveMixer : ISampleProvider
         for (int l = 0; l < p.Lanes.Length; l++)
         {
             var lane = p.Lanes[l];
-            if (lane.Instrument is { Bypass: false } instrument) RunDevice(instrument, lane, n, instrumentOnly: true);
+            if (lane.Instrument is { Bypass: false } instrument) RunDevice(instrument, lane.L, lane.R, n, instrumentOnly: true);
             foreach (var device in lane.Devices)
-                if (!device.Bypass) RunDevice(device, lane, n, instrumentOnly: false);
-            float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * g.Pattern;
+                if (!device.Bypass) RunDevice(device, lane.L, lane.R, n, instrumentOnly: false);
+            // A lane in a group: into the group's bus when it has devices (its level and Main's follow the
+            // bus's devices); else its group's level is over its own, as before groups had devices.
+            var group = lane.Group >= 0 && lane.Group < p.Groups.Length ? p.Groups[lane.Group] : null;
+            float groupGain = group is not null && lane.Group < g.Groups.Length ? g.Groups[lane.Group] : 1;
+            float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * (group is { Bus: true } ? 1 : groupGain * g.Pattern);
+            var toL = group is { Bus: true } ? group.L : _busL;
+            var toR = group is { Bus: true } ? group.R : _busR;
             float glide = 1f / (0.002f * Rate);
             float meter = lane.Meter;
             for (int i = 0; i < n; i++)
@@ -395,11 +426,38 @@ internal sealed class LiveMixer : ISampleProvider
                     lane.DelayAt = (lane.DelayAt + 1) % lane.Delay;
                     left = dl; right = dr;
                 }
+                toL[i] += left; toR[i] += right;
+                float level = Math.Max(Math.Abs(left), Math.Abs(right));
+                if (level > meter) meter = level;
+                if (group is { Bus: false } plain && level > plain.Meter) plain.Meter = level;      // a group without devices shows its loudest lane
+            }
+            lane.Meter = meter;
+        }
+        // Group buses, after every lane: the devices on the sum, then the group's level and Main's, delayed to meet the slowest path.
+        for (int b = 0; b < p.Groups.Length; b++)
+        {
+            var group = p.Groups[b];
+            if (!group.Bus) continue;
+            foreach (var device in group.Devices)
+                if (!device.Bypass) RunDevice(device, group.L, group.R, n, instrumentOnly: false);
+            float gain = (b < g.Groups.Length ? g.Groups[b] : 1) * g.Pattern;
+            float meter = group.Meter;
+            for (int i = 0; i < n; i++)
+            {
+                float left = group.L[i] * gain, right = group.R[i] * gain;
+                if (group.Delay > 0)
+                {
+                    int at = group.DelayAt * 2;
+                    float dl = group.DelayLine[at], dr = group.DelayLine[at + 1];
+                    group.DelayLine[at] = left; group.DelayLine[at + 1] = right;
+                    group.DelayAt = (group.DelayAt + 1) % group.Delay;
+                    left = dl; right = dr;
+                }
                 _busL[i] += left; _busR[i] += right;
                 float level = Math.Max(Math.Abs(left), Math.Abs(right));
                 if (level > meter) meter = level;
             }
-            lane.Meter = meter;
+            group.Meter = meter;
         }
         Finish(output, n, g);
     }
@@ -462,12 +520,12 @@ internal sealed class LiveMixer : ISampleProvider
     }
 
     /// <summary>Runs one device over the lane's chunk, in place (an instrument replaces the lane's sound with its own).</summary>
-    private static void RunDevice(LiveChainDevice d, LiveLaneState lane, int n, bool instrumentOnly)
+    private static void RunDevice(LiveChainDevice d, float[] laneL, float[] laneR, int n, bool instrumentOnly)
     {
         long started = Stopwatch.GetTimestamp();
         if (d.Native is { } native)
         {
-            native.Process(lane.L, lane.R, n);
+            native.Process(laneL, laneR, n);
             d.Ticks += Stopwatch.GetTimestamp() - started;
             return;
         }
@@ -476,8 +534,8 @@ internal sealed class LiveMixer : ISampleProvider
         else
             for (int i = 0; i < n; i++)
             {
-                d.In[i * inCh] = lane.L[i];
-                if (inCh > 1) d.In[i * inCh + 1] = lane.R[i];
+                d.In[i * inCh] = laneL[i];
+                if (inCh > 1) d.In[i * inCh + 1] = laneR[i];
             }
         try
         {
@@ -490,8 +548,8 @@ internal sealed class LiveMixer : ISampleProvider
         d.Clock += n;
         for (int i = 0; i < n; i++)
         {
-            lane.L[i] = d.Out[i * outCh];
-            lane.R[i] = d.Out[i * outCh + Math.Min(1, outCh - 1)];
+            laneL[i] = d.Out[i * outCh];
+            laneR[i] = d.Out[i * outCh + Math.Min(1, outCh - 1)];
         }
         d.Ticks += Stopwatch.GetTimestamp() - started;
     }

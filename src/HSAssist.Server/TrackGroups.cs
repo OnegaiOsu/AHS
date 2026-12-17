@@ -35,6 +35,15 @@ public static class TrackGroups
         string path = PathOf(p), temp = path + ".tmp";
         File.WriteAllText(temp, JsonSerializer.Serialize(groups.Where(g => g.Members.Count > 0).ToList(), Json));
         File.Move(temp, path, overwrite: true);
+        // The devices of a group that is gone go with it (a later group of the same id starts empty).
+        lock (ChainEndpoints.Gate)
+        {
+            var chains = ChainEndpoints.Load(p);
+            var gone = chains.Lanes.Keys.Where(k => k.StartsWith("group:", StringComparison.Ordinal) && !groups.Any(g => g.Members.Count > 0 && g.Key == k)).ToList();
+            if (gone.Count == 0) return;
+            foreach (string k in gone) chains.Lanes.Remove(k);
+            chains.Save(ChainEndpoints.PathOf(p));
+        }
     }
 
     /// <summary>The group a lane ("kick", "midi:m1") is in, or null.</summary>

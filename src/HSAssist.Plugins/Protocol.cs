@@ -181,7 +181,13 @@ public sealed record LiveOpenResult(int SampleRate, int LatencyFrames, string Na
 public sealed record LiveDevice(string Id, string Path, string ClassId, string State, bool Bypass);
 
 /// <summary>A lane: its effects in order, and an instrument that plays its note instead of samples (null: samples).</summary>
-public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25);
+public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25, string? Group = null);
+
+/// <summary>
+/// A group of lanes (its id is "group:" and the group's): with devices it is a bus (its lanes' output is summed, the
+/// devices run on the sum, then its level), without it only carries the group's level over its lanes. Its lanes name it in <see cref="LiveLane.Group"/>.
+/// </summary>
+public sealed record LiveGroup(string Id, List<LiveDevice> Devices);
 
 /// <summary>
 /// One hit: when, on which lane (index into the lanes), the sample (a float WAV at the engine's rate;
@@ -199,7 +205,7 @@ public sealed record LiveTrack(string Name, string Path);
 
 /// <summary>Everything a play needs; audio files are float WAV at the engine's rate.</summary>
 public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<LiveLane> Lanes, List<LiveHit> Hits,
-                                     List<double> Beats, int BeatsPerBar, double SongSeconds);
+                                     List<double> Beats, int BeatsPerBar, double SongSeconds, List<LiveGroup>? Groups = null);
 
 /// <summary>Gains (linear, squared from the sliders), lane mutes, the loop and the click.</summary>
 public sealed record LiveMix(double Master, double Song, double Pattern, Dictionary<string, double> Stems, Dictionary<string, double> Lanes,

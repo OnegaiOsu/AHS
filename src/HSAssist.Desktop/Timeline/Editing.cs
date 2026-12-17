@@ -229,7 +229,7 @@ public sealed class Editing(Studio studio, TimelineView view)
     {
         if (Selection is not { } s)
         {
-            if (SelectedLane is not { } lane) return "";
+            if (SelectedLane is not { } lane || lane.StartsWith("group:", StringComparison.Ordinal) || lane == HSAssist.Server.Playback.MainTrack.Id) return "";
             // A MIDI track or a lane: copied with everything it has (Live's Ctrl+D on a track).
             if (Midi.MidiStore.TrackOf(lane) is { } track)
             {

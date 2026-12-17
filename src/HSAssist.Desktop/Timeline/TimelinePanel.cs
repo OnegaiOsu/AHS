@@ -767,7 +767,8 @@ public sealed class TimelinePanel : Grid
         var fold = new Button { Content = Icons.Get(group.Folded ? "fold-shut" : "fold-open"), Background = Brushes.Transparent, Padding = new Thickness(2, 0) };
         ToolTip.SetTip(fold, group.Folded ? "Unfold" : "Fold");
         fold.Click += (_, _) => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList());
-        var name = HeadName($"{group.Name} ({group.Members.Count})");
+        int devices = HSAssist.Server.Chains.Load(p).Of(group.Key).Devices.Count;
+        var name = HeadName($"{group.Name} ({group.Members.Count}){(devices > 0 ? $" · {devices} fx" : "")}");
         name.DoubleTapped += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
@@ -776,14 +777,18 @@ public sealed class TimelinePanel : Grid
         var mute = Chip("G", !Editing.Muted.Contains(group.Key), Look.AccentBrush, "Group on/off (all its tracks)", () => { Editing.Toggle(Editing.Muted, group.Key); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(group.Key), Look.AccentBrush, "Solo the group", () => { Editing.Toggle(Editing.Soloed, group.Key); Rebuild(); });
         var ungroup = Chip("icon:close", false, Look.AccentBrush, "Ungroup (the tracks stay)", () => Save(gs => gs.Where(g => g.Id != group.Id).ToList()));
-        var head = new DockPanel { Background = Look.RaisedBrush };
-        // A group takes no devices: pressing its head lets go of the selected track, so a device is not added to a track the user has left.
+        var head = new DockPanel { Background = Editing.SelectedLane == group.Key ? Look.HoverBrush : Look.RaisedBrush };
+        // Pressing the head selects the group: its devices show below, and a device added goes to it.
         head.PointerPressed += (_, e) =>
         {
-            if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane is null) return;
-            Editing.SelectedLane = null;
+            if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed || Editing.SelectedLane == group.Key) return;
+            Editing.SelectedLane = group.Key;
             Rebuild();
         };
+        var meter = new MiniMeter { Margin = new Thickness(0, 2, 3, 2) };
+        _meters[group.Key] = meter;
+        DockPanel.SetDock(meter, Dock.Right);
+        head.Children.Add(meter);
         var line = new DockPanel { Margin = new Thickness(4, 2) };
         DockPanel.SetDock(fold, Dock.Left);
         line.Children.Add(fold);

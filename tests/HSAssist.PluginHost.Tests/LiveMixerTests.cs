@@ -41,6 +41,48 @@ public sealed class LiveMixerTests
         return mixer;
     }
 
+
+    private static LiveLaneState GroupedLane(string id) => new()
+    {
+        Id = id, Devices = [], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2], Group = 0,
+    };
+
+    private static LiveGroupState Group(params LiveChainDevice[] devices) => new()
+    {
+        Id = "group:g1", Devices = devices, L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2],
+    };
+
+    private static LiveChainDevice Halve()
+    {
+        var device = new LiveChainDevice { Id = "u", Native = NativeProcessor.Create("native:utility", "{\"gainDb\":-6.0206}", Rate), Bypass = false };
+        device.Allocate(LiveMixer.Chunk);
+        return device;
+    }
+
+    private static LiveMix GroupMix(double group = 1) => new(1, 1, 1, [], new() { ["kick"] = 1, ["snare"] = 1, ["group:g1"] = group }, [], null, false);
+
+    [Fact]
+    public void A_groups_devices_run_on_its_tracks_summed_and_its_level_comes_after()
+    {
+        // Two tracks of 0.2 together are 0.4 on the bus; the utility halves it; the group's level (0.5) halves it again.
+        var hits = new[] { new LiveHitState(100, 0, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []), new LiveHitState(100, 1, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []) };
+        var prepared = new LivePrepared { Rate = Rate, Lanes = [GroupedLane("kick"), GroupedLane("snare")], Groups = [Group(Halve())], Hits = hits, SongSeconds = 10 };
+        var mixer = Start(prepared, GroupMix(0.5));
+        var output = Read(mixer, 960);
+        Assert.Equal(0.1f, output[200], 3);
+        Assert.True(prepared.Groups[0].Meter > 0.09f);
+    }
+
+    [Fact]
+    public void A_group_without_devices_only_carries_its_level_over_its_tracks()
+    {
+        var hits = new[] { new LiveHitState(100, 0, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []), new LiveHitState(100, 1, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []) };
+        var prepared = new LivePrepared { Rate = Rate, Lanes = [GroupedLane("kick"), GroupedLane("snare")], Groups = [Group()], Hits = hits, SongSeconds = 10 };
+        var output = Read(Start(prepared, GroupMix(0.5)), 960);
+        Assert.Equal(0.2f, output[200], 3);                 // (0.2 + 0.2) * 0.5
+        Assert.True(prepared.Groups[0].Meter > 0.09f);      // it still shows its loudest track
+    }
+
     [Fact]
     public void A_hit_sounds_on_its_own_frame_with_its_pan()
     {

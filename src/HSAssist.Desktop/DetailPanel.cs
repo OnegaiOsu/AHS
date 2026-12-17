@@ -111,6 +111,15 @@ public sealed class DetailPanel : DockPanel
                 : new TextBlock { Text = "Main has no clip.", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
             return;
         }
+        if (p is not null && lane is not null && lane.StartsWith("group:", StringComparison.Ordinal))
+        {
+            var group = HSAssist.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == lane);
+            _title.Text = group?.Name ?? "";
+            _body.Content = group is null ? new TextBlock { Text = "No track selected", Foreground = Look.MutedBrush, Margin = new Thickness(12) }
+                : _device ? new DeviceView(_studio, lane, Refresh, _timeline)
+                : new TextBlock { Text = "A group has no clip: open its devices.", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
+            return;
+        }
         var entry = p?.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase));
         if (p is null || entry is null)
         {
@@ -325,13 +334,14 @@ public sealed class DeviceView : ScrollViewer
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
         if (chain.Instrument is { } instrument) row.Children.Add(InstrumentPanel(instrument));
         else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane", ""));
+        else if (lane.StartsWith("group:", StringComparison.Ordinal)) row.Children.Add(Fixed("Group", "its tracks, summed"));
         else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "Instrument", Midi.MidiStore.TrackOf(lane) is null ? "box · pitch" : "none"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
         if (chain.Devices.Count == 0)
             row.Children.Add(new TextBlock { Text = "Drop devices here", Foreground = Look.MutedBrush, Width = 160, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(Fixed("Pan", ""));
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id)
+        if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id && !lane.StartsWith("group:", StringComparison.Ordinal))
         {
             var hear = new Button { Content = Icons.WithLabel("hear", "Hear") };
             ToolTip.SetTip(hear, "Hear the sample through the devices");
@@ -507,7 +517,7 @@ public sealed class DeviceView : ScrollViewer
             if (file.HasDevice(_lane, key))
                 _links.Bind(box, _lane, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",
                             (f, t) => f.DeviceValuesAt(_lane, t).TryGetValue(key, out double n) ? x.Value(n) : null, show);
-            else box.ContextMenu = new ContextMenu { ItemsSource = new[] { show } };
+            else if (!_lane.StartsWith("group:", StringComparison.Ordinal)) box.ContextMenu = new ContextMenu { ItemsSource = new[] { show } };      // a group has no automation row
             Row($"{x.Title}{(x.Units.Length > 0 ? $" {x.Units}" : "")}", box);
         }
         if (d.Path == NativeDevices.LimiterPath)
@@ -573,7 +583,7 @@ public sealed class DeviceView : ScrollViewer
                     }
                     catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); }
                 };
-                var automate = new ToggleButton { Content = "A", IsChecked = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true, IsEnabled = parameter.Automatable, Padding = new Thickness(6, 0) };
+                var automate = new ToggleButton { Content = "A", IsChecked = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true, IsEnabled = parameter.Automatable && !_lane.StartsWith("group:", StringComparison.Ordinal), Padding = new Thickness(6, 0) };
                 ToolTip.SetTip(automate, "Automate");
                 automate.Click += (_, _) =>
                 {

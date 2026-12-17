@@ -363,10 +363,10 @@ public sealed class BrowserPanel : DockPanel
         if (item is null || _studio.Project is not { } p) return;
         if (_lane() is not { } lane)
         {
-            _studio.Say("Select a track (or Main) first: a device goes on the selected track. A group has no devices of its own.", info: true);
+            _studio.Say("Select a track, a group or Main first: a device goes on the selected one.", info: true);
             return;
         }
-        if (item.Instrument && lane == HSAssist.Server.Playback.MainTrack.Id) { _studio.Say("Main takes effects only.", info: true); return; }
+        if (item.Instrument && (lane == HSAssist.Server.Playback.MainTrack.Id || lane.StartsWith("group:", StringComparison.Ordinal))) { _studio.Say("Main and groups take effects only.", info: true); return; }
         var plugins = _studio.Plugins;
         _studio.Say($"Adding {item.Name} to {lane}…", info: true);
         _ = Task.Run(async () =>
