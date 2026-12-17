@@ -249,6 +249,12 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public void PreviewNotes(ProjectSession p, string lane, int[] pitches, double velocity, double seconds)
     {
+        if (_playing && Host.Running)
+        {
+            // Over playback: nothing to prepare, so no wait behind an arrangement being sent.
+            Call(Ops.LiveNotes, new LiveNotesArgs(lane, pitches, (float)velocity, seconds));
+            return;
+        }
         lock (_gate)
         {
             if (!_playing) { Prepare(p); Open(); }
@@ -260,13 +266,12 @@ public sealed class NativeEngine : IDisposable
     /// <summary>A sample over what is playing (a recorded tap heard at once); playback goes on.</summary>
     public void PreviewOver(string path, double startMs, double endMs, double gainDb)
     {
-        lock (_gate)
-        {
-            if (!Host.Running) return;
-            string file = Decoded(path, 1);
-            int start = (int)(startMs / 1000 * _rate), end = endMs > 0 ? (int)(endMs / 1000 * _rate) : 0;
-            Call(Ops.LivePreview, new LivePreviewArgs(file, start, end, (float)Math.Pow(10, gainDb / 20), Over: true));
-        }
+        // No engine lock: a tap must not wait for an arrangement being sent (the host answers it at once on its pipe thread).
+        if (!Host.Running) return;
+        int rate = _rate;
+        string file = Decoded(path, 1);
+        int start = (int)(startMs / 1000 * rate), end = endMs > 0 ? (int)(endMs / 1000 * rate) : 0;
+        Call(Ops.LivePreview, new LivePreviewArgs(file, start, end, (float)Math.Pow(10, gainDb / 20), Over: true));
     }
 
     /// <summary>Now rather than at the next watch: an edit while playing is sent at once.</summary>

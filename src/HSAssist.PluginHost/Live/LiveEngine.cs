@@ -48,6 +48,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// Decoded files, shared by every engine in the host (playback's and the MP3 render's throwaway one,
     /// which reads the same song and stems): requests run one at a time on the host's UI thread.
     /// </summary>
+    /// <summary>The decoded files are read by the UI thread (loads) and the pipe thread (previews).</summary>
+    private static readonly object AudioLock = new();
     private static readonly Dictionary<string, (DateTime Modified, float[][] Data)> _audio = new(StringComparer.OrdinalIgnoreCase);
     private readonly Stopwatch _sinceState = Stopwatch.StartNew();
 
@@ -427,8 +429,9 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         // Long files this arrangement does not play (a song or stems from before a mode or stem change)
         // leave the cache: the arrangement before keeps its own until the audio thread lets it go.
         var playing = new HashSet<string>(a.Stems.Select(s => s.Path).Append(a.Song ?? "").Concat(a.Hits.Select(h => h.Sample ?? "")), StringComparer.OrdinalIgnoreCase);
-        foreach (var stale in _audio.Where(kv => !playing.Contains(kv.Key) && kv.Value.Data[0].Length > rate * 5).Select(kv => kv.Key).ToList())
-            _audio.Remove(stale);
+        lock (AudioLock)
+            foreach (var stale in _audio.Where(kv => !playing.Contains(kv.Key) && kv.Value.Data[0].Length > rate * 5).Select(kv => kv.Key).ToList())
+                _audio.Remove(stale);
         // Instances no longer in any lane go once the audio thread has moved to the new arrangement.
         var gone = _instances.Where(kv => !used.Contains(kv.Key)).ToList();
         foreach (var (key, _) in gone) _instances.Remove(key);
@@ -508,10 +511,10 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     private float[][] AudioChecked(string path)
     {
         var modified = File.GetLastWriteTimeUtc(path);
-        if (_audio.TryGetValue(path, out var known) && known.Modified == modified) return known.Data;
+        lock (AudioLock) if (_audio.TryGetValue(path, out var known) && known.Modified == modified) return known.Data;
         var (_, data) = ChainRenderer.Read(path);
         float[][] stereo = data.Length >= 2 ? [data[0], data[1]] : [data[0], data[0]];
-        _audio[path] = (modified, stereo);
+        lock (AudioLock) _audio[path] = (modified, stereo);
         return stereo;
     }
 

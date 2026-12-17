@@ -22,9 +22,15 @@ internal sealed class Plugins(Control ui) : IDisposable
     private static object? Busy(int ms) { Thread.Sleep(Math.Clamp(ms, 0, 60_000)); return null; }
 
     /// <summary>The live engine's state, or Stop, from the pipe thread (see Serve.Fast): both only read or set flags.</summary>
-    public object? HandleFast(string op)
+    public object? HandleFast(string op, JsonNode? args = null)
     {
         if (op == Ops.LiveState) return Live.State();
+        // Transport and audition only hand the audio thread a command (a flag, a gain set, a voice or note to start), never call a
+        // plug-in: they run here at once, not behind a plug-in load or an editor opening on the UI thread.
+        if (op == Ops.LivePlay) return Live.Play(Parse<LivePlayArgs>(args));
+        if (op == Ops.LiveMix) return Live.SetMix(Parse<LiveMix>(args));
+        if (op == Ops.LivePreview) return Live.Preview(Parse<LivePreviewArgs>(args));
+        if (op == Ops.LiveNotes) return Live.Notes(Parse<LiveNotesArgs>(args));
         if (op == Ops.CancelRender) { global::HSAssist.PluginHost.Live.LiveEngine.Cancel(); return null; }
         Interlocked.Increment(ref _stops);
         return Live.Stop();

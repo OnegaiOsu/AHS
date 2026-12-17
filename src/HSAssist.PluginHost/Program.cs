@@ -114,11 +114,11 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
     private Action<Action>? _post;
 
     /// <summary>
-    /// Requests that only read the live engine's state or stop it are answered here, on the pipe
+    /// Requests that only read the live engine's state, stop it, play it, set its mix or sound a sample or notes are answered here, on the pipe
     /// thread, at once: a plug-in window or a load busy on the UI thread can never hold up the
     /// position, the meters or Stop. Everything else runs on the UI thread in order, as before.
     /// </summary>
-    private static bool Fast(string op) => op is Ops.LiveState or Ops.LiveStop or Ops.CancelRender;
+    private static bool Fast(string op) => op is Ops.LiveState or Ops.LiveStop or Ops.CancelRender or Ops.LivePlay or Ops.LiveMix or Ops.LivePreview or Ops.LiveNotes;
 
     private void Loop(StreamReader reader, Func<(string Op, JsonNode? Args), object?> handle)
     {
@@ -132,7 +132,7 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
                 id = (int?)request["id"] ?? 0;
                 string op = (string?)request["op"] ?? "";
                 if (op == Ops.Quit) { Send(Protocol.Answer(id, null)); break; }
-                if (_fast is not null && Fast(op)) answer = Protocol.Answer(id, _fast.HandleFast(op));
+                if (_fast is not null && Fast(op)) answer = Protocol.Answer(id, _fast.HandleFast(op, request["args"]));
                 else if (_post is { } post)
                 {
                     int requestId = id;
