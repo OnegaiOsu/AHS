@@ -26,13 +26,13 @@
       "id": "gpu",
       "title": "GPU pack (CUDA runtime)",
       "kind": "gpu",
-      "description": "The NVIDIA CUDA 13 runtime libraries and ONNX Runtime's CUDA provider for GPU separation (ONNX Runtime is loaded from the pack when it is installed, because the provider must sit beside it). Without it, separation runs on the CPU (slower). The cuDNN 9 files are added to this list once their source is decided.",
+      "description": "ONNX Runtime with its CUDA provider, the NVIDIA CUDA 13 runtime libraries and cuDNN 9 for GPU separation, all in one folder (ONNX Runtime is loaded from the pack because the provider must sit beside it). Without it, separation runs on the CPU (slower).",
       "disabled": "No download source is set up yet.",
       "files": [
         {
-          "path": "onnxruntime_providers_cuda.dll",
-          "size": 195548512,
-          "sha256": "a101b256c0dc39280542b517d911e006bde3719aaf5b3e7ad8b5af74642b967f",
+          "path": "onnxruntime.dll",
+          "size": 21034296,
+          "sha256": "482ef0ced4d3dd035e61066e8672bae02b32ab835dc49a2ffc154809c94149c6",
           "urls": []
         },
         {
@@ -42,9 +42,9 @@
           "urls": []
         },
         {
-          "path": "onnxruntime.dll",
-          "size": 21034296,
-          "sha256": "482ef0ced4d3dd035e61066e8672bae02b32ab835dc49a2ffc154809c94149c6",
+          "path": "onnxruntime_providers_cuda.dll",
+          "size": 195548512,
+          "sha256": "a101b256c0dc39280542b517d911e006bde3719aaf5b3e7ad8b5af74642b967f",
           "urls": []
         },
         {
@@ -81,6 +81,66 @@
           "path": "nvrtc-builtins64_132.dll",
           "size": 4535408,
           "sha256": "b1a3f27ae868e40b2fd6b846bae9488478d735b35fe96baf5d1808ebde2ff12f",
+          "urls": []
+        },
+        {
+          "path": "cudnn64_9.dll",
+          "size": 272496,
+          "sha256": "4a9e4377b8dd01bbbfacfef70fc5ce0bcedac0c4a6467b08be64ee9b3a21d012",
+          "urls": []
+        },
+        {
+          "path": "cudnn_adv64_9.dll",
+          "size": 89196656,
+          "sha256": "9e8e03ccf577409c779c29307133ebff855d8cba24e2bf3557cd669c753d66e2",
+          "urls": []
+        },
+        {
+          "path": "cudnn_cnn64_9.dll",
+          "size": 1462384,
+          "sha256": "557cc789dd5151ba9d512f831f3b50cbbf94a1919b6577d4d19227445324434b",
+          "urls": []
+        },
+        {
+          "path": "cudnn_engines_precompiled64_9.dll",
+          "size": 219385456,
+          "sha256": "6def0d87bef6e51c0615e04089b621ef02a5e4a5edbf1525960d33817b79ad4d",
+          "urls": []
+        },
+        {
+          "path": "cudnn_engines_runtime_compiled64_9.dll",
+          "size": 38390896,
+          "sha256": "01e81f1a691174e5b259d24323f483a10dfa8a34313bf2eba2a2f1d86eae12e4",
+          "urls": []
+        },
+        {
+          "path": "cudnn_engines_tensor_ir64_9.dll",
+          "size": 156784,
+          "sha256": "2acad24ea4bdf289476b15d16bb2fe5ffea0e8b1f4aa76c65a06eb2b8d2e815f",
+          "urls": []
+        },
+        {
+          "path": "cudnn_ext64_9.dll",
+          "size": 130160,
+          "sha256": "51b2efd1d94140b400de39e635da5bfcfdf1d058100c75a482b426e14bcb231d",
+          "urls": []
+        },
+        {
+          "path": "cudnn_graph64_9.dll",
+          "size": 125943920,
+          "sha256": "6413db6e0b4bb57750797084d0b88ed7bf1e90d714f48b6d5795eae06049cc84",
+          "urls": []
+        },
+        {
+          "path": "cudnn_heuristic64_9.dll",
+          "size": 94795376,
+          "sha256": "0946e0391135f4a813eae28f727fbff8dfa208ad31ffb450007f43336946fe3c",
+          "urls": []
+        },
+        {
+          "path": "cudnn_ops64_9.dll",
+          "size": 33099376,
+          "sha256": "cca7dd430d34a3a95808d119537776e0d469e147a8adab25b304ec9a81897f3c",
           "urls": []
         }
       ]

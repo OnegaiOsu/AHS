@@ -8,7 +8,9 @@ public static class Program
 {
     [STAThread]
     public static int Main(string[] args) =>
-        AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+        args is ["--selftest-import", var song, var log]
+            ? SelfTest.Import(song, log)
+            : AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
 }
 
 public sealed class App : Avalonia.Application
