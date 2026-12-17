@@ -32,6 +32,17 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     private string _outputName = "";
     private int _outputLatency;
     private string? _error;
+    // Output recovery: a driver reset request, a device that stopped by itself, or callbacks that stopped for
+    // over a second reopen the output (bounded), falling back to the driver's preferred buffer, and say so.
+    private readonly List<long> _troubles = [];
+    private bool _recovering;
+    private int? _bufferOverride;
+    private LiveOutput? _overrideFor;
+    private string? _notice;
+    private DateTime _noticeAt;
+    private long _openedAt;
+    private System.Windows.Forms.Timer? _watchdog;
+    private int _askedBuffer;
     private readonly Dictionary<string, Instance> _instances = [];
     /// <summary>
     /// Decoded files, shared by every engine in the host (playback's and the MP3 render's throwaway one,
@@ -84,7 +95,9 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             var asio = AsioDevice.Open(name);
             rate = choice.SampleRate > 0 && asio.IsSampleRateSupported(choice.SampleRate) ? choice.SampleRate
                  : asio.IsSampleRateSupported(48000) ? 48000 : 44100;
-            player = new AsioPlayer(asio, BufferFor(asio, choice.BufferFrames));
+            if (_overrideFor != choice) { _bufferOverride = null; _overrideFor = choice; }
+            _askedBuffer = choice.BufferFrames;
+            player = new AsioPlayer(asio, BufferFor(asio, _bufferOverride ?? choice.BufferFrames));
             _outputName = $"ASIO: {name}";
         }
         else
@@ -113,11 +126,88 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         player.Init(_mixer);
         _outputLatency = player is AsioPlayer a ? a.LatencyFrames : (int)(wasapiMs / 1000.0 * rate);
         _output = player;
-        _output.PlaybackStopped += (_, e) => { if (e.Exception is not null) _error = e.Exception.Message; };
+        _output.PlaybackStopped += (_, e) => { if (ReferenceEquals(player, _output) && e.Exception is not null) _error = e.Exception.Message; };
+        if (player is AsioPlayer asioPlayer)
+        {
+            asioPlayer.ResetRequested += () => Trouble(player, "the ASIO driver asked for a reset");
+            asioPlayer.StoppedByDriver += () => Trouble(player, "the ASIO driver stopped");
+        }
+        _openedAt = Stopwatch.GetTimestamp();
         _output.Play();
         _outputChoice = choice;
+        _watchdog ??= StartWatchdog();
         return new(rate, _outputLatency, _outputName);
     }
+
+    private System.Windows.Forms.Timer StartWatchdog()
+    {
+        var timer = new System.Windows.Forms.Timer { Interval = 250 };
+        timer.Tick += (_, _) =>
+        {
+            if (_output is null || _mixer is null || _recovering || _outputChoice is null) return;
+            long last = _mixer.LastReadTimestamp, now = Stopwatch.GetTimestamp();
+            double silent = Stopwatch.GetElapsedTime(last != 0 ? last : _openedAt, now).TotalSeconds;
+            if (silent > (last != 0 ? 1.0 : 2.5)) Recover("the audio callbacks stopped for " + silent.ToString("0.0") + " s");
+        };
+        timer.Start();
+        return timer;
+    }
+
+    /// <summary>A driver event from its own thread: handled on the host's UI thread, and only for the output that is open now.</summary>
+    private void Trouble(IWavePlayer player, string why) => ui.BeginInvoke(() => { if (ReferenceEquals(player, _output)) Recover(why); });
+
+    /// <summary>
+    /// Reopens the output after trouble: the same driver and buffer first, the driver's preferred buffer when the asked one
+    /// keeps resetting, and gives up (with a message) after a few tries rather than looping. The transport keeps its place.
+    /// </summary>
+    private void Recover(string why)
+    {
+        if (_recovering || _output is null || _outputChoice is not { } choice || _mixer is null) return;
+        _recovering = true;
+        try
+        {
+            long now = Stopwatch.GetTimestamp();
+            _troubles.RemoveAll(t => Stopwatch.GetElapsedTime(t, now).TotalSeconds > 10);
+            _troubles.Add(now);
+            var old = _output;
+            _output = null;
+            _outputChoice = null;
+            try { old.Stop(); } catch (Exception) { /* already stopped */ }
+            try { old.Dispose(); } catch (Exception) { /* a driver that is gone */ }
+            var plan = OutputRecovery.Decide(_troubles.Count, choice.Driver == "asio", _askedBuffer, choice.Driver == "asio" && _bufferOverride is null ? PreferredBuffer(choice) : 0, _bufferOverride is not null);
+            if (plan.Action == OutputRecovery.Step.GiveUp)
+            {
+                Say($"Audio output stopped: {why}, and reopening did not help. Press Play to try again.");
+                _mixer.Stop();
+                return;
+            }
+            string? fallback = null;
+            if (plan.Action == OutputRecovery.Step.UsePreferredBuffer) { _bufferOverride = plan.Buffer; fallback = $"ASIO driver asked for a reset at {_askedBuffer}; using {plan.Buffer}"; }
+            try
+            {
+                Open(choice);
+                Say(fallback ?? (_troubles.Count == 1 ? $"Audio output reopened ({why})." : $"Audio output reopened again ({why})."));
+            }
+            catch (Exception e)
+            {
+                Say($"Audio output could not be reopened: {e.Message}");
+                _mixer?.Stop();
+            }
+        }
+        finally { _recovering = false; }
+    }
+
+    private int PreferredBuffer(LiveOutput choice)
+    {
+        try
+        {
+            using var asio = AsioDevice.Open(AsioOut.GetDriverNames().FirstOrDefault(n => n == choice.Device) ?? AsioOut.GetDriverNames()[0]);
+            return asio.Capabilities.BufferPreferredSize;
+        }
+        catch (Exception) { return 0; }
+    }
+
+    private void Say(string message) { _notice = message; _noticeAt = DateTime.UtcNow; }
 
     /// <summary>A buffer size the driver takes: the asked one within its range and granularity, else its preferred one.</summary>
     private static int? BufferFor(AsioDevice asio, int asked)
@@ -187,6 +277,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 
     public void Close()
     {
+        _watchdog?.Dispose(); _watchdog = null;
         ReleaseOutput();
         _mixer = null;
         _outputChoice = null;
@@ -491,9 +582,25 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         }
         var (cpu, peak) = mixer?.TakeCpu() ?? (0, 0);
         return new(mixer is not null, mixer?.Playing == true, mixer?.Position(_outputLatency) ?? 0, Math.Round(cpu, 1), Math.Round(peak, 1),
-                   mixer?.Rate ?? 0, _outputLatency, mixer?.Prepared?.MaxLatency ?? 0, _outputName, _error, mixer?.Previewing == true, deviceCpu, meters,
+                   mixer?.Rate ?? 0, _outputLatency, mixer?.Prepared?.MaxLatency ?? 0, _outputName, _error ?? (_notice is not null && DateTime.UtcNow - _noticeAt < TimeSpan.FromSeconds(20) ? _notice : null), mixer?.Previewing == true, deviceCpu, meters,
                    mixer?.Late ?? 0, mixer?.Overrun ?? 0, Math.Round(mixer?.MaxGapMs ?? 0, 1), GC.CollectionCount(0), GC.CollectionCount(2));
     }
 
     public void Dispose() => Close();
+}
+
+/// <summary>What to do when the output has trouble: reopen as it was, take the driver's preferred buffer, or stop trying.</summary>
+internal static class OutputRecovery
+{
+    public enum Step { Reopen, UsePreferredBuffer, GiveUp }
+    public readonly record struct Plan(Step Action, int Buffer);
+
+    /// <summary>Troubles in the last 10 s (this one included): the first reopens the same output, the second falls back to the
+    /// driver's preferred buffer when it differs from the asked one, more than three give up.</summary>
+    public static Plan Decide(int troublesInWindow, bool asio, int asked, int preferred, bool alreadyFellBack)
+    {
+        if (troublesInWindow > 3) return new(Step.GiveUp, 0);
+        if (asio && troublesInWindow >= 2 && !alreadyFellBack && preferred > 0 && preferred != asked) return new(Step.UsePreferredBuffer, preferred);
+        return new(Step.Reopen, 0);
+    }
 }

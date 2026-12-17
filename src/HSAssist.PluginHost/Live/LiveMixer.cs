@@ -253,6 +253,8 @@ internal sealed class LiveMixer : ISampleProvider
     }
 
     private long _lastRead;
+    /// <summary>Stopwatch time of the latest callback (0: none yet): the output watchdog's heartbeat.</summary>
+    public long LastReadTimestamp => Volatile.Read(ref _lastRead);
     /// <summary>Callbacks that came late (a gap of about two buffers or more: the device ran dry) and the longest gap, ms; callbacks that took longer than their buffer.</summary>
     public int Late, Overrun;
     public double MaxGapMs;

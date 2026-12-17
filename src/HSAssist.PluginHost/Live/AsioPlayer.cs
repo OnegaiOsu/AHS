@@ -8,6 +8,17 @@ namespace HSAssist.PluginHost.Live;
 /// </summary>
 internal sealed class AsioPlayer(AsioDevice device, int? bufferFrames) : IWavePlayer
 {
+    private bool _stopRequested;
+
+    /// <summary>The buffer asked of the driver (null: its preferred one).</summary>
+    public int? RequestedBuffer => bufferFrames;
+
+    /// <summary>The driver asked the host to reset (it changed or refused its buffer). Raised on the driver's thread.</summary>
+    public event Action? ResetRequested;
+
+    /// <summary>The driver stopped by itself (no Stop was asked).</summary>
+    public event Action? StoppedByDriver;
+
     private PlaybackState _state = PlaybackState.Stopped;
     private WaveFormat? _format;
 
@@ -25,11 +36,17 @@ internal sealed class AsioPlayer(AsioDevice device, int? bufferFrames) : IWavePl
     {
         _format = waveProvider.WaveFormat;
         device.InitPlayback(new AsioPlaybackOptions { Source = waveProvider, OutputChannels = [0, 1], BufferSize = bufferFrames });
-        device.Stopped += (_, e) => { _state = PlaybackState.Stopped; PlaybackStopped?.Invoke(this, new StoppedEventArgs(e.Exception)); };
+        device.DriverResetRequest += (_, _) => ResetRequested?.Invoke();
+        device.Stopped += (_, e) =>
+        {
+            _state = PlaybackState.Stopped;
+            PlaybackStopped?.Invoke(this, new StoppedEventArgs(e.Exception));
+            if (!_stopRequested) StoppedByDriver?.Invoke();
+        };
     }
 
     public void Play() { device.Start(); _state = PlaybackState.Playing; }
-    public void Stop() { device.Stop(); _state = PlaybackState.Stopped; }
+    public void Stop() { _stopRequested = true; device.Stop(); _state = PlaybackState.Stopped; }
     public void Pause() => Stop();
     public void Dispose() => device.Dispose();
 }
