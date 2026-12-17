@@ -13,6 +13,19 @@ public sealed class AutomationTests : IDisposable
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     [Fact]
+    public void Save_replaces_the_file_whole_and_leaves_no_temporary_file()
+    {
+        string path = Path.Combine(_folder, "atomic.json");
+        var file = new AutomationFile();
+        file.Set("kick", AutomationParameter.Volume, new AutomationCurve([new(0, 50), new(1, 60)], 0));
+        file.Save(path);
+        file.Set("kick", AutomationParameter.Volume, new AutomationCurve([new(0, 10)], 0));
+        file.Save(path);                                   // over an existing file
+        Assert.Equal([path], Directory.GetFiles(_folder));
+        Assert.Equal([10.0], AutomationFile.Load(path).Lanes["kick"][AutomationParameter.Volume].Points.Select(p => p.Value));
+    }
+
+    [Fact]
     public void Points_sharing_a_time_keep_their_order_through_saves_and_make_a_step()
     {
         // A vertical step at 2 s: 80 then 20. Saved, loaded and saved again, the order holds, and

@@ -33,6 +33,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     private int _drag = -1;
     private bool _drawing;
+    /// <summary>The automation while a point is dragged: kept in memory, handed to the engine, written once on release.</summary>
+    private AutomationFile? _dragFile;
 
     private string FilePath => AutomationEndpoints.PathOf(studio.Project!);
 
@@ -51,7 +53,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     private void Save(List<AutomationPoint> points, double? step = null)
     {
-        var file = AutomationFile.Load(FilePath);
+        var file = _dragFile ?? AutomationFile.Load(FilePath);
         var (_, oldStep, _, _, def) = Curve(file);
         points = [.. points.OrderBy(p => p.Time)];
         if (target.DeviceKey is { } key)
@@ -60,7 +62,27 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             file.SetDevice(lane, key, new DeviceCurve(points, step ?? oldStep, old?.Label ?? key, old?.Default ?? def));
         }
         else file.Set(lane, target.Parameter, new AutomationCurve(points, step ?? oldStep));
+        if (_dragFile is not null)
+        {
+            // Mid-drag: the engine follows the in-memory curve (one update at a time, the newest), the file waits for the release.
+            studio.Engine.SetLiveAutomation(_dragFile, studio.Project);
+            studio.SyncPlayback();
+            InvalidateVisual();
+            return;
+        }
         file.Save(FilePath);
+        studio.Changed();
+        InvalidateVisual();
+    }
+
+    /// <summary>The drag ends (or is lost): the file is written once, the engine goes back to it, the project knows it changed.</summary>
+    private void EndDrag()
+    {
+        _drag = -1;
+        if (_dragFile is not { } file) return;
+        _dragFile = null;
+        file.Save(FilePath);
+        studio.Engine.SetLiveAutomation(null);
         studio.Changed();
         InvalidateVisual();
     }
@@ -71,7 +93,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p) return null;
-        var (points, step, min, max, def) = Curve(AutomationFile.Load(FilePath));
+        var (points, step, min, max, def) = Curve(_dragFile ?? AutomationFile.Load(FilePath));
         var grid = p.Grid;
         double start = view.Start, pps = view.PxPerSec;
         var hits = p.Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent).Select(h => h.OutputTime).ToArray();
@@ -140,7 +162,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (studio.Project is null) return;
-        var (points, _, min, max, _) = Curve(AutomationFile.Load(FilePath));
+        var loaded = AutomationFile.Load(FilePath);
+        var (points, _, min, max, _) = Curve(loaded);
         var at = e.GetPosition(this);
         int hit = PointAt(points, at, min, max);
         var props = e.GetCurrentPoint(this).Properties;
@@ -154,7 +177,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (!props.IsLeftButtonPressed) return;
         if (e.ClickCount == 2 && hit >= 0) { points[hit] = points[hit] with { Hold = !points[hit].Hold }; Save(points); return; }
         e.Pointer.Capture(this);
-        if (hit >= 0) { _drag = hit; _drawing = false; return; }
+        if (hit >= 0) { _drag = hit; _drawing = false; _dragFile = loaded; return; }
         var (t, v) = At(at, min, max);
         points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6);
         // Inserted in time order, after any point at the same time (a stable order: points that share
@@ -163,6 +186,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         points.Insert(insert, new AutomationPoint(t, v));
         _drag = insert;
         _drawing = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        _dragFile = loaded;
         Save(points);
     }
 
@@ -188,7 +212,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         if (_drag < 0 || studio.Project is null) return;
-        var (points, _, min, max, _) = Curve(AutomationFile.Load(FilePath));
+        var (points, _, min, max, _) = Curve(_dragFile ?? AutomationFile.Load(FilePath));
         var (t, v) = At(e.GetPosition(this), min, max);
         if (_drawing) { points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6); points.Add(new AutomationPoint(t, v)); Save(points); return; }
         if (_drag >= points.Count) return;
@@ -202,8 +226,14 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        _drag = -1;
+        EndDrag();
         e.Pointer.Capture(null);
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        EndDrag();
+        base.OnPointerCaptureLost(e);
     }
 
     /// <summary>The automation lane's head: what it edits (Mixer volume, pan or pitch, or an automated plug-in parameter), the step, Clear.</summary>

@@ -112,7 +112,13 @@ public sealed class AutomationFile
         return file;
     }
 
-    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+    /// <summary>Written whole to a temporary file and moved over the old one, so a crash mid-write never leaves half a file.</summary>
+    public void Save(string path)
+    {
+        string temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
+        File.Move(temp, path, overwrite: true);
+    }
 
     /// <summary>Sets or (with no points) clears one curve.</summary>
     public void Set(string lane, AutomationParameter parameter, AutomationCurve curve)
