@@ -37,6 +37,8 @@ public sealed class ExportDialog : Window
         Title = "Export to osu!";
         Width = 900;
         Height = 820;
+        MinWidth = 640;       // the lane columns and the footer need this much; narrower scrolls
+        MinHeight = 480;
         Background = Look.BgBrush;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var layout = new DockPanel();

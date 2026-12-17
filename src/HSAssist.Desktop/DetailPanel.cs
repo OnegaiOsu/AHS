@@ -19,8 +19,8 @@ namespace HSAssist.Desktop;
 /// <summary>
 /// Live's detail view, under the arrangement: the selected lane's Clip (its sample box and gain, the
 /// section's hits) or Device chain (its plug-ins and built-in devices). Tab switches between them, as
-/// do the Clip and Device selectors, which sit at the right of the status bar as in Live. Timing opens
-/// here from the app menu.
+/// do the Clip and Device selectors, which sit at the top left of this view, under the divide with the
+/// arrangement. Timing opens here from the app menu.
 /// </summary>
 public sealed class DetailPanel : DockPanel
 {
@@ -35,7 +35,7 @@ public sealed class DetailPanel : DockPanel
         return t;
     }
 
-    /// <summary>The Clip and Device selectors (shown at the right of the status bar).</summary>
+    /// <summary>The Clip and Device selectors (the top left of the detail view).</summary>
     public Control Selectors { get; }
     private readonly ContentControl _body = new();
     /// <summary>What the detail view shows now (the unattended check).</summary>
@@ -47,12 +47,16 @@ public sealed class DetailPanel : DockPanel
         _studio = studio;
         _timeline = timeline;
         Background = Look.SurfaceBrush;
-        // The title of what shows (the lane, the MIDI track, Timing) in a slim line over it.
-        var bar = new Border { Padding = new Thickness(8, 3), Child = _title };
+        // The slim line at the top of the detail view (right under the divide with the arrangement): the
+        // Clip and Device selectors, then the title of what shows (the lane, the MIDI track, Timing).
+        Selectors = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _clipTab, _deviceTab } };
+        _title.Margin = new Thickness(10, 0, 0, 0);
+        _title.VerticalAlignment = VerticalAlignment.Center;
+        _title.TextTrimming = TextTrimming.CharacterEllipsis;
+        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 3), Children = { Selectors, _title } };
         SetDock(bar, Dock.Top);
         Children.Add(bar);
         Children.Add(_body);
-        Selectors = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, Children = { _clipTab, _deviceTab } };
         _clipTab.Click += (_, _) => Show(device: false);
         _deviceTab.Click += (_, _) => Show(device: true);
     }

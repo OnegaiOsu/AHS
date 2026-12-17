@@ -52,7 +52,7 @@ public static class Shortcuts
         }
         var dialog = new Window
         {
-            Title = "Keyboard shortcuts", Width = 720, Height = 680, Background = Look.SurfaceBrush, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Title = "Keyboard shortcuts", Width = 720, Height = 680, MinWidth = 480, MinHeight = 360, Background = Look.SurfaceBrush, WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new ScrollViewer { Content = new Border { Padding = new Thickness(16), Child = list } },
         };
         return dialog.ShowDialog(owner);

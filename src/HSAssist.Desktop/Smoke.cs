@@ -1273,6 +1273,54 @@ public static class Smoke
         }, TimeSpan.FromSeconds(8));
     }
 
+    /// <summary>
+    /// The window narrowed step by step at each UI size (HSASSIST_LAYOUTCHECK=picture folder): at each width the
+    /// transport bar's groups must not overlap or leave the bar, and the window must stop at its minimum; the
+    /// first and the last picture of each size are saved.
+    /// </summary>
+    private static async void LayoutCheck(MainWindow window, Studio studio, Action<string> line, string folder, Action done)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            window.WindowState = Avalonia.Controls.WindowState.Normal;
+            void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+            void Save(string name)
+            {
+                var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
+                using var bitmap = new RenderTargetBitmap(size);
+                bitmap.Render(window);
+                bitmap.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
+            }
+            line("layout check:");
+            foreach (double scale in new[] { 1.0, 1.25, 1.5 })
+            {
+                window.Scale(scale, save: false);
+                window.Width = 1500; window.Height = 900;
+                await Task.Delay(500);
+                var bar = window.Transport;
+                line($"  bar needs per step: {string.Join(", ", bar.Needs.Select(n => n.ToString("0")))}");
+                line($"  UI size {scale * 100:0} %: bar minimum {bar.MinimumWidth:0} px, window minimum {window.MinWidth:0} x {window.MinHeight:0}");
+                Save($"layout-{scale * 100:0}-wide");
+                foreach (double width in new[] { 1500, 1300, 1100, 1000, 900, 800, 700, 600, 100 })
+                {
+                    window.Width = width; window.Height = width == 100 ? 100 : 900;
+                    await Task.Delay(350);
+                    var g = bar.Groups().FirstOrDefault();
+                    double room = bar.Bounds.Width - bar.Padding.Left - bar.Padding.Right;
+                    bool apart = g.Left.Right <= g.Centre.Left + 0.5 && g.Centre.Right <= g.Right.Left + 0.5, inside = g.Right.Right <= room + 0.5 && g.Left.Left >= -0.5;
+                    Check($"window {window.Bounds.Width:0} x {window.Bounds.Height:0} (asked {width:0}): bar step {bar.Step}, groups {g.Left.Right:0} | {g.Centre.Left:0}-{g.Centre.Right:0} | {g.Right.Left:0}-{g.Right.Right:0} of {room:0}", apart && inside);
+                    if (width == 100) { Check($"stopped at its minimum {window.MinWidth:0} x {window.MinHeight:0}", Math.Abs(window.Bounds.Width - window.MinWidth) < 1.5 && window.Bounds.Height - window.MinHeight is >= -1.5 and < 40); Save($"layout-{scale * 100:0}-minimum"); }
+                    else if (width is 900 or 700) Save($"layout-{scale * 100:0}-{width:0}");
+                }
+            }
+            window.Scale(1, save: false);
+            window.Width = 1500; window.Height = 900;
+        }
+        catch (Exception e) { line($"layout check failed: {e}"); }
+        done();
+    }
+
     public static void Run(Studio studio, MainWindow window, string folder, string log)
     {
         var lines = new List<string>();
@@ -1314,6 +1362,11 @@ public static class Smoke
                 if (Environment.GetEnvironmentVariable("HSASSIST_MIDICHECK") is { Length: > 0 } instrumentPath)
                 {
                     MidiPlayCheck(studio, instrumentPath, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    return;
+                }
+                if (Environment.GetEnvironmentVariable("HSASSIST_LAYOUTCHECK") is { Length: > 0 } pictures)
+                {
+                    LayoutCheck(window, studio, Line, pictures, () => { File.WriteAllLines(log, lines); window.Close(); });
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_PLAYCHECK") is { Length: > 0 })

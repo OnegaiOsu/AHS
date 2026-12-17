@@ -31,7 +31,7 @@ public sealed class MainWindow : Window
         Title = "HSAssist";
         Width = 1500;
         Height = 900;
-        MinWidth = 900;
+        MinWidth = 900;       // until the bar is measured: then UpdateMinimums sets the real ones
         MinHeight = 560;
         Background = Look.BgBrush;
         FontFamily = Look.Ui;
@@ -46,6 +46,7 @@ public sealed class MainWindow : Window
         _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu(), () => _ = ExportOsu());
         _status = new StatusBar();
         _transport.Undone += () => (_content.Content as ProjectView)?.Refresh();
+        _transport.MinimumChanged += UpdateMinimums;
         var root = new DockPanel();
         DockPanel.SetDock(_transport, Dock.Top);
         DockPanel.SetDock(_status, Dock.Bottom);
@@ -120,10 +121,28 @@ public sealed class MainWindow : Window
         if (undo ? _studio.Undo() : _studio.Redo()) view?.Refresh();
     }
 
+    internal TransportBar Transport => _transport;
+
     /// <summary>The open project's view, if one is showing.</summary>
     public ProjectView? ProjectView => _content.Content as ProjectView;
 
     private readonly LayoutTransformControl _scale;
+    private double _uiScale = 1;
+
+    /// <summary>
+    /// The smallest the window can be: what the content needs (the transport bar with everything optional dropped,
+    /// the browser, the arrangement and the detail view at their minimums) times the UI size, as the content is
+    /// scaled inside the window; never more than the screen holds.
+    /// </summary>
+    internal void UpdateMinimums()
+    {
+        double width = Math.Max(_transport.MinimumWidth, ProjectView.MinimumWidth), height = ProjectView.MinimumHeight + TransportBar.BarHeight + StatusBar.BarHeight;
+        var area = Screens.ScreenFromWindow(this)?.WorkingArea;
+        double screen = Screens.ScreenFromWindow(this)?.Scaling ?? 1;
+        double maxWidth = area is { } a ? a.Width / screen : double.PositiveInfinity, maxHeight = area is { } b ? b.Height / screen : double.PositiveInfinity;
+        MinWidth = Math.Min(Math.Ceiling(width * _uiScale), maxWidth);
+        MinHeight = Math.Min(Math.Ceiling(height * _uiScale), maxHeight);
+    }
     private static readonly double[] Sizes = [0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
     /// <summary>The UI size (Ctrl+= larger, Ctrl+- smaller, Ctrl+0 100 %), kept in the settings.</summary>
@@ -131,6 +150,8 @@ public sealed class MainWindow : Window
     {
         size = Math.Clamp(size, Sizes[0], Sizes[^1]);
         _scale.LayoutTransform = Math.Abs(size - 1) < 0.001 ? null : new ScaleTransform(size, size);
+        _uiScale = size;
+        UpdateMinimums();
         if (!save) return;
         (AppSettings.Load() with { UiScale = size }).Save();
         _status.Say($"UI size {size * 100:0} %", info: true);
@@ -281,7 +302,6 @@ public sealed class MainWindow : Window
     {
         if (_studio.Status?.Playing == true) _studio.Stop();
         _content.Content = new OpenScreen(_studio, OpenFolder, Import);
-        _status.ShowViews(null);
         _transport.Refresh();
     }
 
@@ -313,7 +333,6 @@ public sealed class MainWindow : Window
         view.Timeline.GhostsToggled += _ => _transport.Refresh();
         view.Timeline.RecordingChanged += _transport.ShowRecording;
         _content.Content = view;
-        _status.ShowViews(view.Detail.Selectors);
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - HSAssist" : "HSAssist";
     }
@@ -395,11 +414,15 @@ public sealed class TransportBar : Border
     }
     /// <summary>The master volume (Main's volume box, kept with the project), as a lane's box.</summary>
     private readonly ContentControl _masterBox = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _masterLabel = Look.Dim("Global", 11);
+    private readonly TextBlock _masterLabel = Look.Dim("Global", 11), _bpmLabel = Look.Dim("BPM", 11);
+    private readonly Button _export;
+    private readonly Control _exportLabel;
+    private readonly TransportLayout _layout = new();
 
     /// <summary>Live's Re-Enable Automation: lit while any automated control is overridden by hand.</summary>
     private readonly Button _reenable = new() { Content = "Re-enable", IsVisible = false };
-    private readonly TextBlock _live = Look.Dim("");
+    private readonly TextBlock _live = MakeLive();
+    private static TextBlock MakeLive() { var t = Look.Dim(""); t.MinWidth = 150; t.MaxWidth = 280; t.TextTrimming = TextTrimming.CharacterEllipsis; return t; }
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
 
@@ -454,22 +477,120 @@ public sealed class TransportBar : Border
             studio.Say($"Automation re-enabled on {n} control{(n == 1 ? "" : "s")}.", info: true);
         };
         _click.Click += (_, _) => { studio.Metronome = _click.IsChecked == true; studio.ApplyMix(); };
-        var export = new Button { Content = Icons.WithLabel("export", "Export to osu!"), Classes = { "primary" }, Padding = new Thickness(8, 0) };
-        ToolTip.SetTip(export, "Ctrl+Shift+R");
+        var exportContent = (StackPanel)Icons.WithLabel("export", "Export to osu!");
+        _exportLabel = exportContent.Children[1];
+        var export = _export = new Button { Content = exportContent, Classes = { "primary" }, Padding = new Thickness(8, 0) };
+        ToolTip.SetTip(export, "Export to osu! (Ctrl+Shift+R)");
         export.Click += (_, _) => exportOsu();
         var gear = new Button { Content = Icons.Get("settings", 14), Padding = new Thickness(6, 0) };
         ToolTip.SetTip(gear, "Settings (Ctrl+,)");
         gear.Click += (_, _) => settings();
         ToolTip.SetTip(_tempo, "Tempo, from the project's timing");
         ToolTip.SetTip(_position, "Bar . beat . sixteenth");
-        // Three groups; the middle one stays centred in the window whatever the sides hold.
-        var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*") };
-        bar.Children.Add(Group(HorizontalAlignment.Left, 0, home, Gap(16), _tempo, Look.Dim("BPM", 11), Gap(6), _meter, Gap(12), _click, _countIn));
-        bar.Children.Add(Group(HorizontalAlignment.Center, 1, toStart, _play, _rec, _recQuantise, Gap(12), _position, Gap(8), _clock, Gap(16), _loop, _follow));
-        bar.Children.Add(Group(HorizontalAlignment.Right, 2, _ghosts, _reenable, Gap(12), _live, Gap(12), _masterLabel, _masterBox, Gap(12), export, gear));
-        Child = bar;
+        // Three groups; the middle one stays centred in the window while the sides leave room for it,
+        // and when they do not it sits beside them. Narrower still, the secondary items drop out in
+        // turn (see Fit), so the groups never overlap.
+        Control[][] groups =
+        [
+            [home, Gap(16), _tempo, _bpmLabel, Gap(6), _meter, Gap(12), _click, _countIn],
+            [toStart, _play, _rec, _recQuantise, Gap(12), _position, Gap(8), _clock, Gap(16), _loop, _follow],
+            [_ghosts, _reenable, Gap(12), _live, Gap(12), _masterLabel, _masterBox, Gap(12), export, gear],
+        ];
+        foreach (var g in groups) { _layout.Children.Add(Group(g)); _parts.Add(g); }
+        foreach (var (c, step) in new (Control, int)[] { (_live, 1), (_clock, 2), (_masterLabel, 2), (_bpmLabel, 2), (_countIn, 3), (_recQuantise, 3), (_meter, 3), (_tempo, 5), (_click, 5) })
+            _dropAt[c] = step;
+        Child = _layout;
+        // The bar fits what it shows to its width whenever the width, or the width of something in it, changes.
+        SizeChanged += (_, _) => FitSoon();
+        foreach (var c in groups.SelectMany(g => g)) c.SizeChanged += (_, _) => FitSoon();
         Refresh();
     }
+
+    /// <summary>How many steps of dropping items there are (0: everything shown).</summary>
+    private const int Steps = 5;
+    private int _step = -1;
+
+    /// <summary>The narrowest the bar can be without its groups overlapping (every secondary item dropped).</summary>
+    public double MinimumWidth { get; private set; } = 640;
+    /// <summary>The minimum width changed (the window follows it).</summary>
+    public event Action? MinimumChanged;
+
+    /// <summary>
+    /// What drops out as the bar narrows, in turn: the status readout; the seconds clock, the Global label and the
+    /// BPM label; count-in, record-quantise and the meter; the Export label (the button stays); the tempo and the
+    /// metronome (their keys and the Timing view stay). The menus, transport, position, loop, Follow, the waveform
+    /// switch, the global volume, Export and Settings always stay.
+    /// </summary>
+    private void Drop(int step)
+    {
+        foreach (var (c, at) in _dropAt) c.IsVisible = step < at;
+        _exportLabel.IsVisible = step < 4;
+    }
+
+    private readonly List<Control[]> _parts = [];
+    private readonly Dictionary<Control, int> _dropAt = [];
+    private readonly Dictionary<Control, double> _natural = [];
+    private bool _fitting;
+
+    private void FitSoon()
+    {
+        if (_fitting) return;
+        _fitting = true;
+        Dispatcher.UIThread.Post(() => { _fitting = false; Fit(); }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>The width each step of dropping needs (worked out at the last fit).</summary>
+    public double[] Needs { get; } = new double[Steps + 1];
+
+    /// <summary>The width the three groups need side by side at a step, from each item's own width.</summary>
+    private double Need(int step)
+    {
+        double total = 0;
+        foreach (var group in _parts)
+        {
+            double width = 0;
+            int shown = 0;
+            foreach (var c in group)
+            {
+                if (_dropAt.TryGetValue(c, out int at) && step >= at) continue;
+                if (c == _reenable && !c.IsVisible) continue;
+                width += _natural.GetValueOrDefault(c);
+                shown++;
+            }
+            total += width + 2 * Math.Max(0, shown - 1);
+        }
+        if (step >= 4) total -= _exportLabelWidth + 6;
+        return total + 12 * 2;
+    }
+
+    private double _exportLabelWidth = 80;
+
+    /// <summary>Shows as much as the bar's width holds, and works out the narrowest the bar goes.</summary>
+    private void Fit()
+    {
+        double room = Bounds.Width - Padding.Left - Padding.Right;
+        if (room <= 0) return;
+        foreach (var c in _parts.SelectMany(g => g))
+            if (c.IsVisible && c.DesiredSize.Width > 0 && !(c == _export && !_exportLabel.IsVisible)) _natural[c] = c.DesiredSize.Width;      // Export is measured with its label
+        if (_exportLabel.IsVisible && _exportLabel.DesiredSize.Width > 0) _exportLabelWidth = _exportLabel.DesiredSize.Width;
+        int step = -1;
+        for (int s = 0; s <= Steps; s++)
+        {
+            Needs[s] = Need(s);
+            if (step < 0 && Needs[s] <= room + 0.5) step = s;
+        }
+        step = step < 0 ? Steps : step;
+        if (step != _step) { _step = step; Drop(step); }
+        double min = Needs[Steps] + Padding.Left + Padding.Right;
+        if (Math.Abs(min - MinimumWidth) > 0.5) { MinimumWidth = min; MinimumChanged?.Invoke(); }
+    }
+
+    /// <summary>The step of dropping the bar is at (the unattended check).</summary>
+    public int Step => _step;
+
+    /// <summary>The three groups' bounds in the bar (left, middle, right), and whether the bar's own width holds them (the unattended check).</summary>
+    public (Rect Left, Rect Centre, Rect Right)[] Groups() =>
+        _layout.Children.Count == 3 ? [(_layout.Children[0].Bounds, _layout.Children[1].Bounds, _layout.Children[2].Bounds)] : [];
 
     /// <summary>Recording now: Rec lights red.</summary>
     public void ShowRecording(bool recording)
@@ -485,16 +606,15 @@ public sealed class TransportBar : Border
     private static Control Gap(double width) => new Border { Width = width };
 
     /// <summary>One group of the bar: its controls side by side, each one control high.</summary>
-    private static StackPanel Group(HorizontalAlignment align, int column, params Control[] controls)
+    private static StackPanel Group(params Control[] controls)
     {
-        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, HorizontalAlignment = align, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = false };
+        var group = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center, ClipToBounds = false };
         Avalonia.Controls.Chrome.WindowDecorationProperties.SetElementRole(group, Avalonia.Input.WindowDecorationsElementRole.User);
         foreach (var c in controls)
         {
             if (c is Button or Avalonia.Controls.Primitives.ToggleButton) { c.Height = ControlHeight; c.MinHeight = 0; c.VerticalAlignment = VerticalAlignment.Center; }
             group.Children.Add(c);
         }
-        Grid.SetColumn(group, column);
         return group;
     }
 
@@ -562,10 +682,10 @@ public sealed class TransportBar : Border
 /// <summary>Messages (errors stay until the next one), the output and the GPU.</summary>
 public sealed class StatusBar : Border
 {
+    /// <summary>The bar's height (its text, 11 to 12 pt, and the padding).</summary>
+    public const double BarHeight = 26;
     private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _right = Look.Dim("", 11);
-    /// <summary>The detail view's Clip and Device selectors, at the far right as in Live.</summary>
-    private readonly ContentControl _views = new() { Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _budget = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
     /// <summary>The export count was clicked: open the export.</summary>
     public event Action? ExportClicked;
@@ -596,8 +716,6 @@ public sealed class StatusBar : Border
         BorderThickness = new Thickness(0, 1, 0, 0);
         Padding = new Thickness(10, 2);
         var bar = new DockPanel();
-        DockPanel.SetDock(_views, Dock.Right);
-        bar.Children.Add(_views);
         DockPanel.SetDock(_right, Dock.Right);
         bar.Children.Add(_right);
         DockPanel.SetDock(_budget, Dock.Right);
@@ -628,9 +746,6 @@ public sealed class StatusBar : Border
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
     }
-
-    /// <summary>The detail view's selectors (none without a project).</summary>
-    public void ShowViews(Control? selectors) => _views.Content = selectors;
 
     /// <summary>What the osu! export needs, counted as it counts them (as the web build's status bar showed).</summary>
     public void ShowBudget(AutomationBudget? b)
@@ -687,5 +802,37 @@ public sealed class ProcessingView : Border
         timer.Tick += (_, _) => { Update(); if (job.Finished) timer.Stop(); };
         AttachedToVisualTree += (_, _) => { Update(); timer.Start(); };
         DetachedFromVisualTree += (_, _) => timer.Stop();
+    }
+}
+
+/// <summary>
+/// The transport bar's layout: its left group at the left, its right group at the right and the middle one
+/// centred, kept clear of both (it moves aside when they are wide). Desired width: the three side by side.
+/// </summary>
+public sealed class TransportLayout : Panel
+{
+    private const double Gap = 12;
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        double width = 0, height = 0;
+        foreach (var c in Children)
+        {
+            c.Measure(new Size(double.PositiveInfinity, availableSize.Height));
+            width += c.DesiredSize.Width;
+            height = Math.Max(height, c.DesiredSize.Height);
+        }
+        return new Size(width + Gap * Math.Max(0, Children.Count - 1), height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        if (Children.Count != 3) return finalSize;
+        var (left, centre, right) = (Children[0], Children[1], Children[2]);
+        double lw = left.DesiredSize.Width, cw = centre.DesiredSize.Width, rw = right.DesiredSize.Width;
+        double centreX = Math.Clamp((finalSize.Width - cw) / 2, lw + Gap, Math.Max(lw + Gap, finalSize.Width - rw - Gap - cw));
+        foreach (var (c, x) in new[] { (left, 0.0), (centre, centreX), (right, finalSize.Width - rw) })
+            c.Arrange(new Rect(x, 0, c.DesiredSize.Width, finalSize.Height));
+        return finalSize;
     }
 }

@@ -14,11 +14,24 @@ public sealed class ProjectView : Grid
 {
     private readonly Studio _studio;
 
+    /// <summary>
+    /// The least the open project's layout is given (in the window's own pixels, before the UI size): the
+    /// browser, the divide, and the arrangement (a lane head and room for its track) across; the
+    /// arrangement and the detail view down.
+    /// </summary>
+    public const double BrowserMinimum = 200, ArrangementMinimumWidth = 400, ArrangementMinimumHeight = 270, DetailMinimum = 130, DetailDefault = 230;
+    public const double MinimumWidth = 270 + 4 + ArrangementMinimumWidth;
+    public const double MinimumHeight = ArrangementMinimumHeight + 4 + DetailDefault;
+
     public ProjectView(Studio studio, Func<double> cursor, Action<double> setCursor)
     {
         _studio = studio;
         ColumnDefinitions = new ColumnDefinitions("270,4,*");
         RowDefinitions = new RowDefinitions("*,4,230");
+        ColumnDefinitions[0].MinWidth = BrowserMinimum;
+        ColumnDefinitions[2].MinWidth = ArrangementMinimumWidth;
+        RowDefinitions[0].MinHeight = ArrangementMinimumHeight;
+        RowDefinitions[2].MinHeight = DetailMinimum;
 
         Timeline = new Timeline.TimelinePanel(studio, cursor, setCursor);
         Browser = new BrowserPanel(studio, () => Timeline.Editing.SelectedLane, Refresh);      // the arrangement and the detail view (a device added shows at once)
@@ -59,6 +72,7 @@ public sealed class ProjectView : Grid
     {
         bool shown = _browserColumn.Width.Value > 0;
         if (shown) _browserWidth = _browserColumn.Width;
+        _browserColumn.MinWidth = shown ? 0 : BrowserMinimum;       // a hidden browser has no minimum
         _browserColumn.Width = shown ? new GridLength(0) : _browserWidth;
         Browser.IsVisible = !shown;
     }
@@ -66,7 +80,7 @@ public sealed class ProjectView : Grid
     /// <summary>The app menu's Timing: the timing editor in the detail view (shown if it was hidden).</summary>
     public void ShowTiming()
     {
-        if (_detailRow.Height.Value <= 0) _detailRow.Height = _detailHeight;
+        if (_detailRow.Height.Value <= 0) { _detailRow.MinHeight = DetailMinimum; _detailRow.Height = _detailHeight; }
         Detail.IsVisible = true;
         Detail.ShowTiming();
     }
@@ -78,10 +92,12 @@ public sealed class ProjectView : Grid
         if (shown && Detail.ShowingDevice == device && !Detail.ShowingTiming)
         {
             _detailHeight = _detailRow.Height;
+            _detailRow.MinHeight = 0;
             _detailRow.Height = new GridLength(0);
             Detail.IsVisible = false;
             return;
         }
+        if (!shown) _detailRow.MinHeight = DetailMinimum;
         _detailRow.Height = shown ? _detailRow.Height : _detailHeight;
         Detail.IsVisible = true;
         Detail.Show(device);

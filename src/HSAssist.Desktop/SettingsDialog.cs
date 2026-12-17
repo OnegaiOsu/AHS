@@ -16,8 +16,8 @@ public sealed class SettingsDialog : Window
     public SettingsDialog(Studio studio)
     {
         Title = "Settings";
-        Width = 760;
-        Height = 480;
+        Width = MinWidth = 760;       // fixed: its pages are laid out for this size
+        Height = MinHeight = 480;
         CanResize = false;
         Background = Look.SurfaceBrush;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
