@@ -53,3 +53,22 @@ public sealed class ProjectCopiesTests
         Assert.True(opened > 0);
     }
 }
+
+/// <summary>Opt-in (HSASSIST_FULL_OPEN = a copy of a project folder, HSASSIST_REPO = the repository whose stem cache holds its song): a real open, stems and all.</summary>
+public sealed class FullOpenTests
+{
+    [Fact]
+    public void A_copied_project_opens_through_the_app_state_with_its_real_song_and_stems()
+    {
+        if (Environment.GetEnvironmentVariable("HSASSIST_FULL_OPEN") is not { Length: > 0 } folder || Environment.GetEnvironmentVariable("HSASSIST_REPO") is not { Length: > 0 } repo) return;
+        var state = new AppState(HSAssist.Core.Platform.AppPaths.ForRepository(repo), []);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var job = state.OpenProject(folder);
+        while (!job.Finished) Thread.Sleep(100);
+        Assert.True(job.Error is null, job.Error);
+        var p = state.Session!;
+        string line = $"full open of {Path.GetFileName(folder)}: {clock.Elapsed.TotalSeconds:0.0} s, formatVersion {p.Refine.FormatVersion}, {p.Lanes.Count} lanes, {p.Hits.Count} hits, {p.Mix.DurationSeconds:0.0} s song, {p.Kit.Names.Count} kit stems, {p.OpenNotes.Count} notes, backups: {string.Join(",", Directory.GetDirectories(Path.Combine(folder, ProjectFormat.BackupsFolder)).Select(Path.GetFileName))}";
+        Assert.Equal(ProjectFormat.Current, p.Refine.FormatVersion);
+        File.WriteAllText(Path.Combine(folder, "..", "..", "full-open-report.txt"), line);
+    }
+}
