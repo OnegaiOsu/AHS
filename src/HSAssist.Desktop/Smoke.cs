@@ -396,7 +396,13 @@ public static class Smoke
                             long bytes = pl.Export.SampleFiles.Sum(f => new FileInfo(Path.Combine(folder, f)).Length);
                             int late = pl.Warnings.Count(w => w.Text.Contains("later than 5 ms"));
                             // The window's estimate from the uncompressed files of the first run (as is).
-                            if (fmt == HSAssist.Osu.SampleFormat.Default) asIs = pl.Export.SampleFiles.Select(f => HSAssist.Core.Audio.AudioFile.Read(Path.Combine(folder, f))).Select(a => (a.Length / (double)a.SampleRate, a.SampleRate, a.ChannelCount)).ToList();
+                            if (fmt == HSAssist.Osu.SampleFormat.Default)
+                            {
+                                var read = pl.Export.SampleFiles.Select(f => HSAssist.Core.Audio.AudioFile.Read(Path.Combine(folder, f))).ToList();
+                                asIs = read.Select(a => (a.Length / (double)a.SampleRate, a.SampleRate, a.ChannelCount)).ToList();
+                                var shares = read.Select(HSAssist.Osu.SampleChecks.StereoShare).ToList();
+                                line($"    stereo: {read.Count(a => a.ChannelCount > 1)} of {read.Count} files have two channels; panned or wide (side over -26 dB): {shares.Count(x => x > 0.05)}; over -12 dB: {shares.Count(x => x > 0.25)}; hard (over -3 dB): {shares.Count(x => x > 0.7)}");
+                            }
                             double estimated = asIs.Sum(a => fmt.EstimateBytes(a.Item1, a.Item2, a.Item3)) / 1048576.0;
                             line($"    estimate {estimated:0.00} MB; format {fmt.Kind}{(fmt.Kind == "ogg" ? $" q{fmt.OggQuality * 10:0}" : "")} {(fmt.SampleRate > 0 ? $"{fmt.SampleRate} Hz" : "as is")}{(fmt.Mono ? " mono" : "")}{(fmt.Kind == "mp3" ? $" {fmt.Mp3Kbps} kbps" : "")}: {pl.Export.SampleFiles.Count} files, {bytes / 1048576.0:0.00} MB, {late} files with the peak later than 5 ms ({c3.Elapsed.TotalSeconds:0.0} s)");
                         }

@@ -49,6 +49,30 @@ public sealed class ExportDialog : Window
     }
 
     private static TextBlock H(string text) => Look.Label(text, 15, FontWeight.SemiBold);
+    /// <summary>The last dry run's files that are panned or wide (cached by the folder's time).</summary>
+    private static (string Folder, DateTime Time, (int Panned, int Total, bool WasMono) Result)? _stereo;
+
+    private static (int Panned, int Total, bool WasMono) StereoFiles(string folder)
+    {
+        var time = Directory.GetLastWriteTimeUtc(folder);
+        if (_stereo is { } c && c.Folder == folder && c.Time == time) return c.Result;
+        int panned = 0, total = 0, stereo = 0;
+        foreach (string file in Directory.EnumerateFiles(folder).Where(x => new[] { ".wav", ".mp3", ".ogg" }.Contains(Path.GetExtension(x).ToLowerInvariant())))
+        {
+            try
+            {
+                var audio = HSAssist.Core.Audio.AudioFile.Read(file);
+                total++;
+                if (audio.ChannelCount > 1) stereo++;
+                if (HSAssist.Osu.SampleChecks.StereoShare(audio) > 0.05) panned++;
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or FormatException or NotSupportedException) { }
+        }
+        var result = (panned, total, total > 0 && stereo == 0);
+        _stereo = (folder, time, result);
+        return result;
+    }
+
     /// <summary>A sample file's length, rate and channels (WAV and MP3 by their header; OGG decoded).</summary>
     private static (double Seconds, int Rate, int Channels) Measure(string file)
     {
@@ -232,6 +256,15 @@ public sealed class ExportDialog : Window
                 catch (Exception e) when (e is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException) { }
             }
             estimate.Text = $"Estimated hitsound files: {then / 1048576.0:0.0} MB in {files} files (the last dry run's: {now / 1048576.0:0.0} MB)";
+            // Mono centres every file: what the last dry run has panned or wide is lost (osu! still
+            // pans each hitsound by the object's place on the playfield, in mono and stereo alike).
+            if (picked.Mono)
+            {
+                var (panned, total, wasMono) = StereoFiles(staged);
+                if (wasMono) estimate.Text += "\nMono: the last dry run was mono, so its pans can't be checked; dry run in stereo to see what mono would centre.";
+                else if (panned > 0) estimate.Text += $"\nMono centres {panned} of {total} files that are panned or wide (lane pan, pan automation, stereo devices or samples). Untick Mono to keep them.";
+                else estimate.Text += "\nMono loses nothing here: no file of the last dry run is panned or wide.";
+            }
         }
         void SaveFormat() { Estimate(); if (Picked() != s.Format) Update(s with { Format = Picked() }); }
         kind.SelectionChanged += (_, _) => SaveFormat();

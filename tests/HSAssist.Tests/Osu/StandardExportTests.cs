@@ -297,6 +297,15 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
+    public void Stereo_share_tells_panned_from_centred()
+    {
+        var sine = Enumerable.Range(0, 4800).Select(i => MathF.Sin(i * 0.1f)).ToArray();
+        Assert.Equal(0, SampleChecks.StereoShare(new HSAssist.Core.Audio.AudioBuffer(48000, [sine, sine])), 6);
+        Assert.Equal(1, SampleChecks.StereoShare(new HSAssist.Core.Audio.AudioBuffer(48000, [sine, new float[4800]])), 6);
+        Assert.Equal(0, SampleChecks.StereoShare(new HSAssist.Core.Audio.AudioBuffer(48000, [sine])));
+    }
+
+    [Fact]
     public void Missing_sample_is_reported_and_not_written()
     {
         var layers = new[] { new OsuLayer("ghost", OsuSampleSet.Soft, OsuHitsound.Whistle, Path.Combine(_folder, "none.wav"), [1000]) };
