@@ -188,14 +188,25 @@ public sealed class TimelinePanel : Grid
         }
         AddRow("song", SongHead(), new WaveTrack(_studio, _view, () => _wave, Look.Original), SongHeight);
         AddStems(p);
+        var groups = HSAssist.Server.TrackGroups.Load(p);
+        var shown = new HashSet<string>();
+        // A group's head comes before its first track; a folded group hides its tracks.
+        bool Grouped(string lane)
+        {
+            if (HSAssist.Server.TrackGroups.Of(groups, lane) is not { } g) return false;
+            if (shown.Add(g.Id)) AddRow(g.Key, GroupHead(g), new Border { Background = Look.SurfaceBrush }, 30);
+            return g.Folded;
+        }
         foreach (var lane in p.Lanes)
         {
+            if (Grouped(lane.Id)) { ++number; continue; }
             var (laneHead, laneTrack) = WithAutomation(lane.Id, LaneHead(lane, ++number), new LaneTrack(_studio, _view, Editing, lane, LaneUnder));
             AddRow(lane.Id, laneHead, laneTrack, LaneHeight, minHeight: Editing.AutomationShown.Contains(lane.Id) ? 86 : 0);
         }
         foreach (var track in _studio.Midi.Tracks)
         {
             string midiLane = Midi.MidiStore.LaneOf(track.Id);
+            if (Grouped(midiLane)) { ++number; continue; }
             // A MIDI track's automation: volume (after its instrument), pan, pitch (semitones), and its plug-ins' parameters.
             var (midiHead, midiTrack) = WithAutomation(midiLane, MidiHead(track, ++number), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, track.Id));
             AddRow(midiLane, midiHead, midiTrack, LaneHeight, minHeight: Editing.AutomationShown.Contains(midiLane) ? 86 : 0);
@@ -242,6 +253,9 @@ public sealed class TimelinePanel : Grid
         wrapped.Children.Add(head);
         return (wrapped, new Panel { Children = { track, overlay } });
     }
+
+    /// <summary>The keys of the rows shown now (the checks).</summary>
+    public IReadOnlyList<string> RowKeys => [.. _rows.Select(r => r.Key).OfType<string>()];
 
     private void AddRow(string? key, Control head, Control track, double height, bool pinned = false, double minHeight = 0)
     {
@@ -465,6 +479,7 @@ public sealed class TimelinePanel : Grid
             Editing.SelectedLane = lane;
             Rebuild();
         };
+        head.ContextMenu = new ContextMenu { ItemsSource = GroupItems(lane).ToArray() };
         return head;
     }
 
@@ -665,6 +680,84 @@ public sealed class TimelinePanel : Grid
     }
 
     /// <summary>A line under a head's name: something on the left, boxes on the right.</summary>
+    /// <summary>
+    /// A group's head (as Live's group track): fold, the group's mute and solo for all its tracks,
+    /// its volume over theirs, ungroup. Right-click a track's head to group it.
+    /// </summary>
+    private Control GroupHead(HSAssist.Server.TrackGroup group)
+    {
+        var p = _studio.Project!;
+        void Save(Func<List<HSAssist.Server.TrackGroup>, List<HSAssist.Server.TrackGroup>> change)
+        {
+            HSAssist.Server.TrackGroups.Save(p, change(HSAssist.Server.TrackGroups.Load(p)));
+            _studio.Changed();
+            OnEditingChanged();
+            Rebuild();
+        }
+        var fold = new Button { Content = Icons.Get(group.Folded ? "fold-shut" : "fold-open"), Background = Brushes.Transparent, Padding = new Thickness(2, 0) };
+        ToolTip.SetTip(fold, group.Folded ? "Unfold" : "Fold");
+        fold.Click += (_, _) => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList());
+        var name = HeadName($"{group.Name} ({group.Members.Count})");
+        name.DoubleTapped += async (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            if (await Prompt.Ask(owner, "Name of the group", group.Name) is { Length: > 0 } n) Save(gs => gs.Select(g => g.Id == group.Id ? g with { Name = n } : g).ToList());
+        };
+        var mute = Chip("G", !Editing.Muted.Contains(group.Key), Look.AccentBrush, "Group on/off (all its tracks)", () => { Editing.Toggle(Editing.Muted, group.Key); Rebuild(); });
+        var solo = Chip("S", Editing.Soloed.Contains(group.Key), Look.AccentBrush, "Solo the group", () => { Editing.Toggle(Editing.Soloed, group.Key); Rebuild(); });
+        var ungroup = Chip("icon:close", false, Look.AccentBrush, "Ungroup (the tracks stay)", () => Save(gs => gs.Where(g => g.Id != group.Id).ToList()));
+        var head = new DockPanel { Background = Look.RaisedBrush };
+        var line = new DockPanel { Margin = new Thickness(4, 2) };
+        DockPanel.SetDock(fold, Dock.Left);
+        line.Children.Add(fold);
+        var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        right.Children.Add(Volume(group.Key, 1));
+        right.Children.Add(Controls(mute, solo, ungroup));
+        DockPanel.SetDock(right, Dock.Right);
+        line.Children.Add(right);
+        line.Children.Add(name);
+        head.Children.Add(line);
+        return new Border { Child = head, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1) };
+    }
+
+    /// <summary>The grouping items of a track head's menu: a new group, into an existing one, out of its group.</summary>
+    private IEnumerable<MenuItem> GroupItems(string lane)
+    {
+        var p = _studio.Project!;
+        var groups = HSAssist.Server.TrackGroups.Load(p);
+        bool midi = Midi.MidiStore.TrackOf(lane) is not null;
+        var own = HSAssist.Server.TrackGroups.Of(groups, lane);
+        void Into(string? groupId)
+        {
+            var next = HSAssist.Server.TrackGroups.Add(HSAssist.Server.TrackGroups.Load(p), lane, groupId);
+            var group = HSAssist.Server.TrackGroups.Of(next, lane)!;
+            HSAssist.Server.TrackGroups.Save(p, next);
+            // Its tracks sit together: this one right after the group's last other track.
+            var others = group.Members.Where(m => !string.Equals(m, lane, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (others.Count > 0)
+            {
+                var order = midi ? _studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id)).ToList() : [.. p.Instruments];
+                order.RemoveAll(x => string.Equals(x, lane, StringComparison.OrdinalIgnoreCase));
+                int at = others.Max(m => order.FindIndex(x => string.Equals(x, m, StringComparison.OrdinalIgnoreCase))) + 1;
+                MoveLane(lane, at);
+            }
+            _studio.Changed();
+            OnEditingChanged();
+            Rebuild();
+        }
+        yield return Item("New group with this track", () => Into(null));
+        foreach (var g in groups.Where(g => g != own && g.Members.All(m => (Midi.MidiStore.TrackOf(m) is not null) == midi)))
+            yield return Item($"Into {g.Name}", () => Into(g.Id));
+        if (own is not null)
+            yield return Item($"Out of {own.Name}", () =>
+            {
+                HSAssist.Server.TrackGroups.Save(p, HSAssist.Server.TrackGroups.Remove(HSAssist.Server.TrackGroups.Load(p), lane));
+                _studio.Changed();
+                OnEditingChanged();
+                Rebuild();
+            });
+    }
+
     private static DockPanel Line(Control? left, params Control[] right)
     {
         var line = new DockPanel { Height = 17 };
@@ -826,7 +919,7 @@ public sealed class TimelinePanel : Grid
                 Item("Sample…", () => _ = PickSample(lane.Id)),
                 Item("Duplicate the lane", () => Run(p2 => Editing.SelectedLane = p2.DuplicateInstrument(lane.Id))),
                 Item("Remove the lane", () => Run(p2 => p2.RemoveInstrument(lane.Id))),
-            },
+            }.Concat(GroupItems(lane.Id)).ToArray(),
         };
         DragDrop.SetAllowDrop(head, true);
         head.AddHandler(DragDrop.DropEvent, (_, e) =>

@@ -612,6 +612,29 @@ public static class Smoke
             timeline.Rebuild();
             Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"), undone -> {string.Join(",", p.Instruments)}",
                   reordered[^1] == order[0] && p.Instruments.SequenceEqual(order));
+            // A group: kick and snare together; its box lowers both, its mute and solo cover both, folding hides them.
+            {
+                string ga = p.Instruments[0], gb = p.Instruments[^1];
+                var groups = HSAssist.Server.TrackGroups.Add(HSAssist.Server.TrackGroups.Add([], ga, null, "Drums"), gb, "g1");
+                HSAssist.Server.TrackGroups.Save(p, groups);
+                double groupBefore = studio.Mix().Lanes[ga];
+                studio.SetLevel("group:g1", DragBox.LevelOf(-6));
+                double groupLowered = studio.Mix().Lanes[ga];
+                timeline.Editing.Toggle(timeline.Editing.Muted, "group:g1");
+                var mutedNow = timeline.Editing.Silenced();
+                timeline.Editing.Toggle(timeline.Editing.Muted, "group:g1");
+                timeline.Editing.Toggle(timeline.Editing.Soloed, "group:g1");
+                var soloNow = timeline.Editing.Silenced();
+                timeline.Editing.Toggle(timeline.Editing.Soloed, "group:g1");
+                HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g with { Folded = true })]);
+                timeline.Rebuild();
+                bool hidden = !timeline.RowKeys.Contains(ga) && timeline.RowKeys.Contains("group:g1");
+                HSAssist.Server.TrackGroups.Save(p, []);
+                studio.SetLevel("group:g1", 1);
+                timeline.Rebuild();
+                Check($"group of {ga} and {gb}: its box at -6 dB takes {ga} from {groupBefore:0.000} to {groupLowered:0.000}; muted silences {string.Join(",", mutedNow)}; soloed silences {string.Join(",", soloNow)}; folded hides its tracks: {hidden}",
+                      Math.Abs(groupLowered / groupBefore - 0.5) < 0.01 && mutedNow.Contains(ga) && mutedNow.Contains(gb) && !soloNow.Contains(ga) && !soloNow.Contains(gb) && soloNow.Count > 0 && hidden);
+            }
             // Global: the master (song, stems, Main); Main: the lanes only.
             double pattern0 = studio.Mix().Pattern, song0 = studio.Mix().Song;
             studio.SetLevel(Studio.GlobalKey, DragBox.LevelOf(-6));

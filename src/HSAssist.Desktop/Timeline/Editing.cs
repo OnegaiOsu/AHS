@@ -285,7 +285,15 @@ public sealed class Editing(Studio studio, TimelineView view)
     }
 
     /// <summary>What the engine leaves silent: muted lanes, and every lane not soloed when any is.</summary>
-    public List<string> Silenced() =>
-        Soloed.Count == 0 ? [.. Muted]
-        : [.. LaneIds.Concat(studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))).Where(id => !Soloed.Contains(id)).Concat(Muted).Distinct(StringComparer.OrdinalIgnoreCase)];
+    public List<string> Silenced()
+    {
+        // A group muted or soloed counts for each of its tracks.
+        var groups = Project is { } p ? HSAssist.Server.TrackGroups.Load(p) : [];
+        IEnumerable<string> Expand(IEnumerable<string> keys) => keys.SelectMany(k => groups.FirstOrDefault(g => g.Key == k) is { } g ? g.Members : [k]);
+        var muted = Expand(Muted).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var soloed = Expand(Soloed).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var all = LaneIds.Concat(studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id)));
+        return soloed.Count == 0 ? [.. muted]
+            : [.. all.Where(id => !soloed.Contains(id)).Concat(muted).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
 }

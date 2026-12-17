@@ -198,8 +198,11 @@ public sealed class Studio : IDisposable
         var levels = Project?.Refine.Levels ?? [];
         double Level(string key, double fallback) => _dragging.TryGetValue(key, out double d) ? d : levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
+        // A lane in a group: its own box times its group's.
+        var groups = Project is { } gp ? HSAssist.Server.TrackGroups.Load(gp) : [];
+        double GroupGain(string lane) => HSAssist.Server.TrackGroups.Of(groups, lane) is { } g ? Gain(Level(g.Key, 1)) : 1;
         var lanes = Project?.Instruments.Concat(Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id)))
-                        .ToDictionary(l => l, l => Gain(Level(l, 1)), StringComparer.OrdinalIgnoreCase) ?? [];
+                        .ToDictionary(l => l, l => Gain(Level(l, 1)) * GroupGain(l), StringComparer.OrdinalIgnoreCase) ?? [];
         // The global volume is the master (the song, the stems and Main); Main's volume is every lane's (the pattern bus).
         return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), Gain(Level("song", 1)), Gain(Level("drums", 0.95)) * Gain(Level(MainTrack.Id, 1)),
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans());

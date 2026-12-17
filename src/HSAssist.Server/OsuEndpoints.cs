@@ -286,7 +286,8 @@ public static class OsuEndpoints
         double automated = automation.At(lane, time).Volume / 100 * automation.At(Playback.MainTrack.Id, time).Volume / 100 * velocityStep;
         var levels = p.Refine.Levels ?? [];
         double Fader(string key) => levels.TryGetValue(key, out double level) ? level * level : 1;      // a head's box: position squared, as heard
-        double amplitude = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(Math.Clamp(automated, 0, 1)) * Fader(lane) * Fader(Playback.MainTrack.Id);
+        double group = TrackGroups.Of(TrackGroups.Load(p), lane) is { } g ? Fader(g.Key) : 1;      // its group's box, as heard
+        double amplitude = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(Math.Clamp(automated, 0, 1)) * Fader(lane) * Fader(Playback.MainTrack.Id) * group;
         double volume = Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(amplitude);
         if (volume > 1.0001 && !notes.Any(n => n.Code == "volume-over" && n.Text.StartsWith(lane + ":")))
             notes.Add(new("volume-over", $"{lane}: louder than osu!'s 100 % green line (its box or Main's is above 0 dB); exported at 100 %."));
