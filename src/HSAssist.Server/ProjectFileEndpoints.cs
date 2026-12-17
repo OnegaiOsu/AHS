@@ -10,7 +10,7 @@ namespace HSAssist.Server;
 public static class ProjectFileEndpoints
 {
 
-    private static readonly string[] Skipped = [Path.Combine("osu", "staging"), Path.Combine("osu", "bounce"), Path.Combine("osu", "backups")];
+    private static readonly string[] Skipped = [ProjectFormat.BackupsFolder, Path.Combine("osu", "staging"), Path.Combine("osu", "bounce"), Path.Combine("osu", "backups")];
 
     /// <summary>
     /// Save as: a copy of the open project (its song copy, files and folders, not the export's staging,

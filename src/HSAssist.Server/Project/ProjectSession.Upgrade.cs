@@ -3,7 +3,7 @@ using HSAssist.Core.Refinement;
 
 namespace HSAssist.Server;
 
-/// <summary>Projects from before placed-only hits: their one-time upgrade.</summary>
+/// <summary>Project format migrations (see <see cref="ProjectFormat"/>).</summary>
 public sealed partial class ProjectSession
 {
     /// <summary>
@@ -21,7 +21,16 @@ public sealed partial class ProjectSession
         }
     }
 
-    // ---- Projects from before placed-only hits -----------------------------------------------
+    /// <summary>Brings the project up to <see cref="ProjectFormat.Current"/>, one migration at a time (the project's files were backed up before this).</summary>
+    private void Migrate()
+    {
+        if (Refine.FormatVersion >= ProjectFormat.Current) return;
+        if (Refine.FormatVersion < 1) UpgradeToPlacedHits();     // migration 1
+        Refine.FormatVersion = ProjectFormat.Current;
+        SaveFiles();
+    }
+
+    // ---- Migration 1: projects from before placed-only hits -----------------------------------------------
 
     /// <summary>
     /// Once per project: a project whose hits came partly from the transcription, autofill or

@@ -62,7 +62,7 @@ public sealed partial class ProjectSession
             Refine.Sections = result.SuggestedSections.Value.Items
                 .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
         LoadHistory();
-        UpgradeToPlacedHits();
+        Migrate();
         DropRetiredFiles();
         Recompute();
     }
@@ -71,6 +71,8 @@ public sealed partial class ProjectSession
     public string Hash { get; }
 
     public string AudioPath { get; }
+    /// <summary>What the project refers to that this computer does not have (samples, plug-ins), for the message after opening.</summary>
+    public IReadOnlyList<string> OpenNotes { get; private set; } = [];
     /// <summary>The song's folder in the shared stem cache (its stems, and the waveform peaks made from them).</summary>
     public string StemFolder => _cache.Folder(Hash);
     /// <summary>A stem's file in the shared cache and the factor that restores its level ("drums", "kit_snare"); null when it is not cached.</summary>
@@ -108,7 +110,10 @@ public sealed partial class ProjectSession
         var mix = AudioFile.Read(audioPath);
         progress.Report(new PipelineProgress("Read the song", 1));
         string refinePath = Path.Combine(outDir, RefineFile.DefaultName);
-        var refine = File.Exists(refinePath) ? RefineFile.Load(refinePath) : new RefineFile();
+        bool existed = File.Exists(refinePath);
+        var refine = existed ? RefineFile.Load(refinePath) : new RefineFile { FormatVersion = ProjectFormat.Current };
+        if (existed) ProjectFormat.Prepare(outDir, refine);
+        var notes = existed ? ProjectFormat.MissingThings(outDir, refine) : [];
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
         progress.Report(new PipelineProgress("Read the stems", 0));
@@ -127,6 +132,7 @@ public sealed partial class ProjectSession
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
         progress.Report(new PipelineProgress("Project", 0));
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
+        session.OpenNotes = notes;
         session.SaveFiles();
         progress.Report(new PipelineProgress("Project", 1));
         return session;
@@ -222,6 +228,7 @@ public sealed partial class ProjectSession
         Refine = RefineFile.Parse(entry.Refine);
         Refine.Levels = levels;
         Refine.SongPath = AudioPath;
+        Refine.FormatVersion = ProjectFormat.Current;       // steps saved before versions existed carry none
     }
 
     private void LoadHistory()

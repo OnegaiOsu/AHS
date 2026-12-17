@@ -97,7 +97,7 @@ public sealed class AppState
         File.Copy(sourcePath, song);
         new HSAssist.Core.Refinement.RefineFile
         {
-            SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, InstrumentLanes = [], PlacedOnly = true,
+            SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, InstrumentLanes = [], PlacedOnly = true, FormatVersion = ProjectFormat.Current,
             NoStems = !AppSettings.Load().SeparateStems,
         }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
         return StartOpen(song, folder);
@@ -108,7 +108,9 @@ public sealed class AppState
     {
         string file = Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName);
         if (!File.Exists(file)) throw new FileNotFoundException("No project in that folder.", file);
-        string song = SongOf(folder, HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file)))
+        var parsed = HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file));
+        ProjectFormat.RequireReadable(parsed);
+        string song = SongOf(folder, parsed)
                       ?? throw new InvalidOperationException("The project does not say which song it belongs to.");
         return StartOpen(song, folder);
     }

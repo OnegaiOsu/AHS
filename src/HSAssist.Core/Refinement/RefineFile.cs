@@ -53,7 +53,8 @@ public sealed class SectionEntry
 ///   "instrumentLanes": [ { "id": "kick", "type": "kick" } ],
 ///   "laneSamples": { "kick": ["D:\...\kick_a.wav"] },
 ///   "corrections": { "kick": { "hits": [ { "t": 12.34, "v": 0.8 } ] } },
-///   "placedOnly": true
+///   "placedOnly": true,
+///   "formatVersion": 1
 /// }
 /// </code>
 /// Fields marked "read only" below come from projects of before placed-only hits; their one-time upgrade clears them.
@@ -71,6 +72,8 @@ public sealed class RefineFile
 
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
 
+    /// <summary>The version of the project's files (0 before versions existed); see HSAssist.Server.ProjectFormat.</summary>
+    [JsonPropertyName("formatVersion")] public int FormatVersion { get; set; }
     [JsonPropertyName("sections")] public List<SectionEntry>? Sections { get; set; }
     [JsonPropertyName("corrections")] public SongCorrections Corrections { get; set; } = new();
     /// <summary>Set once the project's hits are all placed hits (projects from before kept detected hits too).</summary>

@@ -1,0 +1,98 @@
+using System.Text.Json;
+using HSAssist.Core.Refinement;
+
+namespace HSAssist.Server;
+
+/// <summary>
+/// The version of a project's files. refine.json carries <c>formatVersion</c>; a project from before it
+/// existed reads as 0. Opening a project older than <see cref="Current"/> first copies its JSON files to a
+/// backups folder, then runs the migrations in order (each one in <see cref="ProjectSession"/>), and a
+/// project saved by a newer HSAssist is refused rather than half-read and overwritten.
+/// <list type="bullet">
+/// <item>1: every hit is a placed hit (the one-time upgrade of projects that still showed transcribed hits).</item>
+/// </list>
+/// </summary>
+public static class ProjectFormat
+{
+    /// <summary>The version this build reads and writes.</summary>
+    public const int Current = 1;
+
+    public const string BackupsFolder = "backups";
+
+    /// <summary>The project was saved by a newer HSAssist.</summary>
+    public sealed class NewerFormatException(int found) : InvalidOperationException(
+        $"This project was saved by a newer HSAssist (project format {found}; this version reads up to {Current}). Update HSAssist to open it.")
+    {
+        public int Found { get; } = found;
+    }
+
+    public static void RequireReadable(RefineFile refine)
+    {
+        if (refine.FormatVersion > Current) throw new NewerFormatException(refine.FormatVersion);
+    }
+
+    /// <summary>Before a project opens: refuses a newer one, and backs an older one up (its migrations rewrite its files).</summary>
+    public static string? Prepare(string projectFolder, RefineFile refine)
+    {
+        RequireReadable(refine);
+        return refine.FormatVersion < Current ? Backup(projectFolder, refine.FormatVersion) : null;
+    }
+
+    /// <summary>
+    /// Copies the project's JSON files into backups\v&lt;from&gt;-&lt;time&gt; (a few megabytes: the song and stems are not copied)
+    /// before a migration rewrites them. Returns the folder, or null when there was nothing to copy.
+    /// </summary>
+    public static string? Backup(string projectFolder, int from, DateTime? now = null)
+    {
+        var files = Directory.EnumerateFiles(projectFolder, "*.json").ToList();
+        if (files.Count == 0) return null;
+        string folder = Path.Combine(projectFolder, BackupsFolder, $"v{from}-{(now ?? DateTime.Now):yyyyMMdd-HHmmss}");
+        for (int n = 2; Directory.Exists(folder); n++) folder = Path.Combine(projectFolder, BackupsFolder, $"v{from}-{(now ?? DateTime.Now):yyyyMMdd-HHmmss}-{n}");
+        Directory.CreateDirectory(folder);
+        foreach (string file in files) File.Copy(file, Path.Combine(folder, Path.GetFileName(file)));
+        return folder;
+    }
+
+    /// <summary>
+    /// What a project refers to that is not on this computer: its sample files and its VST3 plug-ins.
+    /// The project still opens (those lanes are silent, those devices skipped); these are the lines to tell the user.
+    /// </summary>
+    public static List<string> MissingThings(string projectFolder, RefineFile refine)
+    {
+        var notes = new List<string>();
+        var samples = refine.LaneSamples.Values.SelectMany(v => v).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var missingSamples = samples.Where(s => !File.Exists(s)).ToList();
+        if (missingSamples.Count > 0)
+            notes.Add($"{missingSamples.Count} of this project's {samples.Count} sample file(s) are not on this computer (first: {missingSamples[0]}). Those lanes stay silent until you pick other samples.");
+        var plugins = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        string chains = Path.Combine(projectFolder, "chains.json");
+        if (File.Exists(chains))
+        {
+            try { using var doc = JsonDocument.Parse(File.ReadAllText(chains)); CollectPlugins(doc.RootElement, plugins); }
+            catch (JsonException) { /* a damaged chains file is reported when the chains load */ }
+        }
+        var missingPlugins = plugins.Where(p => !File.Exists(p) && !Directory.Exists(p)).ToList();
+        if (missingPlugins.Count > 0)
+            notes.Add($"{missingPlugins.Count} plug-in(s) this project uses are not installed: {string.Join(", ", missingPlugins.Select(Path.GetFileNameWithoutExtension))}. Their devices are skipped (an instrument track stays silent) until they are installed.");
+        return notes;
+    }
+
+    private static void CollectPlugins(JsonElement e, SortedSet<string> into)
+    {
+        switch (e.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var property in e.EnumerateObject())
+                {
+                    if (property.Value.ValueKind == JsonValueKind.String && property.Name.Equals("path", StringComparison.OrdinalIgnoreCase)
+                        && property.Value.GetString() is { } path && path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
+                        into.Add(path);
+                    else CollectPlugins(property.Value, into);
+                }
+                break;
+            case JsonValueKind.Array:
+                foreach (var item in e.EnumerateArray()) CollectPlugins(item, into);
+                break;
+        }
+    }
+}
