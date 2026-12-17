@@ -5,6 +5,7 @@ namespace HSAssist.Core.Packs;
 public enum PackState { Installed, Missing, Partial, Unavailable }
 
 /// <summary>What is on disk for one pack.</summary>
+/// <param name="BytesMissing">What is still to download (an archive counts whole).</param>
 public sealed record PackStatus(PackInfo Pack, PackState State, long BytesMissing);
 
 /// <summary>Where a pack's files are looked for (the folders given, in order) and which are there.</summary>
@@ -20,7 +21,7 @@ public static class PackStore
     {
         var rootList = roots.ToList();
         var absent = pack.Files.Where(f => Find(f, rootList) is null).ToList();
-        long missing = absent.Sum(f => f.Size);
+        long missing = pack.DownloadBytes(absent);
         if (absent.Count == 0) return new(pack, PackState.Installed, 0);
         if (pack.Disabled is not null) return new(pack, PackState.Unavailable, missing);
         return new(pack, absent.Count == pack.Files.Count ? PackState.Missing : PackState.Partial, missing);

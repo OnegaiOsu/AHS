@@ -1,23 +1,34 @@
 {
-  "version": 1,
+  "version": 2,
   "packs": [
     {
-      "id": "kit-split",
-      "title": "Kit-split pack (DrumSep and BS-RoFormer models)",
+      "id": "stem-cleaning",
+      "title": "Stem cleaning (BS-RoFormer model)",
       "kind": "models",
-      "description": "Splits the drum stem into kick, snare, toms, hats, ride and crash and cleans the drum stem with a second model. Without it new songs get the drum stem only (one waveform behind every lane).",
-      "disabled": "No download source is set up yet: these weights have no stated licence for redistribution, so none is bundled or re-hosted. Add a source URL here once the authors allow it.",
+      "description": "A second separation model that cleans the drum stem together with HTDemucs. It runs on the NVIDIA GPU only (on the CPU it runs out of memory, so CPU runs use HTDemucs alone). Downloaded from Hugging Face (700 MB).",
+      "files": [
+        {
+          "path": "bs_roformer_sw/bs_roformer_sw_fp32.onnx",
+          "size": 700419210,
+          "sha256": "09585bc2a70dec895ff8a2dd316314850cce4e620304eb46d6926a4e62d12461",
+          "urls": [
+            "https://huggingface.co/Ryan5453/unblend/resolve/30b749fd691312b1e4b3f8fe79df0b51cde836cd/bs_roformer_sw_fp32.onnx",
+            "https://huggingface.co/Ryan5453/unblend/resolve/main/bs_roformer_sw_fp32.onnx"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "kit-split",
+      "title": "Kit-split pack (DrumSep model)",
+      "kind": "models",
+      "description": "Splits the drum stem into kick, snare, toms, hats, ride and crash. Without it new songs get the drum stem only (one waveform behind every lane).",
+      "disabled": "No download source exists yet: the authors publish this model only as a PyTorch checkpoint, and the ONNX file used here is a separate conversion that has not been published anywhere.",
       "files": [
         {
           "path": "drumsep6/drumsep_mdx23c_6stem.onnx",
           "size": 437704024,
           "sha256": "257ba0c285a25a292344d31c998976c15666aa3ec972ee58ed87f7cc36b78173",
-          "urls": []
-        },
-        {
-          "path": "bs_roformer_sw/bs_roformer_sw_fp32.onnx",
-          "size": 700419210,
-          "sha256": "09585bc2a70dec895ff8a2dd316314850cce4e620304eb46d6926a4e62d12461",
           "urls": []
         }
       ]
@@ -26,121 +37,232 @@
       "id": "gpu",
       "title": "GPU pack (CUDA runtime)",
       "kind": "gpu",
-      "description": "ONNX Runtime with its CUDA provider, the NVIDIA CUDA 13 runtime libraries and cuDNN 9 for GPU separation, all in one folder (ONNX Runtime is loaded from the pack because the provider must sit beside it). Without it, separation runs on the CPU (slower).",
-      "disabled": "No download source is set up yet.",
+      "description": "ONNX Runtime with its CUDA provider, the NVIDIA CUDA 13.2 runtime libraries and cuDNN 9.28 for GPU separation, all in one folder (ONNX Runtime is loaded from the pack because the provider must sit beside it). Downloaded from NVIDIA, NuGet and GitHub, about 2.2 GB to download, 1.6 GB once unpacked. Without it, separation runs on the CPU (slower). Restart HSAssist after installing.",
+      "archives": [
+        {
+          "id": "onnxruntime-gpu",
+          "sources": [
+            {
+              "url": "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime.gpu.windows/1.32.0/microsoft.ml.onnxruntime.gpu.windows.1.32.0.nupkg",
+              "size": 155209053,
+              "sha256": "485c1af4e5719d7336c2f1cdf6d3342a3fcec88d3bad9621e33a283fff77c4c7",
+              "root": "runtimes/win-x64/native/"
+            },
+            {
+              "url": "https://github.com/microsoft/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-gpu_cuda13-1.32.0.zip",
+              "size": 321768973,
+              "sha256": "caa79b622b24861cfd8f0ad91d3e17eedad7dfc1bb9b23f6bdff70fa5a0f2351",
+              "root": "onnxruntime-win-x64-gpu_cuda13-1.32.0/lib/"
+            }
+          ]
+        },
+        {
+          "id": "cuda-cudart",
+          "sources": [
+            {
+              "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_cudart/windows-x86_64/cuda_cudart-windows-x86_64-13.2.51-archive.zip",
+              "size": 3092970,
+              "sha256": "906b430b53e6396f7cbaa6874fbe7f9307a184e830b119a4ad3f58dc6e0165c6",
+              "root": "cuda_cudart-windows-x86_64-13.2.51-archive/bin/x64/"
+            }
+          ]
+        },
+        {
+          "id": "cuda-cublas",
+          "sources": [
+            {
+              "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.3.0.5-archive.zip",
+              "size": 387053964,
+              "sha256": "438a88f07af3721eda15ed1f4d2b957ea810e29061b2a6292837f35520dbd212",
+              "root": "libcublas-windows-x86_64-13.3.0.5-archive/bin/x64/"
+            }
+          ]
+        },
+        {
+          "id": "cuda-cufft",
+          "sources": [
+            {
+              "url": "https://developer.download.nvidia.com/compute/cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-12.2.0.37-archive.zip",
+              "size": 216183815,
+              "sha256": "e2667a2a69864e833b3b584b0b31c2abf627ea73055a3a7570a88b45d4d08650",
+              "root": "libcufft-windows-x86_64-12.2.0.37-archive/bin/x64/"
+            }
+          ]
+        },
+        {
+          "id": "cuda-nvrtc",
+          "sources": [
+            {
+              "url": "https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvrtc/windows-x86_64/cuda_nvrtc-windows-x86_64-13.2.51-archive.zip",
+              "size": 288205206,
+              "sha256": "e85d74221e685fd12040b129eb0f91055b34f9149651cf5259079e21ba690897",
+              "root": "cuda_nvrtc-windows-x86_64-13.2.51-archive/bin/x64/"
+            }
+          ]
+        },
+        {
+          "id": "cudnn",
+          "sources": [
+            {
+              "url": "https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-9.28.1.4_cuda13-archive.zip",
+              "size": 1299382450,
+              "sha256": "5963a8776803a2c3772a5b71ecbb27cba81977321612f5d794c0468af4e5e66b",
+              "root": "cudnn-windows-x86_64-9.28.1.4_cuda13-archive/bin/x64/"
+            }
+          ]
+        }
+      ],
       "files": [
         {
           "path": "onnxruntime.dll",
           "size": 21034296,
           "sha256": "482ef0ced4d3dd035e61066e8672bae02b32ab835dc49a2ffc154809c94149c6",
+          "archive": "onnxruntime-gpu",
+          "entry": "onnxruntime.dll",
           "urls": []
         },
         {
           "path": "onnxruntime_providers_shared.dll",
           "size": 21816,
           "sha256": "c65bec36d453ae3439c6eeac993d6c989c1328a0ae11e079c9cdd9f7fbc6eec9",
+          "archive": "onnxruntime-gpu",
+          "entry": "onnxruntime_providers_shared.dll",
           "urls": []
         },
         {
           "path": "onnxruntime_providers_cuda.dll",
           "size": 195548512,
           "sha256": "a101b256c0dc39280542b517d911e006bde3719aaf5b3e7ad8b5af74642b967f",
+          "archive": "onnxruntime-gpu",
+          "entry": "onnxruntime_providers_cuda.dll",
           "urls": []
         },
         {
           "path": "cudart64_13.dll",
           "size": 555120,
           "sha256": "7c50bf7f7398b5d1b654af19ff6a679988cf251cab677dbd8abac69fa1cce310",
+          "archive": "cuda-cudart",
+          "entry": "cudart64_13.dll",
           "urls": []
         },
         {
           "path": "cublas64_13.dll",
           "size": 51571824,
           "sha256": "b181c4ffb454840a49f802169d8826617841875607a2e2ba14ef9650e348c456",
+          "archive": "cuda-cublas",
+          "entry": "cublas64_13.dll",
           "urls": []
         },
         {
           "path": "cublasLt64_13.dll",
           "size": 453003888,
           "sha256": "182baf9b1846630c2462cccdae744367b8ff4d2965651deb41a2beefb53f1de5",
+          "archive": "cuda-cublas",
+          "entry": "cublasLt64_13.dll",
           "urls": []
         },
         {
           "path": "cufft64_12.dll",
           "size": 290169456,
           "sha256": "efa8c802536dc8f88f820f634ece5fe49e46b96a29f17f12754acf0ad2f222bb",
+          "archive": "cuda-cufft",
+          "entry": "cufft64_12.dll",
           "urls": []
         },
         {
           "path": "nvrtc64_130_0.dll",
           "size": 94861936,
           "sha256": "d9adefe6df8a585ddbfabeab4a3a374d7601faf32d31316df933be71bcb14240",
+          "archive": "cuda-nvrtc",
+          "entry": "nvrtc64_130_0.dll",
           "urls": []
         },
         {
           "path": "nvrtc-builtins64_132.dll",
           "size": 4535408,
           "sha256": "b1a3f27ae868e40b2fd6b846bae9488478d735b35fe96baf5d1808ebde2ff12f",
+          "archive": "cuda-nvrtc",
+          "entry": "nvrtc-builtins64_132.dll",
           "urls": []
         },
         {
           "path": "cudnn64_9.dll",
           "size": 272496,
           "sha256": "4a9e4377b8dd01bbbfacfef70fc5ce0bcedac0c4a6467b08be64ee9b3a21d012",
+          "archive": "cudnn",
+          "entry": "cudnn64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_adv64_9.dll",
           "size": 89196656,
           "sha256": "9e8e03ccf577409c779c29307133ebff855d8cba24e2bf3557cd669c753d66e2",
+          "archive": "cudnn",
+          "entry": "cudnn_adv64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_cnn64_9.dll",
           "size": 1462384,
           "sha256": "557cc789dd5151ba9d512f831f3b50cbbf94a1919b6577d4d19227445324434b",
+          "archive": "cudnn",
+          "entry": "cudnn_cnn64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_engines_precompiled64_9.dll",
           "size": 219385456,
           "sha256": "6def0d87bef6e51c0615e04089b621ef02a5e4a5edbf1525960d33817b79ad4d",
+          "archive": "cudnn",
+          "entry": "cudnn_engines_precompiled64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_engines_runtime_compiled64_9.dll",
           "size": 38390896,
           "sha256": "01e81f1a691174e5b259d24323f483a10dfa8a34313bf2eba2a2f1d86eae12e4",
+          "archive": "cudnn",
+          "entry": "cudnn_engines_runtime_compiled64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_engines_tensor_ir64_9.dll",
           "size": 156784,
           "sha256": "2acad24ea4bdf289476b15d16bb2fe5ffea0e8b1f4aa76c65a06eb2b8d2e815f",
+          "archive": "cudnn",
+          "entry": "cudnn_engines_tensor_ir64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_ext64_9.dll",
           "size": 130160,
           "sha256": "51b2efd1d94140b400de39e635da5bfcfdf1d058100c75a482b426e14bcb231d",
+          "archive": "cudnn",
+          "entry": "cudnn_ext64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_graph64_9.dll",
           "size": 125943920,
           "sha256": "6413db6e0b4bb57750797084d0b88ed7bf1e90d714f48b6d5795eae06049cc84",
+          "archive": "cudnn",
+          "entry": "cudnn_graph64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_heuristic64_9.dll",
           "size": 94795376,
           "sha256": "0946e0391135f4a813eae28f727fbff8dfa208ad31ffb450007f43336946fe3c",
+          "archive": "cudnn",
+          "entry": "cudnn_heuristic64_9.dll",
           "urls": []
         },
         {
           "path": "cudnn_ops64_9.dll",
           "size": 33099376,
           "sha256": "cca7dd430d34a3a95808d119537776e0d469e147a8adab25b304ec9a81897f3c",
+          "archive": "cudnn",
+          "entry": "cudnn_ops64_9.dll",
           "urls": []
         }
       ]

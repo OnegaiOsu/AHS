@@ -58,8 +58,8 @@ public static class ComponentsPage
             {
                 PackState.Installed => $"Installed ({Size(pack.TotalBytes)})",
                 PackState.Partial => $"Partly installed: {Size(status.BytesMissing)} to download",
-                PackState.Unavailable => "Not available yet",
-                _ => $"Not installed: {Size(pack.TotalBytes)} to download",
+                PackState.Unavailable => "Not available",
+                _ => $"Not installed: {Size(pack.TotalDownloadBytes)} to download",
             };
             state.Foreground = status.State == PackState.Installed ? Look.InkBrush : Look.MutedBrush;
             button.IsVisible = status.State is PackState.Missing or PackState.Partial;
@@ -81,10 +81,10 @@ public static class ComponentsPage
                 var progress = new Progress<PackProgress>(p =>
                 {
                     bar.Value = p.PackSize == 0 ? 0 : (double)p.TotalBytes / p.PackSize;
-                    detail.Text = $"{p.File}: {Size(p.TotalBytes)} of {Size(p.PackSize)} from {p.Source}";
+                    detail.Text = Describe(p);
                 });
                 await Task.Run(() => new PackDownloader().InstallAsync(pack, PackStore.TargetOf(pack, studio.State.Paths), progress, cancel.Token));
-                studio.Say($"{pack.Title} installed.", info: true);
+                studio.Say(pack.Kind == PackInfo.Gpu ? $"{pack.Title} installed. Restart HSAssist to use it." : $"{pack.Title} installed.", info: true);
             }
             catch (OperationCanceledException) { studio.Say($"{pack.Title}: download stopped; it continues from where it stopped next time.", info: true); }
             catch (Exception e) when (e is PackDownloadException or PackUnavailableException or IOException or UnauthorizedAccessException)
@@ -107,7 +107,21 @@ public static class ComponentsPage
             state, button, bar, detail);
     }
 
-    private static string Size(long bytes) => bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} GB" : $"{bytes / (double)(1L << 20):0} MB";
+    /// <summary>The line under the bar: what is being fetched, from where, how fast, how long is left; or what is happening instead.</summary>
+    private static string Describe(PackProgress p)
+    {
+        string head = $"{Size(p.TotalBytes)} of {Size(p.PackSize)}";
+        if (p.Note is { } note) return $"{head}. {p.File}: {note}";
+        string line = $"{head}. {p.File} from {p.Source}";
+        if (p.BytesPerSecond > 0) line += $" at {Size(p.BytesPerSecond)}/s";
+        if (p.Remaining is { } left) line += $", {Left(left)} left";
+        return line;
+    }
+
+    private static string Left(TimeSpan t) =>
+        t.TotalHours >= 1 ? $"{(int)t.TotalHours} h {t.Minutes} min" : t.TotalMinutes >= 1 ? $"{(int)Math.Ceiling(t.TotalMinutes)} min" : $"{Math.Max(1, (int)t.TotalSeconds)} s";
+
+    private static string Size(double bytes) => bytes >= 1L << 30 ? $"{bytes / (1L << 30):0.0} GB" : bytes >= 1L << 20 ? $"{bytes / (1L << 20):0} MB" : $"{bytes / 1024:0} KB";
 
     private static Border Frame(params Control[] children)
     {

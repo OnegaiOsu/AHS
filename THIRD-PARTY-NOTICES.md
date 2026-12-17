@@ -628,9 +628,13 @@ That's all there is to it!
 
 ## NVIDIA CUDA and cuDNN (optional GPU pack)
 
-The optional GPU pack (Settings > Components) is NVIDIA's CUDA 13 runtime libraries and cuDNN 9, used by ONNX
-Runtime's CUDA provider. They are not part of the installer and are NVIDIA's software under NVIDIA's own licence
-terms (the CUDA Toolkit and cuDNN licence agreements). NVIDIA, CUDA and cuDNN are trademarks of NVIDIA Corporation.
+The optional GPU pack (Settings > Components) is NVIDIA's CUDA 13.2 runtime libraries (CUDA runtime, cuBLAS, cuFFT,
+NVRTC) and cuDNN 9.28, used by ONNX Runtime's CUDA provider, together with the ONNX Runtime 1.32.0 GPU libraries
+(MIT, above). They are not part of the installer and are not re-hosted by HSAssist: Settings > Components downloads
+them to the user's own PC directly from NVIDIA's download server (developer.download.nvidia.com) and, for ONNX
+Runtime, from NuGet (api.nuget.org) or Microsoft's GitHub release, and checks each against a published checksum.
+They are NVIDIA's software under NVIDIA's own licence terms (the CUDA Toolkit and cuDNN licence agreements).
+NVIDIA, CUDA and cuDNN are trademarks of NVIDIA Corporation.
 
 ## Models
 
@@ -644,7 +648,8 @@ HSAssist's own code does not include model weights; the models it runs are ONNX 
 - BS-RoFormer SW (`bs_roformer_sw`, 6 stems; https://huggingface.co/Ryan5453/unblend) and the DrumSep MDX23C
   6-stem model (`drumsep6`; https://github.com/openmirlab/mdxnet-infer): no licence is stated by their authors.
   They are not shipped with the installer and are not re-hosted by HSAssist; they are optional, for personal,
-  non-commercial use only, and a download source is offered only if and when their authors allow it.
+  non-commercial use only. Settings > Components downloads BS-RoFormer SW from its own Hugging Face repository
+  to the user's PC. DrumSep has no download source: its authors publish only a PyTorch checkpoint.
 
 ## Trademarks
 

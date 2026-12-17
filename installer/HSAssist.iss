@@ -46,7 +46,7 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 [Files]
 ; The app and the plug-in host (self-contained: no .NET install needed), without debug symbols.
 Source: "{#Publish}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
-; Models that ship: the drum separator and the beat tracker. The kit-split and GPU packs are downloaded from Settings > Components.
+; Models that ship: the drum separator and the beat tracker. The stem-cleaning, kit-split and GPU packs are downloaded from Settings > Components.
 Source: "{#Models}\htdemucs_ft_drums\*"; DestDir: "{app}\models\htdemucs_ft_drums"; Flags: ignoreversion
 Source: "{#Models}\beat_this\*"; DestDir: "{app}\models\beat_this"; Flags: ignoreversion
 Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
