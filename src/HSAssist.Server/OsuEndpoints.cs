@@ -380,7 +380,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
             notes.Add(new("bake-approx", $"{where}: {string.Join(", ", chain.Active.Select(d => d.Name))} run on each exported sound by itself (osu! plays every sound's file alone). Reverb, EQ and saturation come out as in playback; compressors, limiters and anything that reacts to the whole mix will not."));
         }
         Report("Main", _chains.Of(Playback.MainTrack.Id));
-        foreach (var group in _groups) Report($"Group {group.Name}", _chains.Of(group.Key));
+        foreach (var group in _groups) Report($"The group \"{group.Name}\"", _chains.Of(group.Key));
     }
 
     public void ReportMissing()

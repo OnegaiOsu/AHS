@@ -189,6 +189,13 @@ public sealed class TimelinePanel : Grid
         AddRow("song", SongHead(), new WaveTrack(_studio, _view, () => _wave, Look.Original), SongHeight);
         AddStems(p);
         var groups = HSAssist.Server.TrackGroups.Load(p);
+        // A track that was deleted leaves its group (a group with none left goes, with its devices).
+        var known = new HashSet<string>(p.Instruments.Concat(_studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))), StringComparer.OrdinalIgnoreCase);
+        if (groups.Any(g => g.Members.Any(m => !known.Contains(m))))
+        {
+            groups = HSAssist.Server.TrackGroups.Without(groups, known);
+            HSAssist.Server.TrackGroups.Save(p, groups);
+        }
         var shown = new HashSet<string>();
         // A group's head comes before its first track; a folded group hides its tracks.
         bool Grouped(string lane)

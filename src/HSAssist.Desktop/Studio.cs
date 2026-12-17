@@ -166,8 +166,10 @@ public sealed class Studio : IDisposable
         try
         {
             string marker = Path.Combine(p.OutDir, "main-bus.noted");
-            if (File.Exists(marker) || HSAssist.Server.Chains.Load(p).Of(MainTrack.Id).Devices.Count == 0) return;
+            if (File.Exists(marker)) return;
+            // Every project is marked at its first open in this version, so only one that already had Main devices is told.
             File.WriteAllText(marker, "Main's devices run once on everything summed (as in a DAW), not once per lane.");
+            if (HSAssist.Server.Chains.Load(p).Of(MainTrack.Id).Devices.Count == 0) return;
             Say("Main's devices now run once on everything summed, as in a DAW (before, each track had its own copy). A limiter or compressor on Main will sound different from earlier versions of this project; the export applies them to each sound.", info: true);
         }
         catch (IOException) { /* noted next time */ }

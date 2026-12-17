@@ -105,6 +105,10 @@ public static class TrackGroups
         return units.SelectMany(u => u.Lanes).ToList();
     }
 
+    /// <summary>The groups without members that are no longer tracks (a track was deleted); a group left empty goes.</summary>
+    public static List<TrackGroup> Without(IEnumerable<TrackGroup> groups, IReadOnlySet<string> existing) =>
+        groups.Select(g => g with { Members = [.. g.Members.Where(existing.Contains)] }).Where(g => g.Members.Count > 0).ToList();
+
     /// <summary>A lane out of its group (an empty group goes).</summary>
     public static List<TrackGroup> Remove(List<TrackGroup> groups, string lane) =>
         groups.Select(g => g with { Members = [.. g.Members.Where(m => !string.Equals(m, lane, StringComparison.OrdinalIgnoreCase))] })

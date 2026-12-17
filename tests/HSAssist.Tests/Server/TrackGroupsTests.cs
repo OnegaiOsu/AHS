@@ -55,6 +55,15 @@ public sealed class TrackGroupsTests
     }
 
     [Fact]
+    public void Deleted_tracks_leave_their_groups_and_an_emptied_group_goes()
+    {
+        var left = TrackGroups.Without(Groups(), new HashSet<string>(["kick", "snare", "tom"]));
+        Assert.Equal(["snare"], left.Single(g => g.Id == "g1").Members);
+        Assert.Equal(["tom"], left.Single(g => g.Id == "g2").Members);
+        Assert.Empty(TrackGroups.Without(Groups(), new HashSet<string>(["kick"])));
+    }
+
+    [Fact]
     public void An_unknown_subject_changes_nothing()
     {
         Assert.Equal(Order, TrackGroups.Move(Order, Groups(), "nothing", 0));

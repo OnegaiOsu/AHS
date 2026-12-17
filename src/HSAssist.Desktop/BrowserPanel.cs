@@ -367,6 +367,11 @@ public sealed class BrowserPanel : DockPanel
             return;
         }
         if (item.Instrument && (lane == HSAssist.Server.Playback.MainTrack.Id || lane.StartsWith("group:", StringComparison.Ordinal))) { _studio.Say("Main and groups take effects only.", info: true); return; }
+        if (lane.StartsWith("group:", StringComparison.Ordinal) && HSAssist.Server.TrackGroups.Load(p).All(g => g.Key != lane))
+        {
+            _studio.Say("That group is gone: select a track, a group or Main.", info: true);       // e.g. after an undo
+            return;
+        }
         var plugins = _studio.Plugins;
         _studio.Say($"Adding {item.Name} to {lane}…", info: true);
         _ = Task.Run(async () =>
