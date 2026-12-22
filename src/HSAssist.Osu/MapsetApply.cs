@@ -39,8 +39,8 @@ public sealed record ApplyOptions
     public bool HitsOnNoObject { get; init; }
 
     /// <summary>
-    /// Also write the preview difficulty (one object per sound, with its own hsa- sample files) into
-    /// the mapset. Off: the mapset gets only what its maps play, and a preview difficulty and hsa-
+    /// Also write the preview difficulty (hs-preview: a circle at every hitsound moment) into the
+    /// mapset. Off: the mapset gets only what its maps play, and a preview difficulty and hsa-
     /// files an earlier export left there are removed (backed up).
     /// </summary>
     public bool PreviewDifficulty { get; init; }
@@ -197,7 +197,7 @@ public static class MapsetApply
         var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
         var files = PlanFiles(options.MapsetFolder, difficulties, difficultyFolder, export, hitsoundFolder, tickFiles, tickFolder, preview);
-        var allWarnings = Warn(options, export, check, difficulties, files, warnings);
+        var allWarnings = Warn(options, export, check, difficulties, files, warnings, preview is not null && PreviewNameTaken(options.MapsetFolder, preview));
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
     }
 
@@ -338,14 +338,17 @@ public static class MapsetApply
         AddSamples(export.SampleFiles, hitsoundFolder, "sample");
         AddSamples(tickFiles, tickFolder, "tick sample");
         string? previewName = preview is null ? null : Path.GetFileName(preview.BeatmapPath);
-        if (preview is not null)
+        // A difficulty of the user's own that happens to have the preview's name is never written over (see Warn).
+        if (preview is not null && !PreviewNameTaken(mapset, preview))
             files.Add(new PlannedFile(previewName!, File.Exists(Path.Combine(mapset, previewName!)) ? "replace" : "new", "preview", preview.BeatmapPath));
         // What earlier exports' previews left in the mapset: their hsa- sample files always (the preview
-        // plays the export's own files now), and the preview difficulty when it is off.
+        // plays the export's own files now), and any preview difficulty but the one being written (so one
+        // under the old name goes when the new one comes). One ticked as a difficulty of its own stays.
         foreach (string path in Directory.EnumerateFiles(mapset))
         {
             string name = Path.GetFileName(path);
-            bool previewMap = preview is null && name.EndsWith($"[{PreviewExport.DefaultDifficultyName}].osu", StringComparison.OrdinalIgnoreCase);
+            bool previewMap = !string.Equals(name, previewName, StringComparison.OrdinalIgnoreCase)
+                              && !difficulties.Any(d => string.Equals(d.FileName, name, StringComparison.OrdinalIgnoreCase)) && PreviewExport.IsOurs(path);
             bool previewSample = name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase)
                                  && OsuFiles.SampleFormats.Contains(Path.GetExtension(name).ToLowerInvariant());
             if (previewMap || previewSample) files.Add(new PlannedFile(name, "remove", "preview", null));
@@ -353,9 +356,16 @@ public static class MapsetApply
         return files;
     }
 
+    /// <summary>The mapset already has a difficulty under the preview's file name that is not one of ours.</summary>
+    private static bool PreviewNameTaken(string mapset, PreviewExportResult preview)
+    {
+        string there = Path.Combine(mapset, Path.GetFileName(preview.BeatmapPath));
+        return File.Exists(there) && !PreviewExport.IsOurs(there);
+    }
+
     private static List<ApplyWarning> Warn(ApplyOptions options, StandardExportResult export,
         ExportCheckResult check, IReadOnlyList<DifficultyPlan> difficulties, IReadOnlyList<PlannedFile> files,
-        List<string> tickWarnings)
+        List<string> tickWarnings, bool previewTaken)
     {
         var warnings = new List<ApplyWarning>();
 
@@ -365,6 +375,9 @@ public static class MapsetApply
                      && (f.Kind is "sample" or "tick sample" || f.Kind == "preview" && f.Name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase))))
             foreach (string problem in SampleChecks.Check(file.Source!))
                 warnings.Add(new("H2", $"{file.Name}: {problem}"));
+
+        if (previewTaken)
+            warnings.Add(new("F3", $"The mapset has its own difficulty called {PreviewExport.DefaultDifficultyName}, so the preview is not written. Rename yours to get one"));
 
         if (check.LowVolumeObjects > 0)
             warnings.Add(new("H3", $"{check.LowVolumeObjects} hitsound objects have a green-line volume of 5 % or less, which osu! barely plays"));

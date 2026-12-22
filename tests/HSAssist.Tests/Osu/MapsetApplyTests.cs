@@ -153,7 +153,7 @@ public sealed class MapsetApplyTests : IDisposable
     public void The_preview_difficulty_is_written_only_when_ticked()
     {
         var plan = MapsetApply.Plan(Layers(), Options() with { PreviewDifficulty = true });
-        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "new", Kind: "preview" });
+        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [hs-preview].osu", Action: "new", Kind: "preview" });
         // A normal difficulty: no hsa- files of its own; it plays the export's files, sets, indices and green-line volumes.
         Assert.DoesNotContain(plan.Files, f => f.Action != "remove" && f.Name.StartsWith("hsa-"));
         var preview = File.ReadAllText(plan.Files.Single(f => f.Kind == "preview" && f.Action == "new").Source!);
@@ -161,7 +161,7 @@ public sealed class MapsetApplyTests : IDisposable
         string Section(string text, string name) => string.Join('\n', text.Split('\n').SkipWhile(l => l.Trim() != name).Skip(1).TakeWhile(l => l.Trim().Length > 0 && !l.StartsWith('[')));
         Assert.Equal(Section(hitsounds, "[HitObjects]"), Section(preview, "[HitObjects]"));
         Assert.Equal(Section(hitsounds, "[TimingPoints]"), Section(preview, "[TimingPoints]"));
-        Assert.Contains("Version:HSAssist preview", preview);
+        Assert.Contains("Version:hs-preview", preview);
         Assert.DoesNotContain(MapsetApply.Plan(Layers(), Options()).Files, f => f.Kind == "preview");
     }
 
@@ -221,6 +221,42 @@ public sealed class MapsetApplyTests : IDisposable
     }
 
     [Fact]
+    public void A_preview_under_the_old_name_is_replaced_by_hs_preview_and_restore_brings_it_back()
+    {
+        const string oldName = "HSAssist - Test (tester) [HSAssist preview].osu", newName = "HSAssist - Test (tester) [hs-preview].osu";
+        File.WriteAllText(Path.Combine(_mapset, oldName), "old preview");
+        var original = Snapshot();
+        var on = Options() with { PreviewDifficulty = true };
+        var plan = MapsetApply.Plan(Layers(), on);
+        Assert.Contains(plan.Files, f => f is { Name: oldName, Action: "remove", Kind: "preview" });
+        Assert.Contains(plan.Files, f => f is { Name: newName, Action: "new", Kind: "preview" });
+        MapsetApply.Write(plan);
+        Assert.False(File.Exists(Path.Combine(_mapset, oldName)));
+        Assert.True(File.Exists(Path.Combine(_mapset, newName)));
+        // The next export knows its own: replaced when ticked, removed when not.
+        Assert.Equal(["replace"], MapsetApply.Plan(Layers(), on).Files.Where(f => f.Kind == "preview").Select(f => f.Action));
+        Assert.Equal(["remove"], MapsetApply.Plan(Layers(), Options()).Files.Where(f => f.Kind == "preview").Select(f => f.Action));
+        MapsetApply.Restore(MapsetApply.Backups(_work)[0].Folder);
+        var restored = Snapshot();
+        Assert.Equal(original.Keys.Order(), restored.Keys.Order());
+        Assert.All(original, kv => Assert.Equal(kv.Value, restored[kv.Key]));
+    }
+
+    [Fact]
+    public void A_users_own_difficulty_called_hs_preview_is_never_replaced_or_removed()
+    {
+        string own = Path.Combine(_mapset, "HSAssist - Test (tester) [hs-preview].osu");
+        File.WriteAllText(own, Map("hs-preview", "14", true, Objects));
+        Assert.DoesNotContain(MapsetApply.Plan(Layers(), Options()).Files, f => f.Kind == "preview");
+        var plan = MapsetApply.Plan(Layers(), Options() with { PreviewDifficulty = true });
+        Assert.DoesNotContain(plan.Files, f => f.Kind == "preview");
+        Assert.Contains(plan.Warnings, w => w.Code == "F3");
+        string before = File.ReadAllText(own);
+        MapsetApply.Write(plan);
+        Assert.Equal(before, File.ReadAllText(own));
+    }
+
+    [Fact]
     public void Write_backs_up_and_restore_puts_the_mapset_back()
     {
         var original = Snapshot();
@@ -232,7 +268,7 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.False(written.ContainsKey("drum-hitnormal.ogg"));
         string oldText = File.ReadAllText(Path.Combine(_mapset, Old));
         Assert.Contains("ApproachRate:8", oldText);                 // old map keeps AR = OD
-        Assert.DoesNotContain(written.Keys, n => n.StartsWith("hsa-") || n.Contains("[HSAssist preview]"));
+        Assert.DoesNotContain(written.Keys, n => n.StartsWith("hsa-") || n.Contains("[HSAssist preview]") || n.Contains("[hs-preview]"));
         Assert.True(File.Exists(Path.Combine(_work, "sample-schema.json")));
         Assert.Equal(2, result.Replaced);                           // the two difficulties
         Assert.Equal(1, result.Removed);

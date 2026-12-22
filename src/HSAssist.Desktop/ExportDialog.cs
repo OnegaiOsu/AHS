@@ -266,8 +266,8 @@ public sealed class ExportDialog : Window
         trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
-        // The preview difficulty: every sound on its own object, to hear them in the osu! editor (its files start with hsa-).
-        var preview = new CheckBox { Content = "Write the preview difficulty (hsa- files)", IsChecked = s.PreviewDifficulty };
+        // The preview difficulty: every sound on its own object, to hear them in the osu! editor (hs-preview).
+        var preview = new CheckBox { Content = "Write the preview difficulty (hs-preview)", IsChecked = s.PreviewDifficulty };
         ToolTip.SetTip(preview, "Hear the hitsounds in the osu! editor. Off: removed on the next write");
         preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
 
