@@ -5,7 +5,7 @@
       "id": "stem-cleaning",
       "title": "Stem cleaning (BS-RoFormer model)",
       "kind": "models",
-      "description": "A second separation model that cleans the drum stem together with HTDemucs. It runs on the NVIDIA GPU only (on the CPU it runs out of memory, so CPU runs use HTDemucs alone). Downloaded from Hugging Face (700 MB).",
+      "description": "Cleaner drum stems: a second separation model (BS-RoFormer) beside HTDemucs. Needs the NVIDIA GPU.",
       "files": [
         {
           "path": "bs_roformer_sw/bs_roformer_sw_fp32.onnx",
@@ -22,7 +22,7 @@
       "id": "gpu",
       "title": "GPU pack (CUDA runtime)",
       "kind": "gpu",
-      "description": "ONNX Runtime with its CUDA provider, the NVIDIA CUDA 13.2 runtime libraries and cuDNN 9.28 for GPU separation, all in one folder (ONNX Runtime is loaded from the pack because the provider must sit beside it). Downloaded from NVIDIA, NuGet and GitHub, about 2.2 GB to download, 1.6 GB once unpacked. Without it, separation runs on the CPU (slower). Restart HSAssist after installing.",
+      "description": "Separation on an NVIDIA GPU, several times faster than the CPU: ONNX Runtime, CUDA 13.2 and cuDNN 9.28. Restart AHS after installing.",
       "archives": [
         {
           "id": "onnxruntime-gpu",

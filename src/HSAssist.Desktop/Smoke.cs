@@ -915,8 +915,20 @@ public static class Smoke
             var size = new PixelSize((int)dialog.Bounds.Width, (int)dialog.Bounds.Height);
             using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(dialog); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
             line($"  picture: {picture}");
-            dialog.Close();
-            done();
+            // Every other page too, each in a picture of its own.
+            var rest = new Queue<string>(dialog.PageNames.Skip(1));
+            void Next()
+            {
+                if (rest.Count == 0) { dialog.Close(); done(); return; }
+                string name = rest.Dequeue();
+                dialog.ShowPage(name);
+                DispatcherTimer.RunOnce(() =>
+                {
+                    using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(dialog); bitmap.Save(Path.ChangeExtension(picture, $".{name.ToLowerInvariant()}-page.png"), PngBitmapEncoderOptions.Default); }
+                    Next();
+                }, TimeSpan.FromSeconds(0.4));
+            }
+            Next();
         }, TimeSpan.FromSeconds(1.5));
     }
 

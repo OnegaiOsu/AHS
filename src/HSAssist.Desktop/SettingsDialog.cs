@@ -13,6 +13,10 @@ public sealed class SettingsDialog : Window
     private static readonly (string Id, string Label)[] Drivers =
         [("wasapi", "WASAPI (shared)"), ("wasapi-exclusive", "WASAPI (exclusive)"), ("asio", "ASIO")];
 
+    /// <summary>The pages in order, and showing one by name (the unattended check pictures each).</summary>
+    internal List<string> PageNames { get; }
+    internal Action<string> ShowPage { get; }
+
     public SettingsDialog(Studio studio)
     {
         Title = "Settings";
@@ -86,7 +90,7 @@ public sealed class SettingsDialog : Window
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
                         Fill(sizes, info.BufferPreferred, [.. info.SampleRates], info.CurrentRate);
-                        asioInfo.Text = $"{name}: buffers {info.BufferMin} to {info.BufferMax} samples, its choice {info.BufferPreferred}; now at {info.CurrentRate / 1000.0:0.#} kHz.";
+                        asioInfo.Text = $"Buffers {info.BufferMin} to {info.BufferMax}, driver's choice {info.BufferPreferred}, now {info.CurrentRate / 1000.0:0.#} kHz";
                     });
                 }
                 catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException or TimeoutException)
@@ -180,6 +184,8 @@ public sealed class SettingsDialog : Window
         };
         nav.SelectionChanged += (_, _) => body.Content = pages[Math.Max(0, nav.SelectedIndex)].Body;
         nav.SelectedIndex = 0;
+        PageNames = pages.Select(x => x.Name).ToList();
+        ShowPage = name => nav.SelectedIndex = PageNames.IndexOf(name);
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
@@ -207,7 +213,7 @@ public sealed class SettingsDialog : Window
     private static Control Row(string label, Control control, string? note = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("140,*") };
-        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = 12, VerticalAlignment = control is TextBox { AcceptsReturn: true } ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, 6, 8, 0) };
+        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = 12, VerticalAlignment = note is not null || control is TextBox { AcceptsReturn: true } ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, note is not null || control is TextBox { AcceptsReturn: true } ? 8 : 0, 8, 0) };
         grid.Children.Add(name);
         Control right = control;
         if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush } } };

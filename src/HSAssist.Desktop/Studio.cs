@@ -142,7 +142,7 @@ public sealed class Studio : IDisposable
     public OpenJob ImportSong(string path)
     {
         if (State.Sessions.Device == HSAssist.Core.Inference.InferenceDevice.Cpu && AppSettings.Load().SeparateStems)
-            Say("Separating on the CPU: a song takes several minutes. A GPU is several times faster (Settings > Components).", info: true);
+            Say("Separating on the CPU: this takes several minutes (Settings > Components).", info: true);
         return Watch(State.NewProject(path));
     }
 
@@ -182,7 +182,7 @@ public sealed class Studio : IDisposable
             // Every project is marked at its first open in this version, so only one that already had Main devices is told.
             File.WriteAllText(marker, "Main's devices run once on everything summed (as in a DAW), not once per lane.");
             if (HSAssist.Server.Chains.Load(p).Of(MainTrack.Id).Devices.Count == 0) return;
-            Say("Main's devices now run once on everything summed, as in a DAW (before, each track had its own copy). A limiter or compressor on Main will sound different from earlier versions of this project; the export applies them to each sound.", info: true);
+            Say("Main's devices now run once on the whole mix, so a limiter or compressor there sounds different. The export still applies them to each sound.", info: true);
         }
         catch (IOException) { /* noted next time */ }
     }

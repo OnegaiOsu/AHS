@@ -363,7 +363,7 @@ public sealed class BrowserPanel : DockPanel
         if (item is null || _studio.Project is not { } p) return;
         if (_lane() is not { } lane)
         {
-            _studio.Say("Select a track, a group or Main first: a device goes on the selected one.", info: true);
+            _studio.Say("Select a track, a group or Main first.", info: true);
             return;
         }
         if (item.Instrument && (lane == HSAssist.Server.Playback.MainTrack.Id || lane.StartsWith("group:", StringComparison.Ordinal))) { _studio.Say("Main and groups take effects only.", info: true); return; }

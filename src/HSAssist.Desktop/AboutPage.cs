@@ -7,13 +7,13 @@ using Avalonia.Media;
 
 namespace HSAssist.Desktop;
 
-/// <summary>Settings > About: the version, the licence, and the components and models HSAssist uses with theirs.</summary>
+/// <summary>Settings > About: the version, the licence, and the components and models the app uses with theirs.</summary>
 public static class AboutPage
 {
     /// <summary>(component, licence): the same list as THIRD-PARTY-NOTICES.md, which holds the full texts.</summary>
     internal static readonly (string Name, string Licence)[] Components =
     [
-        ("Avalonia, SkiaSharp, HarfBuzzSharp (the window and drawing)", "MIT"),
+        ("Avalonia, SkiaSharp, HarfBuzzSharp (window)", "MIT"),
         ("ANGLE (rendering on Windows)", "BSD 3-clause"),
         ("ONNX Runtime (running the models)", "MIT"),
         ("NAudio, NLayer, NVorbis (audio)", "MIT"),
@@ -35,17 +35,16 @@ public static class AboutPage
     public static Control Build(Studio studio)
     {
         var page = new StackPanel { Spacing = 8, Margin = new Thickness(20, 16, 20, 16) };
-        page.Children.Add(new TextBlock { Text = "AHS | Another Hitsound Software", FontSize = 18, FontWeight = FontWeight.SemiBold });
-        page.Children.Add(new TextBlock { Text = $"Version {Version} (alpha)", Foreground = Look.MutedBrush, FontSize = 12 });
+        page.Children.Add(new TextBlock { Text = "AHS | Another Hitsound Software", FontSize = 15, FontWeight = FontWeight.SemiBold });
+        page.Children.Add(new TextBlock { Text = $"Version {Version}", Foreground = Look.MutedBrush, FontSize = 12 });
         page.Children.Add(new TextBlock
         {
-            Text = "AHS is free software under the MIT licence. It is built on the components below, each under its own licence; "
-                 + "the full texts are in THIRD-PARTY-NOTICES.md next to the program.",
+            Text = "MIT licence. The components below have their own; full texts are in THIRD-PARTY-NOTICES.md.",
             FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
         });
         var folder = studio.State.Paths.InstallDir;
         if (studio.State.Paths.IsDevelopment && HSAssist.Core.Platform.AppPaths.FindRepository(folder) is { } repo) folder = repo;
-        var open = new Button { Content = "Show the licence files", HorizontalAlignment = HorizontalAlignment.Left };
+        var open = new Button { Content = Icons.WithLabel("folder", "Licence files"), HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true }); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { studio.Say(e.Message); } };
         page.Children.Add(open);
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), Margin = new Thickness(0, 10, 0, 0) };

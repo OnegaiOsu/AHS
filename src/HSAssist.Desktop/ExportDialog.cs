@@ -268,7 +268,7 @@ public sealed class ExportDialog : Window
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
         // The preview difficulty: every sound on its own object, to hear them in the osu! editor (its files start with hsa-).
         var preview = new CheckBox { Content = "Write the preview difficulty (hsa- files)", IsChecked = s.PreviewDifficulty };
-        ToolTip.SetTip(preview, "One object per sound, to hear each in the osu! editor; off: removed from the mapset on the next write");
+        ToolTip.SetTip(preview, "Hear the hitsounds in the osu! editor. Off: removed on the next write");
         preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
 
         // Sample files: WAV as they are, at a lower rate, in mono; OGG Vorbis (small, keeps the
@@ -319,7 +319,7 @@ public sealed class ExportDialog : Window
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException) { }
             }
-            estimate.Text = $"Estimated hitsound files: {then / 1048576.0:0.0} MB in {files} files (the last dry run's: {now / 1048576.0:0.0} MB)";
+            estimate.Text = $"About {then / 1048576.0:0.0} MB in {files} files (last dry run: {now / 1048576.0:0.0} MB)";
             // Mono centres every file: what the last dry run has panned or wide is lost (osu! still
             // pans each hitsound by the object's place on the playfield, in mono and stereo alike).
             if (picked.Mono)
@@ -342,7 +342,7 @@ public sealed class ExportDialog : Window
             Option("Files", Row(kind, mono, kbps, quality)), Option("", estimate)));
 
         // ---- Dry run, write, backups ----
-        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", Classes = { "primary" }, IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96 };
+        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", Classes = { "primary" }, IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
         dryRun.Click += (_, _) => DryRun();
         var footer = new DockPanel();
         DockPanel.SetDock(dryRun, Dock.Right);
