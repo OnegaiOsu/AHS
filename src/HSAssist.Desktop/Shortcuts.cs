@@ -109,7 +109,7 @@ public static class Shortcuts
     /// <summary>Every entry, in order.</summary>
     public static IEnumerable<Entry> All => Sections.SelectMany(s => s.Entries);
 
-    public static Task Show(Window owner) => Build().ShowDialog(owner);
+    public static Task Show(Window owner) => Build().Scaled(owner).ShowDialog(owner);
 
     /// <summary>The dialog, not yet shown.</summary>
     internal static Window Build()

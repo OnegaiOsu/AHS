@@ -285,6 +285,8 @@ public static class Look
             {
                 Setters = { new Setter(Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, SelectedBrush), new Setter(Avalonia.Controls.Presenters.ContentPresenter.ForegroundProperty, OnAccentBrush) },
             });
+        // Menus, lists, flyouts and tooltips open in windows of their own: they take the UI size of what they belong to.
+        app.Styles.Add(new Style(x => x.OfType<Avalonia.Controls.Primitives.Popup>()) { Setters = { new Setter(Avalonia.Controls.Primitives.Popup.InheritsTransformProperty, true) } });
         // Form boxes are square, buttons have round ends.
         app.Styles.Add(new Style(x => x.OfType<TextBox>()) { Setters = { new Setter(TextBox.CornerRadiusProperty, new CornerRadius(1)) } });
         app.Styles.Add(new Style(x => x.OfType<TextBox>().Class(":focus").Template().OfType<Border>().Name("PART_BorderElement")) { Setters = { new Setter(Border.BorderThicknessProperty, new Thickness(1)) } });

@@ -345,7 +345,7 @@ public sealed class MainWindow : Window
     {
         if (_studio.Project is null) return;
         if (_studio.Status?.Playing == true) _studio.Stop();
-        await new ExportDialog(_studio, ProjectView?.Follower).ShowDialog(this);
+        await new ExportDialog(_studio, ProjectView?.Follower).Scaled(this).ShowDialog(this);
     }
 
     private void ExportMidi()
@@ -435,7 +435,7 @@ public sealed class MainWindow : Window
     {
         var dialog = new SettingsDialog(_studio);
         if (page is not null) dialog.ShowPage(page);
-        await dialog.ShowDialog(this);
+        await dialog.Scaled(this).ShowDialog(this);
         _transport.Refresh();
     }
 

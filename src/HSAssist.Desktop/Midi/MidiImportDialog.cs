@@ -54,7 +54,7 @@ public static class MidiImportDialog
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };
-        await dialog.ShowDialog(owner);
+        await dialog.Scaled(owner).ShowDialog(owner);
         return answer;
     }
 }

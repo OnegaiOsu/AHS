@@ -29,7 +29,7 @@ public static class KeyPicker
             picked = e.Key;
             dialog.Close();
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        await dialog.ShowDialog(owner);
+        await dialog.Scaled(owner).ShowDialog(owner);
         return picked;
     }
 }

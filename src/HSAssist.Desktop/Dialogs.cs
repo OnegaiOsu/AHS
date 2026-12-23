@@ -10,6 +10,43 @@ using HSAssist.Server;
 
 namespace HSAssist.Desktop;
 
+/// <summary>The app's own windows at the UI size of the main one, none larger than the screen.</summary>
+public static class DialogSize
+{
+    /// <summary>
+    /// What is inside the dialog drawn at the UI size, and its own sizes with it, held to the screen
+    /// <paramref name="owner"/> is on: a window that would be larger scrolls instead. Call it once, before showing it.
+    /// </summary>
+    public static Window Scaled(this Window dialog, Window owner)
+    {
+        double size = AppSettings.Load().UiScale;
+        var screen = owner.Screens.ScreenFromWindow(owner);
+        // The room for the inside of a window: the screen without its taskbar, less the frame and title bar.
+        double width = screen is null ? double.PositiveInfinity : screen.WorkingArea.Width / screen.Scaling - 16;
+        double height = screen is null ? double.PositiveInfinity : screen.WorkingArea.Height / screen.Scaling - 40;
+        Fit(dialog, size, width, height);
+        return dialog;
+    }
+
+    internal static void Fit(Window dialog, double size, double width, double height)
+    {
+        dialog.MinWidth = Math.Min(dialog.MinWidth * size, width);
+        dialog.MinHeight = Math.Min(dialog.MinHeight * size, height);
+        if (!double.IsNaN(dialog.Width)) dialog.Width = Math.Min(dialog.Width * size, width);
+        if (!double.IsNaN(dialog.Height)) dialog.Height = Math.Min(dialog.Height * size, height);
+        var content = dialog.Content as Control;
+        dialog.Content = null;
+        if (dialog.SizeToContent != SizeToContent.Manual)
+        {
+            // As large as what is in it: past the screen it scrolls.
+            dialog.MaxWidth = width;
+            dialog.MaxHeight = height;
+            content = new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        }
+        dialog.Content = new LayoutTransformControl { Child = content, LayoutTransform = Math.Abs(size - 1) < 0.001 ? null : new ScaleTransform(size, size) };
+    }
+}
+
 /// <summary>Esc and Enter in a dialog, as in every Windows dialog.</summary>
 public static class DialogKeys
 {
@@ -69,7 +106,7 @@ public static class Prompt
             },
         };
         dialog.Opened += (_, _) => { box.Focus(); box.SelectAll(); };
-        await dialog.ShowDialog(owner);
+        await dialog.Scaled(owner).ShowDialog(owner);
         return answer;
     }
 }
@@ -125,7 +162,7 @@ public static class NewLaneDialog
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { other, add } },
             },
         };
-        await dialog.ShowDialog(owner);
+        await dialog.Scaled(owner).ShowDialog(owner);
         return choice;
     }
 }
