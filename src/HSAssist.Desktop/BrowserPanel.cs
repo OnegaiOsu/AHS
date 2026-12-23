@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
@@ -13,9 +14,9 @@ using HSAssist.Server;
 namespace HSAssist.Desktop;
 
 /// <summary>
-/// Live's browser, on the left: a column of places (Closest, Samples, Plug-ins) beside one list of
-/// one-line rows, with the highlighted row's folder or maker in the footer. Samples (the library and the song's own folder, searched; click to
-/// hear, double-click or Enter to use on the selected lane, Q too) and Plug-ins (the built-in devices
+/// Live's browser, on the left: a column of places (Closest, Samples, Mapset, Plug-ins) beside one list of
+/// one-line rows, with the highlighted row's folder or maker in the footer. Samples (the library's folders, or all of it searched)
+/// and Mapset (the samples in the song's mapset): click to hear, double-click or Enter to use on the selected lane, Q too. Plug-ins (the built-in devices
 /// and every scanned VST3; double-click adds an effect to the selected lane's chain, or makes an
 /// instrument play a MIDI track). Scan finds new plug-ins.
 /// </summary>
@@ -30,14 +31,26 @@ public sealed class BrowserPanel : DockPanel
     private readonly ListBox _plugins = new() { Background = Brushes.Transparent, IsVisible = false };
     private readonly TreeView _pluginTree = new() { Background = Brushes.Transparent };
     private readonly TextBox _pluginSearch = new() { PlaceholderText = "Search plug-ins", Classes = { "compact" }, Height = 24 };
-    /// <summary>The Closest place: with no search, samples sorted by how close they sound to the selected lane.</summary>
-    private readonly CheckBox _closest = new() { IsChecked = true };
+    /// <summary>Closest: with no search, samples sorted by how close they sound to the selected lane.</summary>
+    private enum Where { Closest, Samples, Mapset, Plugins }
+    private Where _place = Where.Closest;
+    /// <summary>The sample place Plug-ins was picked from.</summary>
+    private Where _samplePlace = Where.Closest;
+    /// <summary>The library's folders that are open.</summary>
+    private readonly HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SampleLengths _lengths = new();
+    internal SampleLengths Lengths => _lengths;
+    /// <summary>What the list shows (a folder opens and closes in it, so nothing else moves).</summary>
+    private AvaloniaList<BrowserRow> _rows = [];
+    internal IReadOnlyList<BrowserRow> Rows => _rows;
+    /// <summary>How many sounds Closest lists.</summary>
+    private const int ClosestCount = 300;
     private List<PluginItem> _pluginItems = [];
     private readonly TextBlock _hint = Look.Dim("", 11);
     /// <summary>The highlighted row's folder (a sample) or maker and kind (a plug-in).</summary>
     private readonly TextBlock _detail = new() { FontSize = 11, Foreground = Look.FaintBrush, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Button _scan = new() { Content = "Scan", FontSize = 11, Height = 24, MinHeight = 0, Padding = new Thickness(8, 0) };
-    private readonly ToggleButton _closestTab = Place("Closest"), _samplesTab = Place("Samples"), _pluginsTab = Place("Plug-ins");
+    private readonly ToggleButton _closestTab = Place("Closest"), _samplesTab = Place("Samples"), _mapsetTab = Place("Mapset"), _pluginsTab = Place("Plug-ins");
 
     /// <summary>One place in the left column: a full-width, one-line toggle.</summary>
     private static ToggleButton Place(string name) => new()
@@ -59,6 +72,9 @@ public sealed class BrowserPanel : DockPanel
         {
             Setters = { new Avalonia.Styling.Setter(MinHeightProperty, 0.0) },
         });
+        // What stands quietly beside a name, readable on the picked row too.
+        list.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Descendant().OfType<TextBlock>().Class("faint")) { Setters = { new Avalonia.Styling.Setter(TextBlock.ForegroundProperty, Look.FaintBrush) } });
+        list.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected").Descendant().OfType<TextBlock>().Class("faint")) { Setters = { new Avalonia.Styling.Setter(TextBlock.ForegroundProperty, Look.OnAccentBrush) } });
     }
 
     private static readonly IBrush PlaceOn = Look.AccentBrush;
@@ -83,9 +99,10 @@ public sealed class BrowserPanel : DockPanel
         Children.Add(footerBox);
 
         // The places column, as Live's sidebar.
-        var places = new StackPanel { Width = 76, Margin = new Thickness(0, 4), Children = { _closestTab, _samplesTab, _pluginsTab } };
+        var places = new StackPanel { Width = 76, Margin = new Thickness(0, 4), Children = { _closestTab, _samplesTab, _mapsetTab, _pluginsTab } };
         ToolTip.SetTip(_closestTab, "Samples that sound closest to the selected lane");
-        ToolTip.SetTip(_samplesTab, "The sample library and the song's folder");
+        ToolTip.SetTip(_samplesTab, "The sample library, folder by folder");
+        ToolTip.SetTip(_mapsetTab, "The samples in the song's mapset folder");
         ToolTip.SetTip(_pluginsTab, "Built-in devices and VST3 plug-ins");
         var placesBox = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = places };
         SetDock(placesBox, Dock.Left);
@@ -115,7 +132,7 @@ public sealed class BrowserPanel : DockPanel
 
         void Light()
         {
-            foreach (var t in new[] { _closestTab, _samplesTab, _pluginsTab })
+            foreach (var t in new[] { _closestTab, _samplesTab, _mapsetTab, _pluginsTab })
             {
                 t.Background = t.IsChecked == true ? PlaceOn : Brushes.Transparent;
                 t.Foreground = t.IsChecked == true ? Look.OnAccentBrush : Look.InkBrush;
@@ -123,30 +140,62 @@ public sealed class BrowserPanel : DockPanel
         }
         _showTab = showPlugins =>
         {
+            _place = showPlugins ? Where.Plugins : _samplePlace;
             _pluginsTab.IsChecked = showPlugins;
-            _samplesTab.IsChecked = !showPlugins && _closest.IsChecked != true;
-            _closestTab.IsChecked = !showPlugins && _closest.IsChecked == true;
+            _closestTab.IsChecked = _place == Where.Closest;
+            _samplesTab.IsChecked = _place == Where.Samples;
+            _mapsetTab.IsChecked = _place == Where.Mapset;
+            _search.PlaceholderText = _place == Where.Mapset ? "Search the mapset" : "Search samples";
             samples.IsVisible = !showPlugins;
             plugins.IsVisible = showPlugins;
             _detail.Text = "";
             Light();
             if (showPlugins) LoadPlugins();
         };
-        _closestTab.Click += (_, _) => { _closest.IsChecked = true; _showTab(false); };
-        _samplesTab.Click += (_, _) => { _closest.IsChecked = false; _showTab(false); };
+        void Go(Where to)
+        {
+            bool other = _samplePlace != to;
+            _samplePlace = to;
+            _showTab(false);
+            if (other || to == Where.Mapset) Search();
+        }
+        _closestTab.Click += (_, _) => Go(Where.Closest);
+        _samplesTab.Click += (_, _) => Go(Where.Samples);
+        _mapsetTab.Click += (_, _) => Go(Where.Mapset);
         _pluginsTab.Click += (_, _) => _showTab(true);
         _showTab(false);
 
         // A recycled row is built with no item while the list changes under it (tabs, search, UI size
         // in quick succession crashed here): such a row is empty until it gets an item.
-        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SampleEntry>((e, _) => e is null ? new Panel() : Row(e.Name, e.Folder));
-        _samples.SelectionChanged += (_, _) => { if (!_filling && _samples.SelectedItem is SampleEntry e) { _detail.Text = e.Folder; Audition(e); } };
-        _samples.DoubleTapped += (_, _) => UseSelected();
+        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<BrowserRow>((r, _) => r switch
+        {
+            { Sample: { } s } => SampleRow(s, r.Depth),
+            { Folder: { } f } => FolderRow(f, r.Depth),
+            { Note: { } note } => new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4) },
+            _ => new Panel(),
+        });
+        _samples.SelectionChanged += (_, _) =>
+        {
+            if (_filling || _samples.SelectedItem is not BrowserRow row) return;
+            _detail.Text = row.Sample?.Folder ?? row.Folder?.Path ?? "";
+            if (row.Sample is { } e) Audition(e);
+        };
+        // A click on a folder opens or closes it; so does Enter. Right opens, Left closes or goes up to the folder.
+        _samples.Tapped += (_, e) => { if (RowAt(e.Source) is { Folder: not null } row) Toggle(row); };
+        _samples.DoubleTapped += (_, e) => { if (RowAt(e.Source) is { Sample: not null }) UseSelected(); };
         _samples.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && studio.Trial is not null) { EndTrial(); e.Handled = true; }
         };
-        EnterUses(_samples, () => { UseSelected(); return true; });
+        _samples.AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e.KeyModifiers == KeyModifiers.None && e.Key is Key.Left or Key.Right && _samples.SelectedItem is BrowserRow row && Step(row, e.Key == Key.Right)) e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        EnterUses(_samples, () =>
+        {
+            if (_samples.SelectedItem is BrowserRow { Folder: not null } row) Toggle(row); else UseSelected();
+            return true;
+        });
         var use = new MenuItem { Header = "Use on the selected lane (Enter)" };
         use.Click += (_, _) => UseSelected();
         var layer = new MenuItem { Header = "Add as a layer (e.g. a sub under a click)" };
@@ -166,7 +215,6 @@ public sealed class BrowserPanel : DockPanel
         _pluginTree.DoubleTapped += (_, _) => { if (_pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem }) AddSelectedPlugin(); };
         EnterUses(_pluginTree, () => { if (_pluginTree.SelectedItem is not TreeViewItem { Tag: PluginItem }) return false; AddSelectedPlugin(); return true; });
         _pluginSearch.TextChanged += (_, _) => ShowPlugins();
-        _closest.IsCheckedChanged += (_, _) => Search();
         EnterUses(_plugins, () => { AddSelectedPlugin(); return true; });
         _scan.Click += (_, _) => { studio.Plugins.StartScan(full: false); WatchScan(); };
         ToolTip.SetTip(_scan, "Rescan VST3 plug-ins");
@@ -196,6 +244,69 @@ public sealed class BrowserPanel : DockPanel
         return t;
     }
 
+    /// <summary>A sample's row: its name, cut in the middle when it is too long (names in a pack differ at their ends), and its length.</summary>
+    private DockPanel SampleRow(SampleEntry e, int depth)
+    {
+        var length = new TextBlock { FontSize = 11, Classes = { "faint" }, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(length, Dock.Right);
+        var name = new TextBlock { Text = e.Name, FontSize = 12, TextTrimming = TextTrimming.PrefixCharacterEllipsis };
+        var row = new DockPanel { Margin = new Thickness(depth * 12 + (_folders ? 14 : 0), 0, 0, 0), Children = { length, name } };
+        ToolTip.SetTip(row, $"{e.Name}\n{e.Folder}");
+        // Read only once the row is really on screen, and not when it has left it again before its turn came.
+        bool there = false;
+        row.AttachedToVisualTree += (_, _) => { Volatile.Write(ref there, true); if (_lengths.Ask(e.Path, () => Volatile.Read(ref there), text => length.Text = text) is { } known) length.Text = known; };
+        row.DetachedFromVisualTree += (_, _) => Volatile.Write(ref there, false);
+        return row;
+    }
+
+    /// <summary>A folder's row: an arrow, its name, and how many samples are in it.</summary>
+    private DockPanel FolderRow(SampleFolder f, int depth)
+    {
+        var count = new TextBlock { Text = $"{f.Count:N0}", FontSize = 11, Classes = { "faint" }, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        DockPanel.SetDock(count, Dock.Right);
+        var arrow = new TextBlock { Text = "▸", FontSize = 11, Width = 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "faint" }, RenderTransform = _open.Contains(f.Path) ? new RotateTransform(90) : null };
+        _arrows.AddOrUpdate(f, arrow);
+        var row = new DockPanel { Margin = new Thickness(depth * 12, 0, 0, 0), Background = Brushes.Transparent, Children = { count, arrow, new TextBlock { Text = f.Name, FontSize = 12, TextTrimming = TextTrimming.PrefixCharacterEllipsis } } };
+        ToolTip.SetTip(row, f.Path);
+        return row;
+    }
+
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<SampleFolder, TextBlock> _arrows = [];
+
+    private static BrowserRow? RowAt(object? source) => (source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as BrowserRow;
+
+    /// <summary>Opens or closes a folder where it stands in the list.</summary>
+    internal void Toggle(BrowserRow row)
+    {
+        int at = _rows.IndexOf(row);
+        if (at < 0 || row.Folder is not { } folder) return;
+        if (_open.Remove(folder.Path))
+        {
+            int end = at + 1;
+            while (end < _rows.Count && _rows[end].Depth > row.Depth) end++;
+            _rows.RemoveRange(at + 1, end - at - 1);
+        }
+        else
+        {
+            _open.Add(folder.Path);
+            _rows.InsertRange(at + 1, SampleFolders.Rows(SampleFolders.Inside(folder, row.Depth + 1), _open));
+        }
+        if (_arrows.TryGetValue(folder, out var arrow)) arrow.RenderTransform = _open.Contains(folder.Path) ? new RotateTransform(90) : null;
+    }
+
+    /// <summary>Right: opens the folder. Left: closes it, or goes to the folder the row is in. False: the row has no use for it.</summary>
+    private bool Step(BrowserRow row, bool right)
+    {
+        if (row.Folder is { } folder && _open.Contains(folder.Path) != right) { Toggle(row); return true; }
+        int at = _rows.IndexOf(row);
+        if (right || row.Depth == 0 || at < 0) return false;
+        while (at > 0 && _rows[at].Depth >= row.Depth) at--;
+        _samples.SelectedIndex = at;
+        _samples.ScrollIntoView(at);
+        _samples.ContainerFromIndex(at)?.Focus();
+        return true;
+    }
+
     /// <summary>The Samples or Plug-ins tab (as its button does; the unattended stress check).</summary>
     public void ShowTab(bool plugins) => _showTab(plugins);
 
@@ -221,34 +332,60 @@ public sealed class BrowserPanel : DockPanel
     public void UpdateHint()
     {
         _hint.Text = _lane() is { } lane ? $"Double-click: use on {TrackName(lane)}" : "";
-        if (string.IsNullOrWhiteSpace(_search.Text) && _closest.IsChecked == true) Search();      // another lane: its closest sounds
+        if (string.IsNullOrWhiteSpace(_search.Text) && _samplePlace == Where.Closest) Search();      // another lane: its closest sounds
     }
 
     private int _searchRun;
 
     private void Search()
     {
-        string query = _search.Text ?? "";
-        var extra = _studio.State.ExtraSampleFolders().ToList();
+        string query = (_search.Text ?? "").Trim();
+        var place = _samplePlace;
+        var open = _open.ToHashSet(StringComparer.OrdinalIgnoreCase);
         string? lane = _lane();
         var p = _studio.Project;
-        bool closest = query.Trim().Length == 0 && _closest.IsChecked == true && lane is not null && p is not null && SoundProximity.Applies(p, lane);
+        bool closest = query.Length == 0 && place == Where.Closest && lane is not null && p is not null && SoundProximity.Applies(p, lane);
         int run = ++_searchRun;
         if (closest) _hint.Text = $"Matching {lane}…";
         _ = Task.Run(() =>
         {
-            List<SampleEntry> found;
+            List<BrowserRow> found;
+            var mapsets = _studio.State.MapsetFolders();
+            var extra = _studio.State.ExtraSampleFolders().ToList();
+            static List<BrowserRow> Flat(IEnumerable<SampleEntry> samples) => [.. samples.Select(s => new BrowserRow(0, Sample: s))];
             if (closest)
             {
                 // Sound proximity: closest to the lane's typical hit in its kit stem first.
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                found = SoundProximity.Rank(_studio.State, p!, lane!, 300)
+                found = Flat(SoundProximity.Rank(_studio.State, p!, lane!, ClosestCount)
                     .Select(r => new SampleEntry(r.Sample.Path, Path.GetFileNameWithoutExtension(r.Sample.Path),
-                                                 $"distance {r.Distance:0.000} · {r.Sample.Seconds:0.00} s · {Path.GetFileName(Path.GetDirectoryName(r.Sample.Path))}", [])).ToList();
+                                                 $"distance {r.Distance:0.000} · {r.Sample.Seconds:0.00} s · {Path.GetFileName(Path.GetDirectoryName(r.Sample.Path))}", [])));
+                if (found.Count == ClosestCount) found.Add(new(0, Note: $"These are the {ClosestCount} closest. The others are in Samples."));
                 App.Trace($"closest to {lane}: {found.Count} in {clock.ElapsedMilliseconds} ms");
                 Dispatcher.UIThread.Post(() => { if (run == _searchRun) UpdateHintOnly(); });
             }
-            else found = _studio.State.Library.Search(query, extra, 300).ToList();
+            else if (place == Where.Mapset)
+            {
+                foreach (string folder in mapsets) _lengths.Forget(folder);       // an export may have written them again
+                found = mapsets.Count > 1 && query.Length == 0
+                    ? SampleFolders.Rows(SampleFolders.Top([.. mapsets.Select(f => (f, (string?)null))], mapsets.SelectMany(SampleLibrary.In)), open)
+                    : Flat(SampleLibrary.Matching(mapsets.SelectMany(SampleLibrary.In), query));
+                if (found.Count == 0) found = [new(0, Note: mapsets.Count == 0 ? "This project has no mapset yet. Pick one in Export." : query.Length > 0 ? "No sample in the mapset matches." : "The mapset has no WAV samples.")];
+            }
+            else if (place == Where.Samples && query.Length == 0)
+            {
+                var library = _studio.State.Library;
+                string project = p is null ? "" : Path.GetFullPath(p.OutDir) + Path.DirectorySeparatorChar;
+                found = SampleFolders.Rows(SampleFolders.Top(
+                    [.. library.Roots.Select(r => (r, (string?)null)), .. extra.Select(f => (f, project.Length > 0 && f.StartsWith(project, StringComparison.OrdinalIgnoreCase) ? "In this project" : (string?)null))],
+                    library.Files.Concat(extra.SelectMany(SampleLibrary.In))), open);
+                if (found.Count == 0) found = [new(0, Note: "No sample folder yet. Pick one in Settings.")];
+            }
+            else
+            {
+                found = Flat(_studio.State.Library.Search(query, extra));
+                if (found.Count == 0) found = [new(0, Note: query.Length > 0 ? "No sample matches." : "No sample folder yet. Pick one in Settings.")];
+            }
             Dispatcher.UIThread.Post(() => { if (run == _searchRun) Fill(found); });
         });
     }
@@ -258,14 +395,15 @@ public sealed class BrowserPanel : DockPanel
     /// keyboard was in the list it stays there, so Enter and Esc still answer for a sample being tried. Not if it was
     /// elsewhere, as in the search box.
     /// </summary>
-    internal void Fill(List<SampleEntry> found)
+    internal void Fill(List<BrowserRow> found)
     {
         bool focused = _samples.IsKeyboardFocusWithin;
-        string? path = (_samples.SelectedItem as SampleEntry)?.Path;
+        string? path = (_samples.SelectedItem as BrowserRow)?.Path;
         _filling = true;
+        _folders = found.Any(r => r.Folder is not null);
         try
         {
-            _samples.ItemsSource = found;
+            _samples.ItemsSource = _rows = [.. found];
             _samples.SelectedIndex = path is null ? -1 : found.FindIndex(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
         }
         finally { _filling = false; }
@@ -281,6 +419,8 @@ public sealed class BrowserPanel : DockPanel
     }
 
     private bool _filling;
+    /// <summary>The list has folders: samples sit under the names, past the arrows.</summary>
+    private bool _folders;
 
     private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Double-click: use on {TrackName(lane)}" : "";
 
@@ -311,7 +451,7 @@ public sealed class BrowserPanel : DockPanel
     public void UseSelected(bool addLayer = false)
     {
         // A sample being tried that is not in the list any more (it was filled again) is still the one meant.
-        var e = _samples.SelectedItem as SampleEntry ?? (_studio.Trial is { } t ? new SampleEntry(t.Path, Path.GetFileNameWithoutExtension(t.Path), Path.GetDirectoryName(t.Path) ?? "", []) : null);
+        var e = (_samples.SelectedItem as BrowserRow)?.Sample ?? (_studio.Trial is { } t ? new SampleEntry(t.Path, Path.GetFileNameWithoutExtension(t.Path), Path.GetDirectoryName(t.Path) ?? "", []) : null);
         if (e is null || _lane() is not { } lane || _studio.Project is not { } p) return;
         if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Samples go on drum lanes.", info: true); return; }
         var current = p.LaneSamples(lane).Files;

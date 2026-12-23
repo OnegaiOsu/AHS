@@ -167,7 +167,7 @@ public static class Smoke
         var p = studio.Project!;
         string lane = p.Instruments[0];
         line("detail check:");
-        var found = studio.State.Library.Search("kick", studio.State.ExtraSampleFolders(), 300).Count();
+        var found = studio.State.Library.Search("kick", studio.State.ExtraSampleFolders()).Count();
         line($"  browser: {found} samples for \"kick\", {studio.Plugins.Catalog().Count} plug-ins scanned");
         int before = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count;
         HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane, HSAssist.Osu.Effects.NativeDevices.LimiterPath, "", null).GetAwaiter().GetResult();

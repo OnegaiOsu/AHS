@@ -35,6 +35,10 @@ public sealed class SampleLibrary
 
     public IReadOnlyList<SampleEntry> Entries { get { lock (_roots) return _entries ??= Index(); } }
 
+    /// <summary>Every file, copies in other folders included: a folder is shown with all that is in it.</summary>
+    public IReadOnlyList<SampleEntry> Files { get { lock (_roots) { _entries ??= Index(); return _files; } } }
+    private List<SampleEntry> _files = [];
+
     /// <summary>Copies of a sample found again in another folder (same bytes), left out of the list.</summary>
     public int Duplicates { get; private set; }
 
@@ -42,21 +46,32 @@ public sealed class SampleLibrary
     public double IndexSeconds { get; private set; }
 
     /// <summary>
-    /// Samples whose name, folder or tags contain every word of the query, in the library's own order, then those of the
-    /// extra folders. The library comes first: the song's mapset is an extra folder, and an export leaves hundreds of files
-    /// there, which filled the whole list before the library got a row.
+    /// All samples whose name, folder or tags contain every word of the query, in the library's own order, then those of the
+    /// extra folders.
     /// </summary>
-    public IEnumerable<SampleEntry> Search(string? query, IEnumerable<string>? extraFolders = null, int limit = 300)
+    public IEnumerable<SampleEntry> Search(string? query, IEnumerable<string>? extraFolders = null) =>
+        Matching(Entries.Concat((extraFolders ?? []).SelectMany(In)), query)
+            .DistinctBy(e => e.Path, StringComparer.OrdinalIgnoreCase);      // a sample is listed once
+
+    /// <summary>The samples a query finds among some, in their order.</summary>
+    public static IEnumerable<SampleEntry> Matching(IEnumerable<SampleEntry> samples, string? query)
     {
         var words = (query ?? "").ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        var extra = (extraFolders ?? []).Where(Directory.Exists)
-            .SelectMany(f => Directory.EnumerateFiles(f, "*.wav")).Select(ToEntry);
-        return Entries.Concat(extra)
-            .DistinctBy(e => e.Path, StringComparer.OrdinalIgnoreCase)       // a sample is listed once
-            .Where(e => words.All(w => e.Name.Contains(w, StringComparison.OrdinalIgnoreCase)
-                                    || e.Folder.Contains(w, StringComparison.OrdinalIgnoreCase)
-                                    || e.Tags.Contains(w)))
-            .Take(limit);     // in the library's own pack and folder order, never re-sorted
+        return samples.Where(e => words.All(w => e.Name.Contains(w, StringComparison.OrdinalIgnoreCase)
+                                              || e.Folder.Contains(w, StringComparison.OrdinalIgnoreCase)
+                                              || e.Tags.Contains(w)));
+    }
+
+    /// <summary>The samples right in a folder, in File Explorer's order (none when it is not there).</summary>
+    public static List<SampleEntry> In(string folder)
+    {
+        try
+        {
+            var files = Directory.GetFiles(folder, "*.wav");
+            Array.Sort(files, ExplorerNameOrder.Instance);
+            return [.. files.Select(ToEntry)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     /// <summary>True when the folder is one of the library's roots or inside one.</summary>
@@ -87,7 +102,9 @@ public sealed class SampleLibrary
             kept.Add(file);
         }
         Duplicates = files.Count - kept.Count;
-        var entries = kept.Select(ToEntry).ToList();
+        _files = [.. files.Select(ToEntry)];
+        var left = kept.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var entries = _files.Where(e => left.Contains(e.Path)).ToList();
         IndexSeconds = timer.Elapsed.TotalSeconds;
         return entries;
     }

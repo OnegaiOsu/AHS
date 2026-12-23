@@ -101,7 +101,8 @@ public static class Shortcuts
             E("Drag the clip's or the loop's end on the ruler", "Change its length", "KindAt(at)"),
         ]),
         ("Browser", [
-            E("Enter (in the sample list)", "Use the sample on the selected lane; Esc ends an audition", "EnterUses(_samples, () => { UseSelected()"),
+            E("Enter (in the sample list)", "Use the sample on the selected lane, or open a folder; Esc ends an audition", "EnterUses(_samples, () =>"),
+            E("Left / Right (in the sample list)", "Close / open a folder", "e.Key is Key.Left or Key.Right && _samples.SelectedItem is BrowserRow"),
         ]),
     ];
 

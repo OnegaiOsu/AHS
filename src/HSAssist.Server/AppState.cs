@@ -285,8 +285,24 @@ public sealed class AppState
     }
 
     /// <summary>
-    /// Folders samples may also be read from besides the library: the open song's own folder (osu!
-    /// hitsounds live there) and the folder of every sample the user has assigned in this song.
+    /// The open project's mapset folders, for the browser's own place: the song's folder when it is one (it has a .osu file), and
+    /// the one the project exports to.
+    /// </summary>
+    public IReadOnlyList<string> MapsetFolders()
+    {
+        if (Session is not { } p) return [];
+        string? song = Path.GetDirectoryName(Path.GetFullPath(p.Refine.SourcePath ?? p.AudioPath)), export = OsuEndpoints.SettingsOf(p).MapsetFolder;
+        bool Holds(string? folder)
+        {
+            try { return folder is not null && Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.osu").Any(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        }
+        return [.. new[] { song, export }.Where(Holds).Select(f => Path.TrimEndingDirectorySeparator(Path.GetFullPath(f!))).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>
+    /// Folders samples may also be read from besides the library and the mapset: the open song's own folder
+    /// and the folder of every sample the user has assigned in this song.
     /// </summary>
     public IEnumerable<string> ExtraSampleFolders()
     {
@@ -300,8 +316,9 @@ public sealed class AppState
         // itself, which holds the stems.
         string songFolder = Path.GetDirectoryName(Path.GetFullPath(Session.Refine.SourcePath ?? Session.AudioPath))!;
         string projectFolder = Path.GetFullPath(Session.OutDir);
+        var mapsets = MapsetFolders();
         return assigned.Prepend(songFolder)
-            .Where(folder => !Library.Contains(folder) && !Path.GetFullPath(folder).Equals(projectFolder, StringComparison.OrdinalIgnoreCase))
+            .Where(folder => !Library.Contains(folder) && !mapsets.Contains(Path.TrimEndingDirectorySeparator(folder), StringComparer.OrdinalIgnoreCase) && !Path.GetFullPath(folder).Equals(projectFolder, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase);
     }
 }
