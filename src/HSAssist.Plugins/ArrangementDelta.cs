@@ -33,6 +33,17 @@ public static class ArrangementDelta
         h.Add(d.Id); h.Add(d.Path); h.Add(d.ClassId); h.Add(StateStamp(d.State)); h.Add(d.Bypass ? 1L : 0L);
     }
 
+    private static void AddCurves(ref Fnv h, List<LiveCurve>? curves)
+    {
+        foreach (var c in curves ?? [])
+        {
+            h.Add(c.Device); h.Add(c.Parameter); h.Add(c.Step); h.Add((long)c.Times.Length); h.Add((long)c.Holds.Length);
+            foreach (double t in c.Times) h.Add(t);
+            foreach (double v in c.Values) h.Add(v);
+            foreach (int i in c.Holds) h.Add((long)i);
+        }
+    }
+
     // A plug-in's state is up to megabytes of text and the same string from one edit to the next (chains.json is only
     // parsed again when it changed): each one is hashed once, and its hash goes when the string does.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, object> StateStamps = new();
@@ -51,6 +62,7 @@ public static class ArrangementDelta
         AddDevice(ref h, lane.Instrument);
         h.Add((long)lane.Devices.Count);
         foreach (var d in lane.Devices) AddDevice(ref h, d);
+        AddCurves(ref h, lane.Curves);
         long n = 0;
         foreach (var x in hits)
         {
@@ -58,8 +70,6 @@ public static class ArrangementDelta
             h.Add(x.Time); h.Add(x.Sample); h.Add(x.Start); h.Add(x.End); h.Add(x.Left); h.Add(x.Right); h.Add(x.Step); h.Add(x.Velocity);
             h.Add(x.Note ?? -1); h.Add(x.NoteSeconds ?? -1); h.Add(x.PostGain);
             h.Add(x.PanL); h.Add(x.PanR); h.Add(x.FadeIn); h.Add(x.FadeOut);
-            if (x.Parameters is { Count: > 0 } ps)
-                foreach (var kv in ps.OrderBy(k => k.Key, StringComparer.Ordinal)) { h.Add(kv.Key); h.Add(kv.Value); }
         }
         h.Add(n);
         return h.Value;
@@ -72,9 +82,10 @@ public static class ArrangementDelta
         {
             h.Add(g.Id);
             foreach (var d in g.Devices) AddDevice(ref h, d);
+            AddCurves(ref h, g.Curves);
         }
         h.Add("main");
-        if (a.Main is { } m) { h.Add(m.Id); foreach (var d in m.Devices) AddDevice(ref h, d); }
+        if (a.Main is { } m) { h.Add(m.Id); foreach (var d in m.Devices) AddDevice(ref h, d); AddCurves(ref h, m.Curves); }
         return h.Value;
     }
 
@@ -127,7 +138,7 @@ public static class ArrangementDelta
             if (!keep.Contains(l.Id)) { lanes.Add(l); continue; }
             if (!oldIndex.TryGetValue(l.Id, out int old)) throw new InvalidOperationException(NeedFull);
             lanes.Add(held.Lanes[old]);
-            foreach (var x in oldHits[old]) hits.Add(x with { Lane = i });
+            foreach (var x in oldHits[old]) hits.Add(old == i ? x : x with { Lane = i });
         }
         return patch with
         {

@@ -17,4 +17,19 @@ internal static class HostOptions
 
     /// <summary>For bounces, renders, parameter lists and editors' own instances.</summary>
     public static Vst3PluginOptions Offline => Compat ? new Vst3PluginOptions() : Vst3PluginOptions.Offline;
+
+    /// <summary>
+    /// Blocks a changed parameter gets before the plug-in's state is read. Pro-Q 3 has it in its state after the block
+    /// that brought it (measured with <c>--probe --window</c>); the others are room for plug-ins that take longer.
+    /// </summary>
+    public const int TakeBlocks = 3;
+
+    /// <summary>Runs an instance nobody plays over a little silence, so what was set on it is in its state.</summary>
+    public static void TakeValues(Vst3Plugin plugin)
+    {
+        const int frames = 256;
+        var input = new float[frames * Math.Max(1, plugin.InputChannelCount)];
+        var output = new float[frames * Math.Max(1, plugin.OutputChannelCount)];
+        for (int i = 0; i < TakeBlocks; i++) plugin.Process(input, output, frames);
+    }
 }

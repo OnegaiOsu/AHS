@@ -21,6 +21,46 @@ internal sealed class LiveChainDevice
     /// </summary>
     public long[] ClockCell { get; init; } = new long[1];
     public long Clock { get => ClockCell[0]; set => ClockCell[0] = value; }
+    /// <summary>Blocks it still gets for the values it was given while it is not being run (<see cref="HostOptions.TakeBlocks"/>).</summary>
+    public int Owed;
+    /// <summary>How long it has been silent with nothing to do while stopped (shared with a re-wrapped device, as the clock).</summary>
+    public DeviceRest Rest { get; init; } = new();
+}
+
+/// <summary>
+/// A plug-in rests while the transport is stopped, nothing goes into it and its tail has died away: synths and effects
+/// calculate their silence at full cost otherwise. Anything that arrives (a note, a sound, a parameter, a new arrangement,
+/// Play) runs it again with that very block. Audio thread only.
+/// </summary>
+internal sealed class DeviceRest
+{
+    /// <summary>Under -100 dB is silence.</summary>
+    private const float Silence = 1e-5f;
+    private long _quiet;
+
+    /// <summary>How long it must have been silent, frames: longer than its reported tail (an echo may still come), 5 to 30 s; 10 s for "endless".</summary>
+    public long After { get; init; } = long.MaxValue;
+
+    public static long AfterFor(uint tailSamples, int latency, int rate) =>
+        tailSamples == uint.MaxValue ? 10L * rate : Math.Clamp((long)tailSamples + latency, 5L * rate, 30L * rate);
+
+    /// <summary>Whether the block can be left out; <paramref name="busy"/>: something is going on, so the wait starts again.</summary>
+    public bool Skip(bool busy)
+    {
+        if (busy) _quiet = 0;
+        return !busy && _quiet >= After;
+    }
+
+    /// <summary>After a block that ran while nothing was going on: what came out.</summary>
+    public void Ran(ReadOnlySpan<float> left, ReadOnlySpan<float> right) => _quiet = IsSilent(left) && IsSilent(right) ? _quiet + left.Length : 0;
+
+    public void Wake() => _quiet = 0;
+
+    public static bool IsSilent(ReadOnlySpan<float> samples)
+    {
+        foreach (float x in samples) if (x is > Silence or < -Silence) return false;
+        return true;
+    }
 }
 
 /// <summary>
@@ -33,6 +73,34 @@ internal sealed class LaneCarry
     public float PostGain = 1, PostTarget = 1, PanL = 1, PanR = 1, PanTargetL = 1, PanTargetR = 1;
     public float[] DelayLine = [];
     public int DelayAt;
+    /// <summary>The one it goes on from when the delay is another length now, with both lengths in frames.</summary>
+    private (LaneCarry Carry, int Delay, int Now)? _from;
+
+    /// <summary>A delay line of another length that goes on with what is in this one, once the audio thread takes it over.</summary>
+    public LaneCarry Resized(int delay, int now) => new()
+    {
+        DelayLine = new float[Math.Max(1, now) * 2], _from = (this, delay, now),
+        PostGain = PostGain, PostTarget = PostTarget, PanL = PanL, PanR = PanR, PanTargetL = PanTargetL, PanTargetR = PanTargetR,
+    };
+
+    /// <summary>
+    /// On the audio thread, as the new arrangement starts: the glides and the sound still in the old line, the newest of it
+    /// at the end of this one (a longer delay starts with a gap of the difference, a shorter one skips it).
+    /// </summary>
+    public void TakeOver()
+    {
+        if (_from is not var (old, delay, now)) return;
+        _from = null;
+        old.TakeOver();
+        (PostGain, PostTarget, PanL, PanR, PanTargetL, PanTargetR) = (old.PostGain, old.PostTarget, old.PanL, old.PanR, old.PanTargetL, old.PanTargetR);
+        DelayAt = 0;
+        for (int back = 1; back <= Math.Min(delay, now); back++)
+        {
+            int from = (old.DelayAt - back + delay) % delay * 2, to = (now - back) * 2;
+            DelayLine[to] = old.DelayLine[from];
+            DelayLine[to + 1] = old.DelayLine[from + 1];
+        }
+    }
 }
 
 /// <summary>A lane on the audio thread: its chain, its buffers and the delay that lines it up with the slowest lane.</summary>
@@ -85,13 +153,9 @@ internal sealed class LiveGroupState
     public int Latency => Devices.Sum(d => d.Latency);
 }
 
-/// <summary>A hit ready for the audio thread: frame, lane, data and how it plays, and the automated parameters it sets.</summary>
+/// <summary>A hit ready for the audio thread: frame, lane, data and how it plays.</summary>
 internal sealed record LiveHitState(long Frame, int Lane, float[][]? Data, int Start, int End, float Left, float Right, double Step, float Velocity,
-                                    (Vst3Plugin Plugin, uint Id, double Value)[] Parameters, int Note = -1, int NoteFrames = 0, float PostGain = 1,
-                                    (NativeProcessor Device, uint Id, double Value)[]? Native = null, float PanL = 1, float PanR = 1, int FadeIn = 0, int FadeOut = 0);
-
-/// <summary>A plug-in parameter value on its way ahead of its hit: when it goes out, and the hit (its frame and lane) it is for.</summary>
-internal readonly record struct LiveParamState(long At, long Hit, int Lane, Vst3Plugin Plugin, uint Id, double Value);
+                                    int Note = -1, int NoteFrames = 0, float PostGain = 1, float PanL = 1, float PanR = 1, int FadeIn = 0, int FadeOut = 0);
 
 /// <summary>Everything one play needs, prepared on the UI thread and handed to the audio thread whole.</summary>
 internal sealed class LivePrepared
@@ -104,8 +168,8 @@ internal sealed class LivePrepared
     private float[]? _stemMeters;
     /// <summary>One per stem, made before the audio thread sees the arrangement.</summary>
     public float[] StemMeters => _stemMeters ??= new float[Stems.Length];
-    /// <summary>The hits' plug-in parameter values in the order they go out (set when the mixer loads the arrangement).</summary>
-    public LiveParamState[] Params = [];
+    /// <summary>The automated parameters of the devices below.</summary>
+    public LiveCurveState[] Curves { get; init; } = [];
     public LiveLaneState[] Lanes { get; init; } = [];
     public LiveGroupState[] Groups { get; init; } = [];
     /// <summary>Main: the devices on every lane and group summed (the pattern), then its level; its meter is the sum's.</summary>
@@ -168,8 +232,6 @@ internal sealed class LiveMixer : ISampleProvider
     /// </summary>
     private sealed record Playing(LivePrepared? Prepared, Gains Gains);
 
-    private static (float L, float R) Balance(double pan) => ((float)Math.Min(1, 1 - Math.Clamp(pan, -1, 1)), (float)Math.Min(1, 1 + Math.Clamp(pan, -1, 1)));
-
     private readonly Voice[] _voices = Enumerable.Range(0, MaxVoices).Select(_ => new Voice()).ToArray();
     private readonly float[] _patL = new float[Chunk], _patR = new float[Chunk], _busL = new float[Chunk], _busR = new float[Chunk], _directL = new float[Chunk], _directR = new float[Chunk];
     private readonly float[][] _clickHigh, _clickLow;
@@ -190,16 +252,20 @@ internal sealed class LiveMixer : ISampleProvider
     // Frames since the transport stopped: plug-ins' musical time goes on, or a note tried out while stopped had its LFO standing still.
     private long _idle;
     private Vst3MusicalContext? _context;
+    // This chunk's transport stands: silent devices rest.
+    private bool _stopped;
+    /// <summary>Blocks silent plug-ins were not asked for while stopped (the checks).</summary>
+    public long Rested;
     /// <summary>The musical time the plug-ins got with the last chunk (null: their default).</summary>
     internal Vst3MusicalContext? Context => _context;
-    private int _hitCursor, _clickCursor, _paramCursor;
-    /// <summary>
-    /// How far ahead of a hit its plug-in parameter values are sent: plug-ins glide to a new value
-    /// (Serum over about half a second), so a value sent with the note is only part way when it sounds.
-    /// </summary>
+    private int _hitCursor, _clickCursor;
+    /// <summary>How far ahead of a hit a plug-in parameter that jumps there is sent, seconds (<see cref="LiveCurveState"/>).</summary>
     public const double ParameterLead = 0.3;
     /// <summary>Where to go at the next block, frames (-1: nowhere), taken in one step.</summary>
     private long _seekTo = -1;
+    /// <summary>Where the playhead was put since the song last played, frames (-1: it is where the song stopped).</summary>
+    private long _restAt = -1;
+    private readonly float[] _asideL = new float[Chunk], _asideR = new float[Chunk];
     private float _limit = 1, _limitOut = 1;
     private int _voiceTop;               // voices in use are all below this
     private volatile bool _previewing;
@@ -309,7 +375,6 @@ internal sealed class LiveMixer : ISampleProvider
     /// </summary>
     public void Load(LivePrepared prepared)
     {
-        prepared.Params = ParamsOf(prepared.Hits, (long)(ParameterLead * Rate));
         _ = prepared.StemMeters;
         lock (_writers) _now = new Playing(prepared, GainsFor(prepared, _mix));
     }
@@ -335,43 +400,55 @@ internal sealed class LiveMixer : ISampleProvider
             mix.Loop is [var a, var b] && b > a ? [(long)(a * Rate), (long)(b * Rate)] : null, mix.Metronome)
         {
             Groups = (p?.Groups ?? []).Select(grp => (float)(mix.Lanes.TryGetValue(grp.Id, out double g) ? g : 1)).ToArray(),
-            SongL = Balance(mix.Pans?.GetValueOrDefault("song") ?? 0).L,
-            SongR = Balance(mix.Pans?.GetValueOrDefault("song") ?? 0).R,
-            StemL = (p?.Stems ?? []).Select(s => Balance(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).L).ToArray(),
-            StemR = (p?.Stems ?? []).Select(s => Balance(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).R).ToArray(),
+            SongL = HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault("song") ?? 0).Left,
+            SongR = HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault("song") ?? 0).Right,
+            StemL = (p?.Stems ?? []).Select(s => HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Left).ToArray(),
+            StemR = (p?.Stems ?? []).Select(s => HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Right).ToArray(),
             Limit = mix.Limit,
         };
     }
 
-    private static LiveParamState[] ParamsOf(LiveHitState[] hits, long lead)
+    /// <summary>The playhead stands here while nothing plays, seconds: automated parameters are as they are at this place.</summary>
+    public void RestAt(double seconds)
     {
-        var times = LeadTimes(hits, h => h.Frame, h => h.Parameters.Select(x => (object)(x.Plugin, x.Id)), lead);
-        return [.. times.Select(t => (t.At, Hit: hits[t.Hit], t.Key))
-                        .Select(t => new LiveParamState(t.At, t.Hit.Frame, t.Hit.Lane, t.Hit.Parameters[t.Key].Plugin, t.Hit.Parameters[t.Key].Id, t.Hit.Parameters[t.Key].Value))];
+        if (!IsPlaying) Interlocked.Exchange(ref _restAt, (long)Math.Round(Math.Max(0, seconds) * Rate));
+    }
+
+    private void RestCurves(LivePrepared p, Vst3Plugin? only = null)
+    {
+        long at = Interlocked.Read(ref _restAt), frame = at >= 0 ? at : Math.Max(0, _heard);
+        foreach (var curve in p.Curves) if (only is null || ReferenceEquals(curve.Plugin, only)) curve.Rest(frame);
     }
 
     /// <summary>
-    /// When each hit's values go out: <paramref name="lead"/> before the hit, but never before an earlier hit that sets the
-    /// same parameter has started (closer hits than the lead changed the sound of the one before). Hits in time order.
+    /// While no audio thread runs this mixer (the output is let go): a plug-in's automated knobs as they are at the playhead,
+    /// and every value that waits for it (its window's too) into its processor, with a short silent block. UI thread.
     /// </summary>
-    internal static List<(long At, int Hit, int Key)> LeadTimes<T>(IReadOnlyList<T> hits, Func<T, long> frame, Func<T, IEnumerable<object>> keys, long lead)
+    public void Settle(LiveChainDevice device)
     {
-        var last = new Dictionary<object, long>();
-        var times = new List<(long At, int Hit, int Key)>();
-        for (int i = 0; i < hits.Count; i++)
-        {
-            long at = frame(hits[i]);
-            int k = 0;
-            foreach (object key in keys(hits[i]))
-            {
-                long send = at - lead;
-                if (last.TryGetValue(key, out long before) && before < at) send = Math.Max(send, before + 1);
-                times.Add((send, i, k++));
-                last[key] = at;
-            }
-        }
-        return [.. times.OrderBy(t => t.At).ThenBy(t => t.Hit).ThenBy(t => t.Key)];
+        if (IsPlaying || Prepared is not { } p || device.Plugin is not { } plugin) return;
+        TakeCurves(p);
+        RestCurves(p, plugin);
+        do RunQueued(device, Chunk); while (device.Owed > 0);
     }
+
+    /// <summary>The curves go on from the arrangement before (the audio thread, or whoever stands in for it).</summary>
+    private static void TakeCurves(LivePrepared p) { foreach (var curve in p.Curves) curve.TakeOver(); }
+
+    /// <summary>A plug-in that is not being run, but whose parameters were changed: a few blocks of silence take them into its processor (its state is read from there).</summary>
+    private void RunQueued(LiveChainDevice d, int n)
+    {
+        if (d.Plugin is not { } plugin) return;
+        if (plugin.HasQueuedValues) { plugin.HurryValues(); d.Owed = HostOptions.TakeBlocks; }
+        if (d.Owed == 0) return;
+        d.Owed--;
+        try { plugin.ProcessStereo(_asideL.AsSpan(0, n), _asideR.AsSpan(0, n), n, silentInput: true); }
+        catch (InvalidOperationException) { /* as in RunDevice */ }
+        d.Clock += n;
+    }
+
+    /// <summary>The output starts again: the time since its last callback is no gap.</summary>
+    public void Reopened() => Volatile.Write(ref _lastRead, 0);
 
     public void Play(double from)
     {
@@ -379,6 +456,7 @@ internal sealed class LiveMixer : ISampleProvider
         Volatile.Write(ref _stopVoices, 1);
         _peakCpu = 0;
         SetTransport(true);
+        Interlocked.Exchange(ref _restAt, -1);
     }
 
     public void Stop()
@@ -492,6 +570,13 @@ internal sealed class LiveMixer : ISampleProvider
         foreach (var lane in p.Lanes) { Array.Clear(lane.L, 0, n); Array.Clear(lane.R, 0, n); }
         foreach (var group in p.Groups) if (group.Bus) { Array.Clear(group.L, 0, n); Array.Clear(group.R, 0, n); }
 
+        // What waits in a delay goes on when its length changed.
+        if (!ReferenceEquals(p, _cursorsFor))
+        {
+            foreach (var lane in p.Lanes) lane.Carry.TakeOver();
+            foreach (var group in p.Groups) group.Carry.TakeOver();
+            TakeCurves(p);
+        }
         // Sounds still ringing stay with their lane when the lanes changed places; a removed lane's end.
         if (!ReferenceEquals(p, _cursorsFor) && _cursorsFor is { } last)
             for (int i = 0; i < _voiceTop; i++)
@@ -508,7 +593,7 @@ internal sealed class LiveMixer : ISampleProvider
             Interlocked.Exchange(ref _position, seek);
             Interlocked.Exchange(ref _heard, seek - p.MaxLatency);
             _hitCursor = FirstHit(p.Hits, seek);
-            _paramCursor = FirstParam(p.Params, seek - (long)(ParameterLead * Rate));
+            foreach (var curve in p.Curves) curve.Again();
             _clickCursor = FirstClick(p.Clicks, seek - p.MaxLatency);
             _cursorsFor = p;
             // What waits in the delays belongs to the place left.
@@ -530,13 +615,21 @@ internal sealed class LiveMixer : ISampleProvider
             // heard position follows a change in the slowest chain's latency.
             var before = _cursorsFor;
             _hitCursor = FirstHit(p.Hits, _position);
-            _paramCursor = FirstParam(p.Params, _position - (long)(ParameterLead * Rate));
             if (before is null || before.MaxLatency != p.MaxLatency)
                 Interlocked.Exchange(ref _heard, HeardFor(_position, p.MaxLatency, g.Loop));
             _clickCursor = FirstClick(p.Clicks, _heard);
             _cursorsFor = p;
+            // New settings may have come with it.
+            foreach (var lane in p.Lanes)
+            {
+                lane.Instrument?.Rest.Wake();
+                foreach (var d in lane.Devices) d.Rest.Wake();
+            }
+            foreach (var group in p.Groups) foreach (var d in group.Devices) d.Rest.Wake();
+            if (p.Main is { } changed) foreach (var d in changed.Devices) d.Rest.Wake();
         }
 
+        _stopped = !playing;
         if (playing) _idle = 0;
         _context = p.Tempo?.At(_position + _idle, Rate);
         if (!playing) _idle += n;
@@ -544,6 +637,7 @@ internal sealed class LiveMixer : ISampleProvider
         {
             float songMeter = 0;
             long position = _position, heard = _heard;
+            PlayCurves(p, g.Loop, position, n);
             for (int i = 0; i < n; i++)
             {
                 if (g.Loop is [var loopStart, var loopEnd] && position >= loopEnd)
@@ -557,7 +651,6 @@ internal sealed class LiveMixer : ISampleProvider
                     }
                     position = loopStart;
                     _hitCursor = FirstHit(p.Hits, position);
-                    _paramCursor = FirstParam(p.Params, position - (long)(ParameterLead * Rate));
                 }
                 if (g.Loop is [var hs, var he] && heard >= he)
                 {
@@ -565,15 +658,6 @@ internal sealed class LiveMixer : ISampleProvider
                     _clickCursor = FirstClick(p.Clicks, heard);
                 }
                 var hits = p.Hits;
-                // Plug-in parameter values go out ahead of their hits (none for a hit past the loop's end, or on a muted lane).
-                var values = p.Params;
-                while (_paramCursor < values.Length && values[_paramCursor].At <= position)
-                {
-                    ref readonly var v = ref values[_paramCursor++];
-                    if (v.Hit < position || (g.Loop is [_, var le] && v.Hit >= le)) continue;
-                    if (v.Lane < g.Muted.Length && g.Muted[v.Lane]) continue;
-                    v.Plugin.QueueProcessorParameter(v.Id, v.Value);
-                }
                 while (_hitCursor < hits.Length && hits[_hitCursor].Frame <= position)
                 {
                     var h = hits[_hitCursor++];
@@ -633,18 +717,18 @@ internal sealed class LiveMixer : ISampleProvider
             Interlocked.Exchange(ref _position, position);
             Interlocked.Exchange(ref _heard, heard);
         }
+        else RestCurves(p);
 
         // An instrument fills its lane; samples (also on that lane) join it before the lane's devices.
         foreach (var lane in p.Lanes)
-            if (lane.Instrument is { Bypass: false } instrument) RunDevice(instrument, lane.L, lane.R, n, instrumentOnly: true);
+            if (lane.Instrument is { } instrument) RunDevice(instrument, lane.L, lane.R, n, instrumentOnly: true);
         RenderVoices(p, n);
 
         // Each lane through its chain, at its level, delayed to the slowest lane.
         for (int l = 0; l < p.Lanes.Length; l++)
         {
             var lane = p.Lanes[l];
-            foreach (var device in lane.Devices)
-                if (!device.Bypass) RunDevice(device, lane.L, lane.R, n, instrumentOnly: false);
+            foreach (var device in lane.Devices) RunDevice(device, lane.L, lane.R, n, instrumentOnly: false);
             // A lane in a group: into the group's bus when it has devices (its level follows the bus's
             // devices); else its group's level is over its own. All of it then goes to Main's sum.
             var group = lane.Group >= 0 && lane.Group < p.Groups.Length ? p.Groups[lane.Group] : null;
@@ -685,8 +769,7 @@ internal sealed class LiveMixer : ISampleProvider
         {
             var group = p.Groups[b];
             if (!group.Bus) continue;
-            foreach (var device in group.Devices)
-                if (!device.Bypass) RunDevice(device, group.L, group.R, n, instrumentOnly: false);
+            foreach (var device in group.Devices) RunDevice(device, group.L, group.R, n, instrumentOnly: false);
             float gain = b < g.Groups.Length ? g.Groups[b] : 1;
             float meter = 0;
             for (int i = 0; i < n; i++)
@@ -708,8 +791,7 @@ internal sealed class LiveMixer : ISampleProvider
         }
         // Main, as in a DAW: its devices on everything summed, then its level (the pattern bus), into the mix.
         if (p.Main is { } main)
-            foreach (var device in main.Devices)
-                if (!device.Bypass) RunDevice(device, _patL, _patR, n, instrumentOnly: false);
+            foreach (var device in main.Devices) RunDevice(device, _patL, _patR, n, instrumentOnly: false);
         float mainMeter = 0;
         for (int i = 0; i < n; i++)
         {
@@ -750,10 +832,20 @@ internal sealed class LiveMixer : ISampleProvider
         }
     }
 
+    /// <summary>The automated parameters go to their devices, as they are at the chunk's last frame (a jump in it is there for the hit it is for).</summary>
+    private static void PlayCurves(LivePrepared p, long[]? loop, long position, int n)
+    {
+        long frame = position + n - 1, end = long.MaxValue;
+        if (loop is [var start, var stop] && stop > start)
+        {
+            end = stop;
+            if (frame >= stop) frame = start + Math.Min(frame - stop, n - 1);
+        }
+        foreach (var curve in p.Curves) curve.Play(curve.Behind == 0 ? frame : HeardFor(frame, curve.Behind, loop), end);
+    }
+
     private void Trigger(LivePrepared p, LiveHitState h, int offset)
     {
-        foreach (var (plugin, id, value) in h.Parameters) plugin.QueueProcessorParameter(id, value);
-        if (h.Native is { } native) foreach (var (device, id, value) in native) device.Set(id, value);
         var lane = p.Lanes[h.Lane];
         lane.PostTarget = h.PostGain;
         lane.PanTarget = (h.PanL, h.PanR);
@@ -843,18 +935,31 @@ internal sealed class LiveMixer : ISampleProvider
         return fade;
     }
 
-    /// <summary>Runs one device over the lane's chunk, in place (an instrument replaces the lane's sound with its own).</summary>
+    /// <summary>Runs one device over the lane's chunk, in place (an instrument replaces the lane's sound with its own). One that is off lets the sound be.</summary>
     private void RunDevice(LiveChainDevice d, float[] laneL, float[] laneR, int n, bool instrumentOnly)
     {
+        if (d.Bypass) { RunQueued(d, n); return; }
         long started = Stopwatch.GetTimestamp();
         if (d.Native is { } native) native.Process(laneL, laneR, n);
         else
         {
-            if (_context is { } context) d.Plugin!.SetMusicalContext(in context);
+            var plugin = d.Plugin!;
+            bool busy = !_stopped || plugin.HasQueued || plugin.Watched
+                        || !(instrumentOnly || DeviceRest.IsSilent(laneL.AsSpan(0, n)) && DeviceRest.IsSilent(laneR.AsSpan(0, n)));
+            if (d.Rest.Skip(busy))
+            {
+                plugin.RestBlock(n);
+                d.Clock += n;
+                Rested++;
+                Array.Clear(laneL, 0, n); Array.Clear(laneR, 0, n);
+                return;
+            }
+            if (_context is { } context) plugin.SetMusicalContext(in context);
             // A plug-in that refuses the block leaves silence rather than stopping the audio.
-            try { d.Plugin!.ProcessStereo(laneL.AsSpan(0, n), laneR.AsSpan(0, n), n, silentInput: instrumentOnly); }
+            try { plugin.ProcessStereo(laneL.AsSpan(0, n), laneR.AsSpan(0, n), n, silentInput: instrumentOnly); }
             catch (InvalidOperationException) { Array.Clear(laneL, 0, n); Array.Clear(laneR, 0, n); }
             d.Clock += n;
+            if (!busy) d.Rest.Ran(laneL.AsSpan(0, n), laneR.AsSpan(0, n));
         }
         Interlocked.Add(ref d.Ticks, Stopwatch.GetTimestamp() - started);
     }
@@ -895,13 +1000,6 @@ internal sealed class LiveMixer : ISampleProvider
     {
         int lo = 0, hi = hits.Length;
         while (lo < hi) { int mid = (lo + hi) / 2; if (hits[mid].Frame < frame) lo = mid + 1; else hi = mid; }
-        return lo;
-    }
-
-    private static int FirstParam(LiveParamState[] values, long frame)
-    {
-        int lo = 0, hi = values.Length;
-        while (lo < hi) { int mid = (lo + hi) / 2; if (values[mid].At < frame) lo = mid + 1; else hi = mid; }
         return lo;
     }
 

@@ -15,6 +15,19 @@ public sealed class AutomationTarget
     public AutomationParameter Parameter { get; set; } = AutomationParameter.Volume;
     /// <summary>Null: the mixer; else a device curve's key.</summary>
     public string? DeviceKey { get; set; }
+
+    /// <summary>A plug-in's knob turned while the lane shows its automation: its name, the value it stands at, and how many steps it has (0: it slides).</summary>
+    public sealed record Knob(string Label, double Value, int Steps)
+    {
+        /// <summary>What a curve made for it is rounded to.</summary>
+        public double Step => AutomationFile.StepFor(Steps);
+    }
+
+    /// <summary>The knobs turned so far, by key: one without a curve is shown as a line at its value.</summary>
+    public Dictionary<string, Knob> Knobs { get; } = new(StringComparer.Ordinal);
+
+    /// <summary>The curve as it is being recorded (a hand is on the knob while the song plays).</summary>
+    public (string Key, List<AutomationPoint> Points)? Recording { get; set; }
 }
 
 /// <summary>
@@ -44,7 +57,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (target.DeviceKey is { } key)
         {
             var c = file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(key);
-            return ([.. c?.Points ?? []], c?.Step ?? AutomationFile.DefaultDeviceStep, 0, 1, c?.Default ?? 0.5);
+            var knob = target.Knobs.GetValueOrDefault(key);
+            return ([.. c?.Points ?? []], c?.Step ?? knob?.Step ?? AutomationFile.DefaultDeviceStep, 0, 1, c?.Default ?? knob?.Value ?? 0.5);
         }
         var (min, max, def, step) = AutomationFile.Range(target.Parameter);
         var curve = file.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter);
@@ -59,7 +73,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (target.DeviceKey is { } key)
         {
             var old = file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(key);
-            file.SetDevice(lane, key, new DeviceCurve(points, step ?? oldStep, old?.Label ?? key, old?.Default ?? def));
+            file.SetDevice(lane, key, new DeviceCurve(points, step ?? oldStep, old?.Label ?? target.Knobs.GetValueOrDefault(key)?.Label ?? key, old?.Default ?? def));
         }
         else file.Set(lane, target.Parameter, new AutomationCurve(points, step ?? oldStep));
     }
@@ -99,18 +113,27 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         InvalidateVisual();
     }
 
-    public void SetStep(double step) { var (points, _, _, _, _) = Curve(AutomationFile.Shared(FilePath)); if (points.Count > 0) Save(points, Math.Max(0, step)); }
+    public void SetStep(double step)
+    {
+        var (points, now, _, _, _) = Curve(AutomationFile.Shared(FilePath));
+        if (points.Count > 0 && Math.Abs(now - step) > 1e-9) Save(points, Math.Max(0, step));       // showing another curve's step is no edit
+    }
     public void Clear() => Save([]);
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p) return null;
         var (points, step, min, max, def) = Curve(_dragFile ?? AutomationFile.Shared(FilePath));
+        bool recording = target.Recording is { } take && take.Key == target.DeviceKey;
+        if (recording) points = target.Recording!.Value.Points;
         var grid = p.Grid;
         double start = view.Start, pps = view.PxPerSec;
         var hits = p.Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent).Select(h => h.OutputTime).ToArray();
         var curve = new AutomationCurve(points, step);
         bool device = target.DeviceKey is not null;
+        // Which knob it is (the box on the head is too narrow for a plug-in's and a parameter's name), and where it stands while it is turned.
+        string? name = target.DeviceKey is not { } shown ? null : AutomationEndpoints.Read(p).Devices.GetValueOrDefault(lane)?.GetValueOrDefault(shown)?.Label ?? target.Knobs.GetValueOrDefault(shown)?.Label;
+        if (name is not null && target.Knobs.GetValueOrDefault(target.DeviceKey!) is { } turned && (recording || points.Count == 0)) name += $"  {turned.Value * 100:0} %";
         var parameter = target.Parameter;
         return (c, w, h) =>
         {
@@ -128,7 +151,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             float X(double t) => (float)((t - start) * pps);
             using var line = new SKPaint { Color = Paints.LineStrong };
             c.DrawRect(0, (float)Math.Round(Y(def)), w, 1, line);
-            using var stroke = new SKPaint { Color = Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
+            using var stroke = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
             using var path = new SKPath();
             if (points.Count == 0) { path.MoveTo(0, Y(def)); path.LineTo(w, Y(def)); }
             else
@@ -143,16 +166,30 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             }
             c.DrawPath(path, stroke);
             using var dot = new SKPaint { Color = Paints.Accent, IsAntialias = true };
-            foreach (var pt in points)
-                if (pt.Hold) c.DrawRect(X(pt.Time) - 4, Y(pt.Value) - 4, 8, 8, dot);
-                else c.DrawCircle(X(pt.Time), Y(pt.Value), 4, dot);
+            for (int i = 0; i < points.Count && !recording; i++)
+            {
+                var pt = points[i];
+                float x = X(pt.Time);
+                if (x < -8 || x > w + 8) continue;
+                // A recorded curve's points lie close together: small, or they hide the line.
+                bool close = i > 0 && x - X(points[i - 1].Time) is > 0 and < 10 || i < points.Count - 1 && X(points[i + 1].Time) - x is > 0 and < 10;
+                float r = close ? 2 : 4;
+                if (pt.Hold) c.DrawRect(x - r, Y(pt.Value) - r, 2 * r, 2 * r, dot);
+                else c.DrawCircle(x, Y(pt.Value), r, dot);
+            }
+            if (name is not null)
+            {
+                using var ink = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, IsAntialias = true };
+                using var behind = new SKPaint { Color = Paints.Bg.WithAlpha(170) };
+                c.DrawRect(4, 3, Paints.Small.MeasureText(name) + 8, 15, behind);
+                c.DrawText(name, 8, 14, Paints.Small, ink);
+            }
             using var value = new SKPaint { Color = Paints.Flag };
             foreach (double t in hits)
             {
                 float x = X(t);
                 if (x < -2 || x > w + 2) continue;
-                double raw = AutomationFile.Evaluate(curve, t, def);
-                double v = device ? Math.Clamp(step > 0 ? Math.Round(raw / step) * step : raw, 0, 1) : AutomationFile.Quantise(raw, step, parameter);
+                double v = device ? curve.DeviceAt(t, def) : AutomationFile.Quantise(curve.At(t, def), step, parameter);
                 c.DrawRect((float)Math.Round(x) - 1, (float)Math.Round(Y(v)) - 1, 3, 3, value);
             }
         };
@@ -278,14 +315,16 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         var choices = new List<(string Label, AutomationParameter? Parameter, string? Key)>();
         foreach (var x in Enum.GetValues<AutomationParameter>())
             choices.Add(($"Mixer: {x}{(file.Lanes.GetValueOrDefault(lane)?.ContainsKey(x) == true ? " •" : "")}", x, null));
-        foreach (var (key, curve) in deviceCurves) choices.Add((curve.Label, null, key));
+        foreach (var (key, curve) in deviceCurves) choices.Add(($"{curve.Label} •", null, key));
+        foreach (var (key, knob) in target.Knobs)
+            if (!deviceCurves.Any(c => c.Key == key)) choices.Add((knob.Label, null, key));
         var which = new ComboBox { ItemsSource = choices.Select(c => c.Label).ToList(), Classes = { "compact" }, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 22 };
         which.SelectedIndex = Math.Max(0, choices.FindIndex(c => target.DeviceKey is { } k ? c.Key == k : c.Parameter == target.Parameter));
         var step = new NumericUpDown { Minimum = 0, Maximum = 100, FormatString = "0.###", Width = 70, Classes = { "compact" }, MinHeight = 0, Height = 20, ShowButtonSpinner = false };
         void ShowStep()
         {
             var f = AutomationEndpoints.Read(p);
-            step.Value = (decimal)(target.DeviceKey is { } k ? f.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(k)?.Step ?? AutomationFile.DefaultDeviceStep
+            step.Value = (decimal)(target.DeviceKey is { } k ? f.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(k)?.Step ?? target.Knobs.GetValueOrDefault(k)?.Step ?? AutomationFile.DefaultDeviceStep
                 : f.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter)?.Step ?? AutomationFile.Range(target.Parameter).Step);
             step.Increment = target.DeviceKey is not null ? 0.025m : target.Parameter == AutomationParameter.Volume ? 5 : target.Parameter == AutomationParameter.Pan ? 0.25m : 1;
         }

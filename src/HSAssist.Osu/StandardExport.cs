@@ -42,11 +42,11 @@ public sealed record StandardExportOptions
     public IReadOnlyList<ISampleEffect> SlotEffects { get; init; } = [];
 
     /// <summary>
-    /// How far (in osu! volume, 0-1) a quieter sound sharing a moment may be from the loudest before
-    /// its level is baked into its file; closer ones play at the green line's volume, and baked
-    /// levels are rounded to steps of this size so files repeat. 0: every difference is baked.
+    /// How much quieter than the moment's loudest a sound is gets rounded to steps of this many dB before it is baked into
+    /// its file, so files repeat: a level is off by half a step at most, a loud sound's as a quiet one's (steps of osu!'s
+    /// volume, as before, were 0.7 dB near the top of its curve and over 3 dB at the bottom). 0: every difference is baked as it is.
     /// </summary>
-    public double VolumeTolerance { get; init; }
+    public double LevelStepDb { get; init; }
 
     /// <summary>
     /// A moment with no hitnormal hit keeps an index with no hitnormal file, so the player's skin plays
@@ -116,11 +116,13 @@ public static class StandardExport
         // Moments with no hitnormal layer get this: no file, so osu! plays the skin's hitnormal.
         var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, (options.StrictHitnormals ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs()), int.MaxValue, 1);
         var packages = engine.ZipLayers(studioLayers, defaultSample, options.GroupingLeniencyMs).ToList();
-        engine.BalanceVolumes(packages, roughness: Math.Clamp(options.VolumeTolerance, 0, 0.5), alwaysFullVolume: false);
+        engine.BalanceVolumes(packages, roughness: 0, alwaysFullVolume: false);
         KeepSkinPlain(packages);
+        RoundLevels(packages, options.LevelStepDb);
         // The green lines carry the sounds' own volumes on a 100 % scale (see WriteBeatmap).
         BelowTheFloor(packages, _ => 100);
         AboveTheCeiling(packages);
+        RoomForPeaks(packages, PeaksOf(packages, options.RenderFolder));
 
         SampleSchema? previous = options.SchemaPath is { } schemaPath && File.Exists(schemaPath)
             ? SchemaFile.Read(schemaPath, options.IndicesInUse)
@@ -227,7 +229,7 @@ public static class StandardExport
     /// counts as present). This is the budget meter's count.
     /// </summary>
     public static (int Moments, int CustomIndices, int SampleFiles) Estimate(IReadOnlyList<OsuLayer> layers,
-        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double volumeTolerance = 0, bool strictHitnormals = true)
+        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double levelStepDb = 0, bool strictHitnormals = true)
     {
         if (layers.Count == 0) return (0, 0, 0);
         var warnings = new List<string>();
@@ -235,8 +237,9 @@ public static class StandardExport
         var engine = new HitsoundStudioEngine();
         var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, (strictHitnormals ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs()), int.MaxValue, 1);
         var packages = engine.ZipLayers(layers.Select(l => ToStudioLayer(l, warnings, checkFile: false)), defaultSample, groupingLeniencyMs).ToList();
-        engine.BalanceVolumes(packages, Math.Clamp(volumeTolerance, 0, 0.5), false);
+        engine.BalanceVolumes(packages, 0, false);
         KeepSkinPlain(packages);
+        RoundLevels(packages, levelStepDb);
         BelowTheFloor(packages, _ => 100);
         AboveTheCeiling(packages);
         var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);      // the skin's stand-in counts as a requirement
@@ -280,6 +283,64 @@ public static class StandardExport
                 sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
                     Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * ratio), 4);
             package.SetAllOutsideVolume(floor);
+        }
+    }
+
+    /// <summary>Each sound's level under its moment's loudest, rounded to whole steps of <paramref name="stepDb"/> (<see cref="StandardExportOptions.LevelStepDb"/>).</summary>
+    internal static void RoundLevels(IEnumerable<SamplePackage> packages, double stepDb)
+    {
+        if (stepDb <= 0) return;
+        foreach (var package in packages)
+            foreach (var sample in package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal && s.SampleArgs.Volume > 0))
+            {
+                double db = 20 * Math.Log10(Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume));
+                double rounded = Math.Round(db / stepDb, MidpointRounding.AwayFromZero) * stepDb;
+                // Under what a file can carry (a step below osu!'s smallest amplitude): left as it is.
+                double volume = rounded == 0 ? 1 : Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(Math.Pow(10, rounded / 20));
+                if (volume > 0) sample.SampleArgs.Volume = Math.Round(volume, 4);
+            }
+    }
+
+    /// <summary>The loudest sample of each of the app's own rendered sounds that goes over full scale (a plug-in turned up, a sound panned to one side): only those need room.</summary>
+    private static Dictionary<string, double> PeaksOf(IEnumerable<SamplePackage> packages, string? renderFolder)
+    {
+        var peaks = new System.Collections.Concurrent.ConcurrentDictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        if (renderFolder is null) return [];
+        string folder = Path.GetFullPath(renderFolder) + Path.DirectorySeparatorChar;
+        var files = packages.SelectMany(p => p.Samples).Select(s => s.SampleArgs.Path).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(f => !string.IsNullOrWhiteSpace(f) && f != SkinHitnormal && Path.GetFullPath(f).StartsWith(folder, StringComparison.OrdinalIgnoreCase) && File.Exists(f));
+        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = SampleWriter.Workers }, file =>
+        {
+            double peak = 0;
+            foreach (var channel in HSAssist.Core.Audio.AudioFile.Read(file).Channels)
+                foreach (float x in channel) peak = Math.Max(peak, Math.Abs(x));
+            if (peak > 1) peaks[file] = peak;
+        });
+        return new(peaks, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// A sound over full scale would be held down by the file's limiter although it plays quieter than that: where the moment's
+    /// green line has room, the line goes up by whole steps and the files down by as much, so the level heard stays and the peak fits.
+    /// </summary>
+    internal static void RoomForPeaks(IEnumerable<SamplePackage> packages, IReadOnlyDictionary<string, double> peaks)
+    {
+        if (peaks.Count == 0) return;
+        foreach (var package in packages)
+        {
+            var real = package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal).ToList();
+            double line = real.Count == 0 ? 1 : package.MaxOutsideVolume;
+            if (line is >= 1 or <= 0) continue;
+            double amplitude = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(line);
+            double over = real.Max(s => peaks.GetValueOrDefault(s.SampleArgs.Path) * Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(s.SampleArgs.Volume));
+            if (over <= 1) continue;
+            int steps = Math.Min((int)Math.Ceiling(20 * Math.Log10(over) / BoostStepDb - 0.02), (int)Math.Floor(-20 * Math.Log10(amplitude) / BoostStepDb + 1e-6));
+            if (steps <= 0) continue;
+            double down = Math.Pow(10, -steps * BoostStepDb / 20);
+            foreach (var sample in real)
+                sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
+                    Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * down), 4);
+            package.SetAllOutsideVolume(Math.Min(1, Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(amplitude / down)));
         }
     }
 

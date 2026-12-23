@@ -44,7 +44,7 @@ public sealed class MainWindow : Window
         Avalonia.Controls.Chrome.WindowDrawnDecorations.SetTitleBarDecorations(this,
             Avalonia.Controls.Chrome.TitleBarDecorations.MinimizeButton | Avalonia.Controls.Chrome.TitleBarDecorations.MaximizeButton | Avalonia.Controls.Chrome.TitleBarDecorations.CloseButton);
 
-        _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu(), () => _ = ExportOsu());
+        _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu(), () => _ = ExportOsu(), ToStart);
         _status = new StatusBar();
         _transport.Undone += () => (_content.Content as ProjectView)?.Refresh();
         _transport.MinimumChanged += UpdateMinimums;
@@ -65,7 +65,13 @@ public sealed class MainWindow : Window
         _status.UpdateClicked += () => ShowSettings("Updates");
         studio.StatusChanged += s =>
         {
-            if (!s.Playing && _wasPlaying) _cursor = s.Position;
+            if (!s.Playing && _wasPlaying)
+            {
+                var back = _studio.TakeComeBack();
+                _cursor = back ?? s.Position;
+                _studio.RestAt(_cursor);
+                if (back is { } place && ProjectView is { Timeline.View: { Follow: true } view }) view.Reveal(place);
+            }
             _wasPlaying = s.Playing;
             _transport.Show(s);
             _status.Show(s);
@@ -74,6 +80,7 @@ public sealed class MainWindow : Window
         {
             if (job.Error is { } error) { _status.Say($"Could not open the project: {error}"); ShowOpenScreen(); return; }
             _cursor = 0;
+            _studio.RestAt(0);
             ShowProject();
             CountBudget();
         };
@@ -113,12 +120,12 @@ public sealed class MainWindow : Window
     {
         // While recording, an armed lane's record key records first, whatever has the focus.
         if (FocusManager?.GetFocusedElement() is not TextBox && _content.Content is ProjectView rv && rv.Timeline.TryRecord(e)) { e.Handled = true; return; }
-        if (e.Key != Key.Space || e.KeyModifiers != KeyModifiers.None || _studio.Project is null) return;
+        if (e.Key != Key.Space || e.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Control) || _studio.Project is null) return;
         if (FocusManager?.GetFocusedElement() is TextBox) return;
         e.Handled = true;
         if (_spaceDown) return;           // held down: once
         _spaceDown = true;
-        _studio.PlayStop(_cursor);
+        _studio.PlayStop(_cursor, comeBack: e.KeyModifiers == KeyModifiers.Control);
     }
 
     /// <summary>The key's release goes the way its press went: a button that never saw the press must not see the release, and one that did must.</summary>
@@ -385,12 +392,22 @@ public sealed class MainWindow : Window
 
     private void ShowProject()
     {
-        var view = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _transport.ShowCursor(t); });
+        var view = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _studio.MovedPlayhead(t); _transport.ShowCursor(t); });
         view.Timeline.WaveformsToggled += _ => _transport.Refresh();
         view.Timeline.RecordingChanged += _transport.ShowRecording;
         Show(view);
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - AHS" : "AHS";
+    }
+
+    /// <summary>The playhead to the song's start; playing goes on from there.</summary>
+    private void ToStart()
+    {
+        _cursor = 0;
+        _studio.MovedPlayhead(0);
+        if (_studio.PlayingOrStarting) _studio.Play(0);
+        _transport.ShowCursor(0);
+        ProjectView?.Timeline.Redraw();
     }
 
     private void OpenSettings() => ShowSettings(null);
@@ -413,13 +430,9 @@ public sealed class MainWindow : Window
         switch (e.Key)
         {
             case Key.Space when _studio.Project is not null:
-                _studio.PlayStop(_cursor);
+                _studio.PlayStop(_cursor, comeBack: ctrl);
                 break;
-            case Key.Home when _studio.Project is not null:
-                _cursor = 0;
-                if (_studio.PlayingOrStarting) _studio.Play(0);
-                _transport.ShowCursor(0);
-                break;
+            case Key.Home when _studio.Project is not null: ToStart(); break;
             case Key.Z when ctrl && !shift: Step(undo: true); break;
             case Key.Y when ctrl:
             case Key.Z when ctrl && shift: Step(undo: false); break;
@@ -487,7 +500,7 @@ public sealed class TransportBar : Border
     /// <summary>After Undo or Redo from the buttons.</summary>
     public event Action? Undone;
 
-    public TransportBar(Studio studio, Func<double> cursor, Action settings, Func<ProjectView?> view, MenuItem[] menus, Action exportOsu)
+    public TransportBar(Studio studio, Func<double> cursor, Action settings, Func<ProjectView?> view, MenuItem[] menus, Action exportOsu, Action toStartAction)
     {
         _studio = studio;
         _cursor = cursor;
@@ -507,9 +520,9 @@ public sealed class TransportBar : Border
         });
         var toStart = new Button { Content = Icons.Get("to-start", 14), Padding = new Thickness(6, 0) };
         ToolTip.SetTip(toStart, "To start (Home)");
-        toStart.Click += (_, _) => { if (studio.PlayingOrStarting) studio.Play(0); };
+        toStart.Click += (_, _) => { if (studio.Project is not null) toStartAction(); };
         _play.Click += (_, _) => studio.PlayStop(_cursor());
-        ToolTip.SetTip(_play, "Play / stop (Space)");
+        ToolTip.SetTip(_play, "Play / stop (Space; Ctrl+Space: comes back here after)");
         ToolTip.SetTip(_loop, "Loop (Ctrl+L)");
         _loop.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) { if (e.Loop is null) e.LoopSelection(_cursor()); else e.SwitchLoop(); } Refresh(); };
         ToolTip.SetTip(_follow, "Follow (F)");

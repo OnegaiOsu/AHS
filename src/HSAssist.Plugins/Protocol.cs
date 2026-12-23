@@ -11,7 +11,7 @@ namespace HSAssist.Plugins;
 public static class Protocol
 {
     /// <summary>Both sides must agree on this; the app checks it with hello.</summary>
-    public const int Version = 1;
+    public const int Version = 3;
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -57,6 +57,8 @@ public static class Ops
     public const string LiveLoad = "liveLoad";
     public const string LivePlay = "livePlay";
     public const string LiveStop = "liveStop";
+    /// <summary>The playhead stands at a place while nothing plays (<see cref="LivePlayArgs"/>): automated parameters are as they are there.</summary>
+    public const string LiveAt = "liveAt";
     public const string LiveMix = "liveMix";
     public const string LiveState = "liveState";
     public const string LivePreview = "livePreview";
@@ -79,6 +81,8 @@ public static class Ops
     public const string LoadPreset = "loadPreset";
     /// <summary>Event: an editor window closed; carries "key" and "state" (base64).</summary>
     public const string EditorClosed = "editorClosed";
+    /// <summary>Event: a knob turned in a live plug-in's own window (a <see cref="KnobMove"/>).</summary>
+    public const string KnobMoved = "knobMoved";
     public const string Quit = "quit";
 }
 
@@ -108,7 +112,8 @@ public sealed record ParameterInfo(uint Id, string Title, string Units, int Step
 public sealed record StateBlob(int Instance, string State);
 
 /// <summary>One device of a chain to render: a fresh instance with this state, then these parameter values (automation at the hit).</summary>
-public sealed record RenderDevice(string Path, string ClassId, string State, Dictionary<uint, double>? Parameters = null);
+/// <param name="Ramps">Automated parameters that move while the sound goes in, on top of the values at its start.</param>
+public sealed record RenderDevice(string Path, string ClassId, string State, Dictionary<uint, double>? Parameters = null, List<ParameterRamp>? Ramps = null);
 
 /// <summary>
 /// Renders <see cref="Input"/> (a WAV file) through the devices in order and writes
@@ -163,10 +168,10 @@ public sealed record RenderNoteArgs(RenderDevice Instrument, int Note, double Ve
                                     int WarmupBlocks = 2, int WarmupMs = 0, double PhaseBeats = 0, int BeatsPerBar = 4,
                                     List<ParameterRamp>? Ramps = null);
 
-/// <summary>An automated parameter's values during a rendered note: <see cref="Values"/>[i] from <see cref="Seconds"/>[i] (after the note's start) on.</summary>
+/// <summary>An automated parameter's values during a rendered sound: <see cref="Values"/>[i] from <see cref="Seconds"/>[i] (after the sound's start) on.</summary>
 public sealed record ParameterRamp(uint Id, double[] Seconds, double[] Values)
 {
-    /// <summary>The value at a time after the note's start (the first before its first point).</summary>
+    /// <summary>The value at a time after the sound's start (the first before its first point).</summary>
     public double At(double seconds)
     {
         if (Values.Length == 0) return 0;
@@ -188,7 +193,7 @@ public sealed record DeviceTiming(string Name, bool Instrument, double MeanMicro
 
 /// <summary>
 /// The output to open: "wasapi" (shared), "wasapi-exclusive" or "asio", a device or driver name (empty:
-/// default), and the buffer; or "offline": no device, the engine runs only for <see cref="Ops.LiveBounce"/>.
+/// default), and the buffer; or "offline": no device, the engine runs only for <see cref="Ops.LiveBounce"/>, at the rate given (0: 48 kHz).
 /// </summary>
 /// <summary>The output: driver, device, buffer size in frames (0: the driver's own) and sample rate (0: the device's).</summary>
 public sealed record LiveOutput(string Driver = "wasapi", string Device = "", int LatencyMs = 10, int BufferFrames = 0, int SampleRate = 0);
@@ -203,27 +208,34 @@ public sealed record LiveOpenResult(int SampleRate, int LatencyFrames, string Na
 /// <summary>A device of a lane's live chain (its id is the chain device's, so a window and an automation curve find it).</summary>
 public sealed record LiveDevice(string Id, string Path, string ClassId, string State, bool Bypass);
 
+/// <summary>
+/// An automated parameter of a lane's, group's or Main's device: its curve over the song (points as three lists, 0..1), which
+/// playback follows all the time. The value is rounded to <see cref="Step"/> (0: not), as the export's is.
+/// </summary>
+/// <param name="Holds">The points that keep their value until the next one (their numbers).</param>
+public sealed record LiveCurve(string Device, uint Parameter, double[] Times, double[] Values, int[] Holds, double Step);
+
 /// <summary>A lane: its effects in order, and an instrument that plays its note instead of samples (null: samples).</summary>
-public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25, string? Group = null, string? Audio = null);
+public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25, string? Group = null, string? Audio = null,
+                              List<LiveCurve>? Curves = null);
 
 /// <summary>
 /// A group of lanes (its id is "group:" and the group's): with devices it is a bus (its lanes' output is summed, the
 /// devices run on the sum, then its level), without it only carries the group's level over its lanes. Its lanes name it in <see cref="LiveLane.Group"/>.
 /// </summary>
-public sealed record LiveGroup(string Id, List<LiveDevice> Devices);
+public sealed record LiveGroup(string Id, List<LiveDevice> Devices, List<LiveCurve>? Curves = null);
 
 /// <summary>
 /// One hit: when, on which lane (index into the lanes), the sample (a float WAV at the engine's rate;
 /// null on an instrument lane), its sample box in frames, its gain per side (velocity, osu! volume,
-/// box gain and pan), its speed (pitch), the instrument velocity, and the plug-in parameter values it
-/// sets ("deviceId:parameterId"). A MIDI track's note gives its own pitch and length (<see cref="Note"/>,
+/// box gain and pan), its speed (pitch) and the instrument velocity. A MIDI track's note gives its own pitch and length (<see cref="Note"/>,
 /// <see cref="NoteSeconds"/>); a drum lane's instrument plays the lane's note. <see cref="PostGain"/> is the
 /// lane's level after its chain from this hit on (osu! applies a hit's volume to the finished file), and so are
 /// <see cref="PanL"/> and <see cref="PanR"/> its pan there. The fades (frames) are the short ones at a cut start and end.
 /// A hit with a sample on an instrument lane plays the sample in the instrument's place.
 /// </summary>
 public sealed record LiveHit(double Time, int Lane, string? Sample, int Start, int End, float Left, float Right, double Step,
-                             float Velocity, Dictionary<string, double>? Parameters = null, int? Note = null, double? NoteSeconds = null,
+                             float Velocity, int? Note = null, double? NoteSeconds = null,
                              float PostGain = 1, float PanL = 1, float PanR = 1, int FadeIn = 0, int FadeOut = 0);
 
 public sealed record LiveTrack(string Name, string Path);
@@ -246,6 +258,22 @@ public sealed record LiveMix(double Master, double Song, double Pattern, Diction
 
 public sealed record LivePlayArgs(double From);
 
+/// <summary>
+/// A hand on a knob of a live plug-in's own window: which one, and what it did since the last of these for it (they come about
+/// 30 times a second until it lets go).
+/// </summary>
+/// <param name="Lane">The lane, group or Main the device is on.</param>
+/// <param name="Steps">As <see cref="ParameterInfo.StepCount"/>.</param>
+/// <param name="Began">The first one of this move.</param>
+/// <param name="Ended">The last one: the hand is off.</param>
+/// <param name="ByHand">The plug-in said the mouse took hold of it; false: it only reported new values.</param>
+/// <param name="From">The value before the move.</param>
+public sealed record KnobMove(string Lane, string Device, uint Parameter, string Title, int Steps, bool Automatable,
+                              bool Began, bool Ended, bool ByHand, double From, List<KnobPoint> Points);
+
+/// <summary>A knob's value (0..1), and the song time heard as it was set (null: stopped).</summary>
+public sealed record KnobPoint(double? Time, double Value);
+
 public sealed record LiveNotesArgs(string Lane, int[] Pitches, float Velocity, double Seconds);
 
 public sealed record LivePreviewArgs(string Path, int Start = 0, int End = 0, float Gain = 1, bool Over = false);
@@ -261,7 +289,8 @@ public sealed record LiveBounceArgs(double From, double Seconds, string Output, 
 
 /// <summary>Plays an arrangement on a separate, offline live engine (its own instances) into a float WAV: the live side of the live versus export check.</summary>
 /// <param name="OnLive">Render on playback's own engine and plug-ins (playback stopped: its output is let go, and the next Play opens it), not a second set of instances.</param>
-public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output, bool OnLive = false);
+/// <param name="SampleRate">The separate engine's rate, which the arrangement's audio files are at.</param>
+public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output, bool OnLive = false, int SampleRate = 48000);
 
 /// <summary>How long a render lets automated parameter values settle before its sound starts.</summary>
 public static class RenderSettle

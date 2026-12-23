@@ -204,7 +204,7 @@ public sealed class EditAndStopTests
         {
             Rate = Rate, SongSeconds = 10,
             Lanes = [new LiveLaneState { Id = "kick", Devices = [], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2] }],
-            Hits = [new LiveHitState(100, 0, click, 0, 4, 1, 1, 1, 1, []), new LiveHitState(1000, 0, click, 0, 4, 1, 1, 1, 1, [])],
+            Hits = [new LiveHitState(100, 0, click, 0, 4, 1, 1, 1, 1), new LiveHitState(1000, 0, click, 0, 4, 1, 1, 1, 1)],
         };
         var mixer = new LiveMixer(Rate);
         mixer.Load(Arrangement());

@@ -269,10 +269,42 @@ public sealed class Studio : IDisposable
     /// <summary>Where the count-in ends (the click goes off again there), or null.</summary>
     private double? _countInUntil;
 
-    public void PlayStop(double from)
+    /// <summary>Where the playhead goes back to when this playback ends (Ctrl+Space), or null: it stays where the song stopped.</summary>
+    public double? ComeBackTo { get; private set; }
+
+    /// <summary>The playhead has been put somewhere by hand: a Ctrl+Space playback goes back there instead.</summary>
+    public void MovedPlayhead(double to)
+    {
+        if (ComeBackTo is not null) ComeBackTo = to;
+        RestAt(to);
+    }
+
+    /// <summary>The playhead stands here while nothing plays: automated plug-in knobs are as they are at this place.</summary>
+    public void RestAt(double at)
+    {
+        if (Project is { } p && !PlayingOrStarting) Latest("Playhead", () => Engine.At(p, at));
+    }
+
+    /// <summary>Playback has ended: where the playhead goes back to, once (null: it stays).</summary>
+    public double? TakeComeBack()
+    {
+        var back = ComeBackTo;
+        if (!PlayingOrStarting) ComeBackTo = null;      // already playing again: that playback's own
+        return back;
+    }
+
+    /// <summary>Play from a place, or stop. With <paramref name="comeBack"/> the playhead returns to that place when playback ends, however it ends.</summary>
+    public void PlayStop(double from, bool comeBack = false)
+    {
+        if (Project is null) return;
+        if (PlayingOrStarting) { Stop(); return; }
+        StartAt(from);
+        ComeBackTo = comeBack ? from : null;
+    }
+
+    private void StartAt(double from)
     {
         if (Project is not { } p) return;
-        if (PlayingOrStarting) { Stop(); return; }
         if (CountIn && Recording && RecordOn && !Metronome)
         {
             // One bar before, with the click for that bar (then the click is as it was).
@@ -289,7 +321,12 @@ public sealed class Studio : IDisposable
     }
 
     /// <summary>Plays from a place, or goes on there while playing.</summary>
-    public void Play(double from) { if (Project is { } p) Start(p, from, Mix()); }
+    public void Play(double from)
+    {
+        if (Project is not { } p) return;
+        if (!PlayingOrStarting) ComeBackTo = null;
+        Start(p, from, Mix());
+    }
 
     // The mix, and this Play's place among the other presses, are taken here on the UI thread; the engine works on another.
     private void Start(ProjectSession p, double from, MixState mix)
@@ -468,6 +505,23 @@ public sealed class Studio : IDisposable
 
     // ---- Edits ---------------------------------------------------------------------------
 
+    /// <summary>The project's tracks from the top, lanes and MIDI tracks as they are shown.</summary>
+    public List<string> TrackOrder() => Project is { } p ? HSAssist.Server.TrackOrder.Of(p, Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id))) : [];
+
+    /// <summary>The tracks in a new order, and the groups with it when they change too; one undo step.</summary>
+    public void SetTrackOrder(IReadOnlyList<string> order, List<HSAssist.Server.TrackGroup>? groups = null)
+    {
+        if (Project is not { } p) return;
+        History.Join(() =>
+        {
+            if (groups is not null) HSAssist.Server.TrackGroups.Save(p, groups);
+            HSAssist.Server.TrackOrder.Save(p, order);
+            p.SetLaneOrder([.. order.Where(l => !HSAssist.Server.TrackOrder.IsMidi(l))]);
+            Midi.Reorder([.. order.Select(HSAssist.Desktop.Midi.MidiStore.TrackOf).OfType<string>()]);
+        });
+        Changed();
+    }
+
     public bool Undo() => History.Undo();
     public bool Redo() => History.Redo();
 
@@ -480,12 +534,13 @@ public sealed class Studio : IDisposable
     }
 
     /// <summary>
-    /// While playing, an edit is sent to the engine at once (it checks the project's files): a note or
-    /// hit added is heard within the arrangement's load time (about 50 ms) instead of the next 250 ms watch.
+    /// While playing, or with a plug-in window open (its knobs follow the curves), an edit is sent to the engine at once (it
+    /// checks the project's files): a note or hit added is heard within the arrangement's load time (about 50 ms) instead of
+    /// the next 250 ms watch.
     /// </summary>
     public void SyncPlayback()
     {
-        if (_status?.Playing == true && Project is not null) Latest("Sync", Engine.Sync);
+        if (Project is { } p && (_status?.Playing == true || Plugins.HasWindows(p.OutDir))) Latest("Sync", Engine.Sync);
     }
 
     public void Save()

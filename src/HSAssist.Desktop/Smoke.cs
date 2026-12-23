@@ -177,7 +177,7 @@ public static class Smoke
         midi.SetClips(track.Id, Midi.MidiStore.Split(t, t.Clips![0], barStart + bar * 1.5));
         Check($"split in the middle: {midi.Track(track.Id)!.Clips!.Count} clips, still {HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count} notes",
               midi.Track(track.Id)!.Clips!.Count == 2 && HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
-        midi.Undo();
+        studio.Undo();
         Check("undo the split: one clip", midi.Track(track.Id)!.Clips!.Count == 1);
         // The chord maker: chord tables, a Major placed by a click, a selected note made a m7 (1st inversion); each one undo.
         {
@@ -197,7 +197,7 @@ public static class Smoke
                 var placed = midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.Skip(before.Count).ToList();
                 Check($"a click with Major places {P(placed.Select(n => n.Pitch).ToList())} at one time ({placed.Select(n => n.Time).Distinct().Count()})",
                       P(placed.Select(n => n.Pitch).ToList()) == "48 52 55" && placed.Select(n => n.Time).Distinct().Count() == 1);
-                midi.Undo();
+                studio.Undo();
                 Check("undo removes the whole chord", midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.Count == before.Count);
                 Midi.PianoRoll.Chord = "m7"; Midi.PianoRoll.Inversion = 1;
                 int second = before.FindIndex(n => n.Pitch == 64);
@@ -206,7 +206,7 @@ public static class Smoke
                 var made = midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes;
                 var at64 = made.Where(n => Math.Abs(n.Time - before[second].Time) < 1e-6).Select(n => n.Pitch).Order().ToList();
                 Check($"Make chord: the E becomes Em7 1st inv {P(at64)}, {made.Count} notes in the clip", P(at64) == "67 71 74 76" && made.Count == before.Count + 3);
-                midi.Undo();
+                studio.Undo();
                 Check("undo restores the single note", midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.Select(n => n.Pitch).Order().SequenceEqual(before.Select(n => n.Pitch).Order()));
                 Midi.PianoRoll.Chord = chordWas; Midi.PianoRoll.Inversion = invWas;
             }
@@ -216,10 +216,10 @@ public static class Smoke
         {
             var second = midi.Add();
             midi.SetColour(second.Id, "#E45480");
-            view.Timeline.MoveLane(Midi.MidiStore.LaneOf(second.Id), 0);
+            view.Timeline.MoveUnits([Midi.MidiStore.LaneOf(second.Id)], 0);
             var order = midi.Tracks.Select(t => t.Id).ToList();
-            Check($"MIDI track coloured {midi.Track(second.Id)?.Colour} and moved first ({string.Join(",", order)})", order[0] == second.Id && midi.Track(second.Id)?.Colour == "#E45480");
-            midi.Undo(); midi.Undo(); midi.Undo();
+            Check($"MIDI track coloured {midi.Track(second.Id)?.Colour} and moved above everything ({string.Join(",", studio.TrackOrder())})", order[0] == second.Id && studio.TrackOrder()[0] == Midi.MidiStore.LaneOf(second.Id) && midi.Track(second.Id)?.Colour == "#E45480");
+            studio.Undo(); studio.Undo(); studio.Undo();
             Check($"undone: {string.Join(",", midi.Tracks.Select(t => t.Id))}", midi.Track(second.Id) is null);
         }
         // A multi-channel .mid: split into tracks, the drum channel as hits on the lanes, then a
@@ -253,13 +253,9 @@ public static class Smoke
             double after = midi.Clip(track.Id, importedClip.Id)!.Start;
             Check($"Alt+Right nudges the clip {(after - before) * 1000:0.0} ms ({said})", Math.Abs(after - before - 0.005) < 1e-6);
             line("    undo the nudge");
-            midi.Undo();
-            line("    undo the import's clips");
-            midi.Undo();
-            line("    undo the drum hits");
-            p.Undo();
-            line("    changed");
-            studio.Changed();
+            studio.Undo();
+            line("    undo the import (its clips and its drum hits)");
+            studio.Undo();
             Check($"undone: {midi.Tracks.Count} tracks, {p.Hits.Count} hits", midi.Tracks.Count == tracksNow && p.Hits.Count == hitsNow);
             File.Delete(file);
         }
@@ -447,13 +443,13 @@ public static class Smoke
                     if (Environment.GetEnvironmentVariable("HSASSIST_TOLERANCES") is { Length: > 0 })
                     {
                         var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
-                        foreach (var (tol, trim) in new[] { (0.0, false), (0.0, true), (0.05, true), (0.1, true), (0.2, true) })
+                        foreach (var (tol, trim) in new[] { (0.0, false), (0.0, true), (0.5, true), (1.0, true), (2.0, true) })
                         {
-                            HSAssist.Server.OsuEndpoints.SetSettings(p, kept with { VolumeTolerance = tol, TrimLatePeaks = trim });
+                            HSAssist.Server.OsuEndpoints.SetSettings(p, kept with { LevelStepDb = tol, TrimLatePeaks = trim });
                             var c2 = Stopwatch.StartNew();
                             var (pl, _) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
                             int late = pl.Warnings.Count(w => w.Text.Contains("later than 5 ms")), trimmed = pl.Warnings.Count(w => w.Text.Contains("5 ms rule"));
-                            line($"    tolerance {tol * 100:0} %, trim {(trim ? "on " : "off")}: {pl.Export.CustomIndices} custom indices, {pl.Export.SampleFiles.Count} hitsound files, {pl.Export.IndexChanges} index changes; peaks later than 5 ms flagged {late}, trimmed {trimmed} ({c2.Elapsed.TotalSeconds:0.0} s)");
+                            line($"    level steps {tol:0.0} dB, trim {(trim ? "on " : "off")}: {pl.Export.CustomIndices} custom indices, {pl.Export.SampleFiles.Count} hitsound files, {pl.Export.IndexChanges} index changes; peaks later than 5 ms flagged {late}, trimmed {trimmed} ({c2.Elapsed.TotalSeconds:0.0} s)");
                         }
                         HSAssist.Server.OsuEndpoints.SetSettings(p, kept);
                     }
@@ -470,7 +466,7 @@ public static class Smoke
                         split[0].LastBar = first.LastBar - 1;
                         p.SetSections(split);
                         int after = p.Refine.Sections!.Count;
-                        p.Undo();
+                        Dispatcher.UIThread.Invoke(() => { studio.Undo(); });     // this check runs beside the window
                         Check($"section split ({before} -> {after} sections) and undone ({p.Refine.Sections!.Count})", after == before + 1 && p.Refine.Sections!.Count == before);
                     }
                 }
@@ -584,7 +580,7 @@ public static class Smoke
             p.AddHit(lane, t);
             int moved = p.QuantiseHits([lane], t - 0.02, t + 0.02, 4);
             Check($"quantise: {moved} hit moved onto the grid (one undo step)", moved == 1);
-            p.Undo(); p.Undo();
+            studio.Undo(); studio.Undo();
             Check($"quantise and hit undone ({p.Hits.Count(h => Math.Abs(h.OutputTime - t) < 0.01)} left there)", !p.Hits.Any(h => h.Instrument == lane && Math.Abs(h.OutputTime - t) < 0.002));
             // Main: a Utility that every lane's chain then ends with in playback.
             foreach (var d in HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.ToList())
@@ -653,11 +649,10 @@ public static class Smoke
                   closest.Count > 0);
             // Reordering: the first lane dragged to the end, one undo step back.
             var order = p.Instruments.ToList();
-            timeline.MoveLane(order[0], order.Count - 1);
+            timeline.MoveUnits([order[0]], int.MaxValue);
             var reordered = p.Instruments.ToList();
-            string moveLabel = p.UndoLabel ?? "";
-            p.Undo();
-            studio.Changed();
+            string moveLabel = p.LastEdit ?? "";
+            studio.Undo();
             timeline.Rebuild();
             Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"), undone -> {string.Join(",", p.Instruments)}",
                   reordered[^1] == order[0] && p.Instruments.SequenceEqual(order));
@@ -779,8 +774,8 @@ public static class Smoke
             for (int i = 0; i < 60; i++) { var c = Stopwatch.StartNew(); studio.Engine.State(); times.Add(c.Elapsed.TotalMilliseconds); }
             times.Sort();
             Check($"status call: median {times[30]:0.00} ms, p95 {times[56]:0.00} ms (budget at 30 a second: 33 ms)", times[56] < 33);
-            // A built-in device automated: a Utility on a lane, its gain curve at -12 dB. Live (the host sets it per
-            // hit) and export (each hit rendered with it) must agree, and be about 12 dB down.
+            // A built-in device automated: a Utility on a lane, its gain curve at -12 dB. Live (the host follows
+            // the curve) and export (each hit rendered with it) must agree, and be about 12 dB down.
             string lane2 = p.Instruments.Count > 1 ? p.Instruments[1] : lane;
             var unautomated = HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
             HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane2, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
@@ -856,7 +851,7 @@ public static class Smoke
             timeline.SetRowHeight(tall, before);
             var main = HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id);
             foreach (var d in main.Devices.ToList()) HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);
-            string lastEdit = p.UndoLabel ?? "";
+            string lastEdit = p.LastEdit ?? "";
             p.SetLaneColour(lane, colourBefore);      // the colour back (the app's history has later steps on top by now)
             Check($"colour undone (last edit \"{lastEdit}\"; {p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour == colourBefore && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
             timeline.Editing.AutomationShown.Clear();
@@ -1050,12 +1045,12 @@ public static class Smoke
             line($"  longest gap between statuses while playing: {worstGap:0} ms; pool threads now {ThreadPool.ThreadCount}");
             line($"  end: output {e?.Output.Name} {e?.Output.Rate} Hz {e?.Output.LatencyMs:0} ms; late {e?.Late}, overrun {e?.Overrun}, longest gap {e?.MaxGapMs:0} ms");
             studio.Stop();
-            studio.SetLevel(Studio.GlobalKey, 1);
             DispatcherTimer.RunOnce(() =>
             {
                 int recorded = project.Hits.Count - hitsBefore;
-                string label = project.UndoLabel ?? "";
-                project.Undo();
+                string label = project.LastEdit ?? "";
+                studio.Undo();
+                studio.SetLevel(Studio.GlobalKey, 1);
                 line($"  {(recorded == 3 && label.StartsWith("Record") && project.Hits.Count == hitsBefore ? "ok  " : "FAIL")} take: {recorded} hits added as \"{label}\", one undo takes all back ({project.Hits.Count - hitsBefore} left)");
                 timeline.Editing.Armed.Clear();
                 studio.RecordOn = false;

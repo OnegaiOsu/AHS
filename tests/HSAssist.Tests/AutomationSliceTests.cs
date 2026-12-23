@@ -15,10 +15,10 @@ public class AutomationSliceTests
         int pasted = slice.PasteInto(file, 10, new Dictionary<string, string> { ["kick"] = "snare" });
         Assert.Equal(1, pasted);
         var snare = file.Lanes["snare"][AutomationParameter.Volume];
-        Assert.Equal(75, AutomationFile.Evaluate(snare, 10, 100), 3);      // the kick's value 1 s in
-        Assert.Equal(50, AutomationFile.Evaluate(snare, 11, 100), 3);      // its dip
-        Assert.Equal(75, AutomationFile.Evaluate(snare, 12 - 1e-6, 100), 2);
-        Assert.Equal(80, AutomationFile.Evaluate(snare, 5, 100), 3);       // before: untouched
-        Assert.Equal(80, AutomationFile.Evaluate(snare, 15, 100), 3);      // after: untouched
+        Assert.Equal(75, snare.At(10, 100), 3);      // the kick's value 1 s in
+        Assert.Equal(50, snare.At(11, 100), 3);      // its dip
+        Assert.Equal(75, snare.At(12 - 1e-6, 100), 2);
+        Assert.Equal(80, snare.At(5, 100), 3);       // before: untouched
+        Assert.Equal(80, snare.At(15, 100), 3);      // after: untouched
     }
 }

@@ -16,27 +16,34 @@ public sealed class Utility(UtilitySettings settings) : ISampleEffect
     public string Key => FormattableString.Invariant($"utility|{Settings.GainDb}|{Settings.Width}|{Settings.Mono}|{Settings.InvertLeft}|{Settings.InvertRight}");
     public bool Neutral => Math.Abs(Settings.GainDb) < 1e-9 && Math.Abs(Settings.Width - 1) < 1e-9 && !Settings.Mono && !Settings.InvertLeft && !Settings.InvertRight;
 
-    public AudioBuffer Process(AudioBuffer audio)
+    public AudioBuffer Process(AudioBuffer audio) => Neutral ? audio : Process(audio, [(0, Settings)]);
+
+    /// <summary>How fast a gain or width that changes during a sound glides to its new value, per sample (the live engine's).</summary>
+    private const float Glide = 0.01f;
+
+    /// <summary>With settings that change during the sound (automation): each from its frame on, the first from 0.</summary>
+    public static AudioBuffer Process(AudioBuffer audio, IReadOnlyList<(int Frame, UtilitySettings Settings)> changes)
     {
-        if (Neutral) return audio;
-        float gain = (float)Math.Pow(10, Settings.GainDb / 20);
-        if (audio.ChannelCount == 1)
+        static float GainOf(UtilitySettings s) => (float)Math.Pow(10, s.GainDb / 20);
+        static float WidthOf(UtilitySettings s) => s.Mono ? 0 : (float)Math.Clamp(s.Width, 0, 2);
+        var first = changes[0].Settings;
+        float signL = first.InvertLeft ? -1 : 1, signR = first.InvertRight ? -1 : 1;
+        float gain = GainOf(first), width = WidthOf(first), gainTo = gain, widthTo = width;
+        bool mono = audio.ChannelCount == 1;
+        var l = audio.Channels[0]; var r = mono ? l : audio.Channels[1];
+        var outL = new float[l.Length]; var outR = mono ? outL : new float[r.Length];
+        for (int i = 0, next = 1; i < l.Length; i++)
         {
-            float g = gain * (Settings.InvertLeft ? -1 : 1);
-            return new AudioBuffer(audio.SampleRate, [audio.Channels[0].Select(x => x * g).ToArray()]);
-        }
-        var l = audio.Channels[0]; var r = audio.Channels[1];
-        float width = Settings.Mono ? 0 : (float)Math.Clamp(Settings.Width, 0, 2);
-        float signL = Settings.InvertLeft ? -1 : 1, signR = Settings.InvertRight ? -1 : 1;
-        var outL = new float[l.Length]; var outR = new float[r.Length];
-        for (int i = 0; i < l.Length; i++)
-        {
+            for (; next < changes.Count && changes[next].Frame <= i; next++) (gainTo, widthTo) = (GainOf(changes[next].Settings), WidthOf(changes[next].Settings));
+            if (gain != gainTo) gain = Math.Abs(gainTo - gain) < 1e-5f ? gainTo : gain + (gainTo - gain) * Glide;
+            if (width != widthTo) width = Math.Abs(widthTo - width) < 1e-5f ? widthTo : width + (widthTo - width) * Glide;
+            if (mono) { outL[i] = l[i] * gain * signL; continue; }
             float a = l[i] * signL, b = r[i] * signR;
             float mid = (a + b) / 2, side = (a - b) / 2 * width;
             outL[i] = (mid + side) * gain;
             outR[i] = (mid - side) * gain;
         }
-        return new AudioBuffer(audio.SampleRate, [outL, outR]);
+        return new AudioBuffer(audio.SampleRate, mono ? [outL] : [outL, outR]);
     }
 }
 
@@ -57,13 +64,19 @@ public sealed class Limiter(LimiterSettings settings) : ISampleEffect
     /// The look-ahead lets the gain fall before a peak instead of on it, so nothing exceeds the
     /// ceiling and the attack is not distorted. No delay is added: the sound starts where it did.
     /// </summary>
-    public AudioBuffer Process(AudioBuffer audio)
+    public AudioBuffer Process(AudioBuffer audio) => Process(audio, [(0, Settings)]);
+
+    /// <summary>With settings that change during the sound (automation): each from its frame on, the first from 0. The look-ahead is the first one's.</summary>
+    public AudioBuffer Process(AudioBuffer audio, IReadOnlyList<(int Frame, LimiterSettings Settings)> changes)
     {
-        float ceiling = (float)Math.Pow(10, Settings.CeilingDb / 20);
+        static float CeilingOf(LimiterSettings s) => (float)Math.Pow(10, s.CeilingDb / 20);
+        float ReleaseOf(LimiterSettings s) => 1f / Math.Max(1, (float)(s.ReleaseMs / 1000 * audio.SampleRate));
+        float ceiling = CeilingOf(changes[0].Settings);
         int n = audio.Length, ahead = Math.Max(1, (int)(Settings.LookaheadMs / 1000 * audio.SampleRate));
         var need = new float[n];
-        for (int i = 0; i < n; i++)
+        for (int i = 0, next = 1; i < n; i++)
         {
+            for (; next < changes.Count && changes[next].Frame <= i; next++) ceiling = CeilingOf(changes[next].Settings);
             float peak = 0;
             foreach (var c in audio.Channels) peak = Math.Max(peak, Math.Abs(c[i]));
             need[i] = peak > ceiling ? ceiling / peak : 1;
@@ -79,10 +92,11 @@ public sealed class Limiter(LimiterSettings settings) : ISampleEffect
             gain[i] = need[window.First.Value];
         }
         // Release: the gain rises back no faster than the release time allows.
-        float step = 1f / Math.Max(1, (float)(Settings.ReleaseMs / 1000 * audio.SampleRate));
+        float step = ReleaseOf(changes[0].Settings);
         float current = 1, lowest = 1;
-        for (int i = 0; i < n; i++)
+        for (int i = 0, next = 1; i < n; i++)
         {
+            for (; next < changes.Count && changes[next].Frame <= i; next++) step = ReleaseOf(changes[next].Settings);
             current = gain[i] < current ? gain[i] : Math.Min(gain[i], current + step);
             gain[i] = current;
             lowest = Math.Min(lowest, current);
@@ -159,6 +173,29 @@ public static class NativeDevices
             LimiterPath => JsonSerializer.Serialize(Parse(state, new LimiterSettings()) is var l
                 ? l with { CeilingDb = V(0, l.CeilingDb), ReleaseMs = V(1, l.ReleaseMs) } : l, Json),
             _ => state,
+        };
+    }
+
+    /// <summary>
+    /// A sound through a device whose automated parameters move while it plays: <paramref name="start"/> are their values
+    /// (0..1) as it starts, <paramref name="moves"/> the ones after that, each from a time (seconds) on.
+    /// </summary>
+    public static AudioBuffer Process(string path, string state, IReadOnlyDictionary<uint, double> start,
+                                      IReadOnlyList<(double Seconds, uint Id, double Value)> moves, AudioBuffer audio)
+    {
+        if (moves.Count == 0) return Create(path, WithParameters(path, state, start)).Process(audio);
+        var now = new Dictionary<uint, double>(start);
+        var changes = new List<(int Frame, string State)> { (0, WithParameters(path, state, now)) };
+        foreach (var moment in moves.GroupBy(m => (int)(m.Seconds * audio.SampleRate)).OrderBy(g => g.Key))
+        {
+            foreach (var move in moment) now[move.Id] = move.Value;
+            changes.Add((moment.Key, WithParameters(path, state, now)));
+        }
+        return path switch
+        {
+            UtilityPath => Utility.Process(audio, [.. changes.Select(c => (c.Frame, Parse(c.State, new UtilitySettings())))]),
+            LimiterPath => new Limiter(Parse(state, new LimiterSettings())).Process(audio, [.. changes.Select(c => (c.Frame, Parse(c.State, new LimiterSettings())))]),
+            _ => throw new ArgumentException($"No built-in device {path}."),
         };
     }
 

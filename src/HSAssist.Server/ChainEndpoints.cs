@@ -21,49 +21,63 @@ public static class ChainEndpoints
 
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
     public static ChainFile Read(ProjectSession p) => Files.Get(PathOf(p));
-    public static RenderRules Rules() => new(CapSeconds: AppSettings.Load().TailCapSeconds);
+    /// <summary>How renders end, and the rate plug-ins run at: the one playback last ran at.</summary>
+    public static RenderRules Rules()
+    {
+        var settings = AppSettings.Load();
+        return new(CapSeconds: settings.TailCapSeconds, Rate: Playback.NativeEngine.SaneRate(settings.EngineRate));
+    }
     private static readonly TimeSpan RenderTimeout = TimeSpan.FromSeconds(120);
 
     /// <summary>
     /// The chain as a function the bouncer calls once per distinct sound. Built-in devices (Utility,
-    /// Limiter) run here; each run of plug-ins between them goes to the host as a float WAV and comes
-    /// back rendered. What a render reports (clipping, a tail cut at the cap) becomes an export warning.
+    /// Limiter) run here; each run of plug-ins between them goes to the host as a float WAV at playback's
+    /// rate and comes back rendered. What a render reports (clipping, a tail cut at the cap) becomes an export warning.
     /// </summary>
+    /// <param name="automation">The devices' automated parameters while the sound plays.</param>
     /// <param name="bpm">The song's tempo where the sound plays, for tempo-synced plug-ins (delays, LFOs).</param>
-    public static Func<AudioBuffer, AudioBuffer> Renderer(PluginService plugins, string lane, LaneChain chain, RenderRules rules,
+    public static Func<AudioBuffer, AudioBuffer> Renderer(PluginService? plugins, string lane, LaneChain chain, RenderRules rules,
                                                           string folder, List<ApplyWarning> notes,
-                                                          IReadOnlyList<KeyValuePair<string, double>>? parameterValues = null, double bpm = 120)
+                                                          IReadOnlyList<DeviceMotion>? automation = null, double bpm = 120)
     {
-        // Automated plug-in parameters ("deviceId:parameterId" = value), by device.
-        var overrides = (parameterValues ?? [])
-            .Select(kv => (Parts: kv.Key.Split(':'), kv.Value))
+        // By device ("deviceId:parameterId" names a parameter).
+        var moving = (automation ?? [])
+            .Select(m => (Parts: m.Key.Split(':'), Motion: m))
             .Where(x => x.Parts.Length == 2 && uint.TryParse(x.Parts[1], out _))
             .GroupBy(x => x.Parts[0])
-            .ToDictionary(g => g.Key, g => g.ToDictionary(x => uint.Parse(x.Parts[1]), x => x.Value));
+            .ToDictionary(g => g.Key, g => g.Select(x => (Id: uint.Parse(x.Parts[1]), x.Motion)).ToList());
         // Consecutive plug-ins render in one host call; a built-in device splits the run.
-        var steps = new List<(ISampleEffect? Native, List<ChainDevice> Plugins)>();
+        var steps = new List<(ChainDevice? Native, List<ChainDevice> Plugins)>();
         foreach (var d in chain.Active)
         {
-            if (LaneChain.IsNative(d))
-                steps.Add((NativeDevices.Create(d.Path, overrides.TryGetValue(d.Id, out var values) ? NativeDevices.WithParameters(d.Path, d.State, values) : d.State), []));
+            if (LaneChain.IsNative(d)) steps.Add((d, []));
             else if (steps.Count > 0 && steps[^1].Native is null) steps[^1].Plugins.Add(d);
             else steps.Add((null, [d]));
         }
         return audio =>
         {
             foreach (var (native, run) in steps)
-                audio = native is not null ? native.Process(audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, overrides, bpm);
+                audio = native is not null ? BuiltIn(native, moving.GetValueOrDefault(native.Id) ?? [], audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, moving, bpm);
             return audio;
         };
     }
 
-    private static AudioBuffer RenderInHost(PluginService plugins, string lane, List<ChainDevice> run, RenderRules rules,
+    private static AudioBuffer BuiltIn(ChainDevice d, List<(uint Id, DeviceMotion Motion)> moving, AudioBuffer audio) =>
+        NativeDevices.Process(d.Path, d.State, moving.ToDictionary(x => x.Id, x => x.Motion.Start),
+                              [.. moving.SelectMany(x => x.Motion.Moves.Skip(1).Select(m => (m.Seconds, x.Id, m.Value)))], audio);
+
+    private static AudioBuffer RenderInHost(PluginService? plugins, string lane, List<ChainDevice> run, RenderRules rules,
                                             string folder, List<ApplyWarning> notes, AudioBuffer audio,
-                                            Dictionary<string, Dictionary<uint, double>> overrides, double bpm)
+                                            Dictionary<string, List<(uint Id, DeviceMotion Motion)>> moving, double bpm)
     {
-        var devices = run.Select(d => new RenderDevice(d.Path, d.ClassId, d.State, overrides.GetValueOrDefault(d.Id))).ToList();
+        if (plugins is null) throw new InvalidOperationException($"{lane}: the plug-in host is needed to render its devices.");
+        var devices = run.Select(d => moving.TryGetValue(d.Id, out var own)
+            ? new RenderDevice(d.Path, d.ClassId, d.State, own.ToDictionary(x => x.Id, x => x.Motion.Start),
+                               [.. own.Where(x => x.Motion.Moves.Count > 0).Select(x => new ParameterRamp(x.Id, [.. x.Motion.Moves.Select(m => m.Seconds)], [.. x.Motion.Moves.Select(m => m.Value)]))])
+            : new RenderDevice(d.Path, d.ClassId, d.State)).ToList();
         string names = string.Join(" → ", run.Select(d => d.Name));
         Directory.CreateDirectory(folder);
+        audio = Resampler.Resample(audio, rules.Rate);
         string id = Guid.NewGuid().ToString("N")[..12];
         string input = Path.Combine(folder, $"in-{id}.wav"), output = Path.Combine(folder, $"out-{id}.wav");
         try
@@ -251,7 +265,7 @@ public static class ChainEndpoints
         {
             var result = plugins.Host.CallAsync<RenderResult>(Ops.RenderNote,
                 new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
-                                   temp, rules, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
+                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{lane}: {instrument.Name} played nothing for note {chain.Note}; load a sound or kit in its window, or give it more load time."));
             if (result.PeakDb > 0)
@@ -296,7 +310,7 @@ public static class ChainEndpoints
         {
             var result = plugins.Host.CallAsync<RenderResult>(Ops.RenderNote,
                 new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
-                                   temp, rules, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
+                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{instrument.Name} played nothing for note {pitch}; load a sound in its window, or give it more load time."));
             SampleBouncer.Save(path, AudioFile.Read(temp));
@@ -309,7 +323,7 @@ public static class ChainEndpoints
         finally { File.Delete(temp); }
     }
 
-    /// <summary>The lane's first sample as the audition plays it into the plug-in: its sample box, at 44.1 kHz, as float WAV.</summary>
+    /// <summary>The lane's first sample as the audition plays it into the plug-in: its sample box, as float WAV.</summary>
     internal static string AuditionSample(ProjectSession p, PluginService plugins, string lane)
     {
         string? note = NoteFile(p, plugins, lane, render: true);
@@ -317,7 +331,6 @@ public static class ChainEndpoints
         // The sample box is the sample's: an instrument's note plays whole.
         var trim = (note is null ? ClipEndpoints.Load(p).GetValueOrDefault(lane) : null) ?? new SampleTrim();
         var audio = SampleBouncer.Trim(AudioFile.Read(source), trim);
-        if (audio.SampleRate != 44100) audio = Resampler.Resample(audio, 44100);
         string folder = Path.Combine(OsuEndpoints.WorkFolder(p), "audition");
         Directory.CreateDirectory(folder);
         string path = Path.Combine(folder, $"{string.Concat(lane.Where(char.IsLetterOrDigit))}.wav");

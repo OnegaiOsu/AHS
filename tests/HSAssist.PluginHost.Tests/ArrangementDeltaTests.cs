@@ -4,16 +4,17 @@ namespace HSAssist.PluginHost.Tests;
 
 public sealed class ArrangementDeltaTests
 {
-    private static LiveHit Hit(double t, int lane, float gain = 1, Dictionary<string, double>? parameters = null) =>
-        new(t, lane, "x.wav", 0, 0, gain, gain, 1, 1, parameters);
+    private static LiveHit Hit(double t, int lane, float gain = 1) => new(t, lane, "x.wav", 0, 0, gain, gain, 1, 1);
 
-    private static LiveArrangement Arrangement(float kickGain = 1, string snareState = "A", bool mainChanged = false) => new(
+    private static LiveCurve Curve(double value = 0.5, params int[] holds) => new("d2", 3, [0, 1], [0, value], holds, 0.01);
+
+    private static LiveArrangement Arrangement(float kickGain = 1, string snareState = "A", bool mainChanged = false, LiveCurve? snare = null, LiveCurve? main = null) => new(
         "song.wav", [],
         [new LiveLane("kick", [new LiveDevice("d1", "native:utility", "", "{}", false)]),
-         new LiveLane("snare", [new LiveDevice("d2", "C:\\p.vst3", "id", snareState, false)]),
+         new LiveLane("snare", [new LiveDevice("d2", "C:\\p.vst3", "id", snareState, false)], Curves: snare is null ? null : [snare]),
          new LiveLane("hat", [])],
-        [Hit(1, 0, kickGain), Hit(2, 0, kickGain), Hit(1.5, 1), Hit(3, 2, parameters: new() { ["x:1"] = 0.5, ["a:2"] = 0.25 })],
-        [0, 0.5, 1], 4, 10, [new LiveGroup("group:g1", [])], new LiveGroup("main", [new LiveDevice("m", "native:limiter", "", mainChanged ? "{1}" : "{}", false)]));
+        [Hit(1, 0, kickGain), Hit(2, 0, kickGain), Hit(1.5, 1), Hit(3, 2)],
+        [0, 0.5, 1], 4, 10, [new LiveGroup("group:g1", [])], new LiveGroup("main", [new LiveDevice("m", "native:limiter", "", mainChanged ? "{1}" : "{}", false)], main is null ? null : [main]));
 
     private static (Dictionary<string, long> Stamps, long Groups) Stamp(LiveArrangement a) => (ArrangementDelta.LaneStamps(a), ArrangementDelta.GroupsStamp(a));
 
@@ -31,6 +32,23 @@ public sealed class ArrangementDeltaTests
         Assert.NotEqual(a["snare"], c["snare"]);
         Assert.Equal(a["kick"], c["kick"]);
         Assert.NotEqual(ga, Stamp(Arrangement(mainChanged: true)).Groups);
+    }
+
+    [Fact]
+    public void Stamps_see_an_automation_curve_change()
+    {
+        LiveCurve?[] curves = [null, Curve(), Curve(0.6), Curve(0.5, 0), Curve() with { Step = 0.1 }, Curve() with { Parameter = 4 }];
+        Assert.Equal(curves.Length, curves.Select(c => Stamp(Arrangement(snare: c)).Stamps["snare"]).Distinct().Count());
+        Assert.Equal(curves.Length, curves.Select(c => Stamp(Arrangement(main: c)).Groups).Distinct().Count());
+        Assert.Equal(Stamp(Arrangement()).Stamps["kick"], Stamp(Arrangement(snare: Curve())).Stamps["kick"]);
+        // An unchanged lane's curve stays with the host.
+        var before = Arrangement(snare: Curve());
+        var (s0, g0) = Stamp(before);
+        var after = Arrangement(kickGain: 0.5f, snare: Curve());
+        var (s1, g1) = Stamp(after);
+        var patch = ArrangementDelta.MakePatch(after, s1, g1, new(s0, g0, 1, 1), 1)!;
+        Assert.All(patch.Lanes, l => Assert.Null(l.Curves));
+        Assert.Equal(s1, Stamp(ArrangementDelta.Resolve(before, 1, patch)).Stamps);
     }
 
     [Fact]
@@ -64,7 +82,7 @@ public sealed class ArrangementDeltaTests
         var after = before with
         {
             Lanes = [before.Lanes[2], before.Lanes[0], before.Lanes[1]],
-            Hits = [Hit(1, 1, 1), Hit(2, 1, 1), Hit(1.5, 2), Hit(3, 0, parameters: new() { ["x:1"] = 0.5, ["a:2"] = 0.25 })],
+            Hits = [Hit(1, 1, 1), Hit(2, 1, 1), Hit(1.5, 2), Hit(3, 0)],
         };
         var (s1, g1) = Stamp(after);
         Assert.Equal(s0["kick"], s1["kick"]);                           // the same lane at another index is unchanged

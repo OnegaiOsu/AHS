@@ -201,7 +201,68 @@ public sealed class ParityTests : IDisposable
         var with = Assert.Single(Live(p).Arrangement.Hits);
         Assert.Equal((1f, 1f), (with.Left, with.Right));
         Assert.Equal(ArrangementBuilder.Amplitude(50, 100, 1), with.PostGain, 5);
-        Assert.Equal((0.5f, 1f), (with.PanL, with.PanR));
+        Assert.Equal(PanLaw.Gains(0.5), (with.PanL, with.PanR));
+    }
+
+    private static ChainDevice BuiltIn(string id, string path, bool bypass = false) => new(id, path, "", NativeDevices.NameOf(path), "HSAssist", NativeDevices.DefaultState(path), bypass);
+
+    private static void Devices(ProjectSession p, string lane, params ChainDevice[] devices)
+    {
+        var chains = ChainEndpoints.Load(p);
+        chains.Lanes[lane] = new LaneChain([.. devices]);
+        chains.Save(ChainEndpoints.PathOf(p));
+    }
+
+    private static void AutomateDevice(ProjectSession p, string lane, string key, params AutomationPoint[] points) =>
+        AutomationEndpoints.Change(p, f => { f.SetDevice(lane, key, new DeviceCurve(points, 0, key, 0)); return true; });
+
+    [Fact]
+    public void Playback_gets_the_curves_of_the_devices_that_run()
+    {
+        var p = Open();
+        p.AddHits("kick", [1]);
+        TrackGroups.Save(p, [new("g1", "Drums", ["kick", "hat"])]);
+        Devices(p, "kick", BuiltIn("u1", NativeDevices.UtilityPath), BuiltIn("off", NativeDevices.UtilityPath, bypass: true));
+        Devices(p, "group:g1", BuiltIn("u2", NativeDevices.UtilityPath));
+        Devices(p, MainTrack.Id, BuiltIn("l1", NativeDevices.LimiterPath));
+        AutomateDevice(p, "kick", "u1:0", new(0, 0.2, Hold: true), new(1, 0.4), new(2, 0.6));
+        AutomateDevice(p, "kick", "u1:1", new AutomationPoint(0, 0.5));
+        AutomateDevice(p, "kick", "off:0", new AutomationPoint(0, 0.5));
+        AutomateDevice(p, "kick", "gone:0", new AutomationPoint(0, 0.5));
+        AutomateDevice(p, "group:g1", "u2:0", new AutomationPoint(0, 0.3));
+        AutomateDevice(p, MainTrack.Id, "l1:0", new AutomationPoint(0, 0.7));
+        AutomationEndpoints.SetOverride(p, AutomationFile.DeviceKeyOf("kick", "u1:1"), true);        // a hand on it
+
+        var a = Live(p).Arrangement;
+        var curve = Assert.Single(a.Lanes.Single(l => l.Id == "kick").Curves!);
+        Assert.Equal(("u1", 0u), (curve.Device, curve.Parameter));
+        Assert.Equal([0, 1, 2], curve.Times);
+        Assert.Equal([0.2, 0.4, 0.6], curve.Values);
+        Assert.Equal([0], curve.Holds);
+        Assert.Null(a.Lanes.Single(l => l.Id == "hat").Curves);
+        Assert.Equal("u2", Assert.Single(Assert.Single(a.Groups!).Curves!).Device);
+        Assert.Equal("l1", Assert.Single(a.Main!.Curves!).Device);
+    }
+
+    [Fact]
+    public void A_curve_that_moves_during_a_sound_is_baked_into_its_file()
+    {
+        // A second of level sound; the gain slides from -36 to 0 dB (0.75 of its range) between 1 and 2 s and stays there.
+        AudioFile.WriteWav(_kick, new AudioBuffer(Rate, [Enumerable.Repeat(0.5f, Rate).ToArray(), Enumerable.Repeat(0.5f, Rate).ToArray()]));
+        var p = Open();
+        p.AddHits("kick", [1, 3, 4]);
+        Devices(p, "kick", BuiltIn("u1", NativeDevices.UtilityPath));
+        AutomateDevice(p, "kick", "u1:0", new(1, 0), new(2, 0.75));
+        List<OsuEndpoints.PlacedSound> Sounds(bool render) =>
+            [.. OsuEndpoints.DrumSounds(p, OsuEndpoints.SettingsOf(p), new SoundNamer(p, null, []), "kick", p.Hits.Where(h => h.Instrument == "kick"), render, null, [])];
+        var named = Sounds(render: false);
+        var files = Sounds(render: true);
+        Assert.Equal(named.Select(x => x.File), files.Select(x => x.File));             // the dry run counts the files the export writes
+        Assert.Equal(files[1].File, files[2].File);
+        Assert.NotEqual(files[0].File, files[1].File);
+        var moving = AudioFile.Read(files[0].File).Channels[0];
+        foreach (double at in new[] { 0.25, 0.5, 0.75, 0.99 }) Assert.Equal(-36 + 36 * at, 20 * Math.Log10(moving[(int)(at * Rate)] / 0.5), 0.6);
+        Assert.Equal(0.5f, AudioFile.Read(files[1].File).Channels[0][Rate / 2], 3);
     }
 
     private ChainDevice Instrument()

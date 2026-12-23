@@ -159,7 +159,7 @@ public sealed class StandardExportTests : IDisposable
         // Up so far that the file is over full scale: limited, and said so.
         var tooLoud = StandardExport.Run([new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1000]) { Volume = AudioVolume.FromAmplitude(4) }],
                                          Options(Path.Combine(_folder, "too-loud")) with { SchemaPath = null });
-        Assert.Contains(tooLoud.Warnings, w => w.Contains("above 0 dB"));
+        Assert.Contains(tooLoud.Warnings, w => w.Contains("over full scale"));
         Assert.InRange(AudioFile.Read(Path.Combine(_folder, "too-loud", tooLoud.SampleFiles[0])).Channels[0].Max(Math.Abs), 0.8, 1);
     }
 
@@ -289,19 +289,28 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
-    public void Green_lines_carry_small_differences_and_only_larger_ones_are_baked()
+    public void A_quieter_sound_keeps_its_level_to_half_a_step_however_quiet_it_is()
     {
-        // Kick at 100 % and clap at 95 % on one moment: within a 10 % tolerance the clap plays at the
-        // green line's volume (copied, not rendered); with none its level is baked into its file.
+        // Kick at 100 % and clap at 98 % (0.3 dB) on one moment: with 1 dB steps the clap plays at the
+        // green line's volume (copied, not rendered); exactly, its level is baked into its file.
         var layers = new[]
         {
             new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Priority = 0 },
-            new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1000]) { Priority = 1, Volume = 0.95 },
+            new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1000]) { Priority = 1, Volume = 0.98 },
         };
-        var loose = StandardExport.Run(layers, Options(Path.Combine(_folder, "loose")) with { VolumeTolerance = 0.1, SchemaPath = null });
+        var loose = StandardExport.Run(layers, Options(Path.Combine(_folder, "loose")) with { LevelStepDb = 1, SchemaPath = null });
         Assert.Equal(File.ReadAllBytes(_clap), File.ReadAllBytes(Path.Combine(_folder, "loose", "normal-hitclap.wav")));
         var exact = StandardExport.Run(layers, Options(Path.Combine(_folder, "exact")) with { SchemaPath = null });
         Assert.NotEqual(File.ReadAllBytes(_clap), File.ReadAllBytes(Path.Combine(_folder, "exact", "normal-hitclap.wav")));
+        // Clap at every level under the kick: the file is within half a step of it.
+        float whole = AudioFile.Read(_clap).Channels[0].Max(Math.Abs);
+        foreach (double volume in new[] { 0.9, 0.62, 0.35, 0.2, 0.13 })
+        {
+            string folder = Path.Combine(_folder, $"level{volume * 100:0}");
+            StandardExport.Run([layers[0], layers[1] with { Volume = volume }], Options(folder) with { LevelStepDb = 1, SchemaPath = null });
+            float heard = AudioFile.Read(Path.Combine(folder, "normal-hitclap.wav")).Channels[0].Max(Math.Abs);
+            Assert.InRange(20 * Math.Log10(heard / whole / AudioVolume.ToAmplitude(volume)), -0.55, 0.55);
+        }
         // A moment below osu!'s 5 % floor: the green line stays at 5 % and the file carries the rest.
         var quiet = new[] { new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Volume = 0.02 } };
         var low = StandardExport.Run(quiet, Options(Path.Combine(_folder, "low")) with { SchemaPath = null });
@@ -309,6 +318,28 @@ public sealed class StandardExportTests : IDisposable
         Assert.All(timing, l => Assert.Equal("5", l.Split(',')[5]));
         float peak = AudioFile.Read(Path.Combine(_folder, "low", "drum-hitnormal.wav")).Channels[0].Max(Math.Abs);
         Assert.True(peak < 0.8f * 0.7f, $"the file should carry the cut below 5 % (peak {peak})");
+    }
+
+    [Fact]
+    public void A_rendered_sound_over_full_scale_keeps_its_peak_where_the_green_line_has_room()
+    {
+        // Peaks at 1.4 (a loud sound panned to one side) and plays at half amplitude: nothing about it needs limiting.
+        string renders = Path.Combine(_folder, "renders");
+        Directory.CreateDirectory(renders);
+        string loud = Path.Combine(renders, "loud.wav");
+        AudioFile.WriteWav(loud, new AudioBuffer(44100, [Enumerable.Range(0, 4410).Select(i => (float)(1.4 * Math.Cos(i * 0.05) * Math.Exp(-i / 900.0))).ToArray()]));
+        double half = AudioVolume.FromAmplitude(0.5);
+        var layer = new OsuLayer("loud", OsuSampleSet.Drum, OsuHitsound.Normal, loud, [1000]);
+        var options = Options(Path.Combine(_folder, "room")) with { SchemaPath = null, RenderFolder = renders };
+        var result = StandardExport.Run([layer with { Volume = half }], options);
+        Assert.Empty(result.Warnings);
+        double line = double.Parse(File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).Last().Split(',')[5], System.Globalization.CultureInfo.InvariantCulture) / 100;
+        float peak = AudioFile.Read(Path.Combine(_folder, "room", "drum-hitnormal.wav")).Channels[0].Max(Math.Abs);
+        Assert.InRange(peak, 0.9, 1);
+        Assert.Equal(0.7, peak * AudioVolume.ToAmplitude(line), 1);
+        // At full volume there is no room left: held under the ceiling, and said.
+        var full = StandardExport.Run([layer], options with { OutputFolder = Path.Combine(_folder, "full") });
+        Assert.Contains(full.Warnings, w => w.Contains("over full scale"));
     }
 
     [Fact]

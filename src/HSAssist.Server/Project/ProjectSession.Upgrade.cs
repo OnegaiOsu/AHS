@@ -8,9 +8,10 @@ public sealed partial class ProjectSession
 {
     /// <summary>
     /// Files of features that were taken out. The pattern ghost hits (their dismissed bars and hits, ghosts.json) are
-    /// gone with the feature; a project that has the file loses it when it opens. Nothing else reads it.
+    /// gone with the feature, and so is the session's own undo list (history.json): the app's history covers every file and
+    /// starts empty. A project that has the files loses them when it opens. Nothing else reads them.
     /// </summary>
-    internal static readonly string[] RetiredFiles = ["ghosts.json"];
+    internal static readonly string[] RetiredFiles = ["ghosts.json", "history.json"];
 
     private void DropRetiredFiles()
     {
@@ -35,7 +36,7 @@ public sealed partial class ProjectSession
     /// <summary>
     /// Once per project: a project whose hits came partly from the transcription, autofill or
     /// confirmations gets every hit it showed as a placed hit (time and velocity), so it plays and
-    /// exports as before. Its old undo history is dropped: it describes the old model.
+    /// exports as before.
     /// </summary>
     private void UpgradeToPlacedHits()
     {
@@ -54,7 +55,6 @@ public sealed partial class ProjectSession
         Refine.AutoDetect = null;
         Refine.Autofills.Clear();
         Refine.PlacedOnly = true;
-        if (shown.Count > 0) { _undo.Clear(); _redo.Clear(); }
         SaveFiles();
     }
 

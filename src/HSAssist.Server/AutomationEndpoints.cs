@@ -91,18 +91,22 @@ public static class AutomationEndpoints
     {
         var automation = Read(p);
         var settings = OsuEndpoints.SettingsOf(p);
+        var sounds = new SoundNamer(p, null, []);
         var lanes = p.Lanes.Select(l =>
         {
             var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
             var values = hits.Select(h => Playback.MainTrack.Combine(automation.At(l.Id, h.OutputTime), automation.At(Playback.MainTrack.Id, h.OutputTime))).ToList();
-            var deviceValues = hits.Select(h => string.Join(';', automation.DeviceValuesAt(l.Id, h.OutputTime).Select(kv => $"{kv.Key}={kv.Value}"))).ToList();
+            // Each parameter as it is at the hit, and as it moves while the hit sounds.
+            var chain = sounds.Chains.Of(l.Id);
+            double seconds = !automation.Devices.ContainsKey(l.Id) ? 0 : chain.Instrument is null ? p.LaneSamples(l.Id).Files.Select(f => sounds.Length(f)).DefaultIfEmpty(0).Max() : chain.LengthSeconds;
+            var deviceValues = hits.Select(h => string.Join(';', automation.DeviceMotionAt(l.Id, h.OutputTime, seconds).Select(m => $"{m.Key}={m.Start}:{string.Join(',', m.Moves)}"))).ToList();
             int files = Math.Max(1, p.LaneSamples(l.Id).Files.Count);
             return new LaneBudget(l.Id, hits.Count, values.Zip(deviceValues, (v, d) => (v.Pan, v.Pitch, d)).Distinct().Count() * files,
                                   values.Select(v => v.Volume).Distinct().Count());
         }).ToList();
 
         var layers = OsuEndpoints.Layers(p, settings, render: false, mutes: mutes);
-        var (moments, indices, sampleFiles) = StandardExport.Estimate(layers, volumeTolerance: settings.VolumeTolerance, strictHitnormals: settings.StrictHitnormals);
+        var (moments, indices, sampleFiles) = StandardExport.Estimate(layers, levelStepDb: settings.LevelStepDb, strictHitnormals: settings.StrictHitnormals);
         var warnings = new List<string>();
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");
         else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");

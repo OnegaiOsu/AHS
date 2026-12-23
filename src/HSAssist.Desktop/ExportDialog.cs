@@ -254,15 +254,15 @@ public sealed class ExportDialog : Window
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
         var velocity = new ComboBox { ItemsSource = new[] { "Off", "2 steps", "4 steps" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 160 };
         velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
-        // Volume: green lines carry it; a quieter sound sharing a moment is baked only past this difference.
-        double[] tolerances = [0, 0.05, 0.1, 0.2];
+        // Volume: green lines carry it; a quieter sound sharing a moment has its level baked into its file, in these steps.
+        double[] tolerances = [0, 0.5, 1, 2];
         var tolerance = new ComboBox
         {
-            ItemsSource = new[] { "Exact", "Within 5 %", "Within 10 %", "Within 20 %" },
-            SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.VolumeTolerance) < 1e-9)), MinWidth = 160,
+            ItemsSource = new[] { "Exact", "0.5 dB steps", "1 dB steps", "2 dB steps" },
+            SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.LevelStepDb) < 1e-9)), MinWidth = 160,
         };
-        ToolTip.SetTip(tolerance, "Quieter sounds at one moment get their own file past this difference");
-        tolerance.SelectionChanged += (_, _) => { double t = tolerances[Math.Max(0, tolerance.SelectedIndex)]; if (Math.Abs(t - s.VolumeTolerance) > 1e-9) Update(s with { VolumeTolerance = t }); };
+        ToolTip.SetTip(tolerance, "How exactly a quieter sound at one moment keeps its level (off by half a step at most). Finer steps need more files");
+        tolerance.SelectionChanged += (_, _) => { double t = tolerances[Math.Max(0, tolerance.SelectedIndex)]; if (Math.Abs(t - s.LevelStepDb) > 1e-9) Update(s with { LevelStepDb = t }); };
         var trimPeaks = new CheckBox { Content = "Trim late peaks (over 5 ms)", IsChecked = s.TrimLatePeaks };
         trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };

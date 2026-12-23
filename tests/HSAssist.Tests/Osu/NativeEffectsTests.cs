@@ -56,6 +56,19 @@ public sealed class NativeEffectsTests
     }
 
     [Fact]
+    public void A_limiters_ceiling_can_move_during_a_sound()
+    {
+        const int rate = 44100;
+        var flat = new AudioBuffer(rate, [Enumerable.Repeat(0.9f, rate).ToArray()]);
+        // The ceiling from 0 dB (1) to -12 dB (0.5) at half a second.
+        var output = NativeDevices.Process(NativeDevices.LimiterPath, NativeDevices.DefaultState(NativeDevices.LimiterPath),
+                                           new Dictionary<uint, double> { [0] = 1 }, [(0.5, 0, 0.5)], flat).Channels[0];
+        Assert.Equal(0.9f, output[rate / 4], 4);
+        Assert.Equal(Math.Pow(10, -12 / 20.0), output[rate * 3 / 4], 4);
+        Assert.True(output[rate / 2] <= Math.Pow(10, -12 / 20.0) + 1e-4);        // already down as it starts
+    }
+
+    [Fact]
     public void Built_in_devices_read_their_settings_from_json()
     {
         var limiter = Assert.IsType<Limiter>(NativeDevices.Create(NativeDevices.LimiterPath, "{\"ceilingDb\":-1,\"releaseMs\":100}"));

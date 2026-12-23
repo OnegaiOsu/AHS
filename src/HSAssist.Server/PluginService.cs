@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using HSAssist.Plugins;
 
@@ -14,6 +15,7 @@ public sealed class PluginService : IDisposable
     private readonly object _lock = new();
     private PluginHostClient? _host;
     private Task? _scan;
+    private readonly CancellationTokenSource _closing = new();
     private ScanProgress? _progress;
     private string? _scanError;
     /// <summary>Open editors by key: which project, lane and device each one edits.</summary>
@@ -27,6 +29,8 @@ public sealed class PluginService : IDisposable
     /// <summary>Set when the host stopped with editors open (their unsaved edits are gone).</summary>
     public string? LostEditors { get; private set; }
 
+    private const string NoHost = "The plug-in host is not built next to the server (pluginhost\\HSAssist.PluginHost.exe). Build src\\HSAssist.Server again.";
+
     public PluginHostClient Host
     {
         get
@@ -34,8 +38,7 @@ public sealed class PluginService : IDisposable
             lock (_lock)
             {
                 if (_host is not null) return _host;
-                _host = new PluginHostClient(HostExe ?? throw new InvalidOperationException(
-                    "The plug-in host is not built next to the server (pluginhost\\HSAssist.PluginHost.exe). Build src\\HSAssist.Server again."));
+                _host = new PluginHostClient(HostExe ?? throw new InvalidOperationException(NoHost));
                 _host.HostEvent += OnHostEvent;
                 _host.HostStopped += () =>
                 {
@@ -53,8 +56,20 @@ public sealed class PluginService : IDisposable
 
     public bool IsOpen(string key) => _editors.ContainsKey(key);
 
+    /// <summary>A plug-in window of this project is open.</summary>
+    public bool HasWindows(string outDir) => !_editors.IsEmpty && _editors.Values.Any(e => e.OutDir == outDir);
+
+    /// <summary>A knob turned in an open plug-in window: the project it belongs to, and what it did (from the host's reading thread, in order).</summary>
+    public event Action<string, KnobMove>? KnobMoved;
+
     private void OnHostEvent(string name, JsonObject message)
     {
+        if (name == Ops.KnobMoved)
+        {
+            if (message.Deserialize<KnobMove>(Protocol.Json) is { } move && _editors.Values.FirstOrDefault(e => e.Lane == move.Lane && e.Device == move.Device) is { OutDir: { } project })
+                KnobMoved?.Invoke(project, move);
+            return;
+        }
         if (name != Ops.EditorClosed) return;
         string key = (string?)message["key"] ?? "";
         string state = (string?)message["state"] ?? "";
@@ -112,12 +127,14 @@ public sealed class PluginService : IDisposable
         {
             if (Scanning) return;
             var folders = AppSettings.Load().Vst3SearchFolders();
-            var host = Host;
+            if (HostExe is not { } exe) throw new InvalidOperationException(NoHost);
             _scanError = null;
             _progress = new(0, 0, null, 0, 0);
             _scan = Task.Run(async () =>
             {
-                try { await PluginScanner.ScanAsync(host, folders, CachePath, full, new Progress<ScanProgress>(p => _progress = p)); }
+                // A host of its own: a plug-in that crashes or hangs while it is looked at takes neither the playback nor the open windows with it.
+                using var host = new PluginHostClient(exe);
+                try { await PluginScanner.ScanAsync(host, folders, CachePath, full, new Progress<ScanProgress>(p => _progress = p), _closing.Token); }
                 catch (Exception e) { _scanError = e.Message; }
             });
         }
@@ -125,6 +142,7 @@ public sealed class PluginService : IDisposable
 
     public void Dispose()
     {
+        _closing.Cancel();
         lock (_lock) { _host?.Dispose(); _host = null; }
     }
 }

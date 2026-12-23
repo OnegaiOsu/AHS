@@ -52,6 +52,18 @@ public sealed class AutomationTests : IDisposable
     }
 
     [Fact]
+    public void A_device_curve_is_saved_once()
+    {
+        string path = Path.Combine(_folder, "once.json");
+        var file = new AutomationFile();
+        file.SetDevice("kick", "dev:1", new DeviceCurve([new(1, 0.9), new(2, 0.1)], 0.01, "Gain", 0.5));
+        file.Save(path);
+        using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+        var curve = saved.RootElement.GetProperty("devices").GetProperty("kick").GetProperty("dev:1");
+        Assert.Equal(["default", "label", "points", "step"], curve.EnumerateObject().Select(p => p.Name).Order());
+    }
+
+    [Fact]
     public void Hits_take_the_curve_value_at_their_start_rounded_to_the_step()
     {
         var file = new AutomationFile();
@@ -97,6 +109,30 @@ public sealed class AutomationTests : IDisposable
         Assert.True(loaded.IsOverridden("KICK", AutomationParameter.Volume));    // saved with the project
         loaded.SetOverride("kick", AutomationParameter.Volume, false);    // right-click > Re-enable Automation
         Assert.Equal(40, loaded.At("kick", 1).Volume);
+    }
+
+    [Fact]
+    public void A_hit_on_a_step_gets_the_new_value()
+    {
+        var curve = new AutomationCurve([new(0, 0.2, Hold: true), new(1, 0.8, Hold: true), new(2, 0.5), new(2, 0.1), new(3, 0.3)], 0);
+        Assert.Equal([0.2, 0.2, 0.8, 0.8, 0.1, 0.2, 0.3, 0.3], new[] { -1, 0.999, 1, 1.5, 2, 2.5, 3, 9 }.Select(t => Math.Round(curve.At(t, 0), 6)));
+        Assert.Equal([1.0, 2.0], curve.Jumps().Distinct());
+        Assert.Equal(0.75, (curve with { Step = 0.25 }).DeviceAt(1, 0));
+    }
+
+    [Fact]
+    public void A_device_parameter_moves_during_a_sound_only_when_that_is_heard()
+    {
+        var file = new AutomationFile();
+        file.SetDevice("kick", "d:1", new DeviceCurve([new(0, 0), new(10, 1)], 0.01, "", 0));        // 0.1 a second
+        file.SetDevice("kick", "d:2", new DeviceCurve([new(0, 0.25, Hold: true), new(1.05, 0.5)], 0.01, "", 0));
+        var brief = file.DeviceMotionAt("kick", 1, 0.2).ToDictionary(m => m.Key);
+        Assert.Equal((0.1, 0), (brief["d:1"].Start, brief["d:1"].Moves.Count));                     // 0.02 in the whole sound
+        Assert.Equal([(0, 0.25), (0.05, 0.5)], brief["d:2"].Moves);
+        var ringing = file.DeviceMotionAt("kick", 1, 1).Single(m => m.Key == "d:1").Moves;
+        Assert.Equal((0, 0.1), ringing[0]);
+        Assert.Equal(0.2, ringing[^1].Value, 6);
+        Assert.Equal(11, ringing.Count);
     }
 
     [Fact]

@@ -19,7 +19,7 @@ internal abstract class NativeProcessor
     public virtual void Reset() { }
 
     /// <summary>
-    /// An automated parameter, as a hit sets it (0..1 over the range of HSAssist.Osu NativeDevices.Parameters:
+    /// An automated parameter (0..1 over the range of HSAssist.Osu NativeDevices.Parameters:
     /// Utility 0 gain -36..12 dB, 1 width 0..2, 2 mono; Limiter 0 ceiling -24..0 dB, 1 release 1..1000 ms).
     /// </summary>
     public virtual void Set(uint id, double normalized) { }
@@ -54,7 +54,7 @@ internal sealed class UtilityProcessor(NativeProcessor.UtilitySettings s) : Nati
     private const float Glide = 0.01f;
     private double _widthSetting = Math.Clamp(s.Width, 0, 2);
     private bool _mono = s.Mono;
-    private float _width = s.Mono ? 0 : (float)Math.Clamp(s.Width, 0, 2);
+    private float _width = s.Mono ? 0 : (float)Math.Clamp(s.Width, 0, 2), _widthNow = s.Mono ? 0 : (float)Math.Clamp(s.Width, 0, 2);
     private readonly float _signL = s.InvertLeft ? -1 : 1, _signR = s.InvertRight ? -1 : 1;
 
     public override void Set(uint id, double normalized)
@@ -73,7 +73,12 @@ internal sealed class UtilityProcessor(NativeProcessor.UtilitySettings s) : Nati
         for (int i = 0; i < n; i++)
         {
             float a = l[i] * _signL, b = r[i] * _signR;
-            float mid = (a + b) / 2, side = (a - b) / 2 * _width;
+            if (_widthNow != _width)
+            {
+                _widthNow += (_width - _widthNow) * Glide;
+                if (Math.Abs(_width - _widthNow) < 1e-5f) _widthNow = _width;
+            }
+            float mid = (a + b) / 2, side = (a - b) / 2 * _widthNow;
             if (_gainNow != _gain)
             {
                 _gainNow += (_gain - _gainNow) * Glide;

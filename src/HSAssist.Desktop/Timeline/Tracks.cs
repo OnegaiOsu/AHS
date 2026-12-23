@@ -295,11 +295,12 @@ public sealed class LaneTrack : SkiaControl
             case "select":
             {
                 double a = _editing.SnapTime(g.DownTime), b = _editing.SnapTime(Math.Clamp(t, 0, _view.Duration));
-                var order = (_studio.Project?.Instruments ?? []).ToList();
+                // Down to the row under the pointer; MIDI tracks on the way are passed over (time selections hold hits).
+                var order = _studio.TrackOrder();
                 string? over = _laneUnder(e);
                 int i = order.IndexOf(Lane.Id), j = over is null ? i : order.IndexOf(over);
                 if (j < 0) j = i;
-                var lanes = order.Skip(Math.Min(i, j)).Take(Math.Abs(i - j) + 1).ToList();
+                var lanes = order.Skip(Math.Min(i, j)).Take(Math.Abs(i - j) + 1).Where(l => !HSAssist.Server.TrackOrder.IsMidi(l)).ToList();
                 _editing.Select(new Span(Math.Min(a, b), Math.Max(a, b)), lanes);
                 break;
             }

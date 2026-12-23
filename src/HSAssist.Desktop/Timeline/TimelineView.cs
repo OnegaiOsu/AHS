@@ -67,6 +67,12 @@ public sealed class TimelineView
         if (position < _start || position > _start + Visible * 0.97) Set(position - Visible * 0.03, _pxPerSec);
     }
 
+    /// <summary>Scrolls to a place that is out of view (it lands a little way in); one in view stays where it is.</summary>
+    public void Reveal(double position)
+    {
+        if (position < _start || position > _start + Visible) Set(position - Visible * 0.1, _pxPerSec);
+    }
+
     /// <summary>The grid division shown at this zoom: the finest of 1, 2, 4 or 8 cells per beat at least 12 px wide.</summary>
     public int Division(BeatGrid grid)
     {

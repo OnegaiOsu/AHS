@@ -4,12 +4,11 @@ namespace HSAssist.Desktop.Midi;
 
 /// <summary>
 /// The project's MIDI tracks (midi.json) as the app edits them: kept in memory, written after each
-/// edit (live playback follows the file), with their own undo history (Ctrl+Z while a MIDI track is
-/// selected steps through it), the selected clip, and a version for redrawing.
+/// edit (live playback follows the file, and so does the project's undo history), the selected clip,
+/// and a version for redrawing.
 /// </summary>
 public sealed class MidiStore(Studio studio)
 {
-    private readonly List<List<MidiTrack>> _undo = [], _redo = [];
     public List<MidiTrack> Tracks { get; private set; } = [];
     /// <summary>The selected clip: its track and id.</summary>
     /// <summary>The clip open in the piano roll; another clip clicked opens that one.</summary>
@@ -29,8 +28,6 @@ public sealed class MidiStore(Studio studio)
     public void Load()
     {
         Tracks = studio.Project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
-        _undo.Clear();
-        _redo.Clear();
         Selected = null;
         Bump();
     }
@@ -51,14 +48,8 @@ public sealed class MidiStore(Studio studio)
         Bump();
     }
 
-    /// <summary>One undo step: the tracks as they are now, before an edit (or a drag).</summary>
-    public void Checkpoint()
-    {
-        studio.History.Commit();
-        _undo.Add([.. Tracks]);
-        if (_undo.Count > 200) _undo.RemoveAt(0);
-        _redo.Clear();
-    }
+    /// <summary>Just before an edit (or a drag): what was changed before it is a step of its own.</summary>
+    public void Checkpoint() => studio.History.Commit();
 
     /// <summary>The open song's beat grid.</summary>
     public HSAssist.Core.Beats.BeatGrid? Grid => studio.Project?.Grid;
@@ -115,17 +106,6 @@ public sealed class MidiStore(Studio studio)
     /// <summary>The track's colour (#RRGGBB; null: the MIDI colour), one undo step.</summary>
     public void SetColour(string id, string? hex) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Colour = hex } : t).ToList(); Write(); }
 
-    /// <summary>The track moved to a place among the MIDI tracks, one undo step.</summary>
-    public void Move(string id, int index)
-    {
-        if (Track(id) is not { } track) return;
-        Checkpoint();
-        var rest = Tracks.Where(t => t.Id != id).ToList();
-        rest.Insert(Math.Clamp(index, 0, rest.Count), track);
-        Tracks = rest;
-        Write();
-    }
-
     /// <summary>The tracks in a new order (a group dragged moves them all), one undo step.</summary>
     public void Reorder(IReadOnlyList<string> ids)
     {
@@ -138,22 +118,8 @@ public sealed class MidiStore(Studio studio)
 
     public void Mute(string id) { Tracks = Tracks.Select(t => t.Id == id ? t with { Muted = !t.Muted } : t).ToList(); Write(); }
 
-    public bool Undo() => Step(_undo, _redo);
-    public bool Redo() => Step(_redo, _undo);
-
-    private bool Step(List<List<MidiTrack>> from, List<List<MidiTrack>> to)
-    {
-        if (from.Count == 0) return false;
-        to.Add([.. Tracks]);
-        Tracks = from[^1];
-        from.RemoveAt(from.Count - 1);
-        if (Selected is { } s && Clip(s.Track, s.Clip) is null) Selected = null;
-        Write();
-        return true;
-    }
-
     /// <summary>
-    /// A .mid by channel (an undo step for the clips; the drum hits are one in the project): see
+    /// A .mid by channel (one undo step, clips and drum hits): see
     /// <see cref="MidiImport.Import"/>. Returns what was done.
     /// </summary>
     public MidiImportResult Import(string track, string path, double at, MidiImportOptions options)

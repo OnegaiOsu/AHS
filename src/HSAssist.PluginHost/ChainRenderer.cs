@@ -170,6 +170,11 @@ internal static class ChainRenderer
         for (int warm = 0; warm < warmBlocks; warm++) plugin.Process(inBlock, outBlock, block);
         int quiet = 0, position = 0;
         bool capped = false;
+        // Automated parameters that move during the sound are sent as often as live playback sends them.
+        var ramps = device.Ramps ?? [];
+        var sent = new double[ramps.Count];
+        Array.Fill(sent, double.NaN);
+        if (ramps.Count > 0) block = Math.Min(block, Live.LiveMixer.Chunk);
         while (true)
         {
             // Past the input and its latency: stop after a quiet hold, or at the cap.
@@ -177,6 +182,13 @@ internal static class ChainRenderer
             if (pastEnd >= 0 && quiet >= hold) break;
             if (pastEnd >= cap) { capped = true; break; }
             plugin.SetMusicalContext(ContextAt(position, rate, bpm, 0, 4, playing: true));
+            for (int r = 0; r < ramps.Count; r++)
+            {
+                double value = Math.Clamp(ramps[r].At((position + block - 0.5) / rate), 0, 1);
+                if (value == sent[r]) continue;
+                sent[r] = value;
+                plugin.QueueProcessorParameter(ramps[r].Id, value);
+            }
             int n = block;
             Array.Clear(inBlock);
             for (int i = 0; i < n; i++)

@@ -85,6 +85,8 @@ public sealed class NativeEngine : IDisposable
     /// <summary>The host opened the output again at another rate by itself (the driver's changed): its arrangement is gone.</summary>
     private bool _moved;
     private LiveState? _last;
+    /// <summary>Where the playhead stands while nothing plays, seconds.</summary>
+    private double _at;
 
     public static readonly TimeSpan ReleaseAfter = TimeSpan.FromSeconds(20);
 
@@ -134,6 +136,21 @@ public sealed class NativeEngine : IDisposable
         _released = false;
         _rate = opened.SampleRate;
         _generation = Host.Generation;
+        KeepRate(_rate);
+    }
+
+    /// <summary>A rate plug-ins are rendered at: what playback last ran at, but not a headset's 16 kHz.</summary>
+    internal static int SaneRate(int rate) => rate is >= 44100 and <= 192000 ? rate : 48000;
+
+    /// <summary>The rate playback runs at, for renders made without it (the export, a freeze).</summary>
+    private static void KeepRate(int rate)
+    {
+        try
+        {
+            var s = AppSettings.Load();
+            if (rate == SaneRate(rate) && s.EngineRate != rate) (s with { EngineRate = rate }).Save();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* kept the next time the output opens */ }
     }
 
     /// <summary>
@@ -319,6 +336,19 @@ public sealed class NativeEngine : IDisposable
         if (!_busy && Host.Running) Call(Ops.LiveStop, null);
     }
 
+    /// <summary>
+    /// The playhead was put somewhere (or stopped there) while nothing plays: automated parameters, and the knobs in open
+    /// plug-in windows, are as they are at this place.
+    /// </summary>
+    public void At(ProjectSession p, double seconds)
+    {
+        lock (_transport) _at = seconds;
+        // Not in the host yet: the arrangement that comes brings it.
+        if (_busy || Playing || !ReferenceEquals(p, _project) || !Host.Running || Host.Generation != _generation) return;
+        try { Call(Ops.LiveAt, new LivePlayArgs(seconds)); }
+        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* as above */ }
+    }
+
     /// <summary>The part of <see cref="Stop"/> that calls nobody: from here on, no Play asked for before starts.</summary>
     public void MarkStopped()
     {
@@ -439,8 +469,9 @@ public sealed class NativeEngine : IDisposable
     private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(3);
 
     /// <summary>
-    /// While playing: a change to the project's files (hits, chains, automation, sample boxes, samples)
-    /// sends a new arrangement, and a stopped host is restarted where it was.
+    /// While playing, or with a plug-in window open: a change to the project's files (hits, chains, automation, sample boxes,
+    /// samples) sends a new arrangement (an edited curve moves the window's knobs also while stopped). While playing a host that
+    /// went down is restarted where it was.
     /// </summary>
     private void Watch()
     {
@@ -464,10 +495,11 @@ public sealed class NativeEngine : IDisposable
                     _released = true;
                     Call(Ops.LiveRelease, null);
                 }
-                return;
             }
             if (_project is not { } p || _mix is not { } mix) return;
             bool crashed = !Host.Running || Host.Generation != _generation;
+            // Stopped: only what an open window shows, on an arrangement that is there already.
+            if (!playing && (crashed || moved || _fingerprint.Length == 0 || !_plugins.HasWindows(p.OutDir))) return;
             if (crashed || moved)
             {
                 if (crashed && !Recovering()) return;
@@ -565,7 +597,7 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public void Freeze(ProjectSession p, string trackId)
     {
-        const int rate = 48000;
+        int rate = SaneRate(AppSettings.Load().EngineRate);
         var tracks = MidiTracks.Load(p).Tracks;
         var track = tracks.FirstOrDefault(t => t.Id == trackId) ?? throw new InvalidOperationException("No such MIDI track.");
         string wav = MidiTracks.FrozenPath(p, trackId);
@@ -575,7 +607,7 @@ public sealed class NativeEngine : IDisposable
         if (arrangement.Lanes.Count == 0) throw new InvalidOperationException($"{track.Name} has no instrument to freeze.");
         // No limiter: the audio is as loud as the instrument plays, over full scale or not.
         var mix = new LiveMix(1, 0, 1, [], new() { [track.Lane] = 1 }, [], null, false, Limit: false);
-        AtomicFile.Write(wav, temp => Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, mix, 0, p.Mix.DurationSeconds + 2, temp), TimeSpan.FromSeconds(1800))
+        AtomicFile.Write(wav, temp => Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, mix, 0, p.Mix.DurationSeconds + 2, temp, SampleRate: rate), TimeSpan.FromSeconds(1800))
             .GetAwaiter().GetResult());
         MidiTracks.DropFrozen(p, trackId, tracks);
     }
@@ -593,6 +625,9 @@ public sealed class NativeEngine : IDisposable
             // Before the build: an edit during it is seen as one after it. Kept only once the host has it: a load that fails is tried again.
             string made = Fingerprint(p, mix);
             _fingerprint = _loadedMix = "";
+            double at;
+            lock (_transport) at = _at;
+            if (!Playing) Call(Ops.LiveAt, new LivePlayArgs(at));
             var live = LiveCurves(p);
             var builder = Builder(p, mix, _rate, live is not null);
             SendArrangement(builder.Build());
@@ -670,11 +705,12 @@ public sealed class NativeEngine : IDisposable
     /// <summary>
     /// Everything heard, rendered as playback plays it (the lanes' chains and automation, MIDI tracks,
     /// Main, pans, levels, mutes and solos) on the host's own offline engine, from the start to the
-    /// end of the song into a WAV at <paramref name="rate"/>; playback on the real output goes on.
+    /// end of the song into a WAV at the rate playback runs at; playback on the real output goes on.
     /// Nothing limits it (the caller does, once, on the whole song).
     /// </summary>
-    public void RenderSong(ProjectSession p, MixState mix, string wav, int rate = 48000)
+    public void RenderSong(ProjectSession p, MixState mix, string wav)
     {
+        int rate = SaneRate(AppSettings.Load().EngineRate);
         double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
         var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false }, limit: false);
         LiveArrangement? own = null;
@@ -709,7 +745,7 @@ public sealed class NativeEngine : IDisposable
         }
 
         void Render(LiveArrangement arrangement, bool onLive) =>
-            Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, renderMix, 0, seconds, wav, OnLive: onLive), TimeSpan.FromSeconds(1800)).GetAwaiter().GetResult();
+            Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, renderMix, 0, seconds, wav, OnLive: onLive, SampleRate: rate), TimeSpan.FromSeconds(1800)).GetAwaiter().GetResult();
     }
 
     /// <summary>How far a render or bounce in the host is (0..1), from its progress events.</summary>

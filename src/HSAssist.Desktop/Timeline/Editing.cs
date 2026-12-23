@@ -36,9 +36,48 @@ public sealed class Editing(Studio studio, TimelineView view)
     public string? SelectedLane
     {
         get => _selectedLane;
-        set { if (_selectedLane == value) return; _selectedLane = value; LaneSelected?.Invoke(); }
+        set
+        {
+            if (_selectedLane == value && _picked.Count == 0) return;
+            _picked.Clear();
+            _selectedLane = value;
+            LaneSelected?.Invoke();
+        }
     }
     private string? _selectedLane;
+    private readonly HashSet<string> _picked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The tracks and groups selected together (Ctrl or Shift+click on heads), the selected one among them; with none picked, that one.</summary>
+    public IReadOnlyCollection<string> SelectedTracks => _picked.Count > 0 ? _picked : _selectedLane is { } one && one != HSAssist.Server.Playback.MainTrack.Id ? [one] : [];
+
+    public bool IsSelected(string track) => _picked.Contains(track) || string.Equals(_selectedLane, track, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Ctrl+click on a head: the track joins the selection, or leaves it.</summary>
+    public void PickAlso(string track)
+    {
+        var picks = new HashSet<string>(SelectedTracks, StringComparer.OrdinalIgnoreCase);
+        if (!picks.Remove(track)) { picks.Add(track); Pick(picks, track); }
+        else Pick(picks, picks.Contains(_selectedLane ?? "") ? _selectedLane : picks.FirstOrDefault());
+    }
+
+    /// <summary>Shift+click on a head: every track from the selected one to this, in the order they are shown.</summary>
+    public void PickTo(string track, IReadOnlyList<string> shown)
+    {
+        int Row(string? key) => key is null ? -1 : shown.ToList().FindIndex(x => x.Equals(key, StringComparison.OrdinalIgnoreCase));
+        int from = Row(_selectedLane), to = Row(track);
+        if (to < 0) return;
+        if (from < 0) { SelectedLane = track; return; }
+        Pick(shown.Skip(Math.Min(from, to)).Take(Math.Abs(from - to) + 1), _selectedLane);      // the first click stays the start
+    }
+
+    private void Pick(IEnumerable<string> tracks, string? selected)
+    {
+        var picks = tracks.ToList();
+        _picked.Clear();
+        if (picks.Count > 1) _picked.UnionWith(picks);
+        _selectedLane = selected;
+        LaneSelected?.Invoke();
+    }
     public event Action? LaneSelected;
 
     /// <summary>Draw mode (B): a drag on a lane places a hit on every grid cell it crosses.</summary>

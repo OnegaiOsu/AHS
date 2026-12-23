@@ -17,7 +17,7 @@ public sealed class MixerStateTests
     private static float[][] Flat(int length, float value) => [Enumerable.Repeat(value, length).ToArray(), Enumerable.Repeat(value, length).ToArray()];
 
     private static LiveHitState Hit(long frame, int lane, float[][] data, int fadeOut = 0, double step = 1) =>
-        new(frame, lane, data, 0, data[0].Length, 1, 1, step, 1, [], FadeOut: fadeOut);
+        new(frame, lane, data, 0, data[0].Length, 1, 1, step, 1, FadeOut: fadeOut);
 
     private static float[] Read(LiveMixer mixer, int frames)
     {
@@ -120,14 +120,6 @@ public sealed class MixerStateTests
     }
 
     [Fact]
-    public void Parameter_values_go_out_early_but_never_into_the_hit_before()
-    {
-        (long Frame, string[] Keys)[] hits = [(1000, ["a"]), (1100, ["a", "b"]), (5000, ["a"])];
-        var times = LiveMixer.LeadTimes(hits, h => h.Frame, h => h.Keys, lead: 300);
-        Assert.Equal([(700L, 0, 0), (800L, 1, 1), (1001L, 1, 0), (4700L, 2, 0)], times);
-    }
-
-    [Fact]
     public void A_play_pressed_as_the_song_ends_is_not_undone()
     {
         var mixer = new LiveMixer(Rate);
@@ -213,5 +205,30 @@ public sealed class MixerStateTests
             outR[i] = i >= ahead ? r[i - ahead] * gain : 0;
         }
         return (outL, outR);
+    }
+
+    [Fact]
+    public void A_silent_device_rests_while_stopped_and_anything_that_arrives_wakes_it()
+    {
+        const int n = 256;
+        var rest = new DeviceRest { After = DeviceRest.AfterFor(0, 0, 48000) };
+        float[] silent = new float[n], sound = new float[n], faint = Enumerable.Repeat(5e-6f, n).ToArray();
+        sound[17] = 0.01f;
+        void Run(int blocks, float[] output) { for (int i = 0; i < blocks; i++) { Assert.False(rest.Skip(busy: false)); rest.Ran(output, output); } }
+        int wait = (int)Math.Ceiling(5.0 * 48000 / n);
+        Run(wait - 1, silent);
+        Run(1, sound);                              // a last echo: the wait starts again
+        Run(wait, faint);
+        Assert.True(rest.Skip(busy: false));
+        Assert.True(rest.Skip(busy: false));
+        Assert.False(rest.Skip(busy: true));        // a note, a sound, Play
+        Run(wait, silent);
+        Assert.True(rest.Skip(busy: false));
+        rest.Wake();                                // a new arrangement
+        Assert.False(rest.Skip(busy: false));
+        // Its tail and latency are waited for, an endless one 10 s, a very long one at most 30.
+        Assert.Equal(8 * 48000 + 100, DeviceRest.AfterFor(8 * 48000, 100, 48000));
+        Assert.Equal(10 * 48000, DeviceRest.AfterFor(uint.MaxValue, 100, 48000));
+        Assert.Equal(30 * 48000, DeviceRest.AfterFor(100 * 48000, 100, 48000));
     }
 }

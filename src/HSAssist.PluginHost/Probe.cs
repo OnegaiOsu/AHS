@@ -57,6 +57,7 @@ internal static class Probe
             if (args.Contains("--editor")) EditorProbe(module, cls, rate);
             if (Arg(args, "--live") is { } midi)
                 LiveProbe(path, cls, midi, Arg(args, "--track") ?? "m2", double.TryParse(Arg(args, "--seconds"), out double sec) ? sec : 20, Arg(args, "--variant"), args.Contains("--trace"));
+            if (Arg(args, "--window") is { } job) { WindowProbe.Run(path, cls, job); return 0; }
             int at = Array.IndexOf(args, "--matrix");
             if (at >= 0)
             {
@@ -165,7 +166,7 @@ internal static class Probe
         {
             double start = (double)clip!["start"]!;
             foreach (var n in clip["notes"]!.AsArray())
-                hits.Add(new LiveHit(start + (double)n!["time"]!, 0, null, 0, 0, 1, 1, 1, (float)(double)n["velocity"]!, null, (int)n["pitch"]!, (double)n["length"]!));
+                hits.Add(new LiveHit(start + (double)n!["time"]!, 0, null, 0, 0, 1, 1, 1, (float)(double)n["velocity"]!, (int)n["pitch"]!, (double)n["length"]!));
         }
         hits = [.. hits.OrderBy(h => h.Time)];
         const double from = 1.9;

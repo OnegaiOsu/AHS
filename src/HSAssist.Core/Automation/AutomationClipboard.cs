@@ -61,8 +61,8 @@ public sealed record AutomationSlice(
     private static List<AutomationPoint> Cut(AutomationCurve curve, double start, double end, double fallback)
     {
         var inside = curve.Points.Where(p => p.Time > start + 1e-6 && p.Time < end - 1e-6).Select(p => p with { Time = p.Time - start });
-        return [new AutomationPoint(0, AutomationFile.Evaluate(curve, start, fallback)), .. inside,
-                new AutomationPoint(end - start, AutomationFile.Evaluate(curve, end - 1e-6, fallback))];
+        return [new AutomationPoint(0, curve.At(start, fallback)), .. inside,
+                new AutomationPoint(end - start, curve.At(end - 1e-6, fallback))];
     }
 
     private List<AutomationPoint> Splice(IReadOnlyList<AutomationPoint> old, AutomationCurve? oldCurve, double fallback, double at, List<AutomationPoint> slice)
@@ -72,8 +72,8 @@ public sealed record AutomationSlice(
         // The old curve holds its values up to the range and from it on.
         if (oldCurve is { Points.Count: > 0 })
         {
-            kept.Add(new AutomationPoint(Math.Max(0, at - 0.001), AutomationFile.Evaluate(oldCurve, at - 0.001, fallback)));
-            kept.Add(new AutomationPoint(end + 0.001, AutomationFile.Evaluate(oldCurve, end + 0.001, fallback)));
+            kept.Add(new AutomationPoint(Math.Max(0, at - 0.001), oldCurve.At(at - 0.001, fallback)));
+            kept.Add(new AutomationPoint(end + 0.001, oldCurve.At(end + 0.001, fallback)));
         }
         kept.AddRange(slice.Select(p => p with { Time = p.Time + at }));
         return [.. kept.OrderBy(p => p.Time)];

@@ -23,7 +23,7 @@ public sealed class LiveMixerTests
     }
 
     private static LiveHitState Hit(long frame, float[][] data, float left = 1, float right = 1) =>
-        new(frame, 0, data, 0, data[0].Length, left, right, 1, 1, []);
+        new(frame, 0, data, 0, data[0].Length, left, right, 1, 1);
 
     private static float[] Read(LiveMixer mixer, int frames)
     {
@@ -97,7 +97,7 @@ public sealed class LiveMixerTests
     public void A_groups_devices_run_on_its_tracks_summed_and_its_level_comes_after()
     {
         // Two tracks of 0.2 together are 0.4 on the bus; the utility halves it; the group's level (0.5) halves it again.
-        var hits = new[] { new LiveHitState(100, 0, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []), new LiveHitState(100, 1, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []) };
+        var hits = new[] { new LiveHitState(100, 0, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1), new LiveHitState(100, 1, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1) };
         var prepared = new LivePrepared { Rate = Rate, Lanes = [GroupedLane("kick"), GroupedLane("snare")], Groups = [Group(Halve())], Hits = hits, SongSeconds = 10 };
         var mixer = Start(prepared, GroupMix(0.5));
         var output = Read(mixer, 960);
@@ -117,7 +117,7 @@ public sealed class LiveMixerTests
         // Two tracks of 0.6 are 1.2 together. One limiter at -6 dB (0.5) on the sum holds the sum at 0.5;
         // a limiter per track would have let each through at 0.5 and summed to 1.0.
         var loud = new[] { Enumerable.Repeat(0.6f, 2000).ToArray(), Enumerable.Repeat(0.6f, 2000).ToArray() };
-        var hits = new[] { new LiveHitState(0, 0, loud, 0, 2000, 1, 1, 1, 1, []), new LiveHitState(0, 1, loud, 0, 2000, 1, 1, 1, 1, []) };
+        var hits = new[] { new LiveHitState(0, 0, loud, 0, 2000, 1, 1, 1, 1), new LiveHitState(0, 1, loud, 0, 2000, 1, 1, 1, 1) };
         var main = new LiveGroupState { Id = "main", Devices = [MainLimiter(-6.0206)] };
         var prepared = new LivePrepared
         {
@@ -143,7 +143,7 @@ public sealed class LiveMixerTests
     [Fact]
     public void A_group_without_devices_only_carries_its_level_over_its_tracks()
     {
-        var hits = new[] { new LiveHitState(100, 0, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []), new LiveHitState(100, 1, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1, []) };
+        var hits = new[] { new LiveHitState(100, 0, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1), new LiveHitState(100, 1, Impulse(10, 0.2f), 0, 10, 1, 1, 1, 1) };
         var prepared = new LivePrepared { Rate = Rate, Lanes = [GroupedLane("kick"), GroupedLane("snare")], Groups = [Group()], Hits = hits, SongSeconds = 10 };
         var output = Read(Start(prepared, GroupMix(0.5)), 960);
         Assert.Equal(0.2f, output[200], 3);                 // (0.2 + 0.2) * 0.5
@@ -225,7 +225,7 @@ public sealed class LaneInputTests
         {
             Rate = rate, Song = song, SongSeconds = 1,
             Lanes = [Lane("kick", recorder), Lane("snare", null)],
-            Hits = [new(1000, 0, Hit(0.25f), 0, 200, 1, 1, 1, 1, []), new(1000, 1, Hit(0.125f), 0, 200, 1, 1, 1, 1, [])],
+            Hits = [new(1000, 0, Hit(0.25f), 0, 200, 1, 1, 1, 1), new(1000, 1, Hit(0.125f), 0, 200, 1, 1, 1, 1)],
         };
         var mixer = new LiveMixer(rate);
         mixer.Load(prepared);

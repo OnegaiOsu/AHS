@@ -3,7 +3,7 @@ using System.Text.Json;
 namespace HSAssist.Server;
 
 /// <summary>
-/// A group of tracks (as Live's group tracks): sample lanes or MIDI tracks under one head that
+/// A group of tracks (as Live's group tracks): sample lanes and MIDI tracks under one head that
 /// folds them, mutes or solos them together, and sets their volume together (its level key is
 /// <c>group:id</c>, its mute and solo keys too).
 /// </summary>
@@ -83,28 +83,71 @@ public static class TrackGroups
     }
 
     /// <summary>
-    /// A drag in the track list: <paramref name="subject"/> (a lane, or a group's key) moves to place
-    /// <paramref name="index"/> among the other units of the list. A group moves whole, its tracks
+    /// A drag in the track list: <paramref name="subjects"/> (lanes, or groups' keys) move together, in their order, to place
+    /// <paramref name="index"/> among the units that stay. A group moves whole, its tracks
     /// together and in their order; a lane outside any group lands between units, never inside a group;
-    /// a lane of a group moves among its group's tracks only (use the lane's menu to change its group).
+    /// lanes of one group move among its tracks only (use the lane's menu to change its group).
     /// </summary>
-    public static List<string> Move(IReadOnlyList<string> order, IReadOnlyList<TrackGroup> groups, string subject, int index)
+    public static List<string> Move(IReadOnlyList<string> order, IReadOnlyList<TrackGroup> groups, IReadOnlyCollection<string> subjects, int index)
     {
         var units = Units(order, groups);
-        var own = Of(groups, subject);
-        if (own is not null && units.FirstOrDefault(u => u.Key == own.Key) is var unit && unit.Lanes is { Count: > 1 } && subject != own.Key)
+        var (inside, keys) = Moving(order, groups, subjects);
+        if (inside is not null)
         {
-            var rest = unit.Lanes.Where(l => !string.Equals(l, subject, StringComparison.OrdinalIgnoreCase)).ToList();
-            rest.Insert(Math.Clamp(index, 0, rest.Count), unit.Lanes.First(l => string.Equals(l, subject, StringComparison.OrdinalIgnoreCase)));
-            return units.SelectMany(u => u.Key == own.Key ? rest : u.Lanes).ToList();
+            var lanes = units.First(u => u.Key == inside.Key).Lanes;
+            var rest = lanes.Where(l => !keys.Contains(l)).ToList();
+            rest.InsertRange(Math.Clamp(index, 0, rest.Count), lanes.Where(keys.Contains));
+            return units.SelectMany(u => u.Key == inside.Key ? rest : u.Lanes).ToList();
         }
-        int at = units.FindIndex(u => string.Equals(u.Key, own is not null && subject != own.Key ? own.Key : subject, StringComparison.OrdinalIgnoreCase));
-        if (at < 0) return [.. order];
-        var moving = units[at];
-        units.RemoveAt(at);
-        units.Insert(Math.Clamp(index, 0, units.Count), moving);
-        return units.SelectMany(u => u.Lanes).ToList();
+        var staying = units.Where(u => !keys.Contains(u.Key)).ToList();
+        staying.InsertRange(Math.Clamp(index, 0, staying.Count), units.Where(u => keys.Contains(u.Key)));
+        return staying.SelectMany(u => u.Lanes).ToList();
     }
+
+    /// <summary>
+    /// What moves when these are dragged: some tracks of one group (then the group, and the tracks), or whole units (null, and their
+    /// keys: a track of a group stands for its group when it is dragged with others, or is all the group has).
+    /// </summary>
+    public static (TrackGroup? Inside, HashSet<string> Keys) Moving(IReadOnlyList<string> order, IReadOnlyList<TrackGroup> groups, IReadOnlyCollection<string> subjects)
+    {
+        var picked = new HashSet<string>(subjects, StringComparer.OrdinalIgnoreCase);
+        var own = picked.Select(s => Of(groups, s)).Distinct().ToList();
+        if (own is [{ } one] && order.Any(l => !picked.Contains(l) && one.Members.Contains(l, StringComparer.OrdinalIgnoreCase))) return (one, picked);
+        return (null, new HashSet<string>(picked.Select(s => Of(groups, s)?.Key ?? s), StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// These tracks in one group (Ctrl+G): a new one, or, when all of an existing group's tracks are among them, that group with its
+    /// devices and the others added. Its place is the first track's. Null, with why, when it cannot be done.
+    /// </summary>
+    /// <param name="groups">The groups now.</param>
+    /// <param name="order">The tracks from the top.</param>
+    /// <param name="picked">Tracks, and groups by their key (they stand for their tracks).</param>
+    /// <param name="hasDevices">Whether a group (its key) has devices of its own.</param>
+    public static (List<TrackGroup> Groups, List<string> Order, TrackGroup Group)? Together(List<TrackGroup> groups, IReadOnlyList<string> order, IReadOnlyCollection<string> picked,
+                                                                                             Func<string, bool> hasDevices, out string? why)
+    {
+        var tracks = new HashSet<string>(picked.SelectMany(k => groups.FirstOrDefault(g => g.Key == k)?.Members ?? [k]), StringComparer.OrdinalIgnoreCase);
+        var members = order.Where(tracks.Contains).ToList();
+        var whole = groups.Where(g => g.Members.All(tracks.Contains)).ToList();
+        var withDevices = whole.Where(g => hasDevices(g.Key)).ToList();
+        why = members.Count == 0 ? "Select tracks first (Ctrl+click or Shift+click their heads)."
+            : withDevices.Count > 1 ? $"{withDevices[0].Name} and {withDevices[1].Name} both have devices: groups do not nest, so ungroup one of them first."
+            : whole.Count == 1 && whole[0].Members.Count == members.Count ? $"These are {whole[0].Name} already."
+            : null;
+        if (why is not null) return null;
+        var kept = withDevices.FirstOrDefault() ?? whole.FirstOrDefault();
+        int n = 1;
+        while (groups.Any(g => g.Id == $"g{n}")) n++;
+        var group = kept is not null ? kept with { Members = members, Folded = false } : new TrackGroup($"g{n}", $"Group {n}", members);
+        var next = groups.Where(g => g.Id != group.Id).Select(g => g with { Members = [.. g.Members.Where(m => !tracks.Contains(m))] })
+                         .Where(g => g.Members.Count > 0).Append(group).ToList();
+        int at = order.TakeWhile(l => !tracks.Contains(l)).Count();
+        List<string> arranged = [.. order.Take(at), .. members, .. order.Skip(at).Where(l => !tracks.Contains(l))];
+        return (next, [.. Units(arranged, next).SelectMany(u => u.Lanes)], group);
+    }
+
+    public static List<string> Move(IReadOnlyList<string> order, IReadOnlyList<TrackGroup> groups, string subject, int index) => Move(order, groups, [subject], index);
 
     /// <summary>The groups without members that are no longer tracks (a track was deleted); a group left empty goes.</summary>
     public static List<TrackGroup> Without(IEnumerable<TrackGroup> groups, IReadOnlySet<string> existing) =>

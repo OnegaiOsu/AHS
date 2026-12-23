@@ -14,20 +14,22 @@ public enum AutomationParameter
     Pitch,
 }
 
-/// <summary>A point of an automation curve.</summary>
-/// <param name="Time">Song time in seconds (as the editor plays it).</param>
-/// <param name="Value">The parameter's value at that time.</param>
-/// <param name="Hold">Keep this value until the next point (a step); otherwise slide linearly to it.</param>
-public sealed record AutomationPoint(double Time, double Value, bool Hold = false);
-
-/// <summary>One parameter's curve on one lane, and the step its values are rounded to before export.</summary>
-public sealed record AutomationCurve(IReadOnlyList<AutomationPoint> Points, double Step);
-
 /// <summary>
 /// A plug-in parameter's curve on a lane (normalised 0..1, as VST3 parameters are), with the step its
 /// values are rounded to: every distinct value is another rendered file, which the step keeps in check.
 /// </summary>
-public sealed record DeviceCurve(IReadOnlyList<AutomationPoint> Points, double Step, string Label, double Default);
+public sealed record DeviceCurve(IReadOnlyList<AutomationPoint> Points, double Step, string Label, double Default)
+{
+    /// <summary>The points and the step alone. Not saved: automation.json would hold every point twice.</summary>
+    [JsonIgnore]
+    public AutomationCurve Curve => new(Points, Step);
+}
+
+/// <summary>
+/// An automated device parameter ("deviceId:parameterId") while a sound plays: its value as the sound starts, and its values
+/// from times after that on, the start first (empty: it stays).
+/// </summary>
+public sealed record DeviceMotion(string Key, double Start, IReadOnlyList<(double Seconds, double Value)> Moves);
 
 /// <summary>The values a hit takes from its lane's automation.</summary>
 public sealed record AutomationValues(double Volume, double Pan, double Pitch)
@@ -86,6 +88,12 @@ public sealed class AutomationFile
 
     /// <summary>The default step of a plug-in parameter curve: nine values from 0 to 1.</summary>
     public const double DefaultDeviceStep = 0.125;
+
+    /// <summary>The step of a curve recorded from a plug-in's knob: fine enough not to be heard as steps.</summary>
+    public const double RecordedStep = 0.01;
+
+    /// <summary>The step of a curve recorded for a parameter with so many steps (0: it slides).</summary>
+    public static double StepFor(int steps) => steps > 0 ? Math.Max(1.0 / steps, RecordedStep) : RecordedStep;
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -167,12 +175,21 @@ public sealed class AutomationFile
         foreach (var (key, curve) in curves)
         {
             if (Overridden.Contains(DeviceKeyOf(lane, key))) continue;     // a hand on its control: the device's own setting plays
-            double raw = Evaluate(new AutomationCurve(curve.Points, curve.Step), time, curve.Default);
-            double rounded = curve.Step > 0 ? Math.Round(raw / curve.Step) * curve.Step : raw;
-            values[key] = Math.Round(Math.Clamp(rounded, 0, 1), 6);
+            values[key] = curve.Curve.DeviceAt(time, curve.Default);
         }
         return values;
     }
+
+    /// <summary>A parameter that moves by no more than this during one sound stays where it started: not heard, and each hit would need a file of its own.</summary>
+    public const double Still = 0.02;
+
+    /// <summary>The device parameters a lane automates, as they move during a sound that starts at <paramref name="time"/> and is so long.</summary>
+    public List<DeviceMotion> DeviceMotionAt(string lane, double time, double seconds) => [.. DeviceValuesAt(lane, time).Select(kv =>
+    {
+        var moves = seconds > 0 ? DeviceSpan(lane, kv.Key, time, seconds) : [];
+        bool moving = moves.Count > 1 && moves.Max(m => m.Value) - moves.Min(m => m.Value) > Still + 1e-9;
+        return new DeviceMotion(kv.Key, kv.Value, moving ? moves : []);
+    })];
 
     /// <summary>
     /// The automation of one device parameter ("deviceId:parameterId") of a lane during a span: its value
@@ -184,14 +201,13 @@ public sealed class AutomationFile
     {
         var span = new List<(double, double)>();
         if (!Devices.TryGetValue(lane, out var curves) || !curves.TryGetValue(key, out var curve) || Overridden.Contains(DeviceKeyOf(lane, key))) return span;
-        var asCurve = new AutomationCurve(curve.Points, curve.Step);
+        var asCurve = curve.Curve;
         int steps = Math.Max(0, (int)Math.Ceiling(seconds / Math.Max(1e-3, resolution)));
         double last = double.NaN;
         for (int i = 0; i <= steps; i++)
         {
             double t = i * resolution;
-            double raw = Evaluate(asCurve, start + t, curve.Default);
-            double rounded = Math.Round(Math.Clamp(curve.Step > 0 ? Math.Round(raw / curve.Step) * curve.Step : raw, 0, 1), 6);
+            double rounded = asCurve.DeviceAt(start + t, curve.Default);
             if (rounded == last) continue;
             last = rounded;
             span.Add((Math.Round(t, 4), rounded));
@@ -208,7 +224,7 @@ public sealed class AutomationFile
         double knob = Pans.TryGetValue(lane, out double k) ? k : 0;
         if (!Lanes.TryGetValue(lane, out var curves)) return knob == 0 ? AutomationValues.Neutral : AutomationValues.Neutral with { Pan = knob };
         double Value(AutomationParameter p) =>
-            curves.TryGetValue(p, out var curve) && !Overridden.Contains(KeyOf(lane, p)) ? Quantise(Evaluate(curve, time, Range(p).Default), curve.Step, p) : Range(p).Default;
+            curves.TryGetValue(p, out var curve) && !Overridden.Contains(KeyOf(lane, p)) ? Quantise(curve.At(time, Range(p).Default), curve.Step, p) : Range(p).Default;
         return new AutomationValues(Value(AutomationParameter.Volume), Math.Clamp(Value(AutomationParameter.Pan) + knob, -1, 1), Value(AutomationParameter.Pitch));
     }
 
@@ -217,26 +233,6 @@ public sealed class AutomationFile
     {
         pan = Math.Round(Math.Clamp(double.IsFinite(pan) ? pan : 0, -1, 1) * 50) / 50;
         if (pan == 0) Pans.Remove(lane); else Pans[lane] = pan;
-    }
-
-    /// <summary>The curve's raw value at a time: held before the first and after the last point.</summary>
-    public static double Evaluate(AutomationCurve curve, double time, double fallback)
-    {
-        var points = curve.Points;
-        if (points.Count == 0) return fallback;
-        if (time <= points[0].Time) return points[0].Value;
-        if (time >= points[^1].Time) return points[^1].Value;
-        // The first point at or after the time (points are in time order; a drawn curve has thousands, a song thousands of hits).
-        int lo = 0, hi = points.Count - 1;
-        while (hi - lo > 1)
-        {
-            int mid = (lo + hi) / 2;
-            if (points[mid].Time < time) lo = mid; else hi = mid;
-        }
-        var a = points[hi - 1];
-        var b = points[hi];
-        if (a.Hold || b.Time <= a.Time) return a.Value;
-        return a.Value + (b.Value - a.Value) * (time - a.Time) / (b.Time - a.Time);
     }
 
     public static double Quantise(double value, double step, AutomationParameter parameter)

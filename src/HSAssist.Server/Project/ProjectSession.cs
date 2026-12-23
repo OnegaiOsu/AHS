@@ -10,26 +10,14 @@ namespace HSAssist.Server;
 
 /// <summary>
 /// One open song and its project: the audio, stems and beat grid, plus everything the user decides
-/// (saved in the song's output folder as refine.json, with the undo history in history.json). Every
-/// hit is placed by the user; the hits are worked out from the saved state every time, so undoing a
-/// step is restoring the saved state before it.
+/// (saved in the song's output folder as refine.json). Every hit is placed by the user; the hits are
+/// worked out from the saved state every time, so undoing a step (the app's <c>ProjectHistory</c>,
+/// over every file of the project) is putting the files back and calling <see cref="ReloadFromDisk"/>.
 /// </summary>
 public sealed partial class ProjectSession
 {
-    /// <summary>The session's own steps are used by the checks; the app's undo is its <c>ProjectHistory</c>, over every file.</summary>
-    private const int MaxHistory = 20;
-
     private readonly object _gate = new();
     private readonly StemCache _cache;
-    private List<HistoryEntry> _undo = [];
-    private List<HistoryEntry> _redo = [];
-
-    /// <summary>One undo step: what it did, and the saved state from before it.</summary>
-    /// <param name="Sounds">Only in histories from before the Sounds view was removed; ignored.</param>
-    public sealed record HistoryEntry(string Label, string Refine, string? Sounds = null);
-
-    private sealed record HistoryFile(List<HistoryEntry> Undo, List<HistoryEntry> Redo);
-
     private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine, StemCache cache, string hash)
     {
         _cache = cache;
@@ -64,7 +52,6 @@ public sealed partial class ProjectSession
         if (Refine.Sections is not { Count: > 0 })
             Refine.Sections = result.SuggestedSections.Value.Items
                 .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
-        LoadHistory();
         Migrate();
         DropRetiredFiles();
         Recompute();
@@ -101,10 +88,9 @@ public sealed partial class ProjectSession
     /// <summary>The song's hits: every lane's placed hits, snapped to the grid, each with its lane and note.</summary>
     public List<DrumHit> Hits { get; private set; } = [];
     public string RefinePath => Path.Combine(OutDir, RefineFile.DefaultName);
-    public string HistoryPath => Path.Combine(OutDir, "history.json");
 
-    public string? UndoLabel { get { lock (_gate) return _undo.Count > 0 ? _undo[^1].Label : null; } }
-    public string? RedoLabel { get { lock (_gate) return _redo.Count > 0 ? _redo[^1].Label : null; } }
+    /// <summary>What the latest edit was ("Move kick hit"); null before the first since the project opened.</summary>
+    public string? LastEdit { get; private set; }
 
     /// <summary>Runs the pipeline (reusing saved stems when they exist) and opens the result.</summary>
     public static ProjectSession Open(string audioPath, string outDir, DrumPipeline pipeline, IProgress<PipelineProgress> progress,
@@ -213,10 +199,6 @@ public sealed partial class ProjectSession
     /// <summary>Just before an edit of the project's hits, lanes or sections (the app's history closes the step before it).</summary>
     public event Action? BeforeEdit;
 
-    public bool Undo() => Step(_undo, _redo);
-
-    public bool Redo() => Step(_redo, _undo);
-
     /// <summary>
     /// Reads the project's files again (the app's undo put an earlier state back): the refine file
     /// with its levels, and the timing; the hits are worked out again.
@@ -227,52 +209,12 @@ public sealed partial class ProjectSession
         {
             Refine = RefineFile.Load(RefinePath);
             Refine.SongPath = AudioPath;
-            _undo.Clear();      // its own steps no longer match the files
-            _redo.Clear();
             Timing = LoadTiming();
             Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
             Recompute();
             Refine.Save(RefinePath);
             HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);
         }
-    }
-
-    private bool Step(List<HistoryEntry> from, List<HistoryEntry> to)
-    {
-        lock (_gate)
-        {
-            if (from.Count == 0) return false;
-            var entry = from[^1];
-            from.RemoveAt(from.Count - 1);
-            to.Add(Capture(entry.Label));
-            Restore(entry);
-            Recompute();
-            SaveFiles();
-            return true;
-        }
-    }
-
-    private HistoryEntry Capture(string label) => new(label, Refine.ToJson());
-
-    private void Restore(HistoryEntry entry)
-    {
-        var levels = Refine.Levels;           // levels are not part of the history
-        Refine = RefineFile.Parse(entry.Refine);
-        Refine.Levels = levels;
-        Refine.SongPath = AudioPath;
-        Refine.FormatVersion = ProjectFormat.Current;       // steps saved before versions existed carry none
-    }
-
-    private void LoadHistory()
-    {
-        try
-        {
-            if (!File.Exists(HistoryPath)) return;
-            var file = JsonSerializer.Deserialize<HistoryFile>(File.ReadAllText(HistoryPath));
-            _undo = file?.Undo ?? [];
-            _redo = file?.Redo ?? [];
-        }
-        catch (JsonException) { _undo = []; _redo = []; }     // a damaged history only loses the undo steps
     }
 
     // ---- Files ---------------------------------------------------------------------------

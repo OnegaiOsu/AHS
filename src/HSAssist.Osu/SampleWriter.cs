@@ -82,14 +82,15 @@ internal static class SampleWriter
         // Fixed quietly: the tick box asked for it.
         if (trimLatePeaks && SampleChecks.FirstPeakMs(mix) is { } peakMs && peakMs > SampleChecks.MaxPeakDelayMs)
             mix = SampleChecks.TrimToPeak(mix);
-        // A file that sums several sounds, or one turned up above 0 dB, is limited (at -0.3 dBFS) instead of clipping in osu!.
-        if (valid.Count > 1 || valid[0].Volume > 1)
+        // A file that sums several sounds, or one over full scale (turned up above 0 dB, a loud plug-in, panned to one side),
+        // is limited (at -0.3 dBFS) instead of clipping in osu!.
+        if (valid.Count > 1 || valid[0].Volume > 1 || mix.Channels.Any(c => c.Any(x => x is > 1 or < -1)))
         {
             var limiter = new Effects.Limiter(new Effects.LimiterSettings());
             mix = limiter.Process(mix);
             if (limiter.LastReductionDb > 0.05)
                 warnings.Add(valid.Count > 1 ? $"{key}.wav: {valid.Count} sounds summed peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited"
-                                             : $"{key}.wav: turned up above 0 dB, it peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
+                                             : $"{key}.wav: over full scale, it peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
         }
         if (format.Mono && mix.ChannelCount > 1) mix = Mono(mix);
         if (format.Kind is "wav" or "ogg" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);

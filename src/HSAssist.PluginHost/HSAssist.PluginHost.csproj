@@ -15,6 +15,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- One pan law and one reading of an automation curve for playback and the export; the host does not need the rest of the core. -->
+    <Compile Include="..\HSAssist.Core\Audio\PanLaw.cs" Link="Live\PanLaw.cs" />
+    <Compile Include="..\HSAssist.Core\Automation\AutomationCurve.cs" Link="Live\AutomationCurve.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <InternalsVisibleTo Include="HSAssist.PluginHost.Tests" />
   </ItemGroup>
 

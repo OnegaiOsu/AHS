@@ -54,8 +54,8 @@ public sealed record ApplyOptions
     /// <summary>See <see cref="StandardExportOptions.StrictHitnormals"/>.</summary>
     public bool StrictHitnormals { get; init; } = true;
 
-    /// <summary>See <see cref="StandardExportOptions.VolumeTolerance"/>.</summary>
-    public double VolumeTolerance { get; init; }
+    /// <summary>See <see cref="StandardExportOptions.LevelStepDb"/>.</summary>
+    public double LevelStepDb { get; init; }
 
     /// <summary>See <see cref="StandardExportOptions.TrimLatePeaks"/>.</summary>
     public bool TrimLatePeaks { get; init; } = true;
@@ -168,7 +168,7 @@ public static class MapsetApply
             OutputFolder = hitsoundFolder,
             SchemaPath = stagedSchema,
             IndicesInUse = OsuFiles.CustomIndices(options.MapsetFolder),
-            VolumeTolerance = options.VolumeTolerance,
+            LevelStepDb = options.LevelStepDb,
             TrimLatePeaks = options.TrimLatePeaks,
             RenderFolder = Path.Combine(options.WorkFolder, SampleBouncer.Folder),
             StrictHitnormals = options.StrictHitnormals,

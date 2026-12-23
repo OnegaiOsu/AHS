@@ -15,15 +15,15 @@ public static class LiveCompare
 {
     public sealed record LaneResult(string Lane, int Hits, double LiveDb, double ExportDb, double LevelDifferenceDb, double ResidualDb);
 
-    private const int Rate = 48000;
-
     /// <param name="only">This track only (null: all of them).</param>
     public static List<LaneResult> Compare(ProjectSession p, PluginService plugins, double start, double seconds, string? only = null)
     {
+        int rate = ChainEndpoints.Rules().Rate;
         var notes = new List<ApplyWarning>();
         var groups = TrackGroups.Load(p);
         var sounds = new SoundNamer(p, plugins, notes);
         var settings = OsuEndpoints.SettingsOf(p);
+        var sums = new BusSums(p, plugins, sounds, settings, render: true, notes);
         string folder = Path.Combine(OsuEndpoints.WorkFolder(p), "compare");
         Directory.CreateDirectory(folder);
         bool Within(double time) => time >= start - 1 && time < start + seconds;        // a second before: tails reach into the stretch
@@ -33,18 +33,19 @@ public static class LiveCompare
         foreach (string lane in p.Instruments.Where(Asked))
         {
             var hits = p.Hits.Where(h => !h.Silent && (h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane)).Equals(lane, StringComparison.OrdinalIgnoreCase) && Within(h.OutputTime)).ToList();
-            if (hits.Count > 0) Export(lane, hits.Count, OsuEndpoints.DrumSounds(p, settings, sounds, lane, hits, render: true, plugins, notes));
+            if (hits.Count > 0) Export(lane, hits.Count, (namer, _) => OsuEndpoints.DrumSounds(p, settings, namer, lane, hits, render: true, plugins, notes));
         }
         foreach (var track in MidiTracks.Read(p).Tracks.Where(t => !t.Muted && Asked(t.Lane)))
         {
             if (sounds.Chains.Of(track.Lane).Instrument is not { Bypass: false } instrument || !LaneChain.Installed(instrument)) continue;
             var played = MidiTracks.Played(track).Where(n => Within(n.Time)).ToList();
-            if (played.Count > 0) Export(track.Lane, played.Count, OsuEndpoints.MidiSounds(p, sounds, track, instrument, played, render: true, plugins, notes));
+            if (played.Count > 0) Export(track.Lane, played.Count, (namer, _) => OsuEndpoints.MidiSounds(p, namer, track, instrument, played, render: true, plugins, notes));
         }
 
-        void Export(string lane, int count, IEnumerable<OsuEndpoints.PlacedSound> placed)
+        void Export(string lane, int count, Func<SoundNamer, bool, IEnumerable<OsuEndpoints.PlacedSound>> render)
         {
-            int frames = (int)(seconds * Rate);
+            var placed = sums.Combine(OsuEndpoints.Placed(p, sounds, sums, lane, lane, OsuEndpoints.SlotFor(p, settings, lane), 0, groups, render));
+            int frames = (int)(seconds * rate);
             var left = new float[frames]; var right = new float[frames];
             var files = new Dictionary<string, AudioBuffer>(StringComparer.OrdinalIgnoreCase);
             foreach (var x in placed)
@@ -54,10 +55,10 @@ public static class LiveCompare
                     audio = AudioFile.Read(x.File);
                     // As the export writes it: a late peak comes forward.
                     if (settings.TrimLatePeaks && SampleChecks.LateCut(audio) > 0) audio = SampleChecks.TrimToPeak(audio);
-                    files[x.File] = audio = Resampler.Resample(audio, Rate).ToStereo();
+                    files[x.File] = audio = Resampler.Resample(audio, rate).ToStereo();
                 }
-                float gain = (float)Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(OsuEndpoints.GreenLineVolume(p, sounds.Automation, lane, x.Time, x.Step, groups));
-                int at = (int)Math.Round((x.Time - start) * Rate);
+                float gain = (float)Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(x.Volume);
+                int at = (int)Math.Round((x.Time - start) * rate);
                 for (int i = Math.Max(0, -at); i < audio.Length && at + i < frames; i++)
                 {
                     left[at + i] += audio.Channels[0][i] * gain;
@@ -69,7 +70,7 @@ public static class LiveCompare
 
         // The arrangement playback plays, once for all the tracks.
         var mix = new MixState("pattern", null, false, 1, 0, 1, [], [], [], null);
-        var whole = new ArrangementBuilder(p, mix, Rate, sounds.Chains, sounds.Automation).Build();
+        var whole = new ArrangementBuilder(p, mix, rate, sounds.Chains, sounds.Automation).Build();
         var results = new List<LaneResult>();
         // The boxes as playback has them (position squared); Global is a listening level.
         var levels = (p.Refine.Levels ?? []).ToDictionary(kv => kv.Key, kv => kv.Value * kv.Value, StringComparer.OrdinalIgnoreCase);
@@ -89,9 +90,9 @@ public static class LiveCompare
             // The live side starts a second early so plug-ins and tails are in the state they would be. No limiter: the files have none.
             double lead = Math.Min(1, start);
             plugins.Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, new LiveMix(1, 0, pattern, [], levels, [], null, false, Limit: false),
-                start - lead, seconds + lead, liveFile), TimeSpan.FromSeconds(300)).GetAwaiter().GetResult();
+                start - lead, seconds + lead, liveFile, SampleRate: rate), TimeSpan.FromSeconds(300)).GetAwaiter().GetResult();
             var live = AudioFile.Read(liveFile).ToStereo();
-            int skip = (int)(lead * Rate);
+            int skip = (int)(lead * rate);
             double sumLive = 0, sumExport = 0, sumDiff = 0;
             for (int k = 0; k < left.Length && skip + k < live.Length; k++)
                 for (int c = 0; c < 2; c++)

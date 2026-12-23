@@ -37,7 +37,7 @@ public static class SampleBouncer
             info.Exists ? info.Length : -1, info.Exists ? info.LastWriteTimeUtc.Ticks : 0,
             pan.ToString("R", CultureInfo.InvariantCulture), pitch.ToString("R", CultureInfo.InvariantCulture),
             trim.StartMs.ToString("R", CultureInfo.InvariantCulture), trim.EndMs.ToString("R", CultureInfo.InvariantCulture),
-            trim.GainDb.ToString("R", CultureInfo.InvariantCulture)) + (chainKey is null ? "" : "|" + chainKey);
+            trim.GainDb.ToString("R", CultureInfo.InvariantCulture)) + (Math.Abs(pan) < 1e-9 ? "" : "|power") + (chainKey is null ? "" : "|" + chainKey);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         string label = string.Concat(Path.GetFileNameWithoutExtension(source).Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(24));
         return Path.Combine(cacheFolder, $"{label}-p{pan.ToString("0.##", CultureInfo.InvariantCulture)}-t{pitch.ToString("0.##", CultureInfo.InvariantCulture)}{(chainKey is null ? "" : "-fx")}-{hash}.wav");
@@ -92,7 +92,7 @@ public static class SampleBouncer
 
     /// <summary>
     /// Pitch by playing the sample faster or slower (a one-shot gets shorter when higher, as in a
-    /// sampler), then pan as a balance that keeps the centre at full level.
+    /// sampler), then pan (<see cref="PanLaw"/>).
     /// </summary>
     public static AudioBuffer Render(AudioBuffer audio, double pan, double pitch)
     {
@@ -107,7 +107,7 @@ public static class SampleBouncer
         if (Math.Abs(pan) > 1e-9)
         {
             var stereo = audio.ToStereo();
-            float left = (float)Math.Min(1, 1 - pan), right = (float)Math.Min(1, 1 + pan);
+            var (left, right) = PanLaw.Gains(pan);
             var l = stereo.Channels[0].Select(x => x * left).ToArray();
             var r = stereo.Channels[1].Select(x => x * right).ToArray();
             audio = new AudioBuffer(stereo.SampleRate, [l, r]);

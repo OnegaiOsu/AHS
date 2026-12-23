@@ -24,6 +24,16 @@ internal sealed class EditorWindow : Form
     /// <summary>False when the window closes because its live instance went with its device (the state is not the device's any more).</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool ReportState { get; set; } = true;
+    /// <summary>The automation of a live window's knobs (null: the window is not on a live instance).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public IDisposable? Knobs { get; set; }
+    /// <summary>Brings the last edits into a live plug-in's processor before its state is read.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Action? Settle { get; set; }
+    /// <summary>For the probe: Windows draws the window but shows it to nobody (cloaked), and it never comes to the front.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Hidden { get; init; }
+    protected override bool ShowWithoutActivation => Hidden;
     /// <summary>Set when the window closes, with the state at that moment ("" when <see cref="ReportState"/> is false).</summary>
     public event Action<EditorWindow, string>? ClosedWithState;
 
@@ -35,6 +45,7 @@ internal sealed class EditorWindow : Form
         {
             Plugin = live;
             Shared = true;
+            live.Watched = true;                // its meters and analyser move while the song is stopped
             Text = args.Title;
             ShowInTaskbar = false;
             MaximizeBox = false;
@@ -70,6 +81,14 @@ internal sealed class EditorWindow : Form
         _view = Plugin.CreateView();
         if (_view is null) return false;
         CreateControl();
+        if (Hidden)
+        {
+            StartPosition = FormStartPosition.Manual;
+            Location = Screen.PrimaryScreen!.WorkingArea.Location;
+            int on = 1;
+            // DWMWA_CLOAK
+            if (DwmSetWindowAttribute(Handle, 13, ref on, sizeof(int)) != 0) throw new InvalidOperationException("The window cannot be hidden.");
+        }
         // Not owned by the app's window: an owner in another process ties the two windows' input
         // together, so the plug-in's window stuttered whenever the app's (a busy web view) was busy.
         // Instead it stays on top while the app or one of the plug-in windows is in front.
@@ -84,7 +103,8 @@ internal sealed class EditorWindow : Form
         FitToView();
         HostLog.Line($"editor '{Text}': after attach getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}");
         Show();
-        Activate();
+        // Under every other window as well, so it takes no click.
+        if (Hidden) SetWindowPos(Handle, 1, 0, 0, 0, 0, 0x0013); else Activate();
         // Some plug-ins settle their size a moment after they are shown: once more when the window has run.
         BeginInvoke(() => { if (IsDisposed || _view is null) return; FitToView(); HostLog.Line($"editor '{Text}': settled getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}"); });
         return true;
@@ -119,6 +139,17 @@ internal sealed class EditorWindow : Form
 
     [DllImport("user32.dll")]
     private static extern bool GetWindowRect(IntPtr window, out Rect rect);
+
+    /// <summary>For the probe: the plug-in's own window inside this one.</summary>
+    public IntPtr PluginHandle
+    {
+        get
+        {
+            IntPtr target = IntPtr.Zero;
+            EnumChildWindows(_host.Handle, (child, _) => { if (target == IntPtr.Zero && GetParent(child) == _host.Handle) target = child; return true; }, IntPtr.Zero);
+            return target;
+        }
+    }
 
     /// <summary>For the probe: a left click at a point of the plug-in's own window (client coordinates of the editor area).</summary>
     public void ClickPlugin(int x, int y)
@@ -219,20 +250,25 @@ internal sealed class EditorWindow : Form
     }
 
     /// <summary>
-    /// The plug-in's state now. Edits reach the processor with a process call, so one short block
-    /// of silence goes through first and the state has them.
+    /// The plug-in's state now. Edits reach the processor with a process call, so a few short blocks
+    /// of silence go through first and the state has them.
     /// </summary>
     public string StateNow()
     {
-        // A live instance is processed by the audio thread all the time (never from here too).
-        if (Shared) return Convert.ToBase64String(Plugin.SaveState());
-        const int frames = 32;
-        Plugin.Process(new float[frames * Math.Max(1, Plugin.InputChannelCount)], new float[frames * Math.Max(1, Plugin.OutputChannelCount)], frames);
+        // A live instance is the live engine's to run.
+        if (Shared)
+        {
+            Settle?.Invoke();
+            return Convert.ToBase64String(Plugin.SaveState());
+        }
+        HostOptions.TakeValues(Plugin);
         return Convert.ToBase64String(Plugin.SaveState());
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        Knobs?.Dispose();
+        Knobs = null;
         string state = "";
         if (ReportState)
             try { state = StateNow(); }
@@ -247,7 +283,7 @@ internal sealed class EditorWindow : Form
         _view?.Detach();
         _view?.Dispose();
         _view = null;
-        if (Shared) return;
+        if (Shared) { Plugin.Watched = false; return; }
         Plugin.Dispose();
         _module?.Dispose();
     }
@@ -272,6 +308,12 @@ internal sealed class EditorWindow : Form
         if (disposing) _float?.Dispose();
         base.Dispose(disposing);
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetForegroundWindow();

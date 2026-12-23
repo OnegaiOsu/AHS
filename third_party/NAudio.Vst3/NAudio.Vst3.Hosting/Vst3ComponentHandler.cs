@@ -23,14 +23,19 @@ internal sealed partial class Vst3ComponentHandler : IComponentHandler, ICompone
 
 	private readonly Action<int>? _onRestart;
 
-	public Vst3ComponentHandler(Action<uint, double>? onPerformEdit = null, Action<int>? onRestart = null)
+	/// <summary>HSAssist: the mouse took hold of a control (true) or let go of it (false).</summary>
+	private readonly Action<uint, bool>? _onHold;
+
+	public Vst3ComponentHandler(Action<uint, double>? onPerformEdit = null, Action<int>? onRestart = null, Action<uint, bool>? onHold = null)
 	{
 		_onPerformEdit = onPerformEdit;
 		_onRestart = onRestart;
+		_onHold = onHold;
 	}
 
 	public int BeginEdit(uint id)
 	{
+		_onHold?.Invoke(id, true);
 		return 0;
 	}
 
@@ -42,6 +47,7 @@ internal sealed partial class Vst3ComponentHandler : IComponentHandler, ICompone
 
 	public int EndEdit(uint id)
 	{
+		_onHold?.Invoke(id, false);
 		return 0;
 	}
 

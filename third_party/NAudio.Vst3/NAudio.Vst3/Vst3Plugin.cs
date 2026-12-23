@@ -57,6 +57,14 @@ public sealed class Vst3Plugin : IDisposable
 
 	private IAudioProcessor? _processor;
 
+	/// <summary>HSAssist: <see cref="_processor" />'s own interface pointer (the wrapper holds the reference) and its process function, for the audio thread.</summary>
+	private nint _processorPtr;
+
+	private unsafe delegate* unmanaged[Stdcall]<nint, ProcessData*, int> _processFunction;
+
+	/// <summary>HSAssist: IAudioProcessor::process in the interface's table (three of FUnknown, then the seventh of its own).</summary>
+	internal const int ProcessSlot = 9;
+
 	private IEditController? _controller;
 
 	private Vst3HostApplication? _hostApp;
@@ -456,6 +464,8 @@ public sealed class Vst3Plugin : IDisposable
 		Marshal.QueryInterface(obj, in iid6, out _componentCpPtr);
 		_component = (IComponent)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(obj, CreateObjectFlags.UniqueInstance);
 		_processor = (IAudioProcessor)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(ppv, CreateObjectFlags.UniqueInstance);
+		_processorPtr = ppv;
+		_processFunction = (delegate* unmanaged[Stdcall]<nint, ProcessData*, int>)(*(nint**)ppv)[ProcessSlot];
 		if (ppv2 != IntPtr.Zero)
 		{
 			_controller = (IEditController)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(ppv2, CreateObjectFlags.UniqueInstance);
@@ -484,7 +494,8 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			double item = ((value < 0.0) ? 0.0 : ((value > 1.0) ? 1.0 : value));
 			_liveParamChanges.Enqueue((ComputeTargetSample(Stopwatch.GetTimestamp()), id, item));
-		}, OnRestartComponent);
+			ControlMoved?.Invoke(id, item);
+		}, OnRestartComponent, (uint id, bool held) => ControlHeld?.Invoke(id, held));
 		nint orCreateComInterfaceForObject = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(instance, CreateComInterfaceFlags.None);
 		try
 		{
@@ -1507,6 +1518,31 @@ public sealed class Vst3Plugin : IDisposable
 		Interlocked.Increment(ref _skippedBlocks);
 	}
 
+	/// <summary>
+	/// HSAssist: something waits for the next block: a note, an event or a parameter value. Ask on the thread that calls
+	/// <see cref="Process" />.
+	/// </summary>
+	public bool HasQueued => _scheduledEvents.Count > (Options.LegacyScheduleReplay ? _scheduleCursor : 0) || HasQueuedValues
+		|| !_immediateEvents.IsEmpty || !_liveEvents.IsEmpty || _pendingLiveEvents.Count > 0;
+
+	/// <summary>HSAssist: a parameter value waits for the next block: the processor, and a state saved now, does not have it yet. Any thread.</summary>
+	public bool HasQueuedValues => !_immediateParamChanges.IsEmpty || !_liveParamChanges.IsEmpty || _pendingLiveParamChanges.Count > 0;
+
+	/// <summary>HSAssist: a window shows this instance, so it keeps running (its meters and analyser live on process calls).</summary>
+	public bool Watched { get => Volatile.Read(ref _watched); set => Volatile.Write(ref _watched, value); }
+
+	private bool _watched;
+
+	/// <summary>HSAssist: a block the plug-in is not asked for (it is silent and nothing comes in): its clock moves on as if it ran.</summary>
+	public void RestBlock(int numSamples)
+	{
+		Interlocked.Increment(ref _clockSequence);
+		Volatile.Write(ref _blockStartSample, _samplePosition);
+		Volatile.Write(ref _blockStartTimestampTicks, Stopwatch.GetTimestamp());
+		Interlocked.Increment(ref _clockSequence);
+		_samplePosition += numSamples;
+	}
+
 	/// <summary>HSAssist: room made off the audio thread for what it queues while playing (a note per hit, parameter values, note ids).</summary>
 	private void ReserveForAudioThread()
 	{
@@ -1674,7 +1710,8 @@ public sealed class Vst3Plugin : IDisposable
 			OutputEvents = _outputEventsPtr,
 			ProcessContext = ((_isInstrument || Options.EffectContext) ? ((nint)(&processContext)) : IntPtr.Zero)
 		};
-		int num3 = _processor.Process(ref data);
+		// HSAssist: straight through the interface's table. The generated wrapper looks the interface up on every call.
+		int num3 = _processFunction(_processorPtr, &data);
 		if (_sysexBuffersThisBlock.Count > 0)
 		{
 			FreeSysExBuffers();
@@ -2162,6 +2199,18 @@ public sealed class Vst3Plugin : IDisposable
 	/// <summary>HSAssist: raised with the <c>RestartFlags</c> whenever the plug-in calls <c>IComponentHandler::restartComponent</c> (any thread).</summary>
 	public event Action<Vst3Plugin, int>? RestartRequested;
 
+	/// <summary>HSAssist: a control in the plug-in's own window took a new value (id, normalised). On the thread the plug-in calls from, usually the UI's.</summary>
+	public event Action<uint, double>? ControlMoved;
+
+	/// <summary>HSAssist: the mouse took hold of a control in the plug-in's own window (true) or let go of it (false).</summary>
+	public event Action<uint, bool>? ControlHeld;
+
+	/// <summary>
+	/// HSAssist: the plug-in's own window shows this value; the processor is not told (it has it: automation reached it with
+	/// <see cref="QueueProcessorParameter" />). On the UI thread, as every call to the edit controller.
+	/// </summary>
+	public void ShowParameter(uint id, double value) => _controller?.SetParamNormalized(id, Math.Clamp(value, 0, 1));
+
 	private void OnRestartComponent(int flags)
 	{
 		RestartRequested?.Invoke(this, flags);
@@ -2204,7 +2253,10 @@ public sealed class Vst3Plugin : IDisposable
 			return 0L;
 		}
 		long num = (long)((double)(arrivalTicks - blockStartTimestampTicks) * (double)SampleRate / (double)Stopwatch.Frequency);
-		return blockStartSample + num;
+		// HSAssist: no block for half a second means the plug-in is not being run (the output is let go, the device is off), and its
+		// sample clock stands. 3.3.0 counted that time too: a knob turned a minute after the last block reached the sound a minute
+		// after playback had started again. Then it is due with the next block.
+		return num > SampleRate / 2 ? blockStartSample : blockStartSample + num;
 	}
 
 	/// <summary>Moves every queued live event off the producer-side concurrent queue and onto
@@ -2256,9 +2308,31 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			_pendingLiveParamChanges.Add(result);
 		}
-		if (_pendingLiveParamChanges.Count > 1)
+		// HSAssist: values due at the same sample keep their order (List.Sort may turn them round, and a knob ended on an earlier value).
+		for (int i = 1; i < _pendingLiveParamChanges.Count; i++)
 		{
-			_pendingLiveParamChanges.Sort(((long TargetSample, uint Id, double Value) a, (long TargetSample, uint Id, double Value) b) => a.TargetSample.CompareTo(b.TargetSample));
+			(long TargetSample, uint Id, double Value) change = _pendingLiveParamChanges[i];
+			int at = i;
+			for (; at > 0 && _pendingLiveParamChanges[at - 1].TargetSample > change.TargetSample; at--)
+			{
+				_pendingLiveParamChanges[at] = _pendingLiveParamChanges[at - 1];
+			}
+			_pendingLiveParamChanges[at] = change;
+		}
+	}
+
+	/// <summary>
+	/// HSAssist: every parameter value that waits is due with the next block, in the order they came. For a plug-in that is not run in
+	/// real time: its sample clock stands, so the moment a value came says nothing about the block it belongs in. Call on the thread
+	/// that calls <see cref="Process" />.
+	/// </summary>
+	public void HurryValues()
+	{
+		DrainLiveParamChangesIntoPending();
+		for (int i = 0; i < _pendingLiveParamChanges.Count; i++)
+		{
+			var (_, id, value) = _pendingLiveParamChanges[i];
+			_pendingLiveParamChanges[i] = (_samplePosition, id, value);
 		}
 	}
 
@@ -2702,6 +2776,8 @@ public sealed class Vst3Plugin : IDisposable
 		}
 		if (_processor != null)
 		{
+			_processorPtr = IntPtr.Zero;
+			_processFunction = null;
 			((ComObject)(object)_processor).FinalRelease();
 			_processor = null;
 		}

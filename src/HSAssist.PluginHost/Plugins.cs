@@ -58,6 +58,7 @@ internal sealed class Plugins : IDisposable
         // Transport and audition only hand the audio thread a command (a flag, a gain set, a voice or note to start), never call a
         // plug-in: they run here at once, not behind a plug-in load or an editor opening on the UI thread.
         if (op == Ops.LivePlay) return Live.Play(Parse<LivePlayArgs>(args));
+        if (op == Ops.LiveAt) return Live.RestAt(Parse<LivePlayArgs>(args).From);
         if (op == Ops.LiveMix) return Live.SetMix(Parse<LiveMix>(args));
         if (op == Ops.LivePreview) return Live.Preview(Parse<LivePreviewArgs>(args));
         if (op == Ops.LiveNotes) return Live.Notes(Parse<LiveNotesArgs>(args));
@@ -88,6 +89,7 @@ internal sealed class Plugins : IDisposable
         Ops.LiveRelease => Live.ReleaseOutput(),
         Ops.LiveLoad => Live.Load(Parse<LiveArrangement>(args)),
         Ops.LivePlay => Live.Play(Parse<LivePlayArgs>(args)),
+        Ops.LiveAt => Live.RestAt(Parse<LivePlayArgs>(args).From),
         Ops.LiveStop => Live.Stop(),
         Ops.LiveMix => Live.SetMix(Parse<LiveMix>(args)),
         Ops.LiveState => Live.State(),
@@ -176,22 +178,14 @@ internal sealed class Plugins : IDisposable
     }
 
     /// <summary>
-    /// The plug-in's state. Parameter changes reach the processor only with a process call, so one
-    /// short block of silence goes through first; otherwise the saved state misses the latest edits.
+    /// The plug-in's state. Parameter changes reach the processor only with a process call, so a
+    /// little silence goes through first; otherwise the saved state misses the latest edits.
     /// </summary>
     private StateBlob GetState(int instance)
     {
         var plugin = Get(instance).Plugin;
-        Flush(plugin);
+        HostOptions.TakeValues(plugin);
         return new(instance, Convert.ToBase64String(plugin.SaveState()));
-    }
-
-    private static void Flush(Vst3Plugin plugin)
-    {
-        const int frames = 32;
-        var input = new float[frames * Math.Max(1, plugin.InputChannelCount)];
-        var output = new float[frames * Math.Max(1, plugin.OutputChannelCount)];
-        plugin.Process(input, output, frames);
     }
 
     private object? SetState(StateBlob blob)
@@ -227,6 +221,8 @@ internal sealed class Plugins : IDisposable
             throw new InvalidOperationException($"{args.Title} has no editor window.");
         }
         _editors[args.Key] = editor;
+        if (live is not null) editor.Settle = () => Live.Settle(live, wait: true);
+        if (live is not null) editor.Knobs = new Live.EditorKnobs(Live, live, args.Lane!, args.Device!, move => Send(Protocol.Event(Ops.KnobMoved, move)));
         var (w, h) = editor.ViewSize;
         return new(args.Key, w, h, false);
     }
@@ -242,7 +238,8 @@ internal sealed class Plugins : IDisposable
         // The live engine's instance: a change is heard at once (and kept as the device's state).
         if (args.Lane is { } lane && args.Device is { } device && Live.InstanceOf(lane, device) is { } instance)
         {
-            var result = Parameters(instance, args.Values, live: true, () => Convert.ToBase64String(instance.SaveState()));
+            // The state is read once the change is in the processor: read at once, it could still be the one before.
+            var result = Parameters(instance, args.Values, live: true, () => { Live.Settle(instance, wait: true); return Convert.ToBase64String(instance.SaveState()); });
             Live.Adopt(lane, device, result.State);
             return result;
         }
@@ -253,8 +250,7 @@ internal sealed class Plugins : IDisposable
         if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
         return Parameters(plugin, args.Values, live: false, () =>
         {
-            const int frames = 32;
-            plugin.Process(new float[frames * Math.Max(1, plugin.InputChannelCount)], new float[frames * Math.Max(1, plugin.OutputChannelCount)], frames);
+            HostOptions.TakeValues(plugin);
             return Convert.ToBase64String(plugin.SaveState());
         });
     }
@@ -287,8 +283,7 @@ internal sealed class Plugins : IDisposable
             return new(0, args.State);
         }
         plugin.LoadPreset(args.File);
-        const int frames = 32;
-        plugin.Process(new float[frames * Math.Max(1, plugin.InputChannelCount)], new float[frames * Math.Max(1, plugin.OutputChannelCount)], frames);
+        HostOptions.TakeValues(plugin);
         return new(0, Convert.ToBase64String(plugin.SaveState()));
     }
 
@@ -327,7 +322,7 @@ internal sealed class Plugins : IDisposable
             finally { Live.SetMix(args.Mix with { Limit = true }); }      // what is previewed next is held under full scale again
         }
         using var engine = new Live.LiveEngine(Ui);
-        engine.Open(new LiveOutput("offline"));
+        engine.Open(new LiveOutput("offline", SampleRate: args.SampleRate));
         engine.Load(args.Arrangement);
         engine.SetMix(args.Mix);
         return engine.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output));

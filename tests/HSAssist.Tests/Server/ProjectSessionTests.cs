@@ -10,7 +10,7 @@ namespace HSAssist.Tests.Server;
 
 /// <summary>
 /// A project as the editor drives it, without the models: opening (and upgrading a project from before
-/// placed-only hits), placing, pasting, moving, deleting, and undo.
+/// placed-only hits), placing, pasting, moving, deleting, and the files put back by undo.
 /// </summary>
 public sealed class ProjectSessionTests : IDisposable
 {
@@ -43,12 +43,14 @@ public sealed class ProjectSessionTests : IDisposable
         p.Hits.Select(h => (h.Instrument!, Math.Round(h.OutputTime, 3))).ToList();
 
     [Fact]
-    public void The_files_of_the_removed_ghost_hits_go_when_a_project_opens_and_nothing_else_does()
+    public void The_files_of_removed_features_go_when_a_project_opens_and_nothing_else_does()
     {
         File.WriteAllText(Path.Combine(_folder, "ghosts.json"), "{\"bars\":[{\"lane\":\"kick\",\"bar\":3}]}");
+        File.WriteAllText(Path.Combine(_folder, "history.json"), "{\"Undo\":[],\"Redo\":[]}");
         File.WriteAllText(Path.Combine(_folder, "view.json"), "{\"showGhosts\":false}");
         var p = Open(Empty());
         Assert.False(File.Exists(Path.Combine(_folder, "ghosts.json")));
+        Assert.False(File.Exists(Path.Combine(_folder, "history.json")));
         Assert.True(File.Exists(Path.Combine(_folder, "view.json")));       // the view file keeps loading: an unknown field is ignored
         Assert.Empty(p.Hits);
     }
@@ -88,16 +90,22 @@ public sealed class ProjectSessionTests : IDisposable
     }
 
     [Fact]
-    public void Paste_replaces_the_range_and_one_undo_brings_it_back()
+    public void Paste_replaces_the_range_in_one_step_and_the_file_from_before_brings_it_back()
     {
         var p = Open(Empty());
         p.AddHits("kick", [0.0, 0.5, 1.0]);
         p.AddHit("snare", 4.25);
         var before = Hits(p);
+        string file = Path.Combine(_folder, RefineFile.DefaultName), saved = File.ReadAllText(file);
+        int steps = 0;
+        p.BeforeEdit += () => steps++;
         // Ctrl+C on kick 0-2 s, Ctrl+V at 4 s into the snare lane: replaces the snare hit at 4.25.
         p.PasteHits(new Dictionary<string, List<double>> { ["snare"] = [4.0, 4.5, 5.0] }, 4, 6);
         Assert.Equal([4.0, 4.5, 5.0], Hits(p).Where(h => h.Lane == "snare").Select(h => h.Time));
-        Assert.True(p.Undo());
+        Assert.Equal(1, steps);
+        // What the app's undo does: the file as it was, then read again.
+        File.WriteAllText(file, saved);
+        p.ReloadFromDisk();
         Assert.Equal(before, Hits(p));
     }
 

@@ -118,7 +118,7 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
     /// thread, at once: a plug-in window or a load busy on the UI thread can never hold up the
     /// position, the meters or Stop. Everything else runs on the UI thread in order, as before.
     /// </summary>
-    private static bool Fast(string op) => op is Ops.LiveState or Ops.LiveStop or Ops.CancelRender or Ops.LivePlay or Ops.LiveMix or Ops.LivePreview or Ops.LiveNotes;
+    private static bool Fast(string op) => op is Ops.LiveState or Ops.LiveStop or Ops.CancelRender or Ops.LivePlay or Ops.LiveAt or Ops.LiveMix or Ops.LivePreview or Ops.LiveNotes;
 
     private void Loop(StreamReader reader, Func<(string Op, JsonNode? Args), object?> handle)
     {

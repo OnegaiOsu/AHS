@@ -8,17 +8,14 @@ public sealed partial class ProjectSession
 {
     // ---- Edits (each one is an undo step) ----------------------------------------------------
 
-    /// <summary>Applies one edit as an undo step: the state before it is kept, the hits are worked out again and everything is saved.</summary>
+    /// <summary>Applies one edit as an undo step: the history closes the step before it, the hits are worked out again and everything is saved.</summary>
     private void Edit(string label, Action change)
     {
         BeforeEdit?.Invoke();
         lock (_gate)
         {
-            var before = Capture(label);
             change();
-            _undo.Add(before);
-            if (_undo.Count > MaxHistory) _undo.RemoveRange(0, _undo.Count - MaxHistory);
-            _redo.Clear();
+            LastEdit = label;
             Recompute();
             SaveFiles();
         }

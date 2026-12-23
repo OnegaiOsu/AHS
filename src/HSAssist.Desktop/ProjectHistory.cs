@@ -14,7 +14,7 @@ public sealed class ProjectHistory
 {
     /// <summary>The files a step holds (view, history, exports and the derived hits.json are not edits).</summary>
     public static readonly string[] Files =
-        ["refine.json", "automation.json", "chains.json", "clips.json", TrackGroups.FileName, "midi.json", "timing.json"];
+        ["refine.json", "automation.json", "chains.json", "clips.json", TrackGroups.FileName, TrackOrder.FileName, "midi.json", "timing.json"];
 
     private const int Max = 300;
     private static readonly TimeSpan Settle = TimeSpan.FromMilliseconds(350);
@@ -104,7 +104,19 @@ public sealed class ProjectHistory
     /// <summary>Takes in an edit just made, at once (the watch would a moment later).</summary>
     public void Commit()
     {
-        lock (_gate) CommitNow();
+        lock (_gate) if (!_joining) CommitNow();
+    }
+
+    private bool _joining;
+
+    /// <summary>An edit made of several (tracks of both kinds moved, a group made of them) as one step.</summary>
+    public void Join(Action edit)
+    {
+        Commit();
+        _joining = true;
+        try { edit(); }
+        finally { _joining = false; }
+        Commit();
     }
 
     private void CommitNow()

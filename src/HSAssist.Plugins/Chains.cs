@@ -65,11 +65,12 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
 /// <summary>
 /// How a render ends: once the output stays below <see cref="ThresholdDb"/> for
 /// <see cref="HoldMs"/> after the sample ends (cut where that quiet began), or at
-/// <see cref="CapSeconds"/> of tail.
+/// <see cref="CapSeconds"/> of tail. Plug-ins run at <see cref="Rate"/>, playback's sample rate: oversampling,
+/// filters near the top and some synths' oscillators sound different at another. The rules are part of a render's cache name.
 /// </summary>
-public sealed record RenderRules(double ThresholdDb = -80, double HoldMs = 250, double CapSeconds = 5)
+public sealed record RenderRules(double ThresholdDb = -80, double HoldMs = 250, double CapSeconds = 5, int Rate = 48000)
 {
-    public override string ToString() => FormattableString.Invariant($"{ThresholdDb}/{HoldMs}/{CapSeconds}");
+    public override string ToString() => FormattableString.Invariant($"{ThresholdDb}/{HoldMs}/{CapSeconds}/{Rate}");
 }
 
 /// <summary>chains.json in the project folder: every lane's device chain.</summary>

@@ -71,6 +71,13 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     public Vst3Plugin? InstanceOf(string lane, string device) =>
         _instances.TryGetValue(Key(lane, device), out var i) ? i.Device.Plugin : null;
 
+    /// <summary>The curves the arrangement playing now has for a device.</summary>
+    public IReadOnlyList<LiveCurveState> CurvesOf(string lane, string device) =>
+        _mixer?.Prepared is { Curves: { Length: > 0 } all } ? [.. all.Where(c => c.Device == device && c.Owner == lane)] : [];
+
+    /// <summary>The song time heard now, or null while stopped.</summary>
+    public double? Heard => _mixer is { IsPlaying: true } mixer ? mixer.Position(_outputLatency) : null;
+
     /// <summary>
     /// Called on the UI thread just before a live plug-in instance is disposed, so a window showing it closes
     /// first (its view detached while the plug-in still exists). <c>keepState</c>: the device lives on (the
@@ -138,6 +145,30 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (_instances.TryGetValue(Key(lane, device), out var one)) one.AppliedState = state;
     }
 
+    /// <summary>The playhead was put somewhere while nothing plays (from the pipe thread).</summary>
+    public object? RestAt(double seconds) { _mixer?.RestAt(seconds); return null; }
+
+    /// <summary>
+    /// What was changed on a live plug-in (by hand, or by its curves at the playhead) gets into its processor, so its window
+    /// shows it and a state saved next has it. The audio thread does that with its next block (<paramref name="wait"/>: until it
+    /// has); while the output is let go, some time after the song stopped, nobody runs the plug-in, and it is done here. UI thread.
+    /// </summary>
+    public void Settle(Vst3Plugin plugin, bool wait = false)
+    {
+        if (_mixer is not { } mixer) return;
+        if (_output is null)
+        {
+            if (_instances.Values.FirstOrDefault(i => ReferenceEquals(i.Device.Plugin, plugin)) is { } instance) mixer.Settle(instance.Device);
+            return;
+        }
+        if (!wait) return;
+        var waited = Stopwatch.StartNew();
+        while (plugin.HasQueuedValues && waited.ElapsedMilliseconds < 100) Thread.Sleep(1);
+        // The callback that took them ends, and as many more as a plug-in may need to have them in its state.
+        long epoch = mixer.Epoch;
+        while (mixer.Epoch < epoch + HostOptions.TakeBlocks && waited.ElapsedMilliseconds < 200) Thread.Sleep(1);
+    }
+
     private static string Key(string lane, string device) => $"{lane}/{device}";
 
     public LiveOpenResult Open(LiveOutput choice)
@@ -150,11 +181,12 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (choice.Driver == "offline")
         {
             Close();
-            _mixer = new LiveMixer(48000);
+            int at = choice.SampleRate > 0 ? choice.SampleRate : 48000;
+            _mixer = new LiveMixer(at);
             _outputLatency = 0;
             _outputName = "offline";
             _outputChoice = choice;
-            return new(48000, 0, _outputName);
+            return new(at, 0, _outputName);
         }
         ReleaseOutput();
         int rate, wasapiMs = 0;
@@ -200,6 +232,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             _mixer = new LiveMixer(rate);
         }
         _mixer.CountDropouts = true;
+        // Without this the watchdog could take the time the output was let go for a device that died, and reopen it at once.
+        _mixer.Reopened();
         player.Init(_mixer);
         _outputLatency = player is AsioPlayer a ? a.LatencyFrames : (int)(wasapiMs / 1000.0 * rate);
         _output = player;
@@ -430,6 +464,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         foreach (var i in _instances.Values) Release(i, keepState: true);
         _instances.Clear();
         _last = null;
+        _hits = null;
     }
 
     private LiveMixer Mixer => _mixer ?? throw new InvalidOperationException("The live output is not open.");
@@ -454,8 +489,9 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 
     public object? Load(LiveArrangement a)
     {
+        var unchanged = (a.KeepLanes ?? []).ToHashSet(StringComparer.Ordinal);
         a = ArrangementDelta.Resolve(_last, _revision, a);
-        return LoadResolved(a);
+        return LoadResolved(a, unchanged);
     }
 
     /// <summary>
@@ -465,7 +501,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     private void LatencyChanged() => ui.BeginInvoke(() =>
     {
         if (_mixer is null || _last is not { } last || Latencies() == _alignedFor) return;
-        try { LoadResolved(last, sameRevision: true); }
+        try { LoadResolved(last, last.Lanes.GroupBy(l => l.Id).Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal), sameRevision: true); }
         catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"lining up after a latency change failed: {e.Message}"); }
     });
 
@@ -473,7 +509,14 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     private string _alignedFor = "";
     private string Latencies() => string.Join('|', _instances.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => $"{kv.Key}={kv.Value.Device.Latency}"));
 
-    private object? LoadResolved(LiveArrangement a, bool sameRevision = false)
+    /// <summary>The plug-ins the load running now put to a saved state.</summary>
+    private readonly HashSet<Vst3Plugin> _reloaded = [];
+
+    /// <summary>The hits of the arrangement loaded last, by lane.</summary>
+    private LaneHits? _hits;
+
+    /// <param name="unchanged">The lanes that are as the last arrangement had them (their devices, notes and hits).</param>
+    private object? LoadResolved(LiveArrangement a, IReadOnlySet<string> unchanged, bool sameRevision = false)
     {
         var mixer = Mixer;
         // Within one load a file is checked on disk once (an arrangement names the same few samples for thousands of hits).
@@ -487,24 +530,27 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             return data;
         }
         int rate = mixer.Rate;
+        _reloaded.Clear();
+        var laneHits = new LaneHits(a, rate, unchanged, _hits);
+        var automated = Automated(a);
         var used = new HashSet<string>();
         var lanes = new List<LiveLaneState>();
         var groups = (a.Groups ?? []).Select(grp => new LiveGroupState
         {
             Id = grp.Id,
-            Devices = [.. grp.Devices.Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path)).Select(d => Live(grp.Id, d, rate, used))],
+            Devices = [.. grp.Devices.Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path)).Select(d => Live(grp.Id, d, rate, used, automated))],
             L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk],
         }).ToList();
         var main = new LiveGroupState
         {
             Id = MainLane,
-            Devices = [.. (a.Main?.Devices ?? []).Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path)).Select(d => Live(MainLane, d, rate, used))],
+            Devices = [.. (a.Main?.Devices ?? []).Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path)).Select(d => Live(MainLane, d, rate, used, automated))],
         };
         foreach (var lane in a.Lanes)
         {
             var devices = lane.Devices.Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path))
-                .Select(d => Live(lane.Id, d, rate, used)).ToArray();
-            var instrument = lane.Instrument is { } i && LaneChainInstalled(i.Path) ? Live(lane.Id, i, rate, used) : null;
+                .Select(d => Live(lane.Id, d, rate, used, automated)).ToArray();
+            var instrument = lane.Instrument is { } i && LaneChainInstalled(i.Path) ? Live(lane.Id, i, rate, used, automated) : null;
             lanes.Add(new LiveLaneState
             {
                 Id = lane.Id, Devices = devices, Instrument = instrument, Note = lane.Note,
@@ -538,68 +584,60 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         }
         // A parameter automated before and not any more would keep its last automated value (the
         // instance lives on between loads): the device's saved state is loaded again to put it back.
-        var automatedNow = new Dictionary<string, HashSet<uint>>();
-        foreach (var h in a.Hits)
-            if (h.Lane >= 0 && h.Lane < a.Lanes.Count && h.Parameters is { Count: > 0 } automatedKeys)
-                foreach (string k in automatedKeys.Keys)
-                    if (k.Split(':') is [var deviceId, var id] && uint.TryParse(id, out uint pid))
-                    {
-                        // The device may be the lane's, its group's bus's, or Main's.
-                        var hitLane = a.Lanes[h.Lane];
-                        string owner = hitLane.Devices.Any(d => d.Id == deviceId) || hitLane.Instrument?.Id == deviceId ? hitLane.Id
-                            : hitLane.Group is { } gid && a.Groups?.FirstOrDefault(x => x.Id == gid)?.Devices.Any(d => d.Id == deviceId) == true ? gid
-                            : a.Main?.Devices.Any(d => d.Id == deviceId) == true ? MainLane : hitLane.Id;
-                        string key = Key(owner, deviceId);
-                        if (!automatedNow.TryGetValue(key, out var set)) automatedNow[key] = set = [];
-                        set.Add(pid);
-                    }
         foreach (var (key, instance) in _instances)
         {
-            var now = automatedNow.GetValueOrDefault(key) ?? [];
+            var now = automated.GetValueOrDefault(key) ?? [];
             string back = instance.AppliedState.Length > 0 ? instance.AppliedState : instance.Initial ?? "";
-            if (instance.Automated.Except(now).Any() && instance.Device.Plugin is { } plugin && back.Length > 0)
+            // While its window is open what it shows stays: knobs turned there are not in the saved state yet.
+            if (instance.Automated.Except(now).Any() && instance.Device.Plugin is { Watched: false } plugin && back.Length > 0)
+            {
                 plugin.LoadState(Convert.FromBase64String(back));
+                _reloaded.Add(plugin);
+            }
             instance.Automated = now;
         }
-        // A hit's automated device: on its lane, else in its group's bus, else Main's.
-        LiveChainDevice? GroupDevice(LiveLaneState? lane, string id) =>
-            (lane is { Group: >= 0 } l && l.Group < groups.Count ? groups[l.Group].Devices.FirstOrDefault(d => d.Id == id) : null)
-            ?? main.Devices.FirstOrDefault(d => d.Id == id);
-        // Each lane's device by a parameter's key ("deviceId:parameterId"), looked up once: thousands of hits set the same few.
-        var targets = new Dictionary<(int Lane, string Key), (LiveChainDevice? Device, uint Id)>();
-        (LiveChainDevice? Device, uint Id) Target(int laneIndex, LiveLaneState? lane, string key)
+        var hits = laneHits.All(path => seen.ContainsKey(path) || File.Exists(path) ? Audio(path) : null);
+        // Each automated parameter with the latency before its device (its sound arrives that much later) and the hits it is heard on.
+        var curves = new List<LiveCurveState>();
+        void AddCurves(string owner, List<LiveCurve>? own, IReadOnlyList<LiveChainDevice> chain, int behind, Func<LiveHitState, bool> hears)
         {
-            if (targets.TryGetValue((laneIndex, key), out var known)) return known;
-            (LiveChainDevice?, uint) found = default;
-            if (key.Split(':') is [var deviceId, var parameter] && uint.TryParse(parameter, out uint id))
-                found = (lane?.Devices.FirstOrDefault(d => d.Id == deviceId) ?? (lane?.Instrument?.Id == deviceId ? lane.Instrument : null) ?? GroupDevice(lane, deviceId), id);
-            return targets[(laneIndex, key)] = found;
-        }
-        var hits = a.Hits.Select(h =>
-        {
-            var lane = h.Lane >= 0 && h.Lane < lanes.Count ? lanes[h.Lane] : null;
-            (Vst3Plugin, uint, double)[] parameters = [];
-            // Built-in devices' automated parameters: set on the device as the hit starts, as plug-ins' are.
-            (NativeProcessor, uint, double)[] native = [];
-            if (h.Parameters is { Count: > 0 } set)
+            var starts = new Lazy<long[]>(() => [.. hits.Where(hears).Select(h => h.Frame)]);
+            foreach (var c in own ?? [])
             {
-                var found = set.Select(kv => (Target: Target(h.Lane, lane, kv.Key), kv.Value)).ToList();
-                parameters = [.. found.Where(x => x.Target.Device?.Plugin is not null).Select(x => (x.Target.Device!.Plugin!, x.Target.Id, x.Value))];
-                native = [.. found.Where(x => x.Target.Device?.Native is not null).Select(x => (x.Target.Device!.Native!, x.Target.Id, x.Value))];
+                int at = chain.ToList().FindIndex(d => d.Id == c.Device);
+                if (at < 0) continue;
+                curves.Add(new(owner, c, rate, () => starts.Value, chain[at].Plugin is null ? 0 : (long)(LiveMixer.ParameterLead * rate))
+                {
+                    Plugin = chain[at].Plugin, Native = chain[at].Native, Behind = behind + chain.Take(at).Sum(d => d.Latency), Bypassed = chain[at].Bypass,
+                });
             }
-            float[][]? data = h.Sample is { } path && (seen.ContainsKey(path) || File.Exists(path)) ? Audio(path) : null;
-            return new LiveHitState((long)Math.Round(h.Time * rate), h.Lane, data, h.Start, h.End > 0 ? h.End : data?[0].Length ?? 0,
-                                    h.Left, h.Right, h.Step, h.Velocity, parameters,
-                                    h.Note is { } note ? Math.Clamp(note, 0, 127) : -1, h.NoteSeconds is { } length ? Math.Max(1, (int)(length * rate)) : 0,
-                                    h.PostGain, native.Length > 0 ? native : null, h.PanL, h.PanR, h.FadeIn, h.FadeOut);
-        }).OrderBy(h => h.Frame).ToArray();
+        }
+        for (int l = 0; l < lanes.Count; l++)
+        {
+            int index = l;
+            AddCurves(lanes[l].Id, a.Lanes[l].Curves, [.. lanes[l].Instrument is { } plays ? [plays] : Array.Empty<LiveChainDevice>(), .. lanes[l].Devices], 0, h => h.Lane == index);
+        }
+        for (int gi = 0; gi < groups.Count; gi++)
+        {
+            int index = gi;
+            AddCurves(groups[gi].Id, a.Groups![gi].Curves, groups[gi].Devices, memberMax[gi], h => h.Lane >= 0 && h.Lane < lanes.Count && lanes[h.Lane].Group == index);
+        }
+        AddCurves(MainLane, a.Main?.Curves, main.Devices, pathMax, _ => true);
+        foreach (var old in before?.Curves ?? [])
+        {
+            if (curves.Find(c => c.Id == old.Id && c.Device == old.Device && c.Owner == old.Owner) is not { } same) continue;
+            // A knob in a hand stays the hand's (its window lets go of it).
+            if (old.Held) same.Held = true;
+            // A plug-in put back to a saved state lost its curves' values: they go out again.
+            if (same.Plugin is null || !_reloaded.Contains(same.Plugin)) same.GoOnFrom(old);
+        }
         int perBar = Math.Max(1, a.BeatsPerBar);
         var prepared = new LivePrepared
         {
             Rate = rate,
             Song = a.Song is { } song && File.Exists(song) ? Audio(song) : null,
             Stems = a.Stems.Where(s => File.Exists(s.Path)).Select(s => (s.Name, Audio(s.Path))).ToArray(),
-            Lanes = [.. lanes], Groups = [.. groups], Main = main, Hits = hits,
+            Lanes = [.. lanes], Groups = [.. groups], Main = main, Hits = hits, Curves = [.. curves],
             Clicks = a.Beats.Select((t, i) => ((long)Math.Round(t * rate), i % perBar == 0)).ToArray(),
             SongSeconds = a.SongSeconds, MaxLatency = maxLatency, Tempo = LiveTempo.From(a.Beats, perBar),
         };
@@ -622,38 +660,41 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         foreach (var (key, _) in gone) _instances.Remove(key);
         RetireAfterSwap(mixer, replaced.Concat(gone.Select(kv => (kv.Value, false))));
         _last = a;
+        _hits = laneHits;
         _alignedFor = Latencies();
         int revision = sameRevision ? _revision : ++_revision;
         return new { maxLatency, hits = hits.Length, lanes = lanes.Count, instances = _instances.Count, revision };
     }
 
+    /// <summary>The parameters the arrangement automates, by instance.</summary>
+    private static Dictionary<string, HashSet<uint>> Automated(LiveArrangement a) =>
+        a.Lanes.Select(l => (l.Id, l.Curves)).Concat((a.Groups ?? []).Select(g => (g.Id, g.Curves))).Append((MainLane, a.Main?.Curves))
+            .SelectMany(o => (o.Item2 ?? []).Select(c => (Key: Key(o.Item1, c.Device), c.Parameter)))
+            .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.Select(x => x.Parameter).ToHashSet());
+
     private static bool LaneChainInstalled(string path) => Directory.Exists(path) || File.Exists(path);
 
     /// <summary>
     /// The carry for a lane or group of a new arrangement: the old one's itself when its delay is the same (shared:
-    /// the delay line goes on), else a new delay line with the old glides' values.
+    /// the delay line goes on), else one of the new length that takes over the old one's sound and glides.
     /// </summary>
     internal static LaneCarry Carried((LaneCarry Carry, int Delay)? old, int delay)
     {
         int length = Math.Max(1, delay) * 2;
         if (old is { } o && o.Delay == delay && o.Carry.DelayLine.Length == length) return o.Carry;
-        var carry = new LaneCarry { DelayLine = new float[length] };
-        if (old is { Carry: var c })
-        {
-            carry.PostGain = c.PostGain; carry.PostTarget = c.PostTarget; carry.PanL = c.PanL; carry.PanR = c.PanR;
-        }
-        return carry;
+        return old is { } before ? before.Carry.Resized(before.Delay, delay) : new LaneCarry { DelayLine = new float[length] };
     }
 
-    private LiveChainDevice Live(string lane, LiveDevice d, int rate, HashSet<string> used)
+    private LiveChainDevice Live(string lane, LiveDevice d, int rate, HashSet<string> used, Dictionary<string, HashSet<uint>> automated)
     {
         string key = Key(lane, d.Id), plugin = $"{d.Path}|{d.ClassId}";
         used.Add(key);
         if (d.Path.StartsWith("native:", StringComparison.Ordinal) && _instances.TryGetValue(key, out var same)
-            && same.Device.Native is { } kept && same.Plugin == plugin && same.AppliedState == d.State && same.Automated.Count == 0)
+            && same.Device.Native is { } kept && same.Plugin == plugin && same.AppliedState == d.State
+            && (same.Automated.Count == 0 || automated.TryGetValue(key, out var still) && same.Automated.IsSubsetOf(still)))
         {
             // A built-in with the same settings goes on as it is: a limiter keeps its look-ahead and gain (made anew,
-            // it popped on every edit). One automated in the last arrangement is made anew (back to its settings).
+            // it popped on every edit). One with a parameter that is not automated any more is made anew (back to its settings).
             if (same.Device.Bypass == d.Bypass) return same.Device;
             var bypassed = new LiveChainDevice { Id = d.Id, Native = kept, Bypass = d.Bypass };
             same.Device = bypassed;
@@ -674,12 +715,13 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             {
                 // Back to no saved state (an undo): the one it started with. One that never had that is made anew, below.
                 known.Device.Plugin!.LoadState(Convert.FromBase64String(d.State.Length > 0 ? d.State : known.Initial!));
+                _reloaded.Add(known.Device.Plugin);
                 known.AppliedState = d.State;
             }
             if (known.Device.Bypass == d.Bypass) return known.Device;
             // Bypass is the lane's choice: a new wrapper around the same instance.
             // The clock is shared, not copied: the audio thread keeps moving it until the new arrangement is in.
-            var rewrapped = new LiveChainDevice { Id = d.Id, Plugin = known.Device.Plugin, Bypass = d.Bypass, ClockCell = known.Device.ClockCell };
+            var rewrapped = new LiveChainDevice { Id = d.Id, Plugin = known.Device.Plugin, Bypass = d.Bypass, ClockCell = known.Device.ClockCell, Rest = known.Device.Rest };
             known.Device = rewrapped;
             return rewrapped;
         }
@@ -689,7 +731,11 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (cls is null) { module.Dispose(); throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}."); }
         var instance = module.CreatePlugin(cls, rate, LiveMixer.Chunk, PluginOptions());
         if (d.State.Length > 0) instance.LoadState(Convert.FromBase64String(d.State));
-        var device = new LiveChainDevice { Id = d.Id, Plugin = instance, Bypass = d.Bypass };
+        var device = new LiveChainDevice
+        {
+            Id = d.Id, Plugin = instance, Bypass = d.Bypass,
+            Rest = new() { After = DeviceRest.AfterFor(instance.TailSamples, (int)Math.Max(0, instance.LatencySamples), rate) },
+        };
         // A plug-in's first process calls often set things up (allocate, build tables): they happen
         // here, off the audio thread, so its first block in the callback is an ordinary one.
         // Silence only: a signal would leave a tail (a reverb's) that is heard when the device is added.

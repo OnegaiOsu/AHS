@@ -11,7 +11,8 @@ namespace HSAssist.Server.Playback;
 /// Turns the project into the arrangement the plug-in host plays. What a hit sounds like follows the osu! export,
 /// which is the reference: its sample cut to its box (2 ms fade at a cut end), pitched, through the lane's devices,
 /// then its pan and its volume (the automation and the export's velocity steps on osu!'s volume curve). The lane's
-/// group and Main follow on the sum, as in a DAW (the export runs their devices on each sound by itself).
+/// group and Main follow on the sum, as in a DAW (the export runs their devices on each sound by itself). The devices'
+/// automated parameters go along as curves: they move all the time, not only where a hit starts.
 /// </summary>
 internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rate, ChainFile chains, AutomationFile automation)
 {
@@ -37,18 +38,16 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
 
     private readonly List<TrackGroup> _groups = [];
     private readonly LaneChain _main = chains.Of(MainTrack.Id);
-    private HashSet<string> _mainActive = [];
     private readonly Dictionary<string, bool> _exists = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Path, double Gain), string> _decoded = [];
     private readonly Dictionary<string, HashSet<double>> _pitches = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>A lane's chain and what it automates, looked up once for its thousands of hits.</summary>
-    private sealed record Lane(int Index, LaneChain Chain, bool Instrument, bool OwnChain, HashSet<string> Active, string? Bus, HashSet<string> BusActive, SampleTrim? Box, bool Automated);
+    /// <summary>A lane's chain and group, looked up once for its thousands of hits.</summary>
+    private sealed record Lane(int Index, LaneChain Chain, bool Instrument, bool OwnChain, string? Bus, SampleTrim? Box);
 
     public LiveArrangement Build()
     {
         if (Solo is null) _groups.AddRange(TrackGroups.Load(p));
-        if (Solo is null) _mainActive = [.. _main.Active.Select(d => d.Id)];
         var settings = OsuEndpoints.SettingsOf(p);
         var clips = ClipEndpoints.Load(p);
         var lanes = new List<LiveLane>();
@@ -65,9 +64,9 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         SongFile = song;
         Midi(lanes, hits, stems);
         var buses = _groups.Where(g => lanes.Any(l => l.Group == g.Key))
-            .Select(g => new LiveGroup(g.Key, [.. chains.Of(g.Key).Devices.Where(LaneChain.Installed).Select(Live)])).ToList();
+            .Select(g => new LiveGroup(g.Key, [.. chains.Of(g.Key).Devices.Where(LaneChain.Installed).Select(Live)], Curves(g.Key, chains.Of(g.Key)))).ToList();
         return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses,
-                                   new LiveGroup(MainTrack.Id, Solo is null ? [.. _main.Devices.Where(LaneChain.Installed).Select(Live)] : []));
+                                   new LiveGroup(MainTrack.Id, Solo is null ? [.. _main.Devices.Where(LaneChain.Installed).Select(Live)] : [], Solo is null ? Curves(MainTrack.Id, _main) : null));
     }
 
     private static LiveDevice Live(ChainDevice d) => new(d.Id, d.Path, d.ClassId, d.State, d.Bypass);
@@ -75,38 +74,28 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     private Lane Describe(string id, int index, SampleTrim? box = null)
     {
         var chain = chains.Of(id);
-        var active = chain.Active.Select(d => d.Id).ToHashSet();
-        bool effects = active.Count > 0, instrument = chain.Instrument is { Bypass: false } i && LaneChain.Installed(i);
-        if (instrument) active.Add(chain.Instrument!.Id);
-        string? group = TrackGroups.Of(_groups, id)?.Key;
-        var bus = group is null ? [] : chains.Of(group).Active.Select(d => d.Id).ToHashSet();
-        bool automated = (active.Count > 0 && automation.Devices.ContainsKey(id)) || (bus.Count > 0 && automation.Devices.ContainsKey(group!))
-                         || (_mainActive.Count > 0 && automation.Devices.ContainsKey(MainTrack.Id));
-        return new Lane(index, chain, instrument, effects || instrument, active, group, bus, box, automated);
+        bool instrument = chain.Instrument is { Bypass: false } i && LaneChain.Installed(i);
+        return new Lane(index, chain, instrument, chain.Active.Count > 0 || instrument, TrackGroups.Of(_groups, id)?.Key, box);
     }
 
-    /// <summary>The plug-in parameters a hit sets: its lane's devices', its group's and Main's (null: none automated).</summary>
-    private Dictionary<string, double>? Parameters(string id, Lane lane, double time)
+    /// <summary>The automated parameters of the devices that run on a lane, group or Main (a hand on a control overrides its curve). Null: none.</summary>
+    private List<LiveCurve>? Curves(string owner, LaneChain chain)
     {
-        if (!lane.Automated) return null;
-        Dictionary<string, double>? values = null;
-        void Take(string owner, HashSet<string> active)
-        {
-            if (active.Count == 0 || !automation.Devices.ContainsKey(owner)) return;
-            foreach (var (key, value) in automation.DeviceValuesAt(owner, time))
-                if (active.Contains(key[..Math.Max(0, key.IndexOf(':'))])) (values ??= [])[key] = value;
-        }
-        Take(id, lane.Active);
-        if (lane.Bus is { } bus) Take(bus, lane.BusActive);
-        Take(MainTrack.Id, _mainActive);
-        return values;
+        if (!automation.Devices.TryGetValue(owner, out var own)) return null;
+        var running = chain.Active.Select(d => d.Id).ToHashSet();
+        if (chain.Instrument is { Bypass: false } i && LaneChain.Installed(i)) running.Add(i.Id);
+        List<LiveCurve> curves = [];
+        foreach (var (key, curve) in own.OrderBy(c => c.Key, StringComparer.Ordinal))
+            if (key.Split(':') is [var device, var parameter] && uint.TryParse(parameter, out uint id) && running.Contains(device)
+                && curve.Points.Count > 0 && !automation.Overridden.Contains(AutomationFile.DeviceKeyOf(owner, key)))
+                curves.Add(new(device, id, [.. curve.Points.Select(x => x.Time)], [.. curve.Points.Select(x => x.Value)],
+                               [.. curve.Points.Select((x, at) => (x.Hold, at)).Where(x => x.Hold).Select(x => x.at)], curve.Step));
+        return curves.Count > 0 ? curves : null;
     }
 
     /// <summary>A hit's level: the lane's and Main's volume automation and its velocity step, on osu!'s volume curve (as the export's green lines carry it).</summary>
     internal static float Amplitude(double laneVolume, double mainVolume, double velocityStep) =>
         (float)AudioVolume.ToAmplitude(Math.Clamp(laneVolume / 100 * mainVolume / 100 * velocityStep, 0, 1));
-
-    internal static (float L, float R) Balance(double pan) => ((float)Math.Min(1, 1 - pan), (float)Math.Min(1, 1 + pan));
 
     private void Drums(List<LiveLane> lanes, List<LiveHit> hits, Dictionary<string, SampleTrim> clips, OsuEndpoints.OsuSettings settings)
     {
@@ -116,7 +105,8 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             var lane = Describe(id, lanes.Count, clips.GetValueOrDefault(id));
             known.TryAdd(id, lane);
             lanes.Add(new LiveLane(id, [.. lane.Chain.Devices.Where(LaneChain.Installed).Select(Live)],
-                                   lane.Chain.Instrument is { } i && LaneChain.Installed(i) ? Live(i) : null, lane.Chain.Note, lane.Chain.LengthSeconds, lane.Bus));
+                                   lane.Chain.Instrument is { } i && LaneChain.Installed(i) ? Live(i) : null, lane.Chain.Note, lane.Chain.LengthSeconds, lane.Bus,
+                                   Curves: Curves(id, lane.Chain)));
         }
         if (mix.Mode == "original") return;
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
@@ -133,16 +123,15 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             AutomationValues own = automation.At(id, time), main = automation.At(MainTrack.Id, time);
             var values = MainTrack.Combine(own, main);
             float volume = Amplitude(own.Volume, main.Volume, OsuEndpoints.Step(hit.Velocity, settings.VelocitySteps));
-            var parameters = Parameters(id, lane, time);
             // With devices on the lane, the pan and the volume come after them, as osu! plays the finished file (a limiter must
             // not undo the volume, a stereo reverb is panned whole). Without, each hit carries its own: one ringing keeps it.
-            var (left, right) = Balance(values.Pan);
+            var (left, right) = HSAssist.Core.Audio.PanLaw.Gains(values.Pan);
             float gain = lane.OwnChain ? 1 : volume, post = lane.OwnChain ? volume : 1;
             var (voiceL, voiceR) = lane.OwnChain ? (gain, gain) : (gain * left, gain * right);
             var (panL, panR) = lane.OwnChain ? (left, right) : (1f, 1f);
             void Add(string? sample, int start, int end, double step, float level, int fadeIn, int fadeOut) =>
                 hits.Add(new(time, lane.Index, sample, start, end, voiceL * level, voiceR * level, step, (float)(lane.Instrument ? lane.Chain.Velocity : hit.Velocity),
-                             parameters, PostGain: post, PanL: panL, PanR: panR, FadeIn: fadeIn, FadeOut: fadeOut));
+                             PostGain: post, PanL: panL, PanR: panR, FadeIn: fadeIn, FadeOut: fadeOut));
 
             IReadOnlyList<string> files;
             var box = lane.Box;
@@ -227,17 +216,16 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             }
             var lane = Describe(track.Lane, lanes.Count);
             if (lane.Chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
-            lanes.Add(new LiveLane(track.Lane, [.. lane.Chain.Devices.Where(LaneChain.Installed).Select(Live)], Live(instrument), Group: lane.Bus));
+            lanes.Add(new LiveLane(track.Lane, [.. lane.Chain.Devices.Where(LaneChain.Installed).Select(Live)], Live(instrument), Group: lane.Bus, Curves: Curves(track.Lane, lane.Chain)));
             if (track.Muted) continue;
             foreach (var n in MidiTracks.Played(track))
             {
-                // The track's automation as a lane's: volume and pan after its devices, pitch in whole semitones, and its
-                // devices' and instrument's parameter curves; Main's on top.
+                // The track's automation as a lane's: volume and pan after its devices, and pitch in whole semitones; Main's on top.
                 AutomationValues own = automation.At(track.Lane, n.Time), main = automation.At(MainTrack.Id, n.Time);
                 var values = MainTrack.Combine(own, main);
-                var (left, right) = Balance(Solo is null ? values.Pan : own.Pan);
+                var (left, right) = HSAssist.Core.Audio.PanLaw.Gains(Solo is null ? values.Pan : own.Pan);
                 int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
-                hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, (float)n.Velocity, Parameters(track.Lane, lane, n.Time), pitch, n.Length,
+                hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, (float)n.Velocity, pitch, n.Length,
                              PostGain: Amplitude(own.Volume, Solo is null ? main.Volume : 100, 1), PanL: left, PanR: right));
             }
         }
@@ -245,21 +233,19 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
 
     /// <summary>
     /// A frozen track: its audio on its lane, so its fader, its group's devices and Main work on it as on the instrument.
-    /// Main's volume and pan automation, and its group's and Main's automated devices, still follow its notes.
+    /// Main's volume and pan automation still follow its notes.
     /// </summary>
     private void Frozen(MidiTrack track, string file, List<LiveLane> lanes, List<LiveHit> hits)
     {
         var lane = Describe(track.Lane, lanes.Count);
         lanes.Add(new LiveLane(track.Lane, [], Group: lane.Bus, Audio: track.Muted ? null : Decoded(file, 1)));
         bool moves = automation.Lanes.ContainsKey(MainTrack.Id) || automation.Pans.ContainsKey(MainTrack.Id);
-        lane = lane with { Active = [], Automated = lane.Automated };
-        if (track.Muted || (!moves && !lane.Automated)) return;
+        if (track.Muted || !moves) return;
         foreach (var n in MidiTracks.Played(track))
         {
             AutomationValues own = automation.At(track.Lane, n.Time), main = automation.At(MainTrack.Id, n.Time);
-            var (left, right) = Balance(main.Pan);
-            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, Parameters(track.Lane, lane, n.Time),
-                         PostGain: Amplitude(own.Volume, main.Volume, 1) / Amplitude(own.Volume, 100, 1), PanL: left, PanR: right));
+            var (left, right) = HSAssist.Core.Audio.PanLaw.Gains(main.Pan);
+            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, PostGain: Amplitude(own.Volume, main.Volume, 1) / Amplitude(own.Volume, 100, 1), PanL: left, PanR: right));
         }
     }
 

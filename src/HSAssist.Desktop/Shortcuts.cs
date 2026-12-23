@@ -22,6 +22,7 @@ public static class Shortcuts
     [
         ("Playing", [
             E("Space", "Play or stop", "case Key.Space when _studio.Project is not null"),
+            E("Ctrl+Space", "Play from the playhead and, when it stops, put the playhead back where it was", "comeBack: e.KeyModifiers == KeyModifiers.Control"),
             E("Home", "Back to the start", "case Key.Home when _studio.Project is not null"),
             E("Esc", "Clear the selection; with none, stop playing", "case Key.Escape when _studio.Project is not null && _studio.PlayingOrStarting", "case Avalonia.Input.Key.Escape: Editing.Select(null, null)"),
             E("O", "Metronome on or off", "case Key.O when !ctrl && _studio.Project is not null"),
@@ -48,7 +49,7 @@ public static class Shortcuts
             E("Shift+wheel (or sideways)", "Scroll the song; a plain wheel over the ruler scrolls it too, over the lanes it scrolls them", "e.KeyModifiers.HasFlag(KeyModifiers.Shift) || Math.Abs(e.Delta.X)"),
             E("Alt+wheel", "Height of the track under the pointer (or drag a head's bottom edge)", "// Alt+wheel: the height of the track under the pointer."),
             E("G", "Show or hide the stems' waveforms behind the lanes (the transport's waveform switch): each lane over its own stem, MIDI tracks over the song without drums", "case Avalonia.Input.Key.G when !ctrl"),
-            E("A", "Show or hide the focused lane's (or Main's) automation row", "case Avalonia.Input.Key.A when !ctrl"),
+            E("A", "Show or hide the focused lane's (or Main's) automation row. While it shows, a knob turned in a plug-in's window comes up on it, and is recorded while the song plays", "case Avalonia.Input.Key.A when !ctrl"),
             E("Ctrl+Alt+B", "Show or hide the browser", "ctrl && alt && e.Key == Avalonia.Input.Key.B"),
             E("Ctrl+Alt+3 / Ctrl+Alt+4", "Show the clip view / the device view (again: hide the detail view); View > Timing opens the timing editor", "e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4"),
             E("Tab", "Switch the detail view between clip and devices", "e.Key == Avalonia.Input.Key.Tab && !ctrl"),
@@ -59,7 +60,9 @@ public static class Shortcuts
             E("Ctrl+Shift+T", "New MIDI track", "case Avalonia.Input.Key.T when ctrl && shift"),
             E("Ctrl+R", "Rename the selected lane", "case Avalonia.Input.Key.R when ctrl && !shift"),
             E("Q", "Use the browser's sample on the selected lane", "e.Key == Avalonia.Input.Key.Q && !ctrl"),
-            E("Drag a lane's head", "Move the lane up or down (one undo step)", "OnHeadsPressed"),
+            E("Drag a track's head", "Move the track (or every selected one) up or down, audio and MIDI alike (one undo step)", "OnHeadsPressed"),
+            E("Ctrl+click / Shift+click a head", "Select more tracks: one by one / everything up to it", "Editing.PickAlso(key)", "Editing.PickTo(key,"),
+            E("Ctrl+G / Ctrl+Shift+G", "Group the selected tracks (audio and MIDI together) / ungroup", "case Avalonia.Input.Key.G when ctrl: GroupSelected()", "case Avalonia.Input.Key.G when ctrl && shift: UngroupSelected()"),
             E("Click a lane's number / colour strip", "Track on or off (mute) / its colour", "\"Track on/off\""),
             E("Double-click a name", "Rename the lane or MIDI track", "laneName.DoubleTapped"),
             E("Double-click a volume or pan box", "Back to its default", "if (e.ClickCount == 2) { TakeOver(); Set(_default)"),
