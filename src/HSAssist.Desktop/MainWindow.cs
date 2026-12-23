@@ -580,7 +580,7 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(gear, "Settings (Ctrl+,)");
         gear.Click += (_, _) => settings();
         ToolTip.SetTip(_tempo, "Tempo, from the project's timing");
-        ToolTip.SetTip(_position, "Bar . beat . sixteenth");
+        ToolTip.SetTip(_position, "Bar . beat . 1/4 of the beat");
         // Three groups; the middle one stays centred in the window while the sides leave room for it,
         // and when they do not it sits beside them. Narrower still, the secondary items drop out in
         // turn (see Fit), so the groups never overlap.

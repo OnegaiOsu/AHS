@@ -79,7 +79,7 @@ public static class Shortcuts
             E("B", "Draw mode on or off (the pencil in the top bar): draw hits on the lanes and notes in the piano roll", "case Avalonia.Input.Key.B when !ctrl"),
             E("Click / drag on a lane in Draw mode", "Add a hit / place one on every grid cell", "case HSAssist.Server.LaneClick.Add:"),
             E("Click or right-click a hit in Draw mode", "Remove it", "case HSAssist.Server.LaneClick.Remove:"),
-            E("Ctrl+1 / 2 / 3 / 4 / 5", "Grid finer, coarser, triplets, snap on or off, follow the zoom", "Editing.GridKey(e.Key - Avalonia.Input.Key.D0)"),
+            E("Ctrl+1 / 2 / 3 / 4 / 5", "Grid finer, coarser, triplets (1/3, 1/6, 1/12), snap on or off, follow the zoom", "Editing.GridKey(e.Key - Avalonia.Input.Key.D0)"),
             E("Ctrl+U", "Quantise the hits in the time selection (none: the focused lane, whole song); in the piano roll, the selected notes", "case Avalonia.Input.Key.U when ctrl: Quantise()", "case Key.U when ctrl:"),
             E("Ctrl+C / X / V", "Copy, cut, paste (at the selection, else the start point); on a MIDI track the selected clip", "case Avalonia.Input.Key.C when ctrl: Say(Editing.Copy())", "case Avalonia.Input.Key.X when ctrl: Say(Editing.Cut())", "case Avalonia.Input.Key.V when ctrl: Say(Editing.Paste"),
             E("Ctrl+D", "Duplicate the selection (or the selected clip) right after itself", "case Avalonia.Input.Key.D when ctrl:"),

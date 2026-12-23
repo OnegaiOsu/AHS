@@ -168,7 +168,7 @@ public sealed class PianoRoll : SkiaControl
             if (_editing.FixedDivision > 0) return Math.Max(1, _editing.Division(Grid));
             int d = 1;
             while (d < 16 && BeatPixels / (d * 2) >= 9) d *= 2;
-            return _editing.Triplets ? Math.Max(1, d * 3 / 2) : d;
+            return GridNames.Steps(d, _editing.Triplets);
         }
     }
 

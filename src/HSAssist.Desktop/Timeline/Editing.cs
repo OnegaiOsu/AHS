@@ -152,7 +152,7 @@ public sealed class Editing(Studio studio, TimelineView view)
     public int Division(BeatGrid grid)
     {
         int d = FixedDivision > 0 ? FixedDivision : Math.Max(1, view.Division(grid));
-        return Triplets ? d * 3 / 2 : d;
+        return GridNames.Steps(d, Triplets);
     }
 
     public double SnapTime(double t)
@@ -164,8 +164,8 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     /// <summary>Ctrl+1 narrower, Ctrl+2 wider, Ctrl+3 triplets, Ctrl+4 snap on or off, Ctrl+5 back to following the zoom.</summary>
     /// <summary>
-    /// The grid as picked on a grid bar: cells per beat (0: follows the zoom; 1 = 1/4, 2 = 1/8,
-    /// 4 = 1/16, 8 = 1/32) and triplets (1/8T, 1/16T, 1/32T; a quarter has none).
+    /// The grid as picked on a grid bar: cells per beat (0: follows the zoom; 1 = 1/1, 2 = 1/2,
+    /// 4 = 1/4, 8 = 1/8) and triplets (1/3, 1/6, 1/12; a whole beat has none).
     /// </summary>
     public void SetGrid(int fixedDivision, bool triplets, bool snap)
     {
@@ -187,7 +187,7 @@ public sealed class Editing(Studio studio, TimelineView view)
             case 5: FixedDivision = 0; break;
         }
         Changed?.Invoke();
-        string cells = FixedDivision > 0 ? $"1/{FixedDivision * 4}{(Triplets ? "T" : "")}" : $"follows the zoom{(Triplets ? ", triplets" : "")}";
+        string cells = FixedDivision > 0 ? GridNames.PerBeat(GridNames.Steps(FixedDivision, Triplets)) : $"follows the zoom{(Triplets ? ", triplets" : "")}";
         return $"Grid {cells}, snap {(Snap ? "on" : "off")}";
     }
 

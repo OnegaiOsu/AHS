@@ -328,19 +328,19 @@ public static class Smoke
         bool opened = view.Detail.Body is Midi.PianoRollView prv && prv.ClipId == "c9";
         Check($"a second clip opens as its own in the piano roll ({(view.Detail.Body as Midi.PianoRollView)?.ClipId ?? "none"})", opened);
         midi.Selected = (track.Id, "c1");
-        // Grid bar: 1/16 then 1/8T, back to Auto; Ctrl+U on the clip's notes.
+        // Grid bar: 1/4 then 1/3, back to Auto; Ctrl+U on the clip's notes.
         view.Timeline.Editing.SetGrid(4, false, true);
         int sixteenth = view.Timeline.Editing.Division(p.Grid);
         view.Timeline.Editing.SetGrid(2, true, true);
         int eighthTriplet = view.Timeline.Editing.Division(p.Grid);
         view.Timeline.Editing.SetGrid(0, false, true);
-        Check($"grid 1/16 = {sixteenth} cells a beat, 1/8T = {eighthTriplet}", sixteenth == 4 && eighthTriplet == 3);
+        Check($"grid 1/4 = {sixteenth} cells a beat, 1/3 = {eighthTriplet}", sixteenth == 4 && eighthTriplet == 3);
         midi.SetClip(track.Id, midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1") with { Notes = [new(0.013, 0.1, 60, 0.8), new(bar / 2 - 0.02, 0.1, 64, 0.8)] });
         view.Timeline.Editing.SetGrid(4, false, true);
         view.Timeline.Key(new Avalonia.Input.KeyEventArgs { Key = Avalonia.Input.Key.U, KeyModifiers = Avalonia.Input.KeyModifiers.Control });
         var q = midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes;
         view.Timeline.Editing.SetGrid(0, false, true);
-        Check($"Ctrl+U on the clip: notes at {string.Join(", ", q.Select(n => $"{n.Time * 1000:0.0} ms"))} (1/16 = {beatLen / 4 * 1000:0.0} ms)",
+        Check($"Ctrl+U on the clip: notes at {string.Join(", ", q.Select(n => $"{n.Time * 1000:0.0} ms"))} (1/4 = {beatLen / 4 * 1000:0.0} ms)",
               Math.Abs(q[0].Time) < 0.001 && Math.Abs(q[1].Time - bar / 2) < 0.001);
         // The grid's beats and times must be inverses (a line and a snapped note meet), and bars evenly spaced.
         double worst = 0, worstBeat = 0;
