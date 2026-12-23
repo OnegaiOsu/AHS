@@ -44,6 +44,7 @@ public static class Icons
         ["plus"] = new("M8 3.5v9 M3.5 8h9", false),
         ["fit"] = new("M2.5 8h11 M5 5.5L2.5 8 5 10.5 M11 5.5l2.5 2.5-2.5 2.5", false),
         ["snap"] = new("M3.25 2.75h3V8a1.75 1.75 0 0 0 3.5 0V2.75h3V8a4.75 4.75 0 0 1-9.5 0z M3.25 5.5h3 M9.75 5.5h3", false),
+        ["fold"] = new("M2.5 3.5h11 M2.5 12.5h11 M8 4.75v2.5 M6.5 6l1.5 1.5L9.5 6 M8 11.25v-2.5 M6.5 10L8 8.5 9.5 10", false),
         ["hear"] = new("M2.5 6.25v3.5h2.25l3.5 3V3.25l-3.5 3z M10.75 5.75a3 3 0 0 1 0 4.5 M12.75 3.75a5.75 5.75 0 0 1 0 8.5", false),
         ["draw"] = new("M3 13l.75-2.75 7.5-7.5a1.4 1.4 0 0 1 2 2l-7.5 7.5z M9.75 4.25l2 2", false),
         ["automation"] = new("M2.5 11.5l3.5-4.5 3 2.5 4.5-6 M6 7a1 1 0 1 1 0 .01 M9 9.5a1 1 0 1 1 0 .01", false),
@@ -55,6 +56,8 @@ public static class Icons
         ["chord"] = new("M4 4.5h6.5 M4 8h8.5 M4 11.5h5 M2.5 4.5h.01 M2.5 8h.01 M2.5 11.5h.01", false),
         ["warning"] = new("M8 2.5l6 10.75H2z M8 6.75v2.75 M8 11.25v.01", false),
         ["check"] = new("M3 8.5l3 3 7-7", false),
+        ["window"] = new("M2.5 3.5h11v9h-11z M2.5 6.25h11", false),
+        ["save"] = new("M8 2.5V10 M5.25 7.25L8 10l2.75-2.75 M3 9.25v3.25a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V9.25", false),
         ["timing"] = new("M2.75 3v10 M6.25 3v10 M9.75 3v10 M13.25 3v10 M1.75 8h12.5", false),
     };
 
@@ -85,6 +88,14 @@ public static class Icons
         result.HorizontalAlignment = HorizontalAlignment.Center;
         result.VerticalAlignment = VerticalAlignment.Center;
         return result;
+    }
+
+    /// <summary>The icon drawn at the origin, 16 px square, in a control that draws itself.</summary>
+    internal static void Draw(DrawingContext context, string name, IBrush brush)
+    {
+        var glyph = Glyphs[name];
+        if (!Parsed.TryGetValue(name, out var geometry)) Parsed[name] = geometry = Geometry.Parse(glyph.Data);
+        context.DrawGeometry(glyph.Filled ? brush : null, glyph.Filled ? null : new Pen(brush, 1.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geometry);
     }
 
     /// <summary>An icon and a label side by side, as a button's content.</summary>

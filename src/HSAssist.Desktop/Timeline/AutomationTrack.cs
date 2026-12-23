@@ -9,21 +9,43 @@ using SkiaSharp;
 
 namespace HSAssist.Desktop.Timeline;
 
-/// <summary>What an automation lane edits: the lane's mixer parameter, or one automated plug-in parameter ("deviceId:parameterId").</summary>
+/// <summary>What an automation lane edits: the lane's mixer parameter, or one plug-in parameter ("deviceId:parameterId").</summary>
 public sealed class AutomationTarget
 {
-    public AutomationParameter Parameter { get; set; } = AutomationParameter.Volume;
-    /// <summary>Null: the mixer; else a device curve's key.</summary>
-    public string? DeviceKey { get; set; }
+    private string? _key, _waiting;
+    private bool _none;
 
-    /// <summary>A plug-in's knob turned while the lane shows its automation: its name, the value it stands at, and how many steps it has (0: it slides).</summary>
+    public AutomationParameter Parameter { get; set; } = AutomationParameter.Volume;
+    /// <summary>Null: the mixer; else a device curve's key. Setting it shows it.</summary>
+    public string? DeviceKey { get => _key; set { _key = value; _waiting = null; _none = false; if (value is not null) Last[AutomationMenu.DeviceOf(value)] = value; } }
+    /// <summary>No curve shown (Live's None): the track's hits are edited under the open header.</summary>
+    public bool None { get => _none; set { _none = value; if (value) _key = _waiting = null; } }
+    /// <summary>A device picked whose control is still to be picked (its id).</summary>
+    public string? Waiting { get => _waiting; set { _waiting = value; if (value is not null) { _key = null; _none = false; } } }
+    /// <summary>Whether a curve is shown and edited.</summary>
+    public bool Shows => !_none && _waiting is null;
+    /// <summary>Live's "Show automated parameters only": both choosers as one list of the controls with a curve.</summary>
+    public bool AutomatedOnly { get; set; }
+    /// <summary>The control shown last, by device (the mixer's by its name).</summary>
+    public Dictionary<string, string> Last { get; } = new(StringComparer.Ordinal);
+    /// <summary>Steps set before there is a curve to keep them, by control.</summary>
+    public Dictionary<string, double> Steps { get; } = new(StringComparer.Ordinal);
+    /// <summary>What <see cref="Steps"/> knows the shown control by.</summary>
+    public string Id => _key ?? Parameter.ToString();
+
+    /// <summary>
+    /// A device's control shown without a curve of its own (turned in the plug-in's window, or picked in the menus): its name,
+    /// the value it stands at, and how many steps it has (0: it slides).
+    /// </summary>
     public sealed record Knob(string Label, double Value, int Steps)
     {
+        /// <summary>Picked, not turned: a curve drawn for it gets the coarser step of drawn curves (each value is another exported file).</summary>
+        public bool Drawn { get; init; }
         /// <summary>What a curve made for it is rounded to.</summary>
-        public double Step => AutomationFile.StepFor(Steps);
+        public double Step => Drawn && Steps == 0 ? AutomationFile.DefaultDeviceStep : AutomationFile.StepFor(Steps);
     }
 
-    /// <summary>The knobs turned so far, by key: one without a curve is shown as a line at its value.</summary>
+    /// <summary>These controls, by key: one without a curve is shown as a line at its value.</summary>
     public Dictionary<string, Knob> Knobs { get; } = new(StringComparer.Ordinal);
 
     /// <summary>The curve as it is being recorded (a hand is on the knob while the song plays).</summary>
@@ -32,8 +54,8 @@ public sealed class AutomationTarget
 
 /// <summary>
 /// An automation lane under a track (A shows them): the curve on the same timeline as the hits. Click
-/// adds a point (on the grid), drag moves it, Shift+drag draws, right-click deletes, double-click
-/// switches a point between a step and a slide. The dots are the value each hit takes, rounded to
+/// adds a point (on the grid), drag moves it, Shift+drag draws, right-click opens its menu (edit its value,
+/// delete it), double-click switches a point between a step and a slide. The dots are the value each hit takes, rounded to
 /// the curve's step. Saved to automation.json at once (live playback follows it).
 /// </summary>
 public sealed class AutomationTrack(Studio studio, TimelineView view, Editing editing, string lane, AutomationTarget target) : SkiaControl
@@ -58,11 +80,11 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         {
             var c = file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(key);
             var knob = target.Knobs.GetValueOrDefault(key);
-            return ([.. c?.Points ?? []], c?.Step ?? knob?.Step ?? AutomationFile.DefaultDeviceStep, 0, 1, c?.Default ?? knob?.Value ?? 0.5);
+            return ([.. c?.Points ?? []], c?.Step ?? (target.Steps.TryGetValue(key, out double own) ? own : knob?.Step ?? AutomationFile.DefaultDeviceStep), 0, 1, c?.Default ?? knob?.Value ?? 0.5);
         }
         var (min, max, def, step) = AutomationFile.Range(target.Parameter);
         var curve = file.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter);
-        return ([.. curve?.Points ?? []], curve?.Step ?? step, min, max, def);
+        return ([.. curve?.Points ?? []], curve?.Step ?? (target.Steps.TryGetValue(target.Id, out double set) ? set : step), min, max, def);
     }
 
     /// <summary>Puts this track's curve into a file (points in time order).</summary>
@@ -113,16 +135,24 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         InvalidateVisual();
     }
 
+    /// <summary>A point is being dragged or the curve drawn.</summary>
+    public bool Editing => _drag >= 0;
+
+    /// <summary>The step the shown curve's values are rounded to (0: none).</summary>
+    public double Step => Curve(AutomationFile.Shared(FilePath)).Step;
+
     public void SetStep(double step)
     {
+        step = Math.Max(0, step);
         var (points, now, _, _, _) = Curve(AutomationFile.Shared(FilePath));
-        if (points.Count > 0 && Math.Abs(now - step) > 1e-9) Save(points, Math.Max(0, step));       // showing another curve's step is no edit
+        target.Steps[target.Id] = step;       // for the curve that is still to be drawn
+        if (points.Count > 0 && Math.Abs(now - step) > 1e-9) Save(points, step);
+        else InvalidateVisual();
     }
-    public void Clear() => Save([]);
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
-        if (studio.Project is not { } p) return null;
+        if (studio.Project is not { } p || !target.Shows) return null;
         var (points, step, min, max, def) = Curve(_dragFile ?? AutomationFile.Shared(FilePath));
         bool recording = target.Recording is { } take && take.Key == target.DeviceKey;
         if (recording) points = target.Recording!.Value.Points;
@@ -133,7 +163,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         bool device = target.DeviceKey is not null;
         // Which knob it is (the box on the head is too narrow for a plug-in's and a parameter's name), and where it stands while it is turned.
         string? name = target.DeviceKey is not { } shown ? null : AutomationEndpoints.Read(p).Devices.GetValueOrDefault(lane)?.GetValueOrDefault(shown)?.Label ?? target.Knobs.GetValueOrDefault(shown)?.Label;
-        if (name is not null && target.Knobs.GetValueOrDefault(target.DeviceKey!) is { } turned && (recording || points.Count == 0)) name += $"  {turned.Value * 100:0} %";
+        if (name is not null && target.Knobs.GetValueOrDefault(target.DeviceKey!) is { } turned && (recording || points.Count == 0))
+            name += $"  {AutomationMenu.Text(target.Parameter, AutomationMenu.NativeOf(Chains.Read(p).Of(lane), target.DeviceKey), true, turned.Value)}";
         var parameter = target.Parameter;
         return (c, w, h) =>
         {
@@ -210,7 +241,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        if (studio.Project is null) return;
+        if (studio.Project is null || !target.Shows) return;
         var loaded = AutomationFile.Load(FilePath);
         var (points, _, min, max, _) = Curve(loaded);
         var at = e.GetPosition(this);
@@ -219,14 +250,34 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         e.Handled = true;
         if (props.IsRightButtonPressed)
         {
-            if (hit >= 0) { points.RemoveAt(hit); Save(points); }
-            else CurveMenu(points, min, max).Open(this);
+            Menu(points, hit, min, max).Open(this);
             return;
         }
         if (!props.IsLeftButtonPressed) return;
-        if (e.ClickCount == 2 && hit >= 0) { points[hit] = points[hit] with { Hold = !points[hit].Hold }; Save(points); return; }
-        e.Pointer.Capture(this);
-        if (hit >= 0) { _drag = hit; _drawing = false; _dragFile = loaded; return; }
+        if (e.ClickCount != 2) e.Pointer.Capture(this);
+        Press(at, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+    }
+
+    /// <summary>The point pressed on and not moved yet: let go like that, it is deleted (as in Live). And the one a click just deleted.</summary>
+    private Point? _pressed;
+    private AutomationPoint? _clicked;
+
+    /// <summary>
+    /// The left button goes down: on a point, it is picked up (or, on a double-click, holds its value until the next one or no longer);
+    /// elsewhere a point is made.
+    /// </summary>
+    internal void Press(Point at, int clicks, bool draw = false)
+    {
+        var loaded = AutomationFile.Load(FilePath);
+        var (points, _, min, max, _) = Curve(loaded);
+        var clicked = _clicked;
+        _clicked = null;
+        _pressed = null;
+        // The first click of a double-click deleted the point: it comes back.
+        if (clicks == 2 && clicked is { } back) points.Insert(points.FindLastIndex(pt => pt.Time < back.Time) + 1, back);
+        int hit = clicks == 2 && clicked is { } known ? points.IndexOf(known) : PointAt(points, at, min, max);
+        if (clicks == 2 && hit >= 0) { points[hit] = points[hit] with { Hold = !points[hit].Hold }; Save(points); return; }
+        if (hit >= 0) { _drag = hit; _drawing = false; _dragFile = loaded; _pressed = clicks == 1 ? at : null; return; }
         var (t, v) = At(at, min, max);
         points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6);
         // Inserted in time order, after any point at the same time (a stable order: points that share
@@ -234,7 +285,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         int insert = points.FindLastIndex(pt => pt.Time <= t) + 1;
         points.Insert(insert, new AutomationPoint(t, v));
         _drag = insert;
-        _drawing = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        _drawing = draw;
         _dragFile = loaded;
         Save(points);
     }
@@ -242,9 +293,31 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     /// <summary>A whole curve copied (any lane, any parameter): its points and the range its values were in.</summary>
     private static (List<AutomationPoint> Points, double Min, double Max, string What)? _copied;
 
-    /// <summary>Right-click on the curve's empty space: copy this curve, or paste the copied one over it (values carried across ranges).</summary>
-    private ContextMenu CurveMenu(List<AutomationPoint> points, double min, double max)
+    /// <summary>What the lane's head adds to this menu: its clears.</summary>
+    public Func<IEnumerable<Control>>? More { get; set; }
+
+    /// <summary>
+    /// Right-click: on a point, type its value or delete it; anywhere, copy this curve or paste the copied one over it
+    /// (values carried across ranges), and clear envelopes.
+    /// </summary>
+    internal ContextMenu Menu(List<AutomationPoint> points, int hit, double min, double max)
     {
+        var items = new List<Control>();
+        if (hit >= 0)
+        {
+            var point = points[hit];
+            var edit = new MenuItem { Header = "Edit value…" };
+            edit.Click += async (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this) is not Window owner || await Prompt.Ask(owner, "Value of this point", TextOf(point.Value)) is not { } typed) return;
+                SetValue(point, typed);
+            };
+            var delete = new MenuItem { Header = "Delete point" };
+            delete.Click += (_, _) => Save([.. Curve(AutomationFile.Shared(FilePath)).Points.Where(x => x != point)]);
+            var hold = new MenuItem { Header = "Hold value until the next point", ToggleType = MenuItemToggleType.CheckBox, IsChecked = point.Hold };
+            hold.Click += (_, _) => Save([.. Curve(AutomationFile.Shared(FilePath)).Points.Select(x => x == point ? x with { Hold = !x.Hold } : x)]);
+            items.AddRange([edit, hold, delete, new Separator()]);
+        }
         string what = target.DeviceKey ?? target.Parameter.ToString();
         var copy = new MenuItem { Header = $"Copy this curve ({points.Count} points)", IsEnabled = points.Count > 0 };
         copy.Click += (_, _) => _copied = ([.. points], min, max, $"{lane} {what}");
@@ -255,14 +328,39 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             double Map(double v) => max - min < 1e-12 || from.Max - from.Min < 1e-12 ? v : min + (v - from.Min) / (from.Max - from.Min) * (max - min);
             Save([.. from.Points.Select(pt => pt with { Value = Math.Clamp(Map(pt.Value), min, max) })]);
         };
-        return new ContextMenu { ItemsSource = new[] { copy, paste } };
+        items.AddRange([copy, paste]);
+        if (More?.Invoke().ToList() is { Count: > 0 } more) { items.Add(new Separator()); items.AddRange(more); }
+        return new ContextMenu { Classes = { "compact" }, ItemsSource = items };
+    }
+
+    private Osu.Effects.NativeDevices.NativeParameter? Native => AutomationMenu.NativeOf(Chains.Read(studio.Project!).Of(lane), target.DeviceKey);
+    internal string TextOf(double value) => AutomationMenu.Text(target.Parameter, Native, target.DeviceKey is not null, value);
+
+    /// <summary>A point's value as typed, with or without its unit.</summary>
+    internal bool SetValue(AutomationPoint point, string typed)
+    {
+        if (AutomationMenu.Parse(target.Parameter, Native, target.DeviceKey is not null, typed) is not { } value) { studio.Say($"\"{typed}\" is not a value here."); return false; }
+        var points = Curve(AutomationFile.Shared(FilePath)).Points;
+        int at = points.IndexOf(point);
+        if (at < 0) return false;
+        points[at] = point with { Value = value };
+        Save(points);
+        return true;
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
+        Drag(e.GetPosition(this));
+    }
+
+    internal void Drag(Point at)
+    {
         if (_drag < 0 || studio.Project is null) return;
+        // A hand that shakes a little while it clicks does not move the point.
+        if (_pressed is { } from && Math.Abs(at.X - from.X) <= 3 && Math.Abs(at.Y - from.Y) <= 3) return;
+        _pressed = null;
         var (points, _, min, max, _) = Curve(_dragFile ?? AutomationFile.Shared(FilePath));
-        var (t, v) = At(e.GetPosition(this), min, max);
+        var (t, v) = At(at, min, max);
         if (_drawing) { points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6); points.Add(new AutomationPoint(t, v)); Save(points); return; }
         if (_drag >= points.Count) return;
         // As in Live: a point moves between its neighbours and never past them, so points sharing a
@@ -275,87 +373,26 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
-        EndDrag();
+        Release();
         e.Pointer.Capture(null);
+    }
+
+    internal void Release()
+    {
+        if (_pressed is null || _drag < 0) { EndDrag(); return; }
+        (_pressed, int at) = (null, _drag);
+        (_drag, _dragFile) = (-1, null);
+        var points = Curve(AutomationFile.Shared(FilePath)).Points;
+        if (at >= points.Count) return;
+        _clicked = points[at];
+        points.RemoveAt(at);
+        Save(points);
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
+        _pressed = null;
         EndDrag();
         base.OnPointerCaptureLost(e);
-    }
-
-    /// <summary>The automation lane's head: what it edits (Mixer volume, pan or pitch, or an automated plug-in parameter), the step, Clear.</summary>
-    /// <summary>The automation's controls on one line for a lane head (parameter, step, Clear), with the curve drawn over the lane.</summary>
-    public static Control Controls(Studio studio, string lane, AutomationTarget target, AutomationTrack track)
-    {
-        var head = (Border)Head(studio, lane, target, track, SKColors.Transparent);
-        var stack = (StackPanel)((DockPanel)head.Child!).Children[1];
-        var which = (ComboBox)stack.Children[0];
-        var line = (StackPanel)stack.Children[1];
-        var step = line.Children[1];
-        var clear = line.Children[2];
-        stack.Children.Clear();
-        line.Children.Clear();
-        which.Width = 112;
-        which.Height = 20;
-        ((Control)step).Width = 30;
-        ((Control)step).MinWidth = 0;
-        ((Control)clear).MinWidth = 0;
-        if (clear is Button b) { b.Padding = new Thickness(4, 0); b.Content = "Clear"; }
-        ToolTip.SetTip(which, "Automation (A)");
-        return new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3, Height = 20, Children = { which, step, clear } };
-    }
-
-    public static Control Head(Studio studio, string lane, AutomationTarget target, AutomationTrack track, SKColor colour)
-    {
-        var p = studio.Project!;
-        var file = AutomationEndpoints.Read(p);
-        var deviceCurves = file.Devices.GetValueOrDefault(lane)?.ToList() ?? [];
-        var choices = new List<(string Label, AutomationParameter? Parameter, string? Key)>();
-        foreach (var x in Enum.GetValues<AutomationParameter>())
-            choices.Add(($"Mixer: {x}{(file.Lanes.GetValueOrDefault(lane)?.ContainsKey(x) == true ? " •" : "")}", x, null));
-        foreach (var (key, curve) in deviceCurves) choices.Add(($"{curve.Label} •", null, key));
-        foreach (var (key, knob) in target.Knobs)
-            if (!deviceCurves.Any(c => c.Key == key)) choices.Add((knob.Label, null, key));
-        var which = new ComboBox { ItemsSource = choices.Select(c => c.Label).ToList(), Classes = { "compact" }, HorizontalAlignment = HorizontalAlignment.Stretch, Height = 22 };
-        which.SelectedIndex = Math.Max(0, choices.FindIndex(c => target.DeviceKey is { } k ? c.Key == k : c.Parameter == target.Parameter));
-        var step = new NumericUpDown { Minimum = 0, Maximum = 100, FormatString = "0.###", Width = 70, Classes = { "compact" }, MinHeight = 0, Height = 20, ShowButtonSpinner = false };
-        void ShowStep()
-        {
-            var f = AutomationEndpoints.Read(p);
-            step.Value = (decimal)(target.DeviceKey is { } k ? f.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(k)?.Step ?? target.Knobs.GetValueOrDefault(k)?.Step ?? AutomationFile.DefaultDeviceStep
-                : f.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter)?.Step ?? AutomationFile.Range(target.Parameter).Step);
-            step.Increment = target.DeviceKey is not null ? 0.025m : target.Parameter == AutomationParameter.Volume ? 5 : target.Parameter == AutomationParameter.Pan ? 0.25m : 1;
-        }
-        ShowStep();
-        which.SelectionChanged += (_, _) =>
-        {
-            var c = choices[Math.Max(0, which.SelectedIndex)];
-            target.DeviceKey = c.Key;
-            if (c.Parameter is { } x) target.Parameter = x;
-            ShowStep();
-            track.InvalidateVisual();
-        };
-        step.ValueChanged += (_, _) => track.SetStep((double)(step.Value ?? 0));
-        ToolTip.SetTip(step, "Step");
-        var clear = new Button { Content = "Clear", FontSize = 11, Padding = new Thickness(6, 0), Height = 20, MinHeight = 0 };
-        clear.Click += (_, _) => track.Clear();
-        return new Border
-        {
-            Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1), ClipToBounds = true,
-            Child = new DockPanel
-            {
-                Children =
-                {
-                    new Border { Width = 4, Background = new SolidColorBrush(Color.FromArgb(120, colour.Red, colour.Green, colour.Blue)), [DockPanel.DockProperty] = Dock.Left },
-                    new StackPanel
-                    {
-                        Margin = new Thickness(8, 4, 8, 4), Spacing = 4, VerticalAlignment = VerticalAlignment.Top,
-                        Children = { which, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { new TextBlock { Text = "step", FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center }, step, clear } } },
-                    },
-                },
-            },
-        };
     }
 }

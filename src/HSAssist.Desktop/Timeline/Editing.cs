@@ -81,7 +81,12 @@ public sealed class Editing(Studio studio, TimelineView view)
     public event Action? LaneSelected;
 
     /// <summary>Draw mode (B): a drag on a lane places a hit on every grid cell it crosses.</summary>
-    public bool DrawMode { get; set; }
+    public bool DrawMode
+    {
+        get => _drawMode;
+        set { if (_drawMode == value) return; _drawMode = value; Changed?.Invoke(); }
+    }
+    private bool _drawMode;
     /// <summary>The automation lanes under the tracks (A).</summary>
     /// <summary>Lanes armed for recording (their ● button): their number key records a hit while playing.</summary>
     public HashSet<string> Armed { get; } = new(StringComparer.OrdinalIgnoreCase);

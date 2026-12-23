@@ -26,7 +26,7 @@ public sealed class DragBox : Control
     private bool _moved;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetCursorPos(int x, int y);
+    internal static extern bool SetCursorPos(int x, int y);
     private static readonly Cursor Hidden = new(StandardCursorType.None), Drag = new(StandardCursorType.SizeNorthSouth);
 
     public DragBox(double value, double min, double max, double @default, double perPixel, Func<double, string> format, IBrush fill, string tip)
@@ -84,7 +84,7 @@ public sealed class DragBox : Control
     {
         var r = new Rect(Bounds.Size);
         // A well with the value as a bar (from zero where the range spans it, as pan), the number over it.
-        context.FillRectangle(Look.SunkenBrush, r, 2);
+        context.FillRectangle(Look.FieldBrush, r, 1);
         if (IsEnabled && _max > _min)
         {
             double Frac(double v) => (Math.Clamp(v, _min, _max) - _min) / (_max - _min);
@@ -92,11 +92,11 @@ public sealed class DragBox : Control
             double x0 = r.Width * Math.Min(from, to), x1 = r.Width * Math.Max(from, to);
             context.FillRectangle(_fill, new Rect(x0, 0, Math.Max(x1 - x0, from > 0 ? 1 : 0), r.Height), 2);
         }
-        context.DrawRectangle(new Pen(Look.LineBrush, 1), r.Deflate(0.5), 2);
+        context.DrawRectangle(new Pen(Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
         var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Mono), 10, IsEnabled ? Look.InkBrush : Look.FaintBrush);
         context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
         if (_automated != Automated.None)
-            context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Look.SunkenBrush, 0.8), new Point(4, 4), 2.6, 2.6);
+            context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Look.FieldLineBrush, 0.8), new Point(4, 4), 2.6, 2.6);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

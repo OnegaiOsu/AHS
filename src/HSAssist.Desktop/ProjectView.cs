@@ -13,7 +13,7 @@ public sealed class ProjectView : Grid, IDisposable
     /// browser, the divide, and the arrangement (a lane head and room for its track) across; the
     /// arrangement and the detail view down.
     /// </summary>
-    public const double BrowserMinimum = 200, ArrangementMinimumWidth = 400, ArrangementMinimumHeight = 270, DetailMinimum = 130, DetailDefault = 230;
+    public const double BrowserMinimum = 200, ArrangementMinimumWidth = 400, ArrangementMinimumHeight = 270, DetailMinimum = 130, DetailDefault = 230, DetailTall = 320;
     public const double MinimumWidth = 270 + 4 + ArrangementMinimumWidth;
     public const double MinimumHeight = ArrangementMinimumHeight + 4 + DetailDefault;
 
@@ -51,6 +51,16 @@ public sealed class ProjectView : Grid, IDisposable
         _studio = studio;
         studio.Midi.SelectionChanged += OnClipSelected;
         Detail.Refresh();
+        // A window made lower takes from the detail view once the arrangement is at its least: its foot (the velocities) must not run out of the window.
+        SizeChanged += (_, e) => _detailRow.MaxHeight = Math.Max(DetailMinimum, e.NewSize.Height - ArrangementMinimumHeight - 4);
+        // A tall window opens with a taller detail view: the piano roll shows twice the notes, and the arrangement keeps most of it.
+        void Roomy(object? sender, SizeChangedEventArgs e)
+        {
+            if (e.NewSize.Height <= 0) return;
+            SizeChanged -= Roomy;
+            if (e.NewSize.Height >= 780 && _detailRow.Height.Value == DetailDefault) _detailRow.Height = _detailHeight = new GridLength(DetailTall);
+        }
+        SizeChanged += Roomy;
     }
 
     private readonly Studio _studio;

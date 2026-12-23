@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HSAssist.Osu.Effects;
 using HSAssist.Server;
 
@@ -24,7 +25,8 @@ public sealed class BrowserPanel : DockPanel
     private readonly Func<string?> _lane;
     private readonly Action _changed;
     private readonly TextBox _search = new() { PlaceholderText = "Search samples", Classes = { "compact" }, Height = 24 };
-    private readonly ListBox _samples = new() { Background = Brushes.Transparent };
+    /// <summary>It can hold the keyboard itself, for when none of its rows is the one meant.</summary>
+    private readonly ListBox _samples = new() { Background = Brushes.Transparent, Focusable = true, IsTabStop = false };
     private readonly ListBox _plugins = new() { Background = Brushes.Transparent, IsVisible = false };
     private readonly TreeView _pluginTree = new() { Background = Brushes.Transparent };
     private readonly TextBox _pluginSearch = new() { PlaceholderText = "Search plug-ins", Classes = { "compact" }, Height = 24 };
@@ -59,7 +61,7 @@ public sealed class BrowserPanel : DockPanel
         });
     }
 
-    private static readonly IBrush PlaceOn = Look.AccentSoftBrush;
+    private static readonly IBrush PlaceOn = Look.AccentBrush;
     private DispatcherTimer? _searchDelay, _scanWatch;
 
     private sealed record PluginItem(string Path, string ClassId, string Name, string Detail, bool Instrument)
@@ -116,7 +118,7 @@ public sealed class BrowserPanel : DockPanel
             foreach (var t in new[] { _closestTab, _samplesTab, _pluginsTab })
             {
                 t.Background = t.IsChecked == true ? PlaceOn : Brushes.Transparent;
-                t.Foreground = t.IsChecked == true ? Look.AccentBrush : Look.InkBrush;
+                t.Foreground = t.IsChecked == true ? Look.OnAccentBrush : Look.InkBrush;
             }
         }
         _showTab = showPlugins =>
@@ -137,14 +139,14 @@ public sealed class BrowserPanel : DockPanel
 
         // A recycled row is built with no item while the list changes under it (tabs, search, UI size
         // in quick succession crashed here): such a row is empty until it gets an item.
-        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SampleEntry>((e, _) => e is null ? new Panel() : Row(e.Name, e.Folder, Look.InkBrush));
-        _samples.SelectionChanged += (_, _) => { if (_samples.SelectedItem is SampleEntry e) { _detail.Text = e.Folder; Audition(e); } };
+        _samples.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SampleEntry>((e, _) => e is null ? new Panel() : Row(e.Name, e.Folder));
+        _samples.SelectionChanged += (_, _) => { if (!_filling && _samples.SelectedItem is SampleEntry e) { _detail.Text = e.Folder; Audition(e); } };
         _samples.DoubleTapped += (_, _) => UseSelected();
         _samples.KeyDown += (_, e) =>
         {
-            if (e.Key == Key.Enter) { UseSelected(); e.Handled = true; }
-            else if (e.Key == Key.Escape && studio.Trial is not null) { EndTrial(); e.Handled = true; }
+            if (e.Key == Key.Escape && studio.Trial is not null) { EndTrial(); e.Handled = true; }
         };
+        EnterUses(_samples, () => { UseSelected(); return true; });
         var use = new MenuItem { Header = "Use on the selected lane (Enter)" };
         use.Click += (_, _) => UseSelected();
         var layer = new MenuItem { Header = "Add as a layer (e.g. a sub under a click)" };
@@ -157,15 +159,15 @@ public sealed class BrowserPanel : DockPanel
             _searchDelay.Tick += (_, _) => { _searchDelay!.Stop(); Search(); };
             _searchDelay.Start();
         };
-        _plugins.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<PluginItem>((p, _) => p is null ? new Panel() : Row(p.Name, p.Detail, p.Instrument ? Look.AccentBrush : Look.InkBrush));
+        _plugins.ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<PluginItem>((p, _) => p is null ? new Panel() : Row(p.Name, p.Detail, p.Instrument));
         _plugins.SelectionChanged += (_, _) => { if (_plugins.SelectedItem is PluginItem p) _detail.Text = p.Detail; };
         _pluginTree.SelectionChanged += (_, _) => { if (_pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem p }) _detail.Text = p.Detail; };
         _plugins.DoubleTapped += (_, _) => AddSelectedPlugin();
         _pluginTree.DoubleTapped += (_, _) => { if (_pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem }) AddSelectedPlugin(); };
-        _pluginTree.KeyDown += (_, e) => { if (e.Key == Key.Enter && _pluginTree.SelectedItem is TreeViewItem { Tag: PluginItem }) { AddSelectedPlugin(); e.Handled = true; } };
+        EnterUses(_pluginTree, () => { if (_pluginTree.SelectedItem is not TreeViewItem { Tag: PluginItem }) return false; AddSelectedPlugin(); return true; });
         _pluginSearch.TextChanged += (_, _) => ShowPlugins();
         _closest.IsCheckedChanged += (_, _) => Search();
-        _plugins.KeyDown += (_, e) => { if (e.Key == Key.Enter) { AddSelectedPlugin(); e.Handled = true; } };
+        EnterUses(_plugins, () => { AddSelectedPlugin(); return true; });
         _scan.Click += (_, _) => { studio.Plugins.StartScan(full: false); WatchScan(); };
         ToolTip.SetTip(_scan, "Rescan VST3 plug-ins");
         Search();
@@ -174,10 +176,22 @@ public sealed class BrowserPanel : DockPanel
 
     private readonly Action<bool> _showTab;
 
-    /// <summary>A one-line row: the name, its folder or maker in the tooltip and the footer.</summary>
-    private static TextBlock Row(string name, string detail, IBrush ink)
+    /// <summary>
+    /// Enter on a row of the list uses it (<paramref name="use"/> says whether it did). Caught on the way down: the rows
+    /// take Enter for themselves, so it never came back up to the list. A key in the list's own menu is not the list's.
+    /// </summary>
+    internal static void EnterUses(Control list, Func<bool> use) => list.AddHandler(KeyDownEvent, (_, e) =>
     {
-        var t = new TextBlock { Text = name, FontSize = 12, Foreground = ink, TextTrimming = TextTrimming.CharacterEllipsis };
+        if (e.Key != Key.Enter || e.KeyModifiers != KeyModifiers.None) return;
+        bool onRow = ReferenceEquals(e.Source, list) || e.Source is Visual at && (at.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not null || at.FindAncestorOfType<TreeViewItem>(includeSelf: true) is not null);
+        if (onRow && use()) e.Handled = true;
+    }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+    /// <summary>A one-line row: the name, its folder or maker in the tooltip and the footer.</summary>
+    private static TextBlock Row(string name, string detail, bool instrument = false)
+    {
+        var t = new TextBlock { Text = name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        if (instrument) t.Classes.Add("instrument");      // the MIDI tracks' violet, black when its row is selected
         ToolTip.SetTip(t, detail);
         return t;
     }
@@ -188,9 +202,17 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>The search text (the unattended stress check).</summary>
     public void SetSearch(string text) => _search.Text = text;
 
+    /// <summary>A track as its head names it (a MIDI track's and a group's id say nothing).</summary>
+    private string TrackName(string lane) =>
+        Midi.MidiStore.TrackOf(lane) is { } midi ? _studio.Midi.Track(midi)?.Name ?? lane
+        : lane == HSAssist.Server.Playback.MainTrack.Id ? "Main"
+        : _studio.Project is not { } p ? lane
+        : lane.StartsWith("group:", StringComparison.Ordinal) ? HSAssist.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == lane)?.Name ?? lane
+        : p.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase))?.Name ?? lane;
+
     public void UpdateHint()
     {
-        _hint.Text = _lane() is { } lane ? $"Double-click: use on {lane}" : "";
+        _hint.Text = _lane() is { } lane ? $"Double-click: use on {TrackName(lane)}" : "";
         if (string.IsNullOrWhiteSpace(_search.Text) && _closest.IsChecked == true) Search();      // another lane: its closest sounds
     }
 
@@ -219,11 +241,40 @@ public sealed class BrowserPanel : DockPanel
                 Dispatcher.UIThread.Post(() => { if (run == _searchRun) UpdateHintOnly(); });
             }
             else found = _studio.State.Library.Search(query, extra, 300).ToList();
-            Dispatcher.UIThread.Post(() => { if (run == _searchRun) _samples.ItemsSource = found; });
+            Dispatcher.UIThread.Post(() => { if (run == _searchRun) Fill(found); });
         });
     }
 
-    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Double-click: use on {lane}" : "";
+    /// <summary>
+    /// New rows in the sample list: the highlighted sample stays highlighted (without being played again), and if the
+    /// keyboard was in the list it stays there, so Enter and Esc still answer for a sample being tried. Not if it was
+    /// elsewhere, as in the search box.
+    /// </summary>
+    internal void Fill(List<SampleEntry> found)
+    {
+        bool focused = _samples.IsKeyboardFocusWithin;
+        string? path = (_samples.SelectedItem as SampleEntry)?.Path;
+        _filling = true;
+        try
+        {
+            _samples.ItemsSource = found;
+            _samples.SelectedIndex = path is null ? -1 : found.FindIndex(x => string.Equals(x.Path, path, StringComparison.OrdinalIgnoreCase));
+        }
+        finally { _filling = false; }
+        if (!focused) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            // Clicked or tabbed somewhere else meanwhile: it stays there.
+            if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Control now && now is not TopLevel && !_samples.IsKeyboardFocusWithin) return;
+            int at = _samples.SelectedIndex;
+            if (at >= 0) _samples.ScrollIntoView(at);
+            ((at >= 0 ? _samples.ContainerFromIndex(at) : null) ?? _samples).Focus();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private bool _filling;
+
+    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Double-click: use on {TrackName(lane)}" : "";
 
     /// <summary>
     /// A highlighted sample: while the song plays, heard in place of the selected lane's own (in the
@@ -251,7 +302,9 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>The highlighted sample becomes the selected lane's sample (also Q), or one more layer of it.</summary>
     public void UseSelected(bool addLayer = false)
     {
-        if (_samples.SelectedItem is not SampleEntry e || _lane() is not { } lane || _studio.Project is not { } p) return;
+        // A sample being tried that is not in the list any more (it was filled again) is still the one meant.
+        var e = _samples.SelectedItem as SampleEntry ?? (_studio.Trial is { } t ? new SampleEntry(t.Path, Path.GetFileNameWithoutExtension(t.Path), Path.GetDirectoryName(t.Path) ?? "", []) : null);
+        if (e is null || _lane() is not { } lane || _studio.Project is not { } p) return;
         if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Samples go on drum lanes.", info: true); return; }
         var current = p.LaneSamples(lane).Files;
         p.SetLaneSamples(lane, addLayer ? [.. current.Where(f => !string.Equals(f, e.Path, StringComparison.OrdinalIgnoreCase)), e.Path] : [e.Path]);
@@ -339,7 +392,7 @@ public sealed class BrowserPanel : DockPanel
 
     private static Control Folder(string name) => new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeight.SemiBold };
 
-    private static TreeViewItem Leaf(PluginItem p) => new() { Tag = p, Header = Row(p.Name, p.Detail, p.Instrument ? Look.AccentBrush : Look.InkBrush) };
+    private static TreeViewItem Leaf(PluginItem p) => new() { Tag = p, Header = Row(p.Name, p.Detail, p.Instrument) };
 
     private void WatchScan()
     {

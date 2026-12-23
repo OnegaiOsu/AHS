@@ -6,6 +6,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HSAssist.Core.Audio;
 using HSAssist.Desktop.Timeline;
 using HSAssist.Osu;
@@ -40,6 +41,8 @@ public sealed class DetailPanel : DockPanel
     private readonly ContentControl _body = new();
     /// <summary>What the detail view shows now (the unattended check).</summary>
     public object? Body => _body.Content;
+    /// <summary>What shows brings its own tools for the right end of the title line, and a line about what the pointer is on.</summary>
+    private readonly ContentControl _tools = new() { VerticalAlignment = VerticalAlignment.Center }, _readout = new();
     private readonly TextBlock _title = Look.Label("", 12, FontWeight.SemiBold);
 
     public DetailPanel(Studio studio, Func<TimelinePanel> timeline)
@@ -53,7 +56,14 @@ public sealed class DetailPanel : DockPanel
         _title.Margin = new Thickness(10, 0, 0, 0);
         _title.VerticalAlignment = VerticalAlignment.Center;
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
-        var bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 3), Children = { Selectors, _title } };
+        var bar = new DockPanel { Height = 28, Margin = new Thickness(8, 0) };
+        SetDock(Selectors, Dock.Left);
+        _title.MaxWidth = 260;
+        // In a stack: a line given exactly its own width can still end in an ellipsis.
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Children = { _title } };
+        SetDock(title, Dock.Left);
+        SetDock(_tools, Dock.Right);
+        foreach (var part in new Control[] { Selectors, _tools, title, _readout }) bar.Children.Add(part);
         SetDock(bar, Dock.Top);
         Children.Add(bar);
         Children.Add(_body);
@@ -90,6 +100,14 @@ public sealed class DetailPanel : DockPanel
 
     /// <summary>After the selected lane changed, or the project did.</summary>
     public void Refresh()
+    {
+        Fill();
+        var roll = _body.Content as Midi.PianoRollView;
+        _tools.Content = roll?.Tools;
+        _readout.Content = roll?.Readout;
+    }
+
+    private void Fill()
     {
         _clipTab.IsChecked = !_device && !_timing;
         _deviceTab.IsChecked = _device && !_timing;
@@ -199,6 +217,10 @@ public sealed class ClipView : DockPanel
             if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) { p.SetLaneSamples(lane, [path]); studio.Changed(); timeline.Rebuild(); }
         };
         draw.Click += (_, _) => timeline.Editing.DrawMode = draw.IsChecked == true;
+        // B switches it too.
+        void ShowDraw() => draw.IsChecked = timeline.Editing.DrawMode;
+        AttachedToVisualTree += (_, _) => { timeline.Editing.Changed += ShowDraw; ShowDraw(); };
+        DetachedFromVisualTree += (_, _) => timeline.Editing.Changed -= ShowDraw;
         quantise.Click += (_, _) =>
         {
             double at = timeline.StartPoint();
@@ -278,7 +300,11 @@ public sealed class SampleBox : SkiaControl
             float xs = (float)(start / total * w), xe = (float)(end / total * w);
             c.DrawRect(xs, 0, 2, h, handle);
             c.DrawRect(xe - 2, 0, 2, h, handle);
-            c.DrawText($"{start:0} - {end:0} ms of {total:0} ms", 8, 14, Paints.Small, text);
+            // On a dark plate: the waveform under it is as gold as the text.
+            string span = $"{start:0} - {end:0} ms of {total:0} ms";
+            using var plate = new SKPaint { Color = Paints.Sk(Look.Field, 225) };
+            c.DrawRect(4, 2, Paints.Small.MeasureText(span) + 8, 17, plate);
+            c.DrawText(span, 8, 14, Paints.Small, text);
         };
     }
 
@@ -314,9 +340,8 @@ public sealed class SampleBox : SkiaControl
 
 /// <summary>
 /// The device view: the lane's chain in the order the export renders it (sample → devices → pan).
-/// A panel: on/off, name, move left or right, remove; a plug-in opens its window, lists its
-/// parameters (set one, or A to automate it), saves or loads a .vstpreset; a built-in device shows
-/// its settings. Hear plays the lane's sample through the chain; Re-roll renders anew on export.
+/// A panel: on/off, name, presets (.vstpreset), move left or right, remove; a plug-in opens its window
+/// or unfolds its parameters inside the panel; a built-in device shows its settings. Hear plays the lane's sample through the chain; Re-roll renders anew on export.
 /// </summary>
 public sealed class DeviceView : ScrollViewer
 {
@@ -324,9 +349,12 @@ public sealed class DeviceView : ScrollViewer
     private readonly string _lane;
     private readonly Action _refresh;
     private readonly Func<TimelinePanel> _timeline;
+    /// <summary>How wide the view has room to be: beside the browser, under the timeline.</summary>
+    private readonly Func<double> _room;
 
     public DeviceView(Studio studio, string lane, Action refresh, Func<TimelinePanel> timeline)
     {
+        _room = () => timeline().Bounds.Width;
         _studio = studio;
         _lane = lane;
         _refresh = refresh;
@@ -369,6 +397,7 @@ public sealed class DeviceView : ScrollViewer
         }
         row.Children.Add(actions);
         Content = row;
+        WatchCurves();
     }
 
     /// <summary>The lane's instrument (a MIDI track's, or a drum lane playing a note): on/off, its window, remove.</summary>
@@ -428,12 +457,18 @@ public sealed class DeviceView : ScrollViewer
         left.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index - 1, null); return Task.CompletedTask; });
         right.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index + 1, null); return Task.CompletedTask; });
         remove.Click += (_, _) => Run(() => { Chains.RemoveDevice(p, _lane, d.Id); return Task.CompletedTask; });
+        foreach (var button in new[] { left, right, remove }) button.Classes.Add("flat");
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, [DockPanel.DockProperty] = Dock.Right };
+        var name = new TextBlock { Text = d.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        ToolTip.SetTip(name, d.Name);
+        Control? unfolded = null;
         var title = new DockPanel
         {
             Children =
             {
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, [DockPanel.DockProperty] = Dock.Right, Children = { left, right, remove } },
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { power, new TextBlock { Text = d.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 130 } } },
+                buttons,
+                new Border { Child = power, Margin = new Thickness(0, 0, 6, 0), [DockPanel.DockProperty] = Dock.Left },
+                name,
             },
         };
         var body = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
@@ -444,11 +479,14 @@ public sealed class DeviceView : ScrollViewer
             bool open = _studio.Plugins.IsOpen(PluginService.EditorKey(p.OutDir, _lane, d.Id));
             var window = new Button { Content = open ? "Window open" : "Open window" };
             window.Click += (_, _) => Run(() => Chains.OpenEditor(p, _studio.Plugins, _studio.Engine, _lane, d.Id));
-            var parameters = new Button { Content = "Parameters…" };
-            parameters.Click += (_, _) => _ = ShowParameters(d);
-            var save = new Button { Content = "Save preset" };
+            var shelf = _studio.Parameters.Of(_lane, d.Id);
+            var parameters = new ToggleButton { Content = Icons.WithLabel(shelf.Open ? "fold-open" : "fold-shut", "Parameters", 11), IsChecked = shelf.Open, FontSize = 13 };
+            ToolTip.SetTip(parameters, shelf.Open ? "Fold the parameters" : "Unfold the parameters");
+            parameters.Click += (_, _) => { shelf.Open = !shelf.Open; _refresh(); };
+            if (shelf.Open) unfolded = new ParameterPanel(_studio, _lane, d, _timeline, _room);
+            var save = Icons.On(new Button { Classes = { "flat" } }, "save", "Save preset", 13);
             save.Click += (_, _) => Run(async () => { string file = await Chains.SavePreset(p, _studio.Plugins, _lane, d.Id, null); _studio.Say($"Preset saved: {Path.GetFileName(file)}", info: true, reveal: file); });
-            var load = new Button { Content = "Load preset…" };
+            var load = Icons.On(new Button { Classes = { "flat" } }, "folder", "Load preset…", 13);
             load.Click += async (_, _) =>
             {
                 if (TopLevel.GetTopLevel(this) is not { } top) return;
@@ -457,15 +495,56 @@ public sealed class DeviceView : ScrollViewer
             };
             body.Children.Add(window);
             body.Children.Add(parameters);
-            body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { save, load } });
+            buttons.Children.AddRange([save, load]);
             body.Children.Add(Look.Dim(d.Vendor, 11));
         }
+        buttons.Children.AddRange([left, right, remove]);
+        Control inside = body;
+        if (unfolded is not null)
+        {
+            // Beside the card's own buttons, as Live unfolds a device to the right.
+            body.Width = 118;
+            var beside = new DockPanel();
+            DockPanel.SetDock(body, Dock.Left);
+            beside.Children.Add(body);
+            beside.Children.Add(new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1, 0, 0, 0), Margin = new Thickness(8, 6, 0, 0), Padding = new Thickness(8, 0, 0, 0), Child = unfolded });
+            inside = beside;
+        }
+        DockPanel.SetDock(title, Dock.Top);
         return new Border
         {
-            Width = 260, Background = d.Bypass ? Look.SunkenBrush : Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
+            Width = unfolded is null ? 260 : double.NaN, Background = d.Bypass ? Look.SunkenBrush : Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
             BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1),
-            Child = new StackPanel { Children = { title, body } },
+            Child = new DockPanel { Children = { title, inside } },
         };
+    }
+
+    /// <summary>The unfolded parameters now, by device (the checks).</summary>
+    internal IEnumerable<ParameterPanel> Unfolded => this.GetVisualDescendants().OfType<ParameterPanel>();
+
+    /// <summary>The lane's curves of built-in devices: their boxes are linked to them as the view is built, so one more (or less) builds it anew.</summary>
+    private (string Curves, int Overridden) NativeCurves()
+    {
+        if (_studio.Project is not { } p) return ("", 0);
+        var native = Chains.Read(p).Of(_lane).Devices.Where(LaneChain.IsNative).Select(d => d.Id).ToHashSet();
+        var file = AutomationEndpoints.Read(p);
+        var keys = (file.Devices.GetValueOrDefault(_lane)?.Keys ?? Enumerable.Empty<string>()).Where(k => native.Contains(AutomationMenu.DeviceOf(k))).ToList();
+        return (string.Join('|', keys), keys.Count(k => file.Overridden.Contains(HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, k))));
+    }
+
+    private void WatchCurves()
+    {
+        var built = NativeCurves();
+        void Check()
+        {
+            var now = NativeCurves();
+            // One more overridden is a hand on a box right now: it shows that itself, and must not be taken away under the drag.
+            bool same = now.Curves == built.Curves && now.Overridden >= built.Overridden;
+            built = now;
+            if (!same) Dispatcher.UIThread.Post(() => { if (VisualRoot is not null) _refresh(); });
+        }
+        AttachedToVisualTree += (_, _) => _studio.ProjectChanged += Check;
+        DetachedFromVisualTree += (_, _) => _studio.ProjectChanged -= Check;
     }
 
     /// <summary>A built-in device's settings as fields (saved when one changes).</summary>
@@ -475,7 +554,7 @@ public sealed class DeviceView : ScrollViewer
     /// A built-in device's settings as Live-style boxes (drag, Shift fine, double-click default). Each
     /// automatable one shows Live's dot when it has a curve on this lane (follows it while playing; a
     /// hand on it overrides it until right-click > Re-enable Automation); right-click > Show
-    /// automation opens (or makes) its curve under the lane. On Main, one curve drives every lane.
+    /// automation opens it on the lane. On Main, one curve drives every lane.
     /// </summary>
     private Control NativeSettings(ChainDevice d)
     {
@@ -507,16 +586,7 @@ public sealed class DeviceView : ScrollViewer
             var show = new MenuItem { Header = "Show automation" };
             show.Click += (_, _) =>
             {
-                bool added = AutomationEndpoints.Change(p, f =>
-                {
-                    if (f.HasDevice(_lane, key)) return false;
-                    double now = x.Normalized(NativeDevices.ValueOf(d.Path, state, x.Id));
-                    f.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, now)], x.Switch ? 1 : HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {x.Title}", now));
-                    return true;
-                });
-                if (added) _studio.Changed();
-                _timeline().ShowDeviceAutomation(_lane, key);
-                _refresh();
+                _timeline().ShowDeviceAutomation(_lane, key, new($"{d.Name}: {x.Title}", x.Normalized(NativeDevices.ValueOf(d.Path, state, x.Id)), x.Switch ? 1 : 0) { Drawn = true });
             };
             if (file.HasDevice(_lane, key))
                 _links.Bind(box, _lane, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",
@@ -538,117 +608,5 @@ public sealed class DeviceView : ScrollViewer
             Row("Reduction dB", reduction);
         }
         return panel;
-    }
-
-    /// <summary>A plug-in's parameters in a window: search, set one (heard live), or A to automate it on the lane.</summary>
-    private async Task ShowParameters(ChainDevice d)
-    {
-        if (TopLevel.GetTopLevel(this) is not Window owner || _studio.Project is not { } p) return;
-        DeviceParametersResult result;
-        try { result = await Task.Run(() => Chains.Parameters(p, _studio.Plugins, _studio.Engine, _lane, d.Id, null)); }
-        catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); return; }
-        var search = new TextBox { PlaceholderText = "Search parameters" };
-        var list = new StackPanel { Spacing = 2 };
-        var automation = AutomationEndpoints.Read(p);
-        // Parameters with a curve, as in Live: a red dot, the slider follows the curve while playing; moving
-        // the slider by hand overrides it (grey dot) until right-click > Re-enable Automation.
-        var followed = new List<(Slider Slider, Avalonia.Controls.Shapes.Ellipse Dot, string Key)>();
-        var curves = new AutomationLinks(_studio, text => _studio.Say(text, info: true));
-        IBrush red = Look.RecordBrush, grey = Look.FaintBrush;
-        bool IsOverridden(string key) => AutomationEndpoints.Read(p).Overridden.Contains(HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key));
-        void Follow(double t)
-        {
-            if (followed.Count == 0) return;
-            var values = curves.File().DeviceValuesAt(_lane, t);      // the file is looked at 4 times a second at most
-            foreach (var (slider, dot, key) in followed)
-                if (dot.Fill == red && values.TryGetValue(key, out double v) && !slider.IsPointerOver) slider.Value = v;
-        }
-        void Fill()
-        {
-            list.Children.Clear();
-            followed.Clear();
-            string q = search.Text ?? "";
-            foreach (var parameter in result.Parameters.Where(x => q.Length == 0 || x.Title.Contains(q, StringComparison.OrdinalIgnoreCase)).Take(200))
-            {
-                var slider = new Slider { Minimum = 0, Maximum = 1, Value = parameter.Value, Width = 220 };
-                var shown = new TextBlock { Text = parameter.Display, Width = 90, FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
-                string key = $"{d.Id}:{parameter.Id}";
-                bool curve = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true;
-                var dot = new Avalonia.Controls.Shapes.Ellipse { Width = 7, Height = 7, VerticalAlignment = VerticalAlignment.Center, IsVisible = curve, Fill = curve && IsOverridden(key) ? grey : red };
-                ToolTip.SetTip(dot, "Automated (grey: overridden)");
-                if (curve) followed.Add((slider, dot, key));
-                slider.PointerCaptureLost += async (_, _) =>
-                {
-                    if (dot.IsVisible && dot.Fill == red)
-                    {
-                        AutomationEndpoints.SetOverride(p, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), true);
-                        dot.Fill = grey;
-                        _studio.Say($"{d.Name} {parameter.Title}: automation overridden.", info: true);
-                    }
-                    try
-                    {
-                        result = await Task.Run(() => Chains.Parameters(p, _studio.Plugins, null, _lane, d.Id, new() { [parameter.Id] = slider.Value }));
-                        shown.Text = result.Parameters.FirstOrDefault(x => x.Id == parameter.Id)?.Display ?? "";
-                        _studio.Changed();
-                    }
-                    catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); }
-                };
-                var automate = new ToggleButton { Content = "A", IsChecked = automation.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true, IsEnabled = parameter.Automatable && !_lane.StartsWith("group:", StringComparison.Ordinal), Padding = new Thickness(6, 0) };
-                ToolTip.SetTip(automate, "Automate");
-                automate.Click += (_, _) =>
-                {
-                    if (!AutomationEndpoints.Change(p, file =>
-                    {
-                        if (file.HasDevice(_lane, key)) return false;
-                        file.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, parameter.Value)], HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {parameter.Title}", parameter.Value));
-                        return true;
-                    })) return;
-                    _studio.Changed();
-                    _timeline().ShowDeviceAutomation(_lane, key);
-                    dot.IsVisible = true;
-                    dot.Fill = red;
-                    followed.Add((slider, dot, key));
-                };
-                var row = new DockPanel
-                {
-                    Background = Brushes.Transparent,
-                    Children =
-                    {
-                        new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, [DockPanel.DockProperty] = Dock.Right, Children = { dot, slider, shown, automate } },
-                        new TextBlock { Text = parameter.Title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
-                    },
-                };
-                var reenable = new MenuItem { Header = "Re-enable Automation" };
-                reenable.Click += (_, _) =>
-                {
-                    AutomationEndpoints.SetOverride(p, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), false);
-                    dot.Fill = red;
-                    _studio.Changed();
-                };
-                var menu = new ContextMenu { ItemsSource = new[] { reenable } };
-                menu.Opening += (_, _) => reenable.IsEnabled = dot.IsVisible && dot.Fill == grey;
-                row.ContextMenu = menu;
-                list.Children.Add(row);
-            }
-        }
-        search.TextChanged += (_, _) => Fill();
-        Fill();
-        var dialog = new Window
-        {
-            Title = $"{d.Name} · {_lane}", Width = 620, Height = 560, Background = Look.SurfaceBrush, WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new DockPanel
-            {
-                Margin = new Thickness(12),
-                Children =
-                {
-                    new StackPanel { [DockPanel.DockProperty] = Dock.Top, Spacing = 6, Children = { search, Look.Dim($"{result.Parameters.Count} parameters · latency {result.LatencySamples} samples{(result.Live ? " · the live instance" : "")}", 11) } },
-                    new ScrollViewer { Content = list, Margin = new Thickness(0, 8, 0, 0) },
-                },
-            },
-        };
-        void Frame(double t) => Follow(t);
-        _timeline().PlayFrame += Frame;
-        try { await dialog.ShowDialog(owner); }
-        finally { _timeline().PlayFrame -= Frame; }
     }
 }

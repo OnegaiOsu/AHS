@@ -26,11 +26,12 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         var drag = _drag;
         var grid = p.Grid;
         double start = view.Start, pps = view.PxPerSec;
+        int division = editing.Division(grid);
         var notes = clips.SelectMany(c => c.Notes).ToList();
         int low = Math.Min(60, notes.Count > 0 ? notes.Min(n => n.Pitch) : 60), high = Math.Max(72, notes.Count > 0 ? notes.Max(n => n.Pitch) : 72);
         string? selected = store.Selected is { } s && s.Track == trackId ? s.Clip : null;
         bool muted = track.Muted;
-        var colour = track.Colour is { } own && SKColor.TryParse(own, out var parsed) ? parsed : Paints.Midi;
+        var colour = track.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var parsed) ? parsed : Paints.Midi;
         // What the track is heard over, drawn faintly behind its clips: the song without its drums (null while hidden or loading).
         var wave = editing.Overlay?.For(MidiStore.LaneOf(trackId));
         return (c, w, h) =>
@@ -43,7 +44,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 wave.Draw(c, start, pps, w, h - 2, colour.WithAlpha(72));
                 c.Restore();
             }
-            Paints.Grid(c, grid, start, pps, w, h, 0);
+            Paints.Grid(c, grid, start, pps, w, h, division);
             float X(double t) => (float)((t - start) * pps);
             void Draw(MidiClip clip, bool faded)
             {

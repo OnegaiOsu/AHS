@@ -82,7 +82,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _overview = new Overview(studio, _view);
         SetColumn(_overview, 1);
         Children.Add(_overview);
-        _ruler = new Ruler(studio, _view, () => Editing.Loop is { } l ? (l.Start, l.End, Editing.LoopOn) : null);
+        _ruler = new Ruler(studio, _view, Editing, () => Editing.Loop is { } l ? (l.Start, l.End, Editing.LoopOn) : null);
         SetColumn(_ruler, 1);
         SetRow(_ruler, 1);
         Children.Add(_ruler);
@@ -156,6 +156,11 @@ public sealed class TimelinePanel : Grid, IDisposable
     private readonly Dictionary<string, AutomationTarget> _automation = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The curves drawn now, by lane.</summary>
     private readonly Dictionary<string, AutomationTrack> _curves = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The choosers under the heads now, by lane.</summary>
+    private readonly Dictionary<string, AutomationHead> _automationHeads = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>A lane's choosers, while its automation shows (the checks).</summary>
+    internal AutomationHead? AutomationHeadOf(string lane) => _automationHeads.GetValueOrDefault(lane);
+    internal AutomationTrack? CurveOf(string lane) => _curves.GetValueOrDefault(lane);
 
     /// <summary>After opening a project, or an edit that adds or removes lanes.</summary>
     public void Rebuild()
@@ -168,6 +173,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _meters.Clear();
         _highlights.Clear();
         _curves.Clear();
+        _automationHeads.Clear();
         Links.Clear();
         if (_studio.Project is not { } p) return;
         if (_heightsFor != p.OutDir)
@@ -194,7 +200,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         int number = 0;
         _view.Duration = p.Mix.DurationSeconds;
         Editing.Overlay!.Reset(p);
-        AddRow("song", SongHead(), new WaveTrack(_studio, _view, () => (_studio.SongWithoutDrums ? Editing.Overlay.Row("nodrums") : null) ?? Editing.Overlay.Row(StemMap.Song), Look.Original), SongHeight);
+        AddRow("song", SongHead(), new WaveTrack(_studio, _view, Editing, () => (_studio.SongWithoutDrums ? Editing.Overlay.Row("nodrums") : null) ?? Editing.Overlay.Row(StemMap.Song), Look.Original), SongHeight);
         AddStems(p);
         var groups = HSAssist.Server.TrackGroups.Load(p);
         // A track that was deleted leaves its group (a group with none left goes, with its devices).
@@ -232,18 +238,18 @@ public sealed class TimelinePanel : Grid, IDisposable
             {
                 // A MIDI track's automation: volume (after its instrument), pan, pitch (semitones), and its plug-ins' parameters.
                 if (_studio.Midi.Track(trackId) is not { } track) continue;
-                (head, body) = WithAutomation(id, MidiHead(track, number), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, trackId));
+                (head, body) = WithAutomation(id, () => MidiHead(track, number), new Midi.MidiLane(_studio, _view, Editing, _studio.Midi, trackId));
             }
             else
             {
                 if (p.Lanes.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is not { } lane) continue;
-                (head, body) = WithAutomation(id, LaneHead(lane, number), new LaneTrack(_studio, _view, Editing, lane, e => RowAt(e)?.Key));
+                (head, body) = WithAutomation(id, () => LaneHead(lane, number), new LaneTrack(_studio, _view, Editing, lane, e => RowAt(e)?.Key));
             }
-            AddRow(id, head, body, LaneHeight, minHeight: Editing.AutomationShown.Contains(id) ? 86 : 0);
+            AddRow(id, head, body, LaneHeight);
         }
         // Main (as in Live): pinned under the tracks, always in view; its fader, devices and automation ride on every lane.
-        var (mainHead, mainTrack) = WithAutomation(MainTrack.Id, MainHead(), new Border { Background = Look.SurfaceBrush });
-        AddRow(MainTrack.Id, mainHead, mainTrack, 52, pinned: true, minHeight: Editing.AutomationShown.Contains(MainTrack.Id) ? 80 : 0);
+        var (mainHead, mainTrack) = WithAutomation(MainTrack.Id, MainHead, new Border { Background = Look.SurfaceBrush });
+        AddRow(MainTrack.Id, mainHead, mainTrack, 52, pinned: true);
         if (p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0)
             AddRow(null, new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes (Ctrl+T)", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
                    new Border { Background = Look.BgBrush }, LaneHeight);
@@ -256,7 +262,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private static string Capital(string id) => id.Length == 0 ? id : char.ToUpperInvariant(id[0]) + id[1..];
 
-    private sealed record Row(string? Key, Control Head, Border Track, bool Pinned);
+    private sealed record Row(string? Key, Control Head, Border Track, bool Pinned, double Natural);
     /// <summary>Rows pinned under the scrolling tracks (Main), always in view.</summary>
     private readonly StackPanel _pinnedHeads = new(), _pinnedTracks = new();
     private readonly List<Row> _rows = [];
@@ -272,33 +278,37 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// </summary>
     /// <summary>
     /// A track with its automation shown (A): the curve drawn over the track itself (Live's automation
-    /// mode: clicks then edit the curve), and its parameter, step and Clear on the head's last line.
+    /// mode: clicks then edit the curve), and its device and control in the head, under the name (<see cref="HeadFrame"/>).
     /// </summary>
-    private (Control Head, Control Track) WithAutomation(string lane, Control head, Control track)
+    private (Control Head, Control Track) WithAutomation(string lane, Func<Control> head, Control track)
     {
-        if (!Editing.AutomationShown.Contains(lane)) return (head, track);
+        if (!Editing.AutomationShown.Contains(lane)) return (head(), track);
         var target = TargetOf(lane);
         var overlay = _curves[lane] = new AutomationTrack(_studio, _view, Editing, lane, target) { Overlay = true };
-        var controls = AutomationTrack.Controls(_studio, lane, target, overlay);
-        controls.Margin = new Thickness(12, 0, 2, 4);
-        var wrapped = new DockPanel { Background = Look.RaisedBrush };
-        DockPanel.SetDock(controls, Dock.Bottom);
-        wrapped.Children.Add(controls);
-        wrapped.Children.Add(head);
-        return (wrapped, new Panel { Children = { track, overlay } });
+        _automationHeads[lane] = new AutomationHead(_studio, this, lane, target, overlay);
+        return (head(), new Panel { Children = { track, overlay } });
     }
 
     /// <summary>The keys of the rows shown now (the checks).</summary>
     public IReadOnlyList<string> RowKeys => [.. _rows.Select(r => r.Key).OfType<string>()];
 
-    private void AddRow(string? key, Control head, Control track, double height, bool pinned = false, double minHeight = 0)
+    /// <summary>The least height of a track that shows its automation: its two choosers under each other below the name, or side by side.</summary>
+    private const double TallAutomation = 64, ShortAutomation = 46;
+
+    /// <summary>A track's height as shown: with its automation, room for the choosers (side by side on a track made lower than usual).</summary>
+    private double Fitted(string? key, double height, double natural) =>
+        key is null || !Editing.AutomationShown.Contains(key) || key.StartsWith("group:", StringComparison.Ordinal) ? height
+        : height < natural ? Math.Max(height, ShortAutomation) : Math.Max(height, TallAutomation);
+
+    private void AddRow(string? key, Control head, Control track, double height, bool pinned = false)
     {
+        double natural = height;
         if (key is not null) height = _heights.Of(key, height);
-        height = Math.Max(height, minHeight);
+        height = Fitted(key, height, natural);
         head.Height = height;
         head.ClipToBounds = true;
         var border = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1), Child = track, Height = height };
-        var row = new Row(key, head, border, pinned);
+        var row = new Row(key, head, border, pinned, natural);
         _rows.Add(row);
         (pinned ? _pinnedHeads : _heads).Children.Add(head);
         (pinned ? _pinnedTracks : _tracks).Children.Add(border);
@@ -328,7 +338,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void SetHeight(Row row, double height)
     {
         if (row.Key is null) return;
-        height = _heights.Set(row.Key, height);
+        height = Fitted(row.Key, _heights.Set(row.Key, height), row.Natural);
         row.Head.Height = height;
         row.Track.Height = height;
         SaveHeightsSoon();
@@ -390,7 +400,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (!e.GetCurrentPoint(_heads).Properties.IsLeftButtonPressed || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0) return;
         // A head's own controls (boxes, buttons, the colour strip, its resize edge) keep their drags.
         for (var v = e.Source as Avalonia.Visual; v is not null && v != _heads; v = v.GetVisualParent())
-            if (v is DragBox or Button or ToggleButton or ComboBox or TextBox or NumericUpDown or Slider || (v is InputElement { Cursor: not null } && v is Border)) return;
+            if (v is DragBox or Chooser or Button or ToggleButton or ComboBox or TextBox or NumericUpDown or Slider || (v is InputElement { Cursor: not null } && v is Border)) return;
         double y = e.GetPosition(_heads).Y;
         // A group's head drags the whole group; a track's head, the track (a track inside a group's block is its own block).
         var all = Blocks();
@@ -579,7 +589,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
             if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } n) { _studio.Midi.Rename(track.Id, n); Rebuild(); }
         };
-        var colour = track.Colour is { } own && Color.TryParse(own, out var parsed) ? new SolidColorBrush(parsed) : Look.MidiBrush;
+        var colour = track.Colour is { } own && Color.TryParse(Look.Shown(own), out var parsed) ? new SolidColorBrush(parsed) : Look.MidiBrush;
         var activator = Chip(number.ToString(), !track.Muted, colour, "Track on/off", () => { _studio.Midi.Mute(track.Id); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(lane), Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane); Rebuild(); });
         var remove = Chip("icon:close", false, Look.AccentBrush, "Remove track", () => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); });
@@ -622,7 +632,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void AddStems(HSAssist.Server.ProjectSession p)
     {
         var names = new[] { "drums" }.Concat(p.Kit.Names.Select(n => $"kit_{n}")).ToList();
-        var toggle = new Button { Content = Icons.WithLabel(_stemsOpen ? "fold-open" : "fold-shut", $"Stems ({names.Count}){(_studio.Stems.Count > 0 ? $" · {_studio.Stems.Count} on" : "")}", 12), Background = Brushes.Transparent, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+        var toggle = new Button { Content = Icons.WithLabel(_stemsOpen ? "fold-open" : "fold-shut", $"Stems ({names.Count}){(_studio.Stems.Count > 0 ? $" · {_studio.Stems.Count} on" : "")}", 12), Background = Brushes.Transparent, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
         toggle.Click += (_, _) => { _stemsOpen = !_stemsOpen; Rebuild(); };
         ToolTip.SetTip(toggle, "Drum and kit stems");
         AddRow(null, toggle, new Border { Background = Look.SurfaceBrush }, 26);
@@ -630,7 +640,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         foreach (string name in names)
         {
             bool on = _studio.Stems.ContainsKey(name);
-            var unmute = Chip(on ? "On" : "Off", on, Look.AccentSoftBrush, on ? "On (mutes the song)" : "Off", () =>
+            var unmute = Chip(on ? "On" : "Off", on, Look.AccentBrush, on ? "On (mutes the song)" : "Off", () =>
             {
                 if (!_studio.Stems.Remove(name)) _studio.Stems[name] = _studio.LevelOf($"stem:{name}", 1);
                 _studio.ApplyMix();
@@ -643,7 +653,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             string label = name == "drums" ? "Drum stem" : $"{Capital(name[4..])} stem";
             var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
             head.Background = Look.SurfaceBrush;
-            AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, () => Editing.Overlay!.Row(name), on ? Look.Original : Look.LineStrong), 52);
+            AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, Editing, () => Editing.Overlay!.Row(name), on ? Look.Original : Look.LineStrong), 52);
         }
     }
 
@@ -653,7 +663,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// </summary>
     private Control SongHead()
     {
-        var stem = Chip("Stem", _studio.SongWithoutDrums, Look.AccentSoftBrush, _studio.SongWithoutDrums
+        var stem = Chip("Stem", _studio.SongWithoutDrums, Look.AccentBrush, _studio.SongWithoutDrums
             ? "Song without drums (click: whole song)"
             : "Song without drums", () =>
             {
@@ -672,7 +682,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>Main's head: its fader, its meter (the loudest lane), click to see its devices.</summary>
     private Control MainHead()
     {
-        var head = HeadFrame(MainTrack.Id, Look.InkBrush, null, null, HeadName("Main"), Line(Detail("master"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
+        var head = HeadFrame(MainTrack.Id, Look.PlayheadBrush, null, null, HeadName("Main"), Line(Detail("master"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
         ToolTip.SetTip(head, "Main: all tracks");
         SelectOnPress(head, MainTrack.Id);
         return head;
@@ -720,12 +730,25 @@ public sealed class TimelinePanel : Grid, IDisposable
         });
     }
 
-    /// <summary>Opens a lane's automation row on one of its device curves (a built-in's Show automation).</summary>
-    public void ShowDeviceAutomation(string lane, string deviceKey)
+    /// <summary>
+    /// Show automation (a device's or a plug-in's parameter): opens the lane's automation with both choosers on it. As in Live
+    /// that makes no curve: without one, <paramref name="knob"/> says what it is and where it stands, and a click on the lane starts it.
+    /// </summary>
+    public void ShowDeviceAutomation(string lane, string deviceKey, AutomationTarget.Knob? knob = null)
     {
         Editing.AutomationShown.Add(lane);
-        TargetOf(lane).DeviceKey = deviceKey;
+        var target = TargetOf(lane);
+        if (knob is not null) target.Knobs[deviceKey] = knob;
+        target.DeviceKey = deviceKey;
+        target.AutomatedOnly = false;
+        // A track in a folded group has no row to show it on.
+        if (_studio.Project is { } p && HSAssist.Server.TrackGroups.Of(HSAssist.Server.TrackGroups.Load(p), lane) is { Folded: true } folded)
+        {
+            HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g.Id == folded.Id ? g with { Folded = false } : g)]);
+            _studio.Changed();
+        }
         Rebuild();
+        Dispatcher.UIThread.Post(() => _rows.FirstOrDefault(r => string.Equals(r.Key, lane, StringComparison.OrdinalIgnoreCase) && !r.Pinned)?.Head.BringIntoView(), DispatcherPriority.Loaded);
     }
 
     private AutomationTarget TargetOf(string lane) => _automation.TryGetValue(lane, out var target) ? target : _automation[lane] = new AutomationTarget();
@@ -736,15 +759,17 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>Whether a lane, MIDI track or Main shows its automation (a group has no row for it).</summary>
     public bool ShowsAutomation(string lane) => Editing.AutomationShown.Contains(lane) && !lane.StartsWith("group:", StringComparison.Ordinal);
 
-    /// <summary>A hand is on a plug-in's knob: the lane's automation row goes to it.</summary>
+    /// <summary>
+    /// A hand is on a plug-in's knob or its slider: the lane's automation goes to it. A lane that shows none only remembers it,
+    /// for when it does (A); one whose curve is being drawn or whose list is open stays where it is. Nothing is saved.
+    /// </summary>
     public void ShowKnob(string lane, string key, AutomationTarget.Knob knob)
     {
         var target = TargetOf(lane);
-        bool listed = target.Knobs.ContainsKey(key);
         target.Knobs[key] = knob;
-        if (listed && target.DeviceKey == key) { FollowKnob(lane, key, knob, null); return; }
+        if (target.DeviceKey != key && (_curves.GetValueOrDefault(lane)?.Editing == true || AutomationHeadOf(lane)?.Choosing == true)) return;
         target.DeviceKey = key;
-        Rebuild();
+        if (ShowsAutomation(lane)) AutomationHeadOf(lane)?.Refresh();
     }
 
     /// <summary>The knob moved on: its line, or its curve as it is being recorded.</summary>
@@ -846,7 +871,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             OnEditingChanged();
             Rebuild();
         }
-        var fold = new Button { Content = Icons.Get(group.Folded ? "fold-shut" : "fold-open"), Background = Brushes.Transparent, Padding = new Thickness(2, 0) };
+        var fold = new Button { Content = Icons.Get(group.Folded ? "fold-shut" : "fold-open"), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2, 0) };
         ToolTip.SetTip(fold, group.Folded ? "Unfold" : "Fold");
         fold.Click += (_, _) => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList());
         int devices = HSAssist.Server.Chains.Read(p).Of(group.Key).Devices.Count;
@@ -946,7 +971,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var chip = new Border
         {
             MinWidth = 20, Height = 17, Padding = new Thickness(5, 0), CornerRadius = new CornerRadius(2),
-            Background = on ? lit : Look.SunkenBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1), Cursor = new Cursor(StandardCursorType.Hand),
+            Background = on ? lit : Look.FieldBrush, BorderBrush = Look.FieldLineBrush, BorderThickness = new Thickness(1), Cursor = new Cursor(StandardCursorType.Hand),
             Child = child,
         };
         ToolTip.SetTip(chip, tip);
@@ -972,8 +997,23 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); }
         top.Children.Add(name);
         var lines = new StackPanel { Margin = new Thickness(8, 4, 6, 4), Spacing = 3, VerticalAlignment = VerticalAlignment.Top, Children = { top } };
-        if (second is not null) lines.Children.Add(second);
-        if (third is not null) lines.Children.Add(third);
+        // With its automation shown, the choosers are where the sample or instrument is named, beside the volume and pan.
+        var choosers = _automationHeads.GetValueOrDefault(key);
+        if (choosers is not null && second is DockPanel line)
+        {
+            if (line.Children.OfType<TextBlock>().FirstOrDefault() is { } detail)
+            {
+                line.Children.Remove(detail);
+                ToolTip.SetTip(name, $"{(name as TextBlock)?.Text}: {ToolTip.GetTip(detail) as string ?? detail.Text}");
+            }
+            choosers.Boxes = line;
+            lines.Children.Add(choosers);
+        }
+        else
+        {
+            if (second is not null) lines.Children.Add(second);
+            if (third is not null) lines.Children.Add(third);
+        }
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
         grid.Children.Add(strip);
         Grid.SetColumn(lines, 1);
@@ -993,6 +1033,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         // Lines that no longer fit are hidden, not squeezed.
         head.SizeChanged += (_, e) =>
         {
+            if (choosers is not null) { choosers.Stacked = e.NewSize.Height >= TallAutomation - 0.5; return; }
             double room = e.NewSize.Height - 8 - 18;
             for (int i = 1; i < lines.Children.Count; i++)
             {
@@ -1169,7 +1210,8 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private double PlayheadX() => Math.Clamp(_view.X(PlayheadTime()), 0, _view.Width);
 
-    private void SeekTo(double t)
+    /// <summary>Puts the start point at a time; while playing, plays on from there.</summary>
+    public void SeekTo(double t)
     {
         t = Math.Clamp(t, 0, _view.Duration);
         _setCursor(t);

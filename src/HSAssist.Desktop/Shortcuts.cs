@@ -49,10 +49,11 @@ public static class Shortcuts
             E("Shift+wheel (or sideways)", "Scroll the song; a plain wheel over the ruler scrolls it too, over the lanes it scrolls them", "e.KeyModifiers.HasFlag(KeyModifiers.Shift) || Math.Abs(e.Delta.X)"),
             E("Alt+wheel", "Height of the track under the pointer (or drag a head's bottom edge)", "// Alt+wheel: the height of the track under the pointer."),
             E("G", "Show or hide the stems' waveforms behind the lanes (the transport's waveform switch): each lane over its own stem, MIDI tracks over the song without drums", "case Avalonia.Input.Key.G when !ctrl"),
+            E("Click on an automation point", "Delete it (drag: move it; double-click: hold its value until the next one; right-click: type its value)", "if (_pressed is null || _drag < 0) { EndDrag(); return; }"),
             E("A", "Show or hide the focused lane's (or Main's) automation row. While it shows, a knob turned in a plug-in's window comes up on it, and is recorded while the song plays", "case Avalonia.Input.Key.A when !ctrl"),
             E("Ctrl+Alt+B", "Show or hide the browser", "ctrl && alt && e.Key == Avalonia.Input.Key.B"),
             E("Ctrl+Alt+3 / Ctrl+Alt+4", "Show the clip view / the device view (again: hide the detail view); View > Timing opens the timing editor", "e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4"),
-            E("Tab", "Switch the detail view between clip and devices", "e.Key == Avalonia.Input.Key.Tab && !ctrl"),
+            E("Tab", "Switch the detail view between clip and devices", "IsViewTab(e) && _content.Content is ProjectView"),
             E("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI size", "case Key.OemPlus or Key.Add when ctrl: StepScale(1)", "case Key.D0 or Key.NumPad0 when ctrl: Scale(1)"),
         ]),
         ("Lanes and tracks", [
@@ -84,11 +85,17 @@ public static class Shortcuts
         ]),
         ("Piano roll", [
             E("Double-click", "Add a note; drag moves, Ctrl+drag copies", "e.ClickCount == 2"),
-            E("Up / Down / Left / Right", "Move the selected notes a semitone (Shift: an octave) / a grid cell", "case Key.Up or Key.Down or Key.Left or Key.Right when _selected.Count > 0"),
+            E("Drag a note's end", "Change its length, from either end (Alt while dragging: off the grid)", "_free = e.KeyModifiers.HasFlag(KeyModifiers.Alt)"),
+            E("Right-click / right-drag", "Erase notes", "if (props.IsRightButtonPressed) { _erasing = true;"),
+            E("Middle-drag", "Move the view", "if (props.IsMiddleButtonPressed) { _panning"),
+            E("Click a piano key", "Hear it (double-click: select its notes)", "_pressedKey"),
+            E("Up / Down / Left / Right", "Move the selected notes a semitone (Shift: an octave) / a grid cell (Shift+Left, Shift+Right: shorter, longer)", "case Key.Up or Key.Down or Key.Left or Key.Right when _selected.Count > 0"),
             E("Ctrl+A / C / X / V / D", "Select all, copy, cut, paste, duplicate notes", "case Key.A when ctrl: _selected.Clear()", "case Key.C when ctrl: Copy()"),
+            E("Drag the ruler", "Scroll sideways, zoom up and down (click: the start point; double-click: the whole clip)", "_roll.Fit(); return;"),
+            E("Drag the clip's or the loop's end on the ruler", "Change its length", "KindAt(at)"),
         ]),
         ("Browser and timing", [
-            E("Enter (in the sample list)", "Use the sample on the selected lane; Esc ends an audition", "if (e.Key == Key.Enter) { UseSelected()"),
+            E("Enter (in the sample list)", "Use the sample on the selected lane; Esc ends an audition", "EnterUses(_samples, () => { UseSelected()"),
             E("T (timing view)", "Tap along to sync the tempo", "e.Key == Avalonia.Input.Key.T && !ctrl && Detail.Tap()"),
         ]),
     ];
@@ -134,6 +141,7 @@ public static class Shortcuts
                 Content = new Border { Padding = new Thickness(16), Child = list },
             },
         };
+        DialogKeys.Attach(dialog);
         return dialog;
     }
 }

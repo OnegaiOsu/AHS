@@ -19,7 +19,10 @@ public sealed class TimelineView
     public double Width => _width;
     public double Visible => _width / _pxPerSec;
     /// <summary>Scroll with the playhead while playing (F).</summary>
-    public bool Follow { get; set; } = true;
+    public bool Follow { get => _follow; set { if (_follow == value) return; _follow = value; FollowChanged?.Invoke(); } }
+    private bool _follow = true;
+    /// <summary>Follow switched, by its button, its key or a click in the overview.</summary>
+    public event Action? FollowChanged;
     /// <summary>Changes only when the view moves or zooms, so drawings cached for one view can be reused.</summary>
     public int Version { get; private set; }
 

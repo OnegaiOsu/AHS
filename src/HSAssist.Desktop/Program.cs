@@ -12,7 +12,14 @@ public static class Program
             ? SelfTest.Import(song, log)
             : args is ["--selftest-update", var updateLog, .. var rest]
             ? Updater.SelfTest(updateLog, install: rest is ["install"])
-            : AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
+            : Builder(args).StartWithClassicDesktopLifetime(args);
+
+    /// <summary>The unattended check keeps lists and menus inside its window (off to the side): as windows of their own they would open on the user's screen.</summary>
+    private static AppBuilder Builder(string[] args)
+    {
+        var app = AppBuilder.Configure<App>().UsePlatformDetect();
+        return args is ["--smoke", ..] ? app.With(new Win32PlatformOptions { OverlayPopups = true }) : app;
+    }
 }
 
 public sealed class App : Avalonia.Application

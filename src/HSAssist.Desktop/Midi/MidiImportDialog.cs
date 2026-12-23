@@ -39,6 +39,7 @@ public static class MidiImportDialog
             dialog.Close();
         };
         cancel.Click += (_, _) => dialog.Close();
+        DialogKeys.Attach(dialog, enter: ok);
         dialog.Content = new StackPanel
         {
             Margin = new Thickness(18), Spacing = 8, MinWidth = 420,

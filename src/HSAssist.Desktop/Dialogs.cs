@@ -1,11 +1,41 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using HSAssist.Server;
 
 namespace HSAssist.Desktop;
+
+/// <summary>Esc and Enter in a dialog, as in every Windows dialog.</summary>
+public static class DialogKeys
+{
+    /// <summary>
+    /// Esc closes the dialog (unless <paramref name="stay"/> says it is busy); Enter presses <paramref name="enter"/>, where
+    /// there is one. An open list keeps both keys, a text of several lines and a focused button keep Enter.
+    /// </summary>
+    public static void Attach(Window dialog, Button? enter = null, Func<bool>? stay = null) => dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
+    {
+        if (e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.Escape or Key.Enter)) return;
+        var from = e.Source as ILogical;
+        if (from?.FindLogicalAncestorOfType<ComboBox>(includeSelf: true) is { IsDropDownOpen: true }) return;
+        if (e.Key == Key.Escape)
+        {
+            if (stay?.Invoke() != true) dialog.Close();
+            e.Handled = true;
+            return;
+        }
+        if (enter is null || from?.FindLogicalAncestorOfType<TextBox>(includeSelf: true) is { AcceptsReturn: true }) return;
+        if (from?.FindLogicalAncestorOfType<Button>(includeSelf: true) is { } button and not ToggleButton) return;
+        e.Handled = true;
+        if (!enter.IsEffectivelyEnabled) return;
+        enter.Focus();      // a number box takes what was typed when it loses the focus, as on a click
+        enter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }, RoutingStrategies.Tunnel);
+}
 
 /// <summary>A one-line question (Enter answers, Esc cancels).</summary>
 public static class Prompt

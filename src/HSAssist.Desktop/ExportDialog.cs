@@ -26,6 +26,8 @@ public sealed class ExportDialog : Window
     private readonly Border _reportCard;
     /// <summary>The bar under the sections: Dry run, and what it does.</summary>
     private readonly Border _footer = new() { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 10) };
+    /// <summary>The tag of the buttons that write to the mapset.</summary>
+    private const string ChangesMapset = "changes the mapset";
     private bool _busy;
     private bool _planned;
 
@@ -45,6 +47,13 @@ public sealed class ExportDialog : Window
         layout.Children.Add(_footer);
         layout.Children.Add(new ScrollViewer { Content = _root });
         Content = layout;
+        // Esc closes, but not under a running dry run. Enter presses nothing here, not even the focused Write or
+        // Restore: those change the mapset, so they take a click (or Space).
+        DialogKeys.Attach(this, stay: () => _busy);
+        AddHandler(Avalonia.Input.InputElement.KeyDownEvent, (_, e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Enter && e.Source is Button { Tag: ChangesMapset }) e.Handled = true;
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Build();
     }
 
@@ -357,7 +366,7 @@ public sealed class ExportDialog : Window
             var backupRows = new List<Control>();
             foreach (var (folder, manifest) in backups)
             {
-                var restore = new Button { Content = manifest.Restored ? "Restored" : "Restore", IsEnabled = !manifest.Restored };
+                var restore = new Button { Tag = ChangesMapset, Content = manifest.Restored ? "Restored" : "Restore", IsEnabled = !manifest.Restored };
                 restore.Click += (_, _) =>
                 {
                     try { MapsetApply.Restore(folder); _studio.Say("Mapset restored from the backup.", info: true); Build(); }
@@ -409,12 +418,13 @@ public sealed class ExportDialog : Window
             _report.Children.Add(Look.Label($"Warnings ({plan.Warnings.Count})", 13, FontWeight.SemiBold));
             foreach (var w in plan.Warnings.Take(30)) _report.Children.Add(new TextBlock { Text = $"{w.Code}: {w.Text}", Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
         }
-        var write = new Button { Content = $"Write {plan.Files.Count} files into the mapset", Classes = { "primary" }, IsEnabled = _planned && plan.Files.Count > 0 };
+        var write = new Button { Tag = ChangesMapset, Content = $"Write {plan.Files.Count} files into the mapset", Classes = { "primary" }, IsEnabled = _planned && plan.Files.Count > 0 };
         write.Click += (_, _) =>
         {
             try
             {
-                var result = OsuEndpoints.Write(P);
+                var result = _studio.History.Aside(() => OsuEndpoints.Write(P));
+                _studio.Changed();      // lanes may play the project's own copies of their samples now
                 _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed.", info: true, reveal: result.BackupFolder);
                 _planned = false;
                 Build();

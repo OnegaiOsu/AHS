@@ -156,6 +156,7 @@ public sealed class SettingsDialog : Window
         var save = new Button { Content = "Save", Classes = { "primary" } };
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();
+        DialogKeys.Attach(this, enter: save);
         var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = @"D:\Games\osu!\Songs" };
         var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
         var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };

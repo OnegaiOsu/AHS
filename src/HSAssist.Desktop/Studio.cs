@@ -22,6 +22,7 @@ public sealed class Studio : IDisposable
         State = new AppState(paths, library);
         Plugins = new PluginService();
         Engine = new NativeEngine(Plugins);
+        Parameters = new ParameterShelf(this);
         Midi = new Midi.MidiStore(this);
         Midi.Changed += SyncPlayback;       // a note edited while playing is heard at once
         History = new ProjectHistory(this);
@@ -39,6 +40,8 @@ public sealed class Studio : IDisposable
     public ProjectHistory History { get; }
     /// <summary>Newer releases of the app: looking, downloading, installing.</summary>
     public Updater Updates { get; }
+    /// <summary>The plug-in parameters read so far (the device cards, the automation choosers).</summary>
+    public ParameterShelf Parameters { get; }
     public EngineStatus? Status => _status;
     /// <summary>Goes up with every change to the open project (an edit, undo, redo, or another project), so drawings can be cached.</summary>
     public int Version { get; private set; }

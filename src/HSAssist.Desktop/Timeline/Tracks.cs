@@ -12,7 +12,7 @@ public static class Paints
     public static SKColor Sk(Color c, byte alpha = 255) => new(c.R, c.G, c.B, alpha);
     public static readonly SKColor Bg = Sk(Look.Bg), Surface = Sk(Look.Surface), Raised = Sk(Look.SurfaceRaised), Sunken = Sk(Look.Sunken),
         Line = Sk(Look.Line), LineStrong = Sk(Look.LineStrong), Ink = Sk(Look.Ink), Muted = Sk(Look.InkMuted), Accent = Sk(Look.Accent),
-        Flag = Sk(Look.Flag), Record = Sk(Look.Record), Original = Sk(Look.Original), Faint = Sk(Look.InkFaint), Midi = Sk(Look.MidiDefault), OnLane = Sk(Look.OnLane);
+        Flag = Sk(Look.Flag), Record = Sk(Look.Record), Original = Sk(Look.Original), Faint = Sk(Look.InkFaint), Midi = Sk(Look.MidiDefault), OnLane = Sk(Look.OnLane), Playhead = Sk(Look.Playhead);
     /// <summary>Section tint <paramref name="index"/> (the design system's group colours, A to F in turn).</summary>
     public static SKColor Section(int index) => Sk(Look.Group(index));
 
@@ -22,38 +22,70 @@ public static class Paints
 
     public static readonly SKFont Small = new(SKTypeface.FromFamilyName("Segoe UI"), 11), Normal = new(SKTypeface.FromFamilyName("Segoe UI"), 12);
 
-    /// <summary>Bar lines, beat lines and (when wide enough) the grid division, over the given height.</summary>
-    public static void Grid(SKCanvas canvas, BeatGrid grid, double start, double pxPerSec, float width, float height, int division)
+    /// <summary>A grid line's colour by the part of a beat it falls on (2: a half, 3: a third...), as osu!'s editor colours its snaps.</summary>
+    public static SKColor Snap(int part) => part switch
+    {
+        1 => Sk(Look.SnapBeat, 56),
+        2 => Sk(Look.SnapHalf, 76),
+        3 => Sk(Look.SnapThird, 105),
+        4 => Sk(Look.SnapQuarter, 66),
+        6 => Sk(Look.SnapSixth, 62),
+        8 => Sk(Look.SnapEighth, 48),
+        12 => Sk(Look.SnapTwelfth, 70),
+        16 => Sk(Look.SnapSixteenth, 84),
+        _ => Sk(Look.SnapBeat, 24),
+    };
+
+    /// <summary>
+    /// Bar lines, beat lines and the grid's cells over the given height, each line in osu!'s colour for its
+    /// snap (<see cref="Snap"/>). Lines closer than a few pixels fade out, the finest first, so a wide view
+    /// shows bars and beats instead of a grey wash. <paramref name="strength"/>: 1 behind notes and hits, more for the ruler's ticks.
+    /// </summary>
+    public static void Grid(SKCanvas canvas, BeatGrid grid, double start, double pxPerSec, float width, float height, int division, float strength = 1)
     {
         var beats = grid.BeatTimes;
         if (beats.Count < 2) return;
         double end = start + width / pxPerSec;
         int bpb = grid.BeatsPerBar;
         double beatPx = (beats[^1] - beats[0]) / (beats.Count - 1) * pxPerSec;
-        bool beatsShown = beatPx >= 6;
+        // How much of a kind of line shows when its lines are this far apart: none under 5 px, all of it from 16.
+        static float Shown(double apart) => (float)Math.Clamp((apart - 3) / 13, 0, 1) * (apart >= 5 ? 1 : 0);
+        SKColor Of(SKColor c, float shown) => c.WithAlpha((byte)Math.Clamp(c.Alpha * shown * strength, 0, 255));
         int barStep = beatPx * bpb >= 8 ? 1 : beatPx * bpb * 4 >= 8 ? 4 : 16;
-        using var bar = new SKPaint { Color = LineStrong.WithAlpha(150) };
-        using var beat = new SKPaint { Color = Line };
-        using var cell = new SKPaint { Color = Line.WithAlpha(120) };
-        bool cellsShown = division > 1 && beatPx / division >= 5;     // denser than that is a grey wash: the beats show the grid
+        using var paint = new SKPaint();
+        void Line(double time, SKColor colour)
+        {
+            float x = (float)Math.Round((time - start) * pxPerSec);
+            if (x < 0 || x > width) return;
+            paint.Color = colour;
+            canvas.DrawRect(x, 0, 1, height, paint);
+        }
+        var bar = Of(Snap(1).WithAlpha(100), 1);
+        var barFaint = Of(Snap(1).WithAlpha(100), 0.4f + 0.6f * Shown(beatPx * bpb * 0.6));
+        var beat = Of(Snap(1), Shown(beatPx));
+        // Each cell of a beat: its colour, or none while its kind of line is too dense.
+        var cells = new SKColor[Math.Max(1, division)];
+        for (int c = 1; c < division; c++)
+        {
+            int part = division / Gcd(c, division);
+            cells[c] = Of(Snap(part), Shown(beatPx / part));
+        }
         int firstBeat = Math.Max(0, (int)Math.Floor(grid.BeatPosition(Math.Max(0, start))) - 1);
         int lastBeat = (int)Math.Ceiling(grid.BeatPosition(end)) + 1;
         for (int b = firstBeat; b <= lastBeat; b++)
         {
-            float x = (float)((grid.TimeAt(b) - start) * pxPerSec);
             if (b % bpb == 0)
             {
-                if (b / bpb % barStep == 0) canvas.DrawRect((float)Math.Round(x), 0, 1, height, bar);
+                int n = b / bpb;
+                if (n % barStep == 0) Line(grid.TimeAt(b), n % (barStep * 4) == 0 ? bar : barFaint);
             }
-            else if (beatsShown) canvas.DrawRect((float)Math.Round(x), 0, 1, height, beat);
-            if (cellsShown)
-                for (int c = 1; c < division; c++)
-                {
-                    float cx = (float)((grid.TimeAt(b + (double)c / division) - start) * pxPerSec);
-                    canvas.DrawRect((float)Math.Round(cx), 0, 1, height, cell);
-                }
+            else if (beat.Alpha > 0) Line(grid.TimeAt(b), beat);
+            for (int c = 1; c < cells.Length; c++)
+                if (cells[c].Alpha > 0) Line(grid.TimeAt(b + (double)c / division), cells[c]);
         }
     }
+
+    private static int Gcd(int a, int b) => b == 0 ? a : Gcd(b, a % b);
 }
 
 /// <summary>
@@ -354,19 +386,19 @@ public sealed class LaneTrack : SkiaControl
 }
 
 /// <summary>An audio track (the song, or a stem): its waveform from cached tiles over the grid.</summary>
-public sealed class WaveTrack(Studio studio, TimelineView view, Func<Waveform?> waveform, Color colour) : SkiaControl
+public sealed class WaveTrack(Studio studio, TimelineView view, Editing editing, Func<Waveform?> waveform, Color colour) : SkiaControl
 {
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p || waveform() is not { } wave) return null;
         double start = view.Start, pps = view.PxPerSec;
         var grid = p.Grid;
-        int division = view.Division(grid);
+        int division = editing.Division(grid);
         var c = Paints.Sk(colour, 210);
         return (canvas, w, h) =>
         {
             canvas.Clear(Paints.Sunken);
-            Paints.Grid(canvas, grid, start, pps, w, h, 0);
+            Paints.Grid(canvas, grid, start, pps, w, h, division);
             canvas.Save();
             canvas.Translate(0, 4);
             wave.Draw(canvas, start, pps, w, h - 8, c);
@@ -379,9 +411,9 @@ public sealed class WaveTrack(Studio studio, TimelineView view, Func<Waveform?> 
 /// The ruler: sections on top (alternating colours, names and bars), the loop brace strip, then bar
 /// numbers over the grid.
 /// </summary>
-public sealed class Ruler(Studio studio, TimelineView view, Func<(double Start, double End, bool On)?> loop) : SkiaControl
+public sealed class Ruler(Studio studio, TimelineView view, Editing editing, Func<(double Start, double End, bool On)?> loop) : SkiaControl
 {
-    public const float SectionsHeight = 20, BraceTop = 20, BraceHeight = 9;
+    public const float SectionsHeight = 20, BraceTop = 20, BraceHeight = 9, TicksHeight = 4;
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
@@ -390,11 +422,12 @@ public sealed class Ruler(Studio studio, TimelineView view, Func<(double Start, 
         var sections = p.Refine.Sections ?? [];
         var grid = p.Grid;
         double start = view.Start, pps = view.PxPerSec, duration = p.Mix.DurationSeconds;
+        int division = editing.Division(grid);
         var brace = loop();
         return (c, w, h) =>
         {
             c.Clear(Paints.Surface);
-            using var text = new SKPaint { Color = Paints.Ink, IsAntialias = true };
+            using var text = new SKPaint { Color = Paints.OnLane, IsAntialias = true };
             using var dim = new SKPaint { Color = Paints.Muted, IsAntialias = true };
             using var fill = new SKPaint();
             for (int i = 0; i < plan.Count; i++)
@@ -403,7 +436,7 @@ public sealed class Ruler(Studio studio, TimelineView view, Func<(double Start, 
                 if (x1 < 0 || x0 > w) continue;
                 fill.Color = Paints.Section(i);
                 c.DrawRect(x0, 0, x1 - x0, SectionsHeight, fill);
-                fill.Color = Paints.Ink;
+                fill.Color = Paints.OnLane;
                 c.DrawRect((float)Math.Round(x0), 0, 2, SectionsHeight, fill);
                 string label = i < sections.Count ? $"{sections[i].Name}  {sections[i].FirstBar}–{sections[i].LastBar}" : plan[i].Name;
                 c.Save();
@@ -422,6 +455,9 @@ public sealed class Ruler(Studio studio, TimelineView view, Func<(double Start, 
             c.Save();
             c.Translate(0, BraceTop + BraceHeight);
             Paints.Grid(c, grid, start, pps, w, h - BraceTop - BraceHeight, 0);
+            // The snaps as short ticks along the bottom, clearer than in the tracks: what each colour stands for shows here.
+            c.Translate(0, h - BraceTop - BraceHeight - TicksHeight);
+            Paints.Grid(c, grid, start, pps, w, TicksHeight, division, 2);
             c.Restore();
             // Bar numbers, thinned out when bars are narrow.
             var beats = grid.BeatTimes;
@@ -451,7 +487,7 @@ public sealed class Playhead(TimelineView view, Func<double> time, Func<bool> pl
         return (c, w, h) =>
         {
             if (x < -1 || x > w + 1) return;
-            using var paint = new SKPaint { Color = moving ? Paints.Ink : Paints.Muted };
+            using var paint = new SKPaint { Color = moving ? Paints.Playhead : Paints.Muted };
             c.DrawRect((float)Math.Round(x), 0, moving ? 1.5f : 1, h, paint);
         };
     }

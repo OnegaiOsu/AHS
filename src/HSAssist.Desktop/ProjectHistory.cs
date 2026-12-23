@@ -119,6 +119,24 @@ public sealed class ProjectHistory
         Commit();
     }
 
+    /// <summary>A change of the project's files that is not an edit (an export's write points lanes at the project's copies of their samples): no step of its own.</summary>
+    public T Aside<T>(Func<T> change)
+    {
+        lock (_gate)
+        {
+            CommitNow();
+            try { return change(); }
+            finally
+            {
+                if (!_pending && _folder is not null && _studio.Project?.OutDir == _folder)
+                {
+                    _settledStamps = _stamps = Stamps(_folder);
+                    _settled = Read(_folder, _settled, Files) ?? _settled;
+                }
+            }
+        }
+    }
+
     private void CommitNow()
     {
         Watch();

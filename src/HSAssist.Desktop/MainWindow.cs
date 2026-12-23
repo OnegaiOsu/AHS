@@ -119,13 +119,26 @@ public sealed class MainWindow : Window
     private void OnSpaceDown(object? sender, KeyEventArgs e)
     {
         // While recording, an armed lane's record key records first, whatever has the focus.
-        if (FocusManager?.GetFocusedElement() is not TextBox && _content.Content is ProjectView rv && rv.Timeline.TryRecord(e)) { e.Handled = true; return; }
+        // (A field in an open list or menu has the focus of its own window: the key's source tells.)
+        bool typing = e.Source is TextBox || FocusManager?.GetFocusedElement() is TextBox;
+        if (!typing && _content.Content is ProjectView rv && rv.Timeline.TryRecord(e)) { e.Handled = true; return; }
+        // Tab switches the detail view: caught here too, as the window's own Tab (the next control) would take it first.
+        if (!typing && IsViewTab(e) && _content.Content is ProjectView tabbed) { tabbed.Detail.Toggle(); e.Handled = true; return; }
         if (e.Key != Key.Space || e.KeyModifiers is not (KeyModifiers.None or KeyModifiers.Control) || _studio.Project is null) return;
-        if (FocusManager?.GetFocusedElement() is TextBox) return;
+        if (typing) return;
         e.Handled = true;
         if (_spaceDown) return;           // held down: once
         _spaceDown = true;
         _studio.PlayStop(_cursor, comeBack: e.KeyModifiers == KeyModifiers.Control);
+    }
+
+    /// <summary>A plain Tab outside menus and open lists (Shift+Tab still steps back through the controls).</summary>
+    internal static bool IsViewTab(KeyEventArgs e)
+    {
+        if (e.Key != Key.Tab || e.KeyModifiers != KeyModifiers.None) return false;
+        var from = e.Source as Avalonia.LogicalTree.ILogical;
+        return Avalonia.LogicalTree.LogicalExtensions.FindLogicalAncestorOfType<MenuItem>(from!, includeSelf: true) is null
+            && Avalonia.LogicalTree.LogicalExtensions.FindLogicalAncestorOfType<ComboBox>(from!, includeSelf: true) is not { IsDropDownOpen: true };
     }
 
     /// <summary>The key's release goes the way its press went: a button that never saw the press must not see the release, and one that did must.</summary>
@@ -395,6 +408,8 @@ public sealed class MainWindow : Window
         var view = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _studio.MovedPlayhead(t); _transport.ShowCursor(t); });
         view.Timeline.WaveformsToggled += _ => _transport.Refresh();
         view.Timeline.RecordingChanged += _transport.ShowRecording;
+        view.Timeline.Editing.Changed += _transport.ShowSwitches;
+        view.Timeline.View.FollowChanged += _transport.ShowSwitches;
         Show(view);
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - AHS" : "AHS";
@@ -692,12 +707,19 @@ public sealed class TransportBar : Border
         return group;
     }
 
+    /// <summary>Loop and Follow as they are now, however they were switched (Ctrl+L, F, the brace, the overview).</summary>
+    public void ShowSwitches()
+    {
+        _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
+        if (_view()?.Timeline.View is { } v) _follow.IsChecked = v.Follow;
+    }
+
     /// <summary>After opening a project, an edit or an undo: what can be undone, and the tempo.</summary>
     public void Refresh()
     {
         var p = _studio.Project;
         _play.IsEnabled = p is not null;
-        _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
+        ShowSwitches();
         _waves.IsChecked = _view()?.Timeline.Editing.Overlay?.Shown != false;
         // The global box: the song, the stems and Main together (built again, so it follows undo).
         if (p is null) _masterBox.Content = null;

@@ -209,6 +209,25 @@ public static class Smoke
                 studio.Undo();
                 Check("undo restores the single note", midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1").Notes.Select(n => n.Pitch).Order().SequenceEqual(before.Select(n => n.Pitch).Order()));
                 Midi.PianoRoll.Chord = chordWas; Midi.PianoRoll.Inversion = invWas;
+                // Velocities go together by as much; the clip's length and loop follow a drag; each is one undo.
+                Midi.PianoRollView Shown() => (Midi.PianoRollView)view.Detail.Body!;
+                HSAssist.Server.MidiClip C1() => midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1");
+                double[] Vel() => [.. C1().Notes.Select(n => Math.Round(n.Velocity, 3))];
+                var softness = Vel();
+                roll.SelectNotes([0, 1]);
+                roll.DragVelocity(0, softness[0] - 0.05, done: false);
+                roll.DragVelocity(0, softness[0] - 0.1, done: true);
+                Check($"a velocity stem takes the selection along ({string.Join(" ", softness)} to {string.Join(" ", Vel())})",
+                      Math.Abs(Vel()[0] - softness[0] + 0.1) < 0.002 && Math.Abs(Vel()[1] - softness[1] + 0.1) < 0.002 && Vel().Skip(2).SequenceEqual(softness.Skip(2)));
+                studio.Undo();
+                Check("one undo puts the velocities back", Vel().SequenceEqual(softness));
+                double lengthWas = C1().Length;
+                roll.ChangeClip(c => c with { Length = lengthWas * 0.75 }, done: false);
+                roll.ChangeClip(c => c with { Length = lengthWas * 0.5 }, done: true);
+                Check($"the clip's end dragged: {lengthWas:0.00} to {C1().Length:0.00} s", Math.Abs(C1().Length - lengthWas * 0.5) < 1e-6);
+                studio.Undo();
+                Check("one undo puts the length back", Math.Abs(C1().Length - lengthWas) < 1e-6);
+                Check("the clip view has its tools and its fields", Shown().Tools is not null && Avalonia.LogicalTree.LogicalExtensions.GetLogicalDescendants(Shown()).OfType<NumberField>().Count() == 3);
             }
             else Check("the piano roll is open for the chord maker", false);
         }
@@ -973,6 +992,95 @@ public static class Smoke
     }
 
     /// <summary>
+    /// The clip view with sound: the MIDI clip with the most notes opened and played (silently) from its first note, its
+    /// playhead against the engine's own position, how often the window draws meanwhile, and pictures at three heights.
+    /// </summary>
+    private static void ClipCheck(MainWindow window, Studio studio, Action<string> line, string pictures, Action done)
+    {
+        Directory.CreateDirectory(pictures);
+        var view = window.ProjectView!;
+        void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+        void Picture(string name)
+        {
+            window.UpdateLayout();
+            using var bitmap = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height));
+            bitmap.Render(window);
+            bitmap.Save(Path.Combine(pictures, name + ".png"), PngBitmapEncoderOptions.Default);
+        }
+        var (track, clip) = studio.Midi.Tracks.SelectMany(t => (t.Clips ?? []).Select(c => (t.Id, c))).MaxBy(x => x.c.Notes.Count);
+        double from = clip.Start + clip.Notes.Min(n => n.Time);
+        line($"clip check: {clip.Notes.Count} notes, played from {from:0.00} s");
+        studio.SetLevel(Studio.GlobalKey, 0);      // silent, whatever the output
+        studio.Midi.Selected = (track, clip.Id);
+        view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track);
+        view.Detail.Show(device: false);
+        if (view.Detail.Body is not Midi.PianoRollView { Roll: { } roll }) { Check("the clip opens in the piano roll", false); done(); return; }
+        studio.PlayStop(from);
+        var clock = Stopwatch.StartNew();
+        double? sounding = null;
+        double worst = 0, firstBeat = roll.Shown.From, lastFrame = 0, longest = 0;
+        int samples = 0, frames = 0, inView = 0;
+        double first = double.MaxValue, last = 0;
+        var scroll = (Avalonia.Controls.ScrollViewer)roll.Parent!;
+        double Middle() => 127 - (scroll.Offset.Y + scroll.Viewport.Height / 2) / (roll.Height / 128);
+        bool InNotes() => Middle() >= clip.Notes.Min(n => n.Pitch) - 1 && Middle() <= clip.Notes.Max(n => n.Pitch) + 1;
+        var heads = new HashSet<double>();
+        bool ended = false;
+        void Frame(TimeSpan _)
+        {
+            if (ended) return;
+            double now = clock.Elapsed.TotalMilliseconds;
+            if (sounding is { } since && now > since + 1000) { frames++; longest = Math.Max(longest, now - lastFrame); }
+            lastFrame = now;
+            window.RequestAnimationFrame(Frame);
+        }
+        window.RequestAnimationFrame(Frame);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+        timer.Tick += (_, _) =>
+        {
+            double now = clock.Elapsed.TotalMilliseconds;
+            if (studio.Status is { Playing: true } s)
+            {
+                sounding ??= now;
+                if (now > sounding + 1000)
+                {
+                    samples++;
+                    (first, last) = (Math.Min(first, s.Position), Math.Max(last, s.Position));
+                    worst = Math.Max(worst, Math.Abs(roll.PlayheadTime - s.Position));
+                    heads.Add(roll.PlayheadTime);
+                    if (roll.PlayheadTime >= roll.Start && roll.PlayheadTime <= roll.End) inView++;
+                }
+            }
+            if (now < 60000 && (sounding is null || now < sounding + 13000)) return;
+            timer.Stop();
+            ended = true;
+            Picture("clip-playing");
+            Check($"playback moved: {first:0.00} to {last:0.00} s (the 'offline' output only stands still: set a real one for this check)", last > first + 5);
+            Check($"it opened on the notes: pitch {Middle():0} in the middle, the clip's {clip.Notes.Min(n => n.Pitch)} to {clip.Notes.Max(n => n.Pitch)}", InNotes());
+            Check($"the clip's playhead follows playback: {samples} looks, {heads.Count} places, worst {worst * 1000:0} ms from the engine's position", samples > 50 && heads.Count > 50 && worst < 0.25);
+            Check($"it stays in view, the roll paging along: {inView} of {samples}, from beat {firstBeat:0.0} to {roll.Shown.From:0.0}", inView >= samples - 2);
+            line($"  drawn {frames / Math.Max(0.1, (now - (sounding ?? now) - 1000) / 1000):0} times a second, longest gap {longest:0} ms");
+            studio.PlayStop(from);
+            // Each height gets a moment to settle, as after a drag of the divide.
+            var heights = new Queue<int>([230, 420, 620]);
+            view.RowDefinitions[2].Height = new Avalonia.Controls.GridLength(heights.Peek());
+            var pose = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            pose.Tick += (_, _) =>
+            {
+                Picture($"clip-{heights.Peek()}");
+                Check($"{heights.Peek()} px high: still on the notes, pitch {Middle():0} in the middle", InNotes());
+                heights.Dequeue();
+                if (heights.Count > 0) { view.RowDefinitions[2].Height = new Avalonia.Controls.GridLength(heights.Peek()); return; }
+                pose.Stop();
+                line($"  pictures in {pictures}");
+                done();
+            };
+            pose.Start();
+        };
+        timer.Start();
+    }
+
+    /// <summary>
     /// First play right after opening (the dropout the user hears when hopping into a project): plays
     /// from the start at once, as a user would, on the output in Settings (for this check a silent one
     /// with Main at -inf), and logs every late callback, overrun and the host's garbage collections for 20 s.
@@ -1371,6 +1479,351 @@ public static class Smoke
     }
 
     /// <summary>
+    /// The automation choosers under a track's head and the parameters unfolded in a device card (HSASSIST_AUTOMATIONCHECK=picture
+    /// folder, on a project with a plug-in on a lane): what they list and do, clearing and its undo, the keys, and pictures at two UI sizes.
+    /// </summary>
+    private static async void AutomationCheck(MainWindow window, Studio studio, Action<string> line, string folder, Action done)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+            window.WindowState = Avalonia.Controls.WindowState.Normal;
+            var view = window.ProjectView!;
+            var timeline = view.Timeline;
+            var p = studio.Project!;
+            void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+            HSAssist.Core.Automation.AutomationFile Now() => HSAssist.Server.AutomationEndpoints.Read(p);
+            string Text() => File.Exists(HSAssist.Server.AutomationEndpoints.PathOf(p)) ? File.ReadAllText(HSAssist.Server.AutomationEndpoints.PathOf(p)) : "";
+            async Task Settle(int ms = 250) { await Task.Delay(ms); window.UpdateLayout(); }
+            void Save(string name)
+            {
+                // Twice as fine as the window, to read small text.
+                using var bitmap = new RenderTargetBitmap(new PixelSize((int)window.Bounds.Width * 2, (int)window.Bounds.Height * 2), new Vector(192, 192));
+                bitmap.Render(window);
+                bitmap.Save(Path.Combine(folder, name + ".png"), PngBitmapEncoderOptions.Default);
+                line($"  picture: {name}.png");
+            }
+            async Task<bool> Until(Func<bool> ok, int seconds = 40)
+            {
+                var clock = Stopwatch.StartNew();
+                while (!ok() && clock.Elapsed.TotalSeconds < seconds) await Task.Delay(100);
+                return ok();
+            }
+            Avalonia.Input.KeyEventArgs Press(Avalonia.Interactivity.Interactive on, Avalonia.Input.Key key)
+            {
+                var e = new Avalonia.Input.KeyEventArgs { RoutedEvent = Avalonia.Input.InputElement.KeyDownEvent, Key = key, Source = on };
+                on.RaiseEvent(e);
+                return e;
+            }
+            line("automation check:");
+            window.Scale(1, save: false);
+            window.Width = 1500; window.Height = 900;
+            var chains = HSAssist.Server.Chains.Read(p);
+            string lane = p.Instruments.First(l => chains.Of(l).Devices.Any(d => !HSAssist.Plugins.LaneChain.IsNative(d) && HSAssist.Plugins.LaneChain.Installed(d)));
+            var large = chains.Of(lane).Devices.First(d => !HSAssist.Plugins.LaneChain.IsNative(d));
+
+            foreach (double scale in new[] { 1.0, 1.25 })
+            {
+                string at = $"{scale * 100:0}";
+                window.Scale(scale, save: false);
+                timeline.Editing.AutomationShown.Clear();
+                var shelf = studio.Parameters.Of(lane, large.Id);
+                shelf.Open = false;
+                (shelf.Open, shelf.All, shelf.Search) = (true, false, "");
+                timeline.Editing.SelectedLane = lane;
+                timeline.Rebuild();
+                view.Detail.Show(device: true);
+                await Settle();
+                bool read = await Until(() => shelf.List is not null || shelf.Error is not null, 60);
+                Check($"{large.Name}'s parameters read: {shelf.List?.Count ?? 0}", read && shelf.List is not null);
+                if (shelf.List is null) line($"  on {lane}: loading {shelf.Loading}, error {shelf.Error}; engine {studio.Status?.Output.Name} {studio.Status?.Error}");
+                await Settle();
+                ParameterPanel Panel() => ((DeviceView)view.Detail.Body!).Unfolded.First();
+                var changed = shelf.List!.Where(HSAssist.Server.AutomationMenu.Changed).ToList();
+                line($"  changed from default: {string.Join(", ", changed.Select(x => $"{x.Title} {x.Default:0.000}->{x.Value:0.000}").Take(40))}");
+                Check($"{Panel().Rows.Items.Count} rows listed at first of {shelf.List!.Count}: the changed ones", Panel().Rows.Items.Select(x => x.Id).SequenceEqual(changed.Select(x => x.Id)));
+                Save($"panel-large-start-{at}");
+                Panel().Search.Text = "band 1 ga";
+                await Settle();
+                Check($"search \"band 1 ga\": {string.Join(", ", Panel().Rows.Items.Select(x => x.Title))}", Panel().Rows.Items.Count > 0 && Panel().Rows.Items.All(x => x.Title.Contains("Band 1 ", StringComparison.OrdinalIgnoreCase)));
+                Save($"panel-large-search-{at}");
+                var gain = Panel().Rows.Items[0];
+                string key = $"{large.Id}:{gain.Id}";
+
+                // Show automation from the panel: the track's choosers on that device and control; no curve is made by looking.
+                string before = Text();
+                Panel().ShowAutomation(gain);
+                await Settle();
+                var head = timeline.AutomationHeadOf(lane)!;
+                Check($"Show automation: choosers read \"{head.Device.Text}\" / \"{head.Control.Text}\", no curve made", head.Device.Text == large.Name && head.Control.Text == gain.Title && Text() == before && timeline.AutomationOf(lane).DeviceKey == key);
+
+                // Curves to look at: volume, the plug-in's gain, and a built-in's.
+                var native = HSAssist.Server.Chains.Read(p).Of(lane).Devices.FirstOrDefault(HSAssist.Plugins.LaneChain.IsNative);
+                HSAssist.Server.AutomationEndpoints.Change(p, f =>
+                {
+                    f.Set(lane, HSAssist.Core.Automation.AutomationParameter.Volume, new([new(1, 100), new(6, 55), new(12, 90)], 5));
+                    f.SetDevice(lane, key, new([new(1, 0.5), new(4, 0.75), new(8, 0.3), new(14, 0.6)], 0.125, $"{large.Name}: {gain.Title}", 0.5));
+                    if (native is not null) f.SetDevice(lane, $"{native.Id}:0", new([new(2, 0.75), new(9, 0.5)], 0.125, $"{native.Name}: Gain", 0.75));
+                    return true;
+                });
+                studio.Changed();
+                await Settle();
+                timeline.View.Set(0, 60);
+                Panel().Search.Text = "";
+                await Settle();
+                head = timeline.AutomationHeadOf(lane)!;
+                Check($"{Panel().Rows.Items.Count} rows: the automated one is among them", Panel().Rows.Items.Any(x => x.Id == gain.Id));
+                timeline.SetRowHeight(lane, 100);
+                await Settle();
+                Save($"lane-closed-{at}");
+
+                head.Device.Open();
+                await Settle();
+                line($"  devices: {string.Join(", ", head.Device.Listed.Select(i => i.Text + (i.Dot ? " (dot)" : "") + (i.Current ? " (now)" : "")))}");
+                Check("None, Mixer and the chain's devices, dots on the automated ones", head.Device.Listed.Select(i => i.Text).Take(3).SequenceEqual(["None", "Mixer", large.Name]) && head.Device.Listed.Count(i => i.Dot) == (native is null ? 2 : 3));
+                Save($"lane-device-open-{at}");
+                Check("Esc closes the list", Press(head.Device.List, Avalonia.Input.Key.Escape).Handled && !head.Device.IsOpen);
+
+                head.Control.Open();
+                await Settle(600);
+                var now = shelf.List!.Where(x => x.Automatable && (HSAssist.Server.AutomationMenu.Changed(x) || x.Id == gain.Id)).Select(x => x.Title).ToList();
+                Check($"the changed and automated controls of {large.Name} ({head.Control.Listed.Count}), \"{head.Control.Filter.PlaceholderText}\"", head.Control.Listed.Select(i => i.Text).SequenceEqual(now) && head.Control.Filter.IsVisible);
+                Save($"lane-control-open-{at}");
+                head.Control.FilterBy("q band");
+                bool shownBefore = timeline.ShowsAutomation(lane);
+                Press(head.Control.Filter, Avalonia.Input.Key.A);
+                Check("A typed into the filter does not toggle automation", timeline.ShowsAutomation(lane) == shownBefore);
+                bool wasWanted = studio.PlayingOrStarting;
+                Press(head.Control.Filter, Avalonia.Input.Key.Space);
+                Check("Space typed into the filter does not play", studio.PlayingOrStarting == wasWanted);
+                Press(head.Control.List, Avalonia.Input.Key.B);
+                Check("a letter pressed in the list starts no shortcut", !timeline.Editing.DrawMode);
+                head.Control.FilterBy("band 2 freq");
+                await Settle();
+                Check($"filter \"band 2 freq\": {string.Join(", ", head.Control.Listed.Select(i => i.Text))}", head.Control.Listed.Count >= 1);
+                Save($"lane-control-filter-{at}");
+                string wanted = head.Control.Listed[0].Text;
+                Press(head.Control.Filter, Avalonia.Input.Key.Enter);
+                await Settle();
+                Check($"Enter picks it: {head.Control.Text}", head.Control.Text == wanted && !head.Control.IsOpen);
+
+                head.ToggleAutomatedOnly();
+                await Settle();
+                head.Control.Open();
+                await Settle();
+                Check($"automated only: {string.Join(", ", head.Control.Listed.Select(i => i.Text))}", head.Control.Listed.Count == (native is null ? 2 : 3) && head.Control.Listed.All(i => i.Dot && i.Text.Contains(": ")) && head.Control.Last!.Value.Text() == "Show all parameters");
+                Save($"lane-automated-only-{at}");
+                Press(head.Control.List, Avalonia.Input.Key.Escape);
+                head.ToggleAutomatedOnly();
+
+                // None: the track's hits are edited, no curve is in the way.
+                head.PickDevice(null);
+                Check($"None: \"{head.Device.Text}\", clicks reach the track", head.Device.Text == "None" && !timeline.CurveOf(lane)!.IsHitTestVisible);
+                head.PickDevice(large.Id);
+                Check($"back to {large.Name}: on the control shown last ({head.Control.Text})", head.Control.Text == wanted);
+                head.PickControl(HSAssist.Server.AutomationMenu.Controls(Now(), HSAssist.Server.Chains.Read(p).Of(lane), lane, large.Id).First(c => c.Key == key));
+                await Settle();
+
+                // The step: kept in the curve.
+                timeline.CurveOf(lane)!.SetStep(0.25);
+                Check($"step set to {Now().Devices[lane][key].Step}", Now().Devices[lane][key].Step == 0.25);
+
+                // Menus, as opened by a right-click.
+                var menu = new Avalonia.Controls.ContextMenu { Classes = { "compact" }, ItemsSource = head.Menu().ToList(), Placement = Avalonia.Controls.PlacementMode.Bottom };
+                menu.Open(head);
+                await Settle(500);
+                Save($"lane-menu-{at}");
+                menu.Close();
+                var track = timeline.CurveOf(lane)!;
+                var points = Now().Devices[lane][key].Points.ToList();
+                menu = track.Menu(points, 1, 0, 1);
+                menu.Placement = Avalonia.Controls.PlacementMode.Center;
+                menu.Open(track);
+                await Settle(500);
+                Save($"point-menu-{at}");
+                menu.Close();
+                Check($"a point's value typed: {track.TextOf(points[1].Value)} -> 40 %", track.SetValue(points[1], "40 %") && Math.Abs(Now().Devices[lane][key].Points[1].Value - 0.4) < 1e-9);
+                Check("nonsense is refused", !track.SetValue(points[0], "abc"));
+
+                // The mouse on a point: a click deletes it, a double-click holds it, a drag moves it, a shaky click is still a click.
+                track = timeline.CurveOf(lane)!;
+                points = Now().Devices[lane][key].Points.ToList();
+                Avalonia.Point On(HSAssist.Core.Automation.AutomationPoint x) => new(timeline.View.X(x.Time), track.Bounds.Height - 6 - x.Value * (track.Bounds.Height - 12));
+                List<HSAssist.Core.Automation.AutomationPoint> Left() => Now().Devices[lane][key].Points.ToList();
+                var spot = On(points[2]);
+                track.Press(spot, 1); track.Drag(spot + new Avalonia.Point(2, 1)); track.Release();
+                Check($"a click deletes the point ({points.Count} -> {Left().Count})", Left().SequenceEqual(points.Where((_, i) => i != 2)));
+                track.Press(spot, 2); track.Release();
+                Check("the second click of a double-click brings it back, holding", Left().SequenceEqual(points.Select((x, i) => i == 2 ? x with { Hold = !x.Hold } : x)));
+                track.Press(spot, 1); track.Drag(spot + new Avalonia.Point(0, -20)); track.Release();
+                Check("a drag moves it", Left().Count == points.Count && Left()[2].Value > points[2].Value);
+                var free = On(points[2] with { Time = 11, Value = 0.9 });
+                track.Press(free, 1); track.Release();
+                Check("a click beside the points makes one and keeps it", Left().Count == points.Count + 1);
+                await Settle();
+
+                // Clearing, each one undo.
+                foreach (string clear in new[] { "Clear envelope", $"Clear all envelopes of {large.Name}", "Clear all envelopes of this track" })
+                {
+                    studio.History.Commit();
+                    await Settle(500);
+                    string was = Text();
+                    var item = timeline.AutomationHeadOf(lane)!.Menu().OfType<Avalonia.Controls.MenuItem>().First(m => (string?)m.Tag == clear);
+                    item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.MenuItem.ClickEvent));
+                    await Settle();
+                    bool gone = !Now().HasDevice(lane, key) && (clear != "Clear all envelopes of this track" || !Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume) && !Now().Devices.ContainsKey(lane));
+                    bool kept = clear == "Clear all envelopes of this track" || Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume);
+                    studio.Undo();
+                    view.Refresh();
+                    await Settle();
+                    Check($"{clear}: gone {gone}, the rest kept {kept}, one undo brings it back", item.IsEnabled && gone && kept && Text() == was);
+                }
+
+                // The low track: side by side.
+                timeline.SetRowHeight(lane, 40);
+                await Settle();
+                Save($"lane-low-{at}");
+                timeline.SetRowHeight(lane, 100);
+
+                // The panel: hover, its menu, all rows, an override and its way back.
+                await Until(() => ((DeviceView)view.Detail.Body!).Unfolded.Any());
+                await Settle();
+                Panel().Rows.Hover(0);
+                Save($"panel-large-{at}");
+                menu = Panel().Rows.Menu(gain);
+                menu.Placement = Avalonia.Controls.PlacementMode.Center;
+                menu.Open(Panel().Rows);
+                await Settle(500);
+                Save($"panel-menu-{at}");
+                menu.Close();
+                shelf.All = true;
+                view.Detail.Refresh();
+                await Settle(1500);
+                var clock2 = Stopwatch.StartNew();
+                Panel().Rows.InvalidateVisual();
+                Save($"panel-large-all-{at}");
+                line($"  drawn with all {Panel().Rows.Items.Count} rows: {Panel().Rows.Drawn_} rows drawn, picture {clock2.ElapsedMilliseconds} ms");
+                Check("only the rows in view are drawn", Panel().Rows.Drawn_ < 60);
+                shelf.All = false;
+                view.Detail.Refresh();
+                await Settle(600);
+                double wasValue = shelf.Find(gain.Id)!.Value;
+                Panel().TakeOver(gain);
+                await studio.Parameters.Set(lane, large, gain.Id, 0.6);
+                await Settle();
+                Check($"a hand on it: overridden {Panel().Overridden(gain)}, value {shelf.Find(gain.Id)!.Value:0.00} \"{shelf.Find(gain.Id)!.Display}\"", Panel().Overridden(gain) && Math.Abs(shelf.Find(gain.Id)!.Value - 0.6) < 0.02);
+                Save($"panel-overridden-{at}");
+                Panel().Reenable(gain);
+                Check("re-enabled", !Panel().Overridden(gain));
+                await studio.Parameters.Set(lane, large, gain.Id, wasValue);
+                await Settle();
+                Panel().DeleteAutomation(gain);
+                Check("Delete automation in the panel", !Now().HasDevice(lane, key));
+                studio.Undo(); view.Refresh();
+                await Settle(600);
+
+                // The rule: one turned joins the list, stays when it is back at its default, and is gone once the card was folded.
+                var plain = shelf.List!.First(x => x is { StepCount: 0, Automatable: true } && !HSAssist.Server.AutomationMenu.Changed(x) && !shelf.Kept.Contains(x.Id));
+                Check($"{plain.Title} is at its default: not listed", Panel().Rows.Items.All(x => x.Id != plain.Id));
+                await studio.Parameters.Set(lane, large, plain.Id, plain.Default > 0.5 ? 0.2 : 0.8);
+                await Settle();
+                Check("turned: listed", Panel().Rows.Items.Any(x => x.Id == plain.Id));
+                await studio.Parameters.Set(lane, large, plain.Id, plain.Default);
+                await Settle();
+                Check($"back at its default ({shelf.Find(plain.Id)!.Value:0.0000} of {plain.Default:0.0000}): still listed", Panel().Rows.Items.Any(x => x.Id == plain.Id) && !HSAssist.Server.AutomationMenu.Changed(shelf.Find(plain.Id)!));
+                shelf.Open = false; view.Detail.Refresh(); await Settle();
+                shelf.Open = true; view.Detail.Refresh(); await Settle(600);
+                Check("folded and unfolded: not listed", Panel().Rows.Items.All(x => x.Id != plain.Id));
+
+                // A hand in the plug-in's window, as the host tells it.
+                HSAssist.Plugins.KnobMove Hand(HSAssist.Plugins.ParameterInfo x, bool began, bool ended, double value, bool byHand = true) => new(lane, large.Id, x.Id, x.Title, x.StepCount, x.Automatable, began, ended, byHand, x.Value, [new(null, value)]);
+                string file = Text();
+                string KeyOf(HSAssist.Plugins.ParameterInfo x) => $"{large.Id}:{x.Id}";
+                var slides = shelf.List!.Where(x => x is { StepCount: 0, Automatable: true }).Take(4).ToList();
+                var flips = shelf.List!.First(x => x is { StepCount: 1, Automatable: true });
+                var to = timeline.AutomationOf(lane);
+                async Task Turn(params HSAssist.Plugins.KnobMove[] moves) { foreach (var m in moves) timeline.Knobs.Moved(m); await Settle(300); }
+                timeline.ShowDeviceAutomation(lane, KeyOf(gain));
+                await Settle();
+                await Turn(Hand(slides[0], true, false, 0.4), Hand(slides[0], false, true, 0.45));
+                Check($"a knob turned by hand: the lane is on it ({timeline.AutomationHeadOf(lane)!.Control.Text})", to.DeviceKey == KeyOf(slides[0]) && timeline.AutomationHeadOf(lane)!.Control.Text == slides[0].Title && to.Knobs[KeyOf(slides[0])].Value == 0.45);
+                Save($"hand-lane-{at}");
+                await Turn(Hand(slides[1], true, true, 0.4, byHand: false));
+                Check("a value the plug-in changes without a hand: the lane stays", to.DeviceKey == KeyOf(slides[0]));
+                await Turn(Hand(flips, true, false, 1), Hand(slides[2], true, false, 0.3), Hand(slides[3], true, false, 0.3), Hand(flips, false, true, 1), Hand(slides[2], false, true, 0.2), Hand(slides[3], false, true, 0.2));
+                Check($"several in one gesture: on the first that slides ({slides[2].Title})", to.DeviceKey == KeyOf(slides[2]));
+                timeline.Knobs.Set(new(lane, large.Id, Hand(slides[1], true, true, 0.6)));
+                await Settle(300);
+                Check("a band added with a click: on the one that stands for it", to.DeviceKey == KeyOf(slides[1]));
+                timeline.Knobs.Set(new(lane, large.Id, null));
+                Check("a preset: the lane stays", to.DeviceKey == KeyOf(slides[1]));
+                timeline.AutomationHeadOf(lane)!.Device.Open();
+                await Settle(300);
+                await Turn(Hand(slides[0], true, true, 0.5));
+                Check("while a list is open: the lane stays", to.DeviceKey == KeyOf(slides[1]) && timeline.AutomationHeadOf(lane)!.Device.IsOpen);
+                timeline.AutomationHeadOf(lane)!.Device.Close();
+                track = timeline.CurveOf(lane)!;
+                timeline.ShowDeviceAutomation(lane, KeyOf(gain));
+                await Settle();
+                track = timeline.CurveOf(lane)!;
+                track.Press(On(Now().Devices[lane][key].Points[0]), 1);
+                await Turn(Hand(slides[3], true, true, 0.5));
+                Check("while a point is dragged: the lane stays", to.DeviceKey == key);
+                track.Drag(On(Now().Devices[lane][key].Points[0]) + new Avalonia.Point(0, 8));
+                track.Release();
+                studio.History.Commit(); studio.Undo(); view.Refresh();
+                await Settle(500);
+                timeline.Editing.AutomationShown.Remove(lane); timeline.Rebuild();
+                file = Text();
+                await Turn(Hand(slides[3], true, true, 0.5));
+                Check("automation not shown: only remembered", !timeline.ShowsAutomation(lane) && to.DeviceKey == KeyOf(slides[3]));
+                Press(window, Avalonia.Input.Key.A);
+                await Settle();
+                Check($"A: it comes up on it ({timeline.AutomationHeadOf(lane)?.Control.Text})", timeline.AutomationHeadOf(lane)?.Control.Text == slides[3].Title);
+                Panel().Expose(slides[0], 0.3);
+                Check("a slider in the card: the lane goes to it", to.DeviceKey == KeyOf(slides[0]));
+                Check("none of it changed the project's automation", Text() == file);
+
+                // A on the window still toggles the automation of the selected track.
+                bool on = timeline.ShowsAutomation(lane);
+                Press(window, Avalonia.Input.Key.A);
+                Check($"A toggles automation ({on} -> {timeline.ShowsAutomation(lane)})", timeline.ShowsAutomation(lane) != on);
+
+                // A small plug-in: every parameter at once. Main's last one, else none.
+                string main = HSAssist.Server.Playback.MainTrack.Id;
+                foreach (var d in HSAssist.Server.Chains.Read(p).Of(main).Devices.Where(d => !HSAssist.Plugins.LaneChain.IsNative(d) && HSAssist.Plugins.LaneChain.Installed(d)))
+                {
+                    var small = studio.Parameters.Of(main, d.Id);
+                    studio.Parameters.Load(main, d);
+                    await Until(() => small.List is not null || small.Error is not null);
+                    line($"  {d.Name}: {small.List?.Count.ToString() ?? small.Error} parameters");
+                    if (small.List is not { Count: < 160 } few) continue;
+                    small.Open = false;
+                    small.Open = true;
+                    timeline.Editing.SelectedLane = main;
+                    view.Detail.Show(device: true);
+                    await Settle(1200);
+                    line($"  {d.Name}, new: {string.Join(", ", few.Where(HSAssist.Server.AutomationMenu.Changed).Select(x => $"{x.Title} {x.Default:0.000}->{x.Value:0.000}"))}");
+                    Check($"a small plug-in lists its changed ones too: {Panel().Rows.Items.Count} of {few.Count}", Panel().Rows.Items.Count == few.Count(HSAssist.Server.AutomationMenu.Changed));
+                    Save($"panel-small-new-{at}");
+                    foreach (var x in few.Where(x => x.StepCount == 0).Take(3)) await studio.Parameters.Set(main, d, x.Id, x.Default > 0.5 ? 0.3 : 0.7);
+                    await Settle(600);
+                    Check($"three turned: {string.Join(", ", Panel().Rows.Items.Select(x => x.Title))}", Panel().Rows.Items.Count >= 3);
+                    Save($"panel-small-{at}");
+                    foreach (var x in few.Where(x => x.StepCount == 0).Take(3).ToList()) await studio.Parameters.Set(main, d, x.Id, x.Default);
+                    small.Open = false;
+                    break;
+                }
+                HSAssist.Server.AutomationEndpoints.Change(p, f => HSAssist.Server.AutomationMenu.ClearTrack(f, lane) > 0);
+                studio.Changed();
+                await Settle();
+            }
+        }
+        catch (Exception e) { line($"  FAIL automation check stopped: {e}"); }
+        done();
+    }
+
+    /// <summary>
     /// The stem waveforms (HSASSIST_WAVECHECK=picture folder): what each peak file costs to build and to load again,
     /// whether the UI thread stalls while they build, pictures zoomed out and in, and frame times with the
     /// waveforms off and on while the zoom sweeps the whole song.
@@ -1502,6 +1955,16 @@ public static class Smoke
                 if (Environment.GetEnvironmentVariable("HSASSIST_WAVECHECK") is { Length: > 0 } wavePictures)
                 {
                     WaveCheck(window, studio, Line, wavePictures, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    return;
+                }
+                if (Environment.GetEnvironmentVariable("HSASSIST_AUTOMATIONCHECK") is { Length: > 0 } automationPictures)
+                {
+                    AutomationCheck(window, studio, Line, automationPictures, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    return;
+                }
+                if (Environment.GetEnvironmentVariable("HSASSIST_CLIPCHECK") is { Length: > 0 } clipPictures)
+                {
+                    ClipCheck(window, studio, Line, clipPictures, () => { File.WriteAllLines(log, lines); window.Close(); });
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_LAYOUTCHECK") is { Length: > 0 } pictures)
