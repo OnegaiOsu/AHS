@@ -91,10 +91,11 @@ public static class Paints
 /// <summary>
 /// One lane's track: a clip box per section in the lane's colour, the grid, and its hits (fill height
 /// by velocity). The drawing is recorded once per view and project state and replayed when only the
-/// playhead or the selection changed. Editing as in the web editor and Live: click empty space to add
-/// a hit (on the grid), click a hit (or right-click it) to remove it, drag a hit to move it (Ctrl:
-/// copy), drag empty space to select time (across lanes too), drag inside the selection to move what
-/// it holds (Ctrl: copy).
+/// playhead or the selection changed. Clicking a hit selects it (Shift: the selection up to it), clicking
+/// empty space puts the start point there; dragging a hit moves it (Ctrl: copies it), dragging empty space
+/// selects time (across lanes too), dragging inside the selection moves what it holds (Ctrl: copies).
+/// In Draw mode (B) clicking empty space adds a hit (on the grid), clicking a hit (or right-clicking it)
+/// removes it, and dragging empty space places a hit on every grid cell.
 /// </summary>
 public sealed class LaneTrack : SkiaControl
 {
@@ -102,6 +103,7 @@ public sealed class LaneTrack : SkiaControl
     private readonly TimelineView _view;
     private readonly Editing _editing;
     private readonly Func<Avalonia.Input.PointerEventArgs, string?> _laneUnder;
+    private readonly Action<double> _setStart;
     private SKPicture? _picture;
     private (int View, int Project, float W, float H, int Division, int Wave) _key;
     private Gesture? _gesture;
@@ -111,19 +113,29 @@ public sealed class LaneTrack : SkiaControl
         public required string Kind;          // "hit", "selection", "select", "draw"
         public readonly SortedSet<double> Drawn = [];
         public required double DownX, DownTime;
+        /// <summary>Draw mode when the button went down: B pressed during the click does not change what it does.</summary>
+        public required bool Draw;
         public DrumHit? Hit;
         public bool Moved;
     }
 
-    public LaneTrack(Studio studio, TimelineView view, Editing editing, InstrumentEntry lane, Func<Avalonia.Input.PointerEventArgs, string?> laneUnder)
+    public LaneTrack(Studio studio, TimelineView view, Editing editing, InstrumentEntry lane, Func<Avalonia.Input.PointerEventArgs, string?> laneUnder, Action<double> setStart)
     {
         _studio = studio;
         _view = view;
         _editing = editing;
         _laneUnder = laneUnder;
+        _setStart = setStart;
         Lane = lane;
-        Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+        ShowPointer();
+        AttachedToVisualTree += (_, _) => { editing.Changed += ShowPointer; ShowPointer(); };
+        DetachedFromVisualTree += (_, _) => editing.Changed -= ShowPointer;
     }
+
+    private static readonly Avalonia.Input.Cursor Hand = new(Avalonia.Input.StandardCursorType.Hand);
+
+    /// <summary>A pencil while Draw mode is on.</summary>
+    private void ShowPointer() => Cursor = _editing.DrawMode ? Icons.Pencil : Hand;
 
     public InstrumentEntry Lane { get; }
 
@@ -282,16 +294,41 @@ public sealed class LaneTrack : SkiaControl
         _editing.SelectedLane = Lane.Id;
         if (point.Properties.IsRightButtonPressed)
         {
-            if (HitAt(x) is { } hit) Say(_editing.RemoveHit(Lane.Id, hit.Time));
+            Click(HitAt(x), t, _editing.DrawMode, right: true);
             e.Handled = true;
             return;
         }
         if (!point.Properties.IsLeftButtonPressed) return;
         e.Pointer.Capture(this);
         e.Handled = true;
-        if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Hit = near }; return; }
-        if (_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(t)) { _gesture = new Gesture { Kind = "selection", DownX = x, DownTime = t }; return; }
-        _gesture = new Gesture { Kind = _editing.DrawMode ? "draw" : "select", DownX = x, DownTime = t };
+        bool draw = _editing.DrawMode;
+        if (HitAt(x) is { } near) { _gesture = new Gesture { Kind = "hit", DownX = x, DownTime = t, Draw = draw, Hit = near }; return; }
+        if (_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(t)) { _gesture = new Gesture { Kind = "selection", DownX = x, DownTime = t, Draw = draw }; return; }
+        _gesture = new Gesture { Kind = draw ? "draw" : "select", DownX = x, DownTime = t, Draw = draw };
+    }
+
+    /// <summary>A click (no drag) on a hit, or on the empty lane at a time: see <see cref="HSAssist.Server.LaneClicks"/>.</summary>
+    internal void Click(DrumHit? hit, double time, bool draw, bool right = false, bool shift = false)
+    {
+        switch (HSAssist.Server.LaneClicks.Of(draw, right, hit is not null))
+        {
+            case HSAssist.Server.LaneClick.Add:
+                // A selection elsewhere is dropped; a click inside it keeps it.
+                if (!(_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(time))) _editing.Select(null, null);
+                Say(_editing.AddHit(Lane.Id, time));
+                break;
+            case HSAssist.Server.LaneClick.Remove:
+                Say(_editing.RemoveHit(Lane.Id, hit!.Time));
+                break;
+            case HSAssist.Server.LaneClick.Select:
+                _editing.SelectHit(Lane.Id, hit!.OutputTime, extend: shift);
+                break;
+            case HSAssist.Server.LaneClick.SetStart:
+                _editing.Select(null, null);
+                _setStart(time);
+                break;
+        }
+        if (HSAssist.Server.LaneClicks.Hints(draw, right, hit is not null)) Say(_editing.DrawHint.Next());
     }
 
     protected override void OnPointerMoved(Avalonia.Input.PointerEventArgs e)
@@ -327,13 +364,8 @@ public sealed class LaneTrack : SkiaControl
             case "select":
             {
                 double a = _editing.SnapTime(g.DownTime), b = _editing.SnapTime(Math.Clamp(t, 0, _view.Duration));
-                // Down to the row under the pointer; MIDI tracks on the way are passed over (time selections hold hits).
-                var order = _studio.TrackOrder();
-                string? over = _laneUnder(e);
-                int i = order.IndexOf(Lane.Id), j = over is null ? i : order.IndexOf(over);
-                if (j < 0) j = i;
-                var lanes = order.Skip(Math.Min(i, j)).Take(Math.Abs(i - j) + 1).Where(l => !HSAssist.Server.TrackOrder.IsMidi(l)).ToList();
-                _editing.Select(new Span(Math.Min(a, b), Math.Max(a, b)), lanes);
+                // Down to the row under the pointer.
+                _editing.Select(new Span(Math.Min(a, b), Math.Max(a, b)), _editing.LanesOver([Lane.Id, _laneUnder(e) ?? Lane.Id]));
                 break;
             }
         }
@@ -354,7 +386,7 @@ public sealed class LaneTrack : SkiaControl
                 Say(_editing.AddHits(Lane.Id, [.. g.Drawn]));
                 break;
             case "hit" when !g.Moved:
-                Say(_editing.RemoveHit(Lane.Id, g.Hit!.Time));
+                Click(g.Hit, g.DownTime, g.Draw, shift: e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift));
                 break;
             case "hit":
                 var to = _editing.MovingHit?.To ?? g.Hit!.OutputTime;
@@ -369,9 +401,7 @@ public sealed class LaneTrack : SkiaControl
             case "select" when g.Moved:
                 break;
             default:
-                // A click on empty space (or inside the selection) adds a hit there; a selection elsewhere is dropped.
-                if (g.Kind is "select" or "draw") _editing.Select(null, null);
-                Say(_editing.AddHit(Lane.Id, g.DownTime));
+                Click(null, g.DownTime, g.Draw);
                 break;
         }
         Invalidate();

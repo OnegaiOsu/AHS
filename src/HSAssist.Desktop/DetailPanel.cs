@@ -157,7 +157,7 @@ public sealed class DetailPanel : DockPanel
 /// <summary>
 /// The clip view: the lane's sample as a waveform with its box (drag the start and end handles) and
 /// gain, Play to hear it as the lane plays it; Quantise moves the lane's hits in the section at the
-/// start point onto the grid; Draw (B) makes a drag on the lane place a hit on every grid cell.
+/// start point onto the grid; Draw (B) lets clicks on the lane add and remove hits, and a drag place one on every grid cell.
 /// </summary>
 public sealed class ClipView : DockPanel
 {
@@ -176,7 +176,7 @@ public sealed class ClipView : DockPanel
         var draw = new ToggleButton { Content = "Draw (B)", IsChecked = timeline.Editing.DrawMode };
         var quantise = new Button { Content = "Quantise section" };
         ToolTip.SetTip(quantise, "Quantise this section");
-        ToolTip.SetTip(draw, "Draw mode (B)");
+        ToolTip.SetTip(draw, "Draw hits with a click (B)");
         tools.Children.Add(play);
         tools.Children.Add(swap);
         tools.Children.Add(Look.Dim("Gain dB"));

@@ -84,6 +84,8 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
     private void Open(string? clip)
     {
         store.Selected = clip is null ? null : (trackId, clip);
+        // Hits still selected would take the clip's Delete, copy and duplicate keys.
+        if (clip is not null && editing.Selection is not null) editing.Select(null, null);
         editing.SelectedLane = MidiStore.LaneOf(trackId);
         InvalidateVisual();
     }

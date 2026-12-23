@@ -98,6 +98,26 @@ public static class Icons
         context.DrawGeometry(glyph.Filled ? brush : null, glyph.Filled ? null : new Pen(brush, 1.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geometry);
     }
 
+    /// <summary>The pointer in Draw mode: the draw icon, light on a dark outline so it reads on any lane, pointing with its tip.</summary>
+    internal static Avalonia.Input.Cursor Pencil => _pencil ??= MakePencil();
+    private static Avalonia.Input.Cursor? _pencil;
+
+    private static Avalonia.Input.Cursor MakePencil()
+    {
+        const int size = 32;
+        const double scale = 1.5;
+        var glyph = Glyphs["draw"];
+        if (!Parsed.TryGetValue("draw", out var geometry)) Parsed["draw"] = geometry = Geometry.Parse(glyph.Data);
+        using var picture = new Avalonia.Media.Imaging.RenderTargetBitmap(new Avalonia.PixelSize(size, size));
+        using (var context = picture.CreateDrawingContext())
+        using (context.PushTransform(Avalonia.Matrix.CreateScale(scale, scale)))
+        {
+            context.DrawGeometry(Brushes.Black, new Pen(Brushes.Black, 3.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geometry);
+            context.DrawGeometry(null, new Pen(Brushes.White, 1.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round), geometry);
+        }
+        return new Avalonia.Input.Cursor(picture, new Avalonia.PixelPoint((int)(3 * scale), (int)(13 * scale)));
+    }
+
     /// <summary>An icon and a label side by side, as a button's content.</summary>
     public static Control WithLabel(string name, string label, double size = 14) => new StackPanel
     {

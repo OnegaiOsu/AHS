@@ -132,6 +132,24 @@ public sealed class ProjectSessionTests : IDisposable
     }
 
     [Fact]
+    public void Of_two_hits_close_together_the_one_meant_is_removed_or_moved()
+    {
+        // 30 ms apart, as an imported roll can be (hits placed by hand replace one within 35 ms).
+        ProjectSession Roll()
+        {
+            var file = Empty();
+            file.Corrections["kick"] = new LaneCorrections { Hits = [new(1.0, 0.5), new(1.03, 0.9)] };
+            return Open(file);
+        }
+        var p = Roll();
+        p.RejectHit("kick", 1.03);
+        Assert.Equal(1.0, p.Hits.Single().Time, 3);
+        p = Roll();
+        p.MoveHit("kick", 1.03, 3.0);
+        Assert.Equal([(1.0, 0.5), (3.0, 0.9)], p.Hits.Select(h => (h.Time, h.Velocity)));
+    }
+
+    [Fact]
     public void Hits_snap_to_the_grid_and_quantise_moves_them_onto_it()
     {
         var p = Open(Empty());

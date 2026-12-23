@@ -243,7 +243,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             else
             {
                 if (p.Lanes.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is not { } lane) continue;
-                (head, body) = WithAutomation(id, () => LaneHead(lane, number), new LaneTrack(_studio, _view, Editing, lane, e => RowAt(e)?.Key));
+                (head, body) = WithAutomation(id, () => LaneHead(lane, number), new LaneTrack(_studio, _view, Editing, lane, e => RowAt(e)?.Key, SeekTo));
             }
             AddRow(id, head, body, LaneHeight);
         }
@@ -1547,7 +1547,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             }
             case Avalonia.Input.Key.B when !ctrl:
                 Editing.DrawMode = !Editing.DrawMode;
-                Say($"Draw mode {(Editing.DrawMode ? "on: drag on a lane to place a hit on every grid cell" : "off")}");
+                Say($"Draw mode {(Editing.DrawMode ? "on: click a lane to add or remove a hit, drag to fill the grid" : "off")}");
                 return true;
             case Avalonia.Input.Key.T when ctrl && shift:
             {

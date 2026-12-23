@@ -491,7 +491,7 @@ public sealed class TransportBar : Border
     private readonly TextBlock _clock = new() { FontFamily = Look.Mono, FontSize = 12, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _tempo = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _meter = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Avalonia.Controls.Primitives.ToggleButton _loop = Tool("loop", "solid"), _follow = Tool("follow", on: true), _click = Tool("metronome"),
+    private readonly Avalonia.Controls.Primitives.ToggleButton _loop = Tool("loop", "solid"), _follow = Tool("follow", on: true), _draw = Tool("draw"), _click = Tool("metronome"),
         _countIn = Tool("count-in"), _waves = Tool("waveform", on: true), _rec = Tool("record", "rec"), _recQuantise = Tool("quantise");
 
     /// <summary>An icon-only transport toggle (its tooltip is set where it is wired).</summary>
@@ -542,6 +542,8 @@ public sealed class TransportBar : Border
         _loop.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) { if (e.Loop is null) e.LoopSelection(_cursor()); else e.SwitchLoop(); } Refresh(); };
         ToolTip.SetTip(_follow, "Follow (F)");
         _follow.Click += (_, _) => { if (_view()?.Timeline.View is { } v) v.Follow = _follow.IsChecked == true; };
+        ToolTip.SetTip(_draw, "Draw hits and notes with a click (B)");
+        _draw.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) e.DrawMode = _draw.IsChecked == true; ShowSwitches(); };
         ToolTip.SetTip(_click, "Metronome (O)");
         ToolTip.SetTip(_countIn, "Count-in");
         _countIn.Click += (_, _) => studio.CountIn = _countIn.IsChecked == true;
@@ -582,7 +584,7 @@ public sealed class TransportBar : Border
         Control[][] groups =
         [
             [home, Gap(16), _tempo, _bpmLabel, Gap(6), _meter, Gap(12), _click, _countIn],
-            [toStart, _play, _rec, _recQuantise, Gap(12), _position, Gap(8), _clock, Gap(16), _loop, _follow],
+            [toStart, _play, _rec, _recQuantise, Gap(12), _position, Gap(8), _clock, Gap(16), _loop, _follow, _draw],
             [_waves, _reenable, Gap(12), _live, Gap(12), _masterLabel, _masterBox, Gap(12), export, gear],
         ];
         foreach (var g in groups) { _layout.Children.Add(Group(g)); _parts.Add(g); }
@@ -607,7 +609,7 @@ public sealed class TransportBar : Border
     /// <summary>
     /// What drops out as the bar narrows, in turn: the status readout; the seconds clock, the Global label and the
     /// BPM label; count-in, record-quantise and the meter; the Export label (the button stays); the tempo and the
-    /// metronome (their keys and the Timing view stay). The menus, transport, position, loop, Follow, the waveform
+    /// metronome (their keys and the Timing view stay). The menus, transport, position, loop, Follow, Draw, the waveform
     /// switch, the global volume, Export and Settings always stay.
     /// </summary>
     private void Drop(int step)
@@ -674,6 +676,9 @@ public sealed class TransportBar : Border
         if (Math.Abs(min - MinimumWidth) > 0.5) { MinimumWidth = min; MinimumChanged?.Invoke(); }
     }
 
+    /// <summary>Whether the Draw button is lit (the unattended check).</summary>
+    internal bool DrawLit => _draw.IsChecked == true;
+
     /// <summary>The step of dropping the bar is at (the unattended check).</summary>
     public int Step => _step;
 
@@ -707,10 +712,11 @@ public sealed class TransportBar : Border
         return group;
     }
 
-    /// <summary>Loop and Follow as they are now, however they were switched (Ctrl+L, F, the brace, the overview).</summary>
+    /// <summary>Loop, Follow and Draw as they are now, however they were switched (Ctrl+L, F, B, the brace, the overview, the detail views).</summary>
     public void ShowSwitches()
     {
         _loop.IsChecked = _view()?.Timeline.Editing.LoopOn == true;
+        _draw.IsChecked = _view()?.Timeline.Editing.DrawMode == true;
         if (_view()?.Timeline.View is { } v) _follow.IsChecked = v.Follow;
     }
 

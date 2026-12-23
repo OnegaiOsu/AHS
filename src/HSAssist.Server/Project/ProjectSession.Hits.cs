@@ -52,7 +52,7 @@ public sealed partial class ProjectSession
         Place(lane, to, velocity);
     });
 
-    /// <summary>Adds several hits to a lane in one undo step (the clip view's draw mode).</summary>
+    /// <summary>Adds several hits to a lane in one undo step (a drag in Draw mode).</summary>
     public void AddHits(string lane, IReadOnlyList<double> times)
     {
         if (times.Count == 0) return;
@@ -160,7 +160,9 @@ public sealed partial class ProjectSession
     private double? Remove(string lane, double time)
     {
         var hits = Fixes(lane).Hits;
-        int i = hits.FindIndex(h => Math.Abs(h.Time - time) <= 0.035);
+        int i = -1;
+        for (int k = 0; k < hits.Count; k++)
+            if (Math.Abs(hits[k].Time - time) <= 0.035 && (i < 0 || Math.Abs(hits[k].Time - time) < Math.Abs(hits[i].Time - time))) i = k;
         if (i < 0) return null;
         double velocity = hits[i].Velocity;
         hits.RemoveAt(i);

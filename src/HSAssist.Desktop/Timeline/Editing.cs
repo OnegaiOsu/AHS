@@ -80,13 +80,18 @@ public sealed class Editing(Studio studio, TimelineView view)
     }
     public event Action? LaneSelected;
 
-    /// <summary>Draw mode (B): a drag on a lane places a hit on every grid cell it crosses.</summary>
+    /// <summary>
+    /// Draw mode (B): a click on a lane adds or removes a hit, a drag places one on every grid cell it crosses. The one
+    /// switch behind the key, the transport's button and the detail views' buttons: each shows it on <see cref="Changed"/>.
+    /// </summary>
     public bool DrawMode
     {
         get => _drawMode;
         set { if (_drawMode == value) return; _drawMode = value; Changed?.Invoke(); }
     }
     private bool _drawMode;
+    /// <summary>For a click that would have edited in Draw mode.</summary>
+    public QuietHint DrawHint { get; } = new(LaneClicks.Hint);
     /// <summary>The automation lanes under the tracks (A).</summary>
     /// <summary>Lanes armed for recording (their ● button): their number key records a hit while playing.</summary>
     public HashSet<string> Armed { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -187,7 +192,35 @@ public sealed class Editing(Studio studio, TimelineView view)
     {
         Selection = span is { Length: > 0.001 } s ? s : null;
         SelectionLanes = Selection is null ? null : lanes;
+        _selectedHit = null;
         Changed?.Invoke();
+    }
+
+    /// <summary>The hit a click selected, while the selection is just that.</summary>
+    private (string Lane, double Time)? _selectedHit;
+
+    /// <summary>A click on a hit: the time selection becomes that hit's; with <paramref name="extend"/> (Shift) it grows to it, over the lanes between.</summary>
+    public void SelectHit(string lane, double time, bool extend = false)
+    {
+        if (Project is not { } p) return;
+        double cell = p.Grid.TimeAt(p.Grid.BeatPosition(time) + 1.0 / Math.Max(1, Division(p.Grid))) - time;
+        var times = p.Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent).Select(h => h.OutputTime);
+        var (start, end) = LaneClicks.SpanOf(time, cell, times);
+        if (extend && Selection is { } s)
+            Select(new Span(Math.Min(s.Start, start), Math.Max(s.End, end)), SelectionLanes is { } lanes ? LanesOver([.. lanes, lane]) : null);
+        else
+        {
+            Select(new Span(start, end), [lane]);
+            _selectedHit = (lane, time);
+        }
+    }
+
+    /// <summary>The drum lanes from the topmost of these tracks to the lowest; MIDI tracks between are passed over (time selections hold hits).</summary>
+    public List<string> LanesOver(IReadOnlyCollection<string> tracks)
+    {
+        var order = studio.TrackOrder();
+        var rows = tracks.Select(t => order.FindIndex(o => o.Equals(t, StringComparison.OrdinalIgnoreCase))).Where(i => i >= 0).ToList();
+        return rows.Count == 0 ? [.. tracks] : [.. order.Skip(rows.Min()).Take(rows.Max() - rows.Min() + 1).Where(l => !TrackOrder.IsMidi(l))];
     }
 
     public bool Covers(string lane) => Selection is not null && (SelectionLanes is null || SelectionLanes.Contains(lane, StringComparer.OrdinalIgnoreCase));
@@ -295,8 +328,16 @@ public sealed class Editing(Studio studio, TimelineView view)
     public string AddHits(string lane, IReadOnlyList<double> times) => Edit(p => { p.AddHits(lane, times); return $"Drew {times.Count} {lane} hits."; });
     public string AddHit(string lane, double t) => Edit(p => { p.AddHit(lane, SnapTime(t)); return ""; });
     public string RemoveHit(string lane, double time) => Edit(p => { p.RejectHit(lane, time); return ""; });
-    public string MoveHit(string lane, double from, double to, bool copy) =>
-        Edit(p => { if (copy) p.AddHit(lane, to); else p.MoveHit(lane, from, to); return ""; });
+    public string MoveHit(string lane, double from, double to, bool copy)
+    {
+        // The selected hit takes its selection along (a copy: onto the copy, as a dragged selection's).
+        bool selected = _selectedHit is { } own && own.Lane.Equals(lane, StringComparison.OrdinalIgnoreCase)
+                        && Project?.Hits.Any(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && h.Time == from && Math.Abs(h.OutputTime - own.Time) < 0.0005) == true;
+        string message = Edit(p => { if (copy) p.AddHit(lane, to); else p.MoveHit(lane, from, to); return ""; });
+        if (selected && Project?.Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent).MinBy(h => Math.Abs(h.OutputTime - to)) is { } moved)
+            SelectHit(lane, moved.OutputTime);
+        return message;
+    }
 
     // ---- Loop (Live's conventions) ---------------------------------------------------------
 

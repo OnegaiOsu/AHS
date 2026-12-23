@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HSAssist.Desktop.Timeline;
 
 namespace HSAssist.Desktop;
@@ -47,6 +48,7 @@ public static class Smoke
                     foreach (string l in FrameStats.Report()) line("  " + l);
                     line($"process after: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private");
                     EditCheck(timeline.Editing, studio, line);
+                    DrawCheck(window, timeline, studio, line);
                     DetailCheck(window, studio, line, Path.ChangeExtension(picture, ".detail.png"),
                         () => MidiCheck(window, studio, line, Path.ChangeExtension(picture, ".midi.png"),
                             () => TimingCheck(window, studio, line, Path.ChangeExtension(picture, ".timing.png"),
@@ -57,6 +59,41 @@ public static class Smoke
                 window.RequestAnimationFrame(Step);
             }, TimeSpan.FromSeconds(8));
         }, TimeSpan.FromSeconds(1));
+    }
+
+    /// <summary>Clicks on a drum lane with Draw mode off and on, and its button in the top bar.</summary>
+    private static void DrawCheck(MainWindow window, TimelinePanel timeline, Studio studio, Action<string> line)
+    {
+        void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
+        line("draw check:");
+        var p = studio.Project!;
+        var editing = timeline.Editing;
+        if (timeline.GetVisualDescendants().OfType<LaneTrack>().FirstOrDefault(l => p.Hits.Any(h => h.Instrument == l.Lane.Id && !h.Silent)) is not { } track) { line("  needs a lane with hits"); return; }
+        string lane = track.Lane.Id;
+        int all = p.Hits.Count;
+        double before = timeline.StartPoint();
+        var hit = p.Hits.First(h => h.Instrument == lane && !h.Silent);
+        double empty = editing.SnapTime(p.Mix.DurationSeconds - 1.5);
+        editing.DrawMode = false;
+        track.Click(hit, hit.OutputTime, draw: false, right: true);
+        track.Click(null, empty, draw: false);
+        Check($"Draw off: {p.Hits.Count} hits after a right click on a hit and a click on the empty lane ({all} before)", p.Hits.Count == all);
+        Check($"the empty click put the start point at {timeline.StartPoint():0.00} s", Math.Abs(timeline.StartPoint() - empty) < 0.001);
+        track.Click(hit, hit.OutputTime, draw: false);
+        Check("a click on a hit selects it and nothing else", editing.Selection is { } s && Math.Abs(s.Start - hit.OutputTime) < 0.001 && editing.SelectionLanes is [var only] && only == lane && p.Hits.Count == all);
+        editing.Delete();
+        Check($"Delete removes that one hit: {p.Hits.Count}", p.Hits.Count == all - 1);
+        studio.Undo();
+        editing.Select(null, null);
+        editing.DrawMode = true;
+        Check("Draw on: the top bar's button is lit", window.Transport.DrawLit);
+        track.Click(null, empty, draw: true);
+        Check($"a click adds a hit: {p.Hits.Count}", p.Hits.Count == all + 1);
+        studio.Undo();
+        editing.DrawMode = false;
+        Check("Draw off: the button is not lit", !window.Transport.DrawLit);
+        Check($"the project's hits at the end: {p.Hits.Count}", p.Hits.Count == all);
+        timeline.SeekTo(before);
     }
 
     /// <summary>The editing commands on the copy, through the same calls the mouse and keys use, each checked.</summary>
