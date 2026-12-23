@@ -23,6 +23,8 @@ public sealed record AppSettings
     public int AudioBufferFrames { get; init; }
     /// <summary>The output's sample rate (ASIO); 0: the driver's own.</summary>
     public int AudioSampleRate { get; init; }
+    /// <summary>The rate the output last ran at: the export runs plug-ins at it too, since many sound a little different at another.</summary>
+    public int EngineRate { get; init; } = 48000;
     /// <summary>Recording: taps are placed this much earlier (ms), for the keyboard's and your own delay.</summary>
     public double RecordOffsetMs { get; init; }
     /// <summary>Who plays the arrangement: "browser" (Web Audio, the system output) or "native" (this output: WASAPI or ASIO).</summary>
@@ -33,6 +35,8 @@ public sealed record AppSettings
     public double UiScale { get; init; } = 1;
     /// <summary>The colour theme: "graphite" (lighter grey, the default) or "dark" (the design system's black); applies on the next start.</summary>
     public string Theme { get; init; } = "graphite";
+    /// <summary>Look for a newer release on GitHub when the app starts (nothing is downloaded without a click).</summary>
+    public bool CheckUpdates { get; init; } = true;
 
     /// <summary>%LocalAppData%\HSAssist, or HSASSIST_SETTINGS_DIR (a test instance's own settings and caches).</summary>
     public static string Folder => Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own

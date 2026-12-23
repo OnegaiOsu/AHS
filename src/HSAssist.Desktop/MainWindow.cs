@@ -61,6 +61,8 @@ public sealed class MainWindow : Window
         studio.Message += (text, info, reveal) => _status.Say(text, info, reveal);
         studio.JobChanged += () => _status.ShowJob(studio.Job);
         _status.CancelClicked += studio.CancelJob;
+        studio.Updates.Changed += () => _status.ShowUpdate(studio.Updates.Update, studio.Updates.State);
+        _status.UpdateClicked += () => ShowSettings("Updates");
         studio.StatusChanged += s =>
         {
             if (!s.Playing && _wasPlaying) _cursor = s.Position;
@@ -288,7 +290,8 @@ public sealed class MainWindow : Window
                 KeyItem("Smaller UI", "Ctrl+OemMinus", () => true),
                 KeyItem("UI at 100 %", "Ctrl+D0", () => true)),
             Top("Help",
-                KeyItem("Keyboard shortcuts", "Shift+OemQuestion", () => true)),
+                KeyItem("Keyboard shortcuts", "Shift+OemQuestion", () => true),
+                Item("Check for updates…", null, () => { _ = _studio.Updates.CheckAsync(); ShowSettings("Updates"); })),
         ];
     }
 
@@ -390,9 +393,14 @@ public sealed class MainWindow : Window
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - AHS" : "AHS";
     }
 
-    private async void OpenSettings()
+    private void OpenSettings() => ShowSettings(null);
+
+    /// <summary>Settings, at one of its pages when named.</summary>
+    private async void ShowSettings(string? page)
     {
-        await new SettingsDialog(_studio).ShowDialog(this);
+        var dialog = new SettingsDialog(_studio);
+        if (page is not null) dialog.ShowPage(page);
+        await dialog.ShowDialog(this);
         _transport.Refresh();
     }
 
@@ -740,6 +748,10 @@ public sealed class StatusBar : Border
     private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _right = Look.Dim("", 11);
     private readonly Button _budget = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
+    /// <summary>A newer release: its version (hidden until there is one).</summary>
+    private readonly Button _update = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
+    /// <summary>The newer release was clicked: open Settings > Updates.</summary>
+    public event Action? UpdateClicked;
     /// <summary>The export count was clicked: open the export.</summary>
     public event Action? ExportClicked;
     private readonly Button _reveal = new() { Content = "Show in folder", FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
@@ -774,6 +786,9 @@ public sealed class StatusBar : Border
         DockPanel.SetDock(_budget, Dock.Right);
         bar.Children.Add(_budget);
         _budget.Click += (_, _) => ExportClicked?.Invoke();
+        DockPanel.SetDock(_update, Dock.Right);
+        bar.Children.Add(_update);
+        _update.Click += (_, _) => UpdateClicked?.Invoke();
         DockPanel.SetDock(_reveal, Dock.Right);
         bar.Children.Add(_reveal);
         _job.Children.Add(_jobText);
@@ -798,6 +813,19 @@ public sealed class StatusBar : Border
             var g = HSAssist.Core.Inference.Gpu.Query();
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
+    }
+
+    /// <summary>The newer release found, and how far it is.</summary>
+    public void ShowUpdate(HSAssist.Core.Updates.AppUpdate? update, Updater.Step step)
+    {
+        _update.IsVisible = update is not null;
+        if (update is null) return;
+        _update.Content = step switch
+        {
+            Updater.Step.Downloading => $"Downloading {update.Version}",
+            Updater.Step.Ready or Updater.Step.Starting => $"Install {update.Version}",
+            _ => $"Update to {update.Version}",
+        };
     }
 
     /// <summary>What the osu! export needs, counted as it counts them (as the web build's status bar showed).</summary>

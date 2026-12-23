@@ -114,7 +114,7 @@ public static class ComponentsPage
     }
 
     /// <summary>The line under the bar: what is being fetched, from where, how fast, how long is left; or what is happening instead.</summary>
-    private static string Describe(PackProgress p)
+    internal static string Describe(PackProgress p)
     {
         string head = $"{Size(p.TotalBytes)} of {Size(p.PackSize)}";
         if (p.Note is { } note) return $"{head}. {p.File}: {note}";
@@ -127,9 +127,9 @@ public static class ComponentsPage
     private static string Left(TimeSpan t) =>
         t.TotalHours >= 1 ? $"{(int)t.TotalHours} h {t.Minutes} min" : t.TotalMinutes >= 1 ? $"{(int)Math.Ceiling(t.TotalMinutes)} min" : $"{Math.Max(1, (int)t.TotalSeconds)} s";
 
-    private static string Size(double bytes) => bytes >= 1L << 30 ? $"{bytes / (1L << 30):0.0} GB" : bytes >= 1L << 20 ? $"{bytes / (1L << 20):0} MB" : $"{bytes / 1024:0} KB";
+    internal static string Size(double bytes) => bytes >= 1L << 30 ? $"{bytes / (1L << 30):0.0} GB" : bytes >= 1L << 20 ? $"{bytes / (1L << 20):0} MB" : $"{bytes / 1024:0} KB";
 
-    private static Border Frame(params Control[] children)
+    internal static Border Frame(params Control[] children)
     {
         var stack = new StackPanel { Spacing = 5 };
         foreach (var c in children) stack.Children.Add(c);

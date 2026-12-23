@@ -162,6 +162,7 @@ public sealed class SettingsDialog : Window
         var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
         var theme = new ComboBox { ItemsSource = Palette.All.Select(t => t.Name).ToList(), Width = 160, SelectedIndex = Math.Max(0, Array.FindIndex(Palette.All, t => t.Id == settings.Theme)) };
         var tail = new NumericUpDown { Minimum = 0.25m, Maximum = 30, Increment = 0.25m, Value = (decimal)settings.TailCapSeconds, FormatString = "0.##", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
+        var checkUpdates = new CheckBox { Content = "Check when AHS starts", IsChecked = settings.CheckUpdates };
         save.Click += (_, _) =>
         {
             bool asio = Drivers[driver.SelectedIndex].Id == "asio";
@@ -177,7 +178,7 @@ public sealed class SettingsDialog : Window
                 AudioSampleRate = asio ? RatePicked() ?? wantRate : settings.AudioSampleRate, Playback = "native",
                 OsuSongsFolder = string.IsNullOrWhiteSpace(songs.Text) ? null : songs.Text.Trim(),
                 SampleFolders = Lines(samples.Text), Vst3Folders = Lines(vst3.Text), TailCapSeconds = (double)(tail.Value ?? 5), RecordOffsetMs = (double)(offset.Value ?? 0),
-                Theme = Palette.All[Math.Max(0, theme.SelectedIndex)].Id,
+                Theme = Palette.All[Math.Max(0, theme.SelectedIndex)].Id, CheckUpdates = checkUpdates.IsChecked == true,
             }).Save();
             bool restart = libraryChanged || Palette.All[Math.Max(0, theme.SelectedIndex)] != Look.Theme;
             // The new output now, not at the next Play (what plays goes on).
@@ -201,6 +202,7 @@ public sealed class SettingsDialog : Window
             ("Recording", Page(Heading("Recording"), Row("Tap offset (ms)", offset, "Taps land this much earlier."))),
             ("Look", Page(Heading("Look"), Row("Theme", theme, "Applies on restart."))),
             ("Components", ComponentsPage.Build(studio)),
+            ("Updates", UpdatesPage.Build(studio, checkUpdates)),
             ("About", AboutPage.Build(studio)),
         };
         var body = new ContentControl();

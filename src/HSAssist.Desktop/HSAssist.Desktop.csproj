@@ -8,7 +8,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>HSAssist</AssemblyName>
     <RootNamespace>HSAssist.Desktop</RootNamespace>
-    <Version>0.1.0-alpha</Version>
+    <!-- The release: Setup is named after it and the updater compares it with the tags on GitHub (v0.1.0-alpha.3). -->
+    <Version>0.1.0-alpha.3</Version>
   </PropertyGroup>
 
   <ItemGroup>
@@ -42,6 +43,11 @@
   <ItemGroup>
     <!-- The downloadable packs (kit-split models, GPU libraries): ids, files, checksums and mirrors. -->
     <Content Include="packs.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Only for testing the updater: a build that reads its releases from another address (never set by installer\build.ps1). -->
+  <ItemGroup Condition="'$(UpdateTestFeed)' != ''">
+    <AssemblyMetadata Include="UpdateTestFeed" Value="$(UpdateTestFeed)" />
   </ItemGroup>
 
   <ItemGroup>

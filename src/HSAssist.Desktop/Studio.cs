@@ -25,6 +25,7 @@ public sealed class Studio : IDisposable
         Midi = new Midi.MidiStore(this);
         Midi.Changed += SyncPlayback;       // a note edited while playing is heard at once
         History = new ProjectHistory(this);
+        Updates = new Updater(this);
         _ = Task.Run(PollEngine);
     }
 
@@ -36,6 +37,8 @@ public sealed class Studio : IDisposable
     public ProjectSession? Project => State.Session;
     /// <summary>Undo and redo of every saved edit of the open project.</summary>
     public ProjectHistory History { get; }
+    /// <summary>Newer releases of the app: looking, downloading, installing.</summary>
+    public Updater Updates { get; }
     public EngineStatus? Status => _status;
     /// <summary>Goes up with every change to the open project (an edit, undo, redo, or another project), so drawings can be cached.</summary>
     public int Version { get; private set; }

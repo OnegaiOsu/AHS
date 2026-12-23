@@ -2,15 +2,19 @@
 Builds the HSAssist installer: publishes the app and the plug-in host self-contained for win-x64 (no debug
 symbols), then runs Inno Setup. Nothing is written inside the repository; the output goes to -Out.
 
-  powershell -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0]
+  powershell -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0-alpha.3]
+
+The version comes from HSAssist.Desktop.csproj unless -Version is given; tag the release v<version>, as the
+app's updater compares the two.
 #>
 param(
     [string]$Out = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'HSAssist-alpha'),
-    [string]$Version = '0.1.0'
+    [string]$Version = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $publish = Join-Path $Out 'publish'
+if (-not $Version) { $Version = ([xml](Get-Content (Join-Path $repo 'src\HSAssist.Desktop\HSAssist.Desktop.csproj') -Raw)).SelectSingleNode('//Version').InnerText }
 $timer = [Diagnostics.Stopwatch]::StartNew()
 
 # The .NET 10 SDK unpacked under .deps when the machine has none of its own.
@@ -25,7 +29,7 @@ foreach ($needed in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'models\htdemucs_ft_dru
 }
 
 if (Test-Path $publish) { Remove-Item $publish -Recurse -Force }
-$common = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:DebugType=none', '-p:DebugSymbols=false', '--nologo', '-v', 'q')
+$common = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:DebugType=none', '-p:DebugSymbols=false', "-p:Version=$Version", '--nologo', '-v', 'q')
 & dotnet publish (Join-Path $repo 'src\HSAssist.Desktop\HSAssist.Desktop.csproj') @common -o $publish
 if ($LASTEXITCODE) { throw 'Publishing the app failed.' }
 & dotnet publish (Join-Path $repo 'src\HSAssist.PluginHost\HSAssist.PluginHost.csproj') @common -o (Join-Path $publish 'pluginhost')

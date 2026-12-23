@@ -10,6 +10,8 @@ public static class Program
     public static int Main(string[] args) =>
         args is ["--selftest-import", var song, var log]
             ? SelfTest.Import(song, log)
+            : args is ["--selftest-update", var updateLog, .. var rest]
+            ? Updater.SelfTest(updateLog, install: rest is ["install"])
             : AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
 }
 
@@ -68,6 +70,7 @@ public sealed class App : Avalonia.Application
                 window.Position = new PixelPoint(-2400, 40);
                 Smoke.Run(studio, window, folder, log);
             }
+            else _ = studio.Updates.AtStart();
         }
         base.OnFrameworkInitializationCompleted();
     }
