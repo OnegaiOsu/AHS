@@ -828,15 +828,15 @@ public static class Smoke
                 var autoNow = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
                 double t0 = 30;
                 double Amp(double v) => Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(v);
-                double glPlain = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
+                double glPlain = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
                 double laneLevel = studio.LevelOf(gl, 1), mainLevel = studio.LevelOf(HSAssist.Server.Playback.MainTrack.Id, 1);
                 studio.SetLevel(gl, laneLevel * DragBox.LevelOf(-6));
-                double laneDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
+                double laneDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
                 studio.SetLevel(gl, laneLevel);
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
-                double mainDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
+                double mainDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(6));
-                double over = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
+                double over = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, mainLevel);
                 double Db(double a, double b) => 20 * Math.Log10(Amp(a) / Amp(b));
                 Check($"green-line volume on {gl}: {glPlain * 100:0}%; its box -6 dB -> {laneDown * 100:0}% ({Db(laneDown, glPlain):0.0} dB), Main -6 dB -> {mainDown * 100:0}% ({Db(mainDown, glPlain):0.0} dB), Main +6 dB -> {over * 100:0}% ({Db(over, glPlain):0.0} dB)",

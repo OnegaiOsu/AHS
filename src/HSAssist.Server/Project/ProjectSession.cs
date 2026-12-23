@@ -239,7 +239,7 @@ public sealed partial class ProjectSession
         lock (_gate)
         {
             string path = Path.Combine(OutDir, "drums.mid");
-            DrumMidiWriter.Write(path, Hits, Grid);
+            DrumMidiWriter.Write(path, [.. Hits.Select(h => h with { Velocity = 1 })], Grid);     // drum hits have no velocity: all full
             AudioFile.WriteWav(Path.Combine(OutDir, "song_aligned_to_midi.wav"), PadStart(Mix, DrumMidiWriter.AudioOffsetSeconds(Grid)));
             return path;
         }

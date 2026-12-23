@@ -89,8 +89,8 @@ public static class Paints
 }
 
 /// <summary>
-/// One lane's track: a clip box per section in the lane's colour, the grid, and its hits (fill height
-/// by velocity). The drawing is recorded once per view and project state and replayed when only the
+/// One lane's track: a clip box per section in the lane's colour, the grid, and its hits, all
+/// as tall. The drawing is recorded once per view and project state and replayed when only the
 /// playhead or the selection changed. Clicking a hit selects it (Shift: the selection up to it), clicking
 /// empty space puts the start point there; dragging a hit moves it (Ctrl: copies it), dragging empty space
 /// selects time (across lanes too), dragging inside the selection moves what it holds (Ctrl: copies).
@@ -262,15 +262,14 @@ public sealed class LaneTrack : SkiaControl
         }
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
         using var gap = new SKPaint { Color = Paints.Sunken, IsAntialias = false };
-        float full = h - 8;
+        float full = Math.Max(4, h - 8);
         foreach (var hit in hits)
         {
             float x = (float)((hit.OutputTime - start) * pps);
             if (x < -width || x > w + 1) continue;
             fill.Color = hit.Silent ? colour.WithAlpha(70) : colour;
-            float height = Math.Max(4, full * (float)(0.4 + 0.6 * hit.Velocity));
-            c.DrawRect(x, 4 + full - height, width, height, fill);
-            c.DrawRect(x + width - 1, 4 + full - height, 1, height, gap);      // neighbours stay apart
+            c.DrawRect(x, 4, width, full, fill);
+            c.DrawRect(x + width - 1, 4, 1, full, gap);      // neighbours stay apart
         }
     }
 

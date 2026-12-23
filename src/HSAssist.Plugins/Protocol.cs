@@ -11,7 +11,7 @@ namespace HSAssist.Plugins;
 public static class Protocol
 {
     /// <summary>Both sides must agree on this; the app checks it with hello.</summary>
-    public const int Version = 4;     // 4: knobsSet
+    public const int Version = 5;     // 4: knobsSet; 5: cancelRender names its render
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 

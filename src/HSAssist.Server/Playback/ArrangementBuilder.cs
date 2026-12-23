@@ -10,7 +10,7 @@ namespace HSAssist.Server.Playback;
 /// <summary>
 /// Turns the project into the arrangement the plug-in host plays. What a hit sounds like follows the osu! export,
 /// which is the reference: its sample cut to its box (2 ms fade at a cut end), pitched, through the lane's devices,
-/// then its pan and its volume (the automation and the export's velocity steps on osu!'s volume curve). The lane's
+/// then its pan and its volume (the automation on osu!'s volume curve; a drum hit has no velocity). The lane's
 /// group and Main follow on the sum, as in a DAW (the export runs their devices on each sound by itself). The devices'
 /// automated parameters go along as curves: they move all the time, not only where a hit starts.
 /// </summary>
@@ -96,9 +96,9 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         return curves.Count > 0 ? curves : null;
     }
 
-    /// <summary>A hit's level: the lane's and Main's volume automation and its velocity step, on osu!'s volume curve (as the export's green lines carry it).</summary>
-    internal static float Amplitude(double laneVolume, double mainVolume, double velocityStep) =>
-        (float)AudioVolume.ToAmplitude(Math.Clamp(laneVolume / 100 * mainVolume / 100 * velocityStep, 0, 1));
+    /// <summary>A hit's level: the lane's and Main's volume automation, on osu!'s volume curve (as the export's green lines carry it).</summary>
+    internal static float Amplitude(double laneVolume, double mainVolume) =>
+        (float)AudioVolume.ToAmplitude(Math.Clamp(laneVolume / 100 * mainVolume / 100, 0, 1));
 
     private void Drums(List<LiveLane> lanes, List<LiveHit> hits, Dictionary<string, SampleTrim> clips, OsuEndpoints.OsuSettings settings)
     {
@@ -126,7 +126,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             double time = hit.OutputTime;
             AutomationValues own = automation.At(id, time), main = automation.At(MainTrack.Id, time);
             var values = MainTrack.Combine(own, main);
-            float volume = Amplitude(own.Volume, main.Volume, OsuEndpoints.Step(hit.Velocity, settings.VelocitySteps));
+            float volume = Amplitude(own.Volume, main.Volume);
             // With devices on the lane, the pan and the volume come after them, as osu! plays the finished file (a limiter must
             // not undo the volume, a stereo reverb is panned whole). Without, each hit carries its own: one ringing keeps it.
             var (left, right) = HSAssist.Core.Audio.PanLaw.Gains(values.Pan);
@@ -134,7 +134,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             var (voiceL, voiceR) = lane.OwnChain ? (gain, gain) : (gain * left, gain * right);
             var (panL, panR) = lane.OwnChain ? (left, right) : (1f, 1f);
             void Add(string? sample, int start, int end, double step, float level, int fadeIn, int fadeOut) =>
-                hits.Add(new(time, lane.Index, sample, start, end, voiceL * level, voiceR * level, step, (float)(lane.Instrument ? lane.Chain.Velocity : hit.Velocity),
+                hits.Add(new(time, lane.Index, sample, start, end, voiceL * level, voiceR * level, step, (float)(lane.Instrument ? lane.Chain.Velocity : 1),
                              PostGain: post, PanL: panL, PanR: panR, FadeIn: fadeIn, FadeOut: fadeOut));
 
             IReadOnlyList<string> files;
@@ -230,7 +230,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
                 var (left, right) = HSAssist.Core.Audio.PanLaw.Gains(Solo is null ? values.Pan : own.Pan);
                 int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
                 hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, (float)n.Velocity, pitch, n.Length,
-                             PostGain: Amplitude(own.Volume, Solo is null ? main.Volume : 100, 1), PanL: left, PanR: right));
+                             PostGain: Amplitude(own.Volume, Solo is null ? main.Volume : 100), PanL: left, PanR: right));
             }
         }
     }
@@ -249,7 +249,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         {
             AutomationValues own = automation.At(track.Lane, n.Time), main = automation.At(MainTrack.Id, n.Time);
             var (left, right) = HSAssist.Core.Audio.PanLaw.Gains(main.Pan);
-            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, PostGain: Amplitude(own.Volume, main.Volume, 1) / Amplitude(own.Volume, 100, 1), PanL: left, PanR: right));
+            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, PostGain: Amplitude(own.Volume, main.Volume) / Amplitude(own.Volume, 100), PanL: left, PanR: right));
         }
     }
 

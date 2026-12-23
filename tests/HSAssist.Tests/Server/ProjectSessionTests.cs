@@ -132,6 +132,19 @@ public sealed class ProjectSessionTests : IDisposable
     }
 
     [Fact]
+    public void Saved_hit_velocities_survive_edits_and_a_midi_file_has_every_drum_hit_full()
+    {
+        var file = Empty();
+        file.Corrections["kick"] = new LaneCorrections { Hits = [new(1.0, 0.2), new(2.0, 0.6)] };
+        var p = Open(file);
+        p.MoveHit("kick", 2.0, 3.0);
+        Assert.Equal([0.2, 0.6], p.Refine.Corrections["kick"].Hits.OrderBy(h => h.Time).Select(h => h.Velocity));
+        byte[] midi = File.ReadAllBytes(p.ExportMidi());
+        var struck = Enumerable.Range(0, midi.Length - 2).Where(i => midi[i] == 0x99 && midi[i + 1] == 36 && midi[i + 2] > 0).Select(i => midi[i + 2]).ToList();
+        Assert.Equal([127, 127], struck.Select(v => (int)v));
+    }
+
+    [Fact]
     public void Of_two_hits_close_together_the_one_meant_is_removed_or_moved()
     {
         // 30 ms apart, as an imported roll can be (hits placed by hand replace one within 35 ms).

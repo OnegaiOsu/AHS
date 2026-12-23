@@ -15,7 +15,7 @@ public sealed record MixLevels(double Song = 1, double Drums = 1, IReadOnlyDicti
 
 /// <summary>
 /// Renders what the editor plays: each hit triggers its samples (the hit's own sample, else its
-/// section's samples for the lane) at the hit's output time, louder with velocity, with the same
+/// section's samples for the lane) at the hit's output time, at full level (hits have no velocity), with the same
 /// lane fallbacks and gains as playback. Sample files are only read.
 /// </summary>
 public static class MixRenderer
@@ -47,7 +47,7 @@ public static class MixRenderer
             foreach (var hit in hits)
             {
                 string lane = hit.Instrument ?? LaneTypes.SampleLaneOf(hit.Lane);
-                double gain = levels.Drums * levels.Lane(lane) * (0.25 + 0.75 * hit.Velocity);
+                double gain = levels.Drums * levels.Lane(lane);
                 if (gain <= 0) continue;
                 long start = (long)Math.Round(hit.OutputTime * rate);
                 if (start < 0 || start >= output[0].Length) continue;

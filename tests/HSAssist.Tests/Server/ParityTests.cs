@@ -44,7 +44,7 @@ public sealed class ParityTests : IDisposable
         return new AudioBuffer(Rate, [left, right]);
     }
 
-    private ProjectSession Open()
+    private ProjectSession Open(Action<RefineFile>? saved = null)
     {
         var silence = new AudioBuffer(Rate, [new float[Rate * 16], new float[Rate * 16]]);
         var grid = new BeatGrid(Enumerable.Range(0, 33).Select(i => i * 0.5).ToList(), 4, [new TempoSegment(0, 32, 0.5, true, 0)], 16);
@@ -61,6 +61,7 @@ public sealed class ParityTests : IDisposable
         };
         refine.LaneSamples["kick"] = [_kick];
         refine.LaneSamples["hat"] = [_hat];
+        saved?.Invoke(refine);
         return ProjectSession.FromResult(Path.Combine(_folder, "song.wav"), _folder, result, refine, new StemCache(Path.Combine(_folder, "stems")));
     }
 
@@ -102,11 +103,11 @@ public sealed class ParityTests : IDisposable
         float[][] sum = [new float[n], new float[n]];
         var sounds = new SoundNamer(p, null, []);
         var settings = OsuEndpoints.SettingsOf(p);
-        foreach (var x in OsuEndpoints.DrumSounds(p, settings, sounds, lane, p.Hits.Where(h => h.Instrument == lane), render: true, null, []))
+        foreach (var x in OsuEndpoints.DrumSounds(p, sounds, lane, p.Hits.Where(h => h.Instrument == lane), render: true, null, []))
         {
             var audio = AudioFile.Read(x.File).ToStereo();
             if (trimPeaks && SampleChecks.LateCut(audio) > 0) audio = SampleChecks.TrimToPeak(audio);
-            double volume = OsuEndpoints.GreenLineVolume(p, sounds.Automation, lane, x.Time, x.Step);
+            double volume = OsuEndpoints.GreenLineVolume(p, sounds.Automation, lane, x.Time);
             float gain = (float)Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(volume);
             int at = (int)Math.Round(x.Time * Rate);
             for (int i = 0; i < audio.Length && at + i < n; i++)
@@ -152,14 +153,24 @@ public sealed class ParityTests : IDisposable
     }
 
     [Fact]
-    public void Velocity_counts_as_the_export_counts_it()
+    public void A_hits_saved_velocity_changes_nothing_live_or_exported()
+    {
+        var p = Open(r => r.Corrections["kick"] = new LaneCorrections { Hits = [new(1, 0.1), new(2, 0.5), new(3, 1)] });
+        Assert.Equal([0.1, 0.5, 1], p.Hits.Select(h => h.Velocity));
+        Assert.All(Live(p).Arrangement.Hits, h => Assert.Equal((1f, 1f), (h.Left, h.Velocity)));
+        Assert.True(Residual(Play(Live(p).Arrangement, "kick", 4), Export(p, "kick", 4)) < -60);
+        var layer = Assert.Single(OsuEndpoints.Layers(p, OsuEndpoints.SettingsOf(p)));
+        Assert.Equal((3, 1.0), (layer.TimesMs.Count, layer.Volume));
+    }
+
+    [Fact]
+    public void Export_settings_saved_with_velocity_steps_still_open()
     {
         var p = Open();
-        p.AddHits("kick", [1, 2]);
-        float full = Live(p).Arrangement.Hits[0].Left;
-        Assert.Equal(1, full, 3);                    // no velocity steps: every hit at full volume, as exported
-        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { VelocitySteps = 4 });
-        Assert.True(Residual(Play(Live(p).Arrangement, "kick", 3), Export(p, "kick", 3)) < -60);
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { TrimLatePeaks = false });
+        string file = Directory.EnumerateFiles(p.OutDir, "*.json", SearchOption.AllDirectories).First(f => File.ReadAllText(f).Contains("trimLatePeaks"));
+        File.WriteAllText(file, File.ReadAllText(file).Replace("\"trimLatePeaks\"", "\"velocitySteps\": 4, \"trimLatePeaks\""));
+        Assert.False(OsuEndpoints.SettingsOf(p).TrimLatePeaks);
     }
 
     [Fact]
@@ -200,7 +211,7 @@ public sealed class ParityTests : IDisposable
         chains.Save(ChainEndpoints.PathOf(p));
         var with = Assert.Single(Live(p).Arrangement.Hits);
         Assert.Equal((1f, 1f), (with.Left, with.Right));
-        Assert.Equal(ArrangementBuilder.Amplitude(50, 100, 1), with.PostGain, 5);
+        Assert.Equal(ArrangementBuilder.Amplitude(50, 100), with.PostGain, 5);
         Assert.Equal(PanLaw.Gains(0.5), (with.PanL, with.PanR));
     }
 
@@ -254,7 +265,7 @@ public sealed class ParityTests : IDisposable
         Devices(p, "kick", BuiltIn("u1", NativeDevices.UtilityPath));
         AutomateDevice(p, "kick", "u1:0", new(1, 0), new(2, 0.75));
         List<OsuEndpoints.PlacedSound> Sounds(bool render) =>
-            [.. OsuEndpoints.DrumSounds(p, OsuEndpoints.SettingsOf(p), new SoundNamer(p, null, []), "kick", p.Hits.Where(h => h.Instrument == "kick"), render, null, [])];
+            [.. OsuEndpoints.DrumSounds(p, new SoundNamer(p, null, []), "kick", p.Hits.Where(h => h.Instrument == "kick"), render, null, [])];
         var named = Sounds(render: false);
         var files = Sounds(render: true);
         Assert.Equal(named.Select(x => x.File), files.Select(x => x.File));             // the dry run counts the files the export writes
@@ -283,7 +294,7 @@ public sealed class ParityTests : IDisposable
         chains.Save(ChainEndpoints.PathOf(p));
         Assert.Null(Assert.Single(Live(p).Arrangement.Hits).Sample);
         string note = ChainEndpoints.NoteFile(p, null, "kick", render: false)!;
-        var sound = Assert.Single(OsuEndpoints.DrumSounds(p, OsuEndpoints.SettingsOf(p), new SoundNamer(p, null, []), "kick", p.Hits, render: false, null, []));
+        var sound = Assert.Single(OsuEndpoints.DrumSounds(p, new SoundNamer(p, null, []), "kick", p.Hits, render: false, null, []));
         Assert.Equal(note, sound.File);              // the note itself: not cut, not turned down
 
         Automate(p, "kick", AutomationParameter.Pitch, (0, 3));

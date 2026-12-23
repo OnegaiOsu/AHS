@@ -261,8 +261,6 @@ public sealed class ExportDialog : Window
         mode.SelectionChanged += (_, _) => { var m = mode.SelectedIndex == 0 ? CopyMode.Smart : CopyMode.OverwriteEverything; if (m != s.Mode) Update(s with { Mode = m, HitsOnNoObject = m == CopyMode.Smart && s.HitsOnNoObject }); };
         var noObject = new CheckBox { Content = "Hits off objects play on slider ticks and bodies", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
-        var velocity = new ComboBox { ItemsSource = new[] { "Off", "2 steps", "4 steps" }, SelectedIndex = s.VelocitySteps switch { 2 => 1, 4 => 2, _ => 0 }, MinWidth = 160 };
-        velocity.SelectionChanged += (_, _) => { int v = velocity.SelectedIndex switch { 1 => 2, 2 => 4, _ => 0 }; if (v != s.VelocitySteps) Update(s with { VelocitySteps = v }); };
         // Volume: green lines carry it; a quieter sound sharing a moment has its level baked into its file, in these steps.
         double[] tolerances = [0, 0.5, 1, 2];
         var tolerance = new ComboBox
@@ -348,7 +346,7 @@ public sealed class ExportDialog : Window
         Estimate();
         var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, trimPeaks, preview } };
         _root.Children.Add(Card("Options", null,
-            Option("Objects", mode), Option("", ticks), Option("Volume", tolerance), Option("Velocity", velocity),
+            Option("Objects", mode), Option("", ticks), Option("Volume", tolerance),
             Option("Files", Row(kind, mono, kbps, quality)), Option("", estimate)));
 
         // ---- Dry run, write, backups ----

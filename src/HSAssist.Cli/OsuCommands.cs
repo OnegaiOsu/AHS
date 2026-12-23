@@ -14,8 +14,8 @@ public static class OsuCommands
     private const string Usage = """
         hsassist osu roundtrip <.osu file or folder>... [--show 5] [--dump changes.tsv]
             Decode and re-encode every .osu with Mapping Tools (read-only) and count the lines that change.
-        hsassist osu export-project <HSAssist project folder> <mapset folder> [--diff name] [--out dir] [--velocity-step 0.25]
-            Copy the mapset under --out, turn the project's hits into layers (one per lane and velocity step,
+        hsassist osu export-project <HSAssist project folder> <mapset folder> [--diff name] [--out dir]
+            Copy the mapset under --out, turn the project's hits into layers (one per lane,
             default slot table) and run the packed standard export against a copy of one standard difficulty.
         """;
 
@@ -29,8 +29,7 @@ public static class OsuCommands
                 return RoundTrip(rest, int.Parse(arguments.Get("show", "5"), CultureInfo.InvariantCulture), arguments.GetOrNull("dump"));
             case "export-project" when rest.Count == 2:
                 return ExportProject(rest[0], rest[1], arguments.GetOrNull("diff"),
-                    arguments.Get("out", Path.Combine(repositoryRoot, "out", "osu")),
-                    double.Parse(arguments.Get("velocity-step", "0.25"), CultureInfo.InvariantCulture));
+                    arguments.Get("out", Path.Combine(repositoryRoot, "out", "osu")));
             default:
                 Console.WriteLine(Usage);
                 return verb is null or "help" ? 0 : 2;
@@ -108,7 +107,7 @@ public static class OsuCommands
         _ => drumLane.ToLowerInvariant(),
     };
 
-    private static int ExportProject(string projectFolder, string mapsetFolder, string? diff, string outRoot, double velocityStep)
+    private static int ExportProject(string projectFolder, string mapsetFolder, string? diff, string outRoot)
     {
         // 1. Work on a copy of the mapset.
         string name = Path.GetFileName(Path.GetFullPath(mapsetFolder).TrimEnd('\\', '/'));
@@ -137,8 +136,8 @@ public static class OsuCommands
         }
         Console.WriteLine($"Base difficulty: {Path.GetFileName(basePath)}");
 
-        // 2. The project's hits become layers: one per lane and velocity step.
-        var layers = LayersFromProject(projectFolder, velocityStep);
+        // 2. The project's hits become layers: one per lane.
+        var layers = LayersFromProject(projectFolder);
         Console.WriteLine($"{layers.Count} layers, {layers.Sum(l => l.TimesMs.Count)} hits:");
         foreach (var layer in layers)
             Console.WriteLine($"  {layer.Name,-16} {layer.SampleSet,-6} {layer.Hitsound,-7} vol {layer.Volume:F2} {layer.TimesMs.Count,5} hits  {Path.GetFileName(layer.SamplePath)}");
@@ -175,7 +174,7 @@ public static class OsuCommands
         return 0;
     }
 
-    private static List<OsuLayer> LayersFromProject(string projectFolder, double velocityStep)
+    private static List<OsuLayer> LayersFromProject(string projectFolder)
     {
         using var refine = JsonDocument.Parse(File.ReadAllText(Path.Combine(projectFolder, "refine.json")));
         string? SampleFor(string type)
@@ -192,8 +191,7 @@ public static class OsuCommands
         using var hitsFile = JsonDocument.Parse(File.ReadAllText(Path.Combine(projectFolder, "hits.json")));
         var hits = hitsFile.RootElement.EnumerateArray().Select(h => (
             Type: LaneType(h.GetProperty("lane").GetString()!),
-            Seconds: h.TryGetProperty("snapped", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetDouble() : h.GetProperty("time").GetDouble(),
-            Velocity: h.TryGetProperty("velocity", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : 1.0)).ToList();
+            Seconds: h.TryGetProperty("snapped", out var s) && s.ValueKind == JsonValueKind.Number ? s.GetDouble() : h.GetProperty("time").GetDouble())).ToList();
 
         var order = Slots.Keys.ToList();
         var layers = new List<OsuLayer>();
@@ -204,19 +202,14 @@ public static class OsuCommands
                 Console.WriteLine($"  skipped lane {lane.Key}: no slot or no sample ({lane.Count()} hits)");
                 continue;
             }
-            foreach (var level in lane.GroupBy(h => Quantise(h.Velocity, velocityStep)).OrderByDescending(g => g.Key))
-                layers.Add(new OsuLayer($"{lane.Key} {level.Key:F2}", slot.Set, slot.Sound, sample,
-                    level.Select(h => Math.Round(h.Seconds * 1000, 3)).OrderBy(t => t).ToList())
-                {
-                    Priority = order.IndexOf(lane.Key),
-                    Volume = level.Key,
-                });
+            layers.Add(new OsuLayer(lane.Key, slot.Set, slot.Sound, sample, lane.Select(h => Math.Round(h.Seconds * 1000, 3)).OrderBy(t => t).ToList())
+            {
+                Priority = order.IndexOf(lane.Key),
+                Volume = 1,
+            });
         }
         return layers;
     }
-
-    private static double Quantise(double velocity, double step) =>
-        step <= 0 ? Math.Clamp(velocity, 0, 1) : Math.Clamp(Math.Ceiling(velocity / step - 1e-9) * step, step, 1);
 
     private static long CopyFolder(string from, string to)
     {

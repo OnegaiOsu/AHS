@@ -33,7 +33,7 @@ public static class LiveCompare
         foreach (string lane in p.Instruments.Where(Asked))
         {
             var hits = p.Hits.Where(h => !h.Silent && (h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane)).Equals(lane, StringComparison.OrdinalIgnoreCase) && Within(h.OutputTime)).ToList();
-            if (hits.Count > 0) Export(lane, hits.Count, (namer, _) => OsuEndpoints.DrumSounds(p, settings, namer, lane, hits, render: true, plugins, notes));
+            if (hits.Count > 0) Export(lane, hits.Count, (namer, _) => OsuEndpoints.DrumSounds(p, namer, lane, hits, render: true, plugins, notes));
         }
         foreach (var track in MidiTracks.Read(p).Tracks.Where(t => !t.Muted && Asked(t.Lane)))
         {

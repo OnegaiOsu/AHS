@@ -27,8 +27,6 @@ public static class OsuEndpoints
         public string? BaseDifficulty { get; init; }
         public CopyMode Mode { get; init; } = CopyMode.Smart;
         public bool HitsOnNoObject { get; init; }
-        /// <summary>Volume levels per lane from hit velocity (0: every hit at full volume, which costs the fewest files).</summary>
-        public int VelocitySteps { get; init; }
         public Dictionary<string, SlotEntry> Slots { get; init; } = [];
         /// <summary>A moment with no hitnormal hit never plays another moment's hitnormal file (the skin's plays): see StandardExportOptions.StrictHitnormals.</summary>
         public bool StrictHitnormals { get; init; } = true;
@@ -234,7 +232,7 @@ public static class OsuEndpoints
     /// The project's hits as layers: one per lane, sound and volume. A hit's sound is its sample
     /// with the lane's pan and pitch automation at the hit baked in (bounced when
     /// <paramref name="render"/>, else only named, for the budget meter); its volume is the lane's
-    /// volume automation times the velocity step. The order of the tracks, lanes and MIDI alike, is priority.
+    /// volume automation (a drum hit has no velocity of its own). The order of the tracks, lanes and MIDI alike, is priority.
     /// </summary>
     internal static List<OsuLayer> Layers(ProjectSession p, OsuSettings settings, bool render = true,
                                                                   PluginService? plugins = null, List<ApplyWarning>? notes = null, Action? step = null, ExportMutes? mutes = null,
@@ -259,7 +257,7 @@ public static class OsuEndpoints
             }
             var slot = SlotOf(p, settings, lane.Key);
             all.AddRange(Placed(p, sounds, sums, lane.Key, lane.Key, slot, Priority(lane.Key), groups,
-                (namer, first) => DrumSounds(p, settings, namer, lane.Key, lane, render, plugins, notes, first ? step : null)));
+                (namer, first) => DrumSounds(p, namer, lane.Key, lane, render, plugins, notes, first ? step : null)));
         }
         all.AddRange(MidiPlaced(p, settings, sounds, render, plugins, notes, Priority, step, mutes, sums));
         moreSteps?.Invoke(sums.Steps(all));
@@ -273,8 +271,8 @@ public static class OsuEndpoints
     {
         var whole = render(sounds, true).ToList();
         var alone = sums?.OwnSounds(lane) is { } own ? render(own, false).ToList() : null;
-        return [.. whole.Select((x, i) => new LanePlaced(lane, name, slot, priority, x.File, x.Time, x.Step,
-            GreenLineVolume(p, sounds.Automation, lane, x.Time, x.Step, groups), Ms(p, x.Time)) { OwnFile = alone?[i].File })];
+        return [.. whole.Select((x, i) => new LanePlaced(lane, name, slot, priority, x.File, x.Time,
+            GreenLineVolume(p, sounds.Automation, lane, x.Time, groups), Ms(p, x.Time)) { OwnFile = alone?[i].File })];
     }
 
     private static double Ms(ProjectSession p, double time) => p.Timing?.ToOsuMs(time) ?? time * 1000;
@@ -283,7 +281,7 @@ public static class OsuEndpoints
     /// A sound of a lane where the export places it: the slot it plays as, its file with every device baked in, its volume on
     /// osu!'s scale and its time in the map. <see cref="OwnFile"/> has only the lane's own devices, for a bus that works on the sum.
     /// </summary>
-    internal sealed record LanePlaced(string Lane, string Name, SlotEntry Slot, int Priority, string File, double Time, double Step, double Volume, double Ms)
+    internal sealed record LanePlaced(string Lane, string Name, SlotEntry Slot, int Priority, string File, double Time, double Volume, double Ms)
     {
         public string? OwnFile { get; init; }
     }
@@ -303,14 +301,14 @@ public static class OsuEndpoints
         return layers;
     }
 
-    /// <summary>A sound as the export places it: its file, when, and its velocity step.</summary>
-    internal readonly record struct PlacedSound(string File, double Time, double Step);
+    /// <summary>A sound as the export places it: its file, and when.</summary>
+    internal readonly record struct PlacedSound(string File, double Time);
 
     /// <summary>
     /// A drum lane's hits as sounds (one for each of its samples), with the lane's and Main's pan and pitch automation,
     /// the lane's, its group's and Main's devices baked in.
     /// </summary>
-    internal static IEnumerable<PlacedSound> DrumSounds(ProjectSession p, OsuSettings settings, SoundNamer sounds, string lane, IEnumerable<DrumHit> hits, bool render,
+    internal static IEnumerable<PlacedSound> DrumSounds(ProjectSession p, SoundNamer sounds, string lane, IEnumerable<DrumHit> hits, bool render,
                                                         PluginService? plugins, List<ApplyWarning> notes, Action? step = null)
     {
         var automation = sounds.Automation;
@@ -330,7 +328,7 @@ public static class OsuEndpoints
             var values = Playback.MainTrack.Combine(automation.At(lane, time), automation.At(Playback.MainTrack.Id, time));
             string? note = instrumentAutomated ? ChainEndpoints.NoteFile(p, plugins, lane, render, notes, time, automation) : noteFile;
             foreach (string file in note is not null ? [note] : MixRenderer.SamplesFor(h, lane, _ => files))
-                yield return new(render ? sounds.Render(lane, file, values, trim, time, seconds) : sounds.Resolve(lane, file, values, trim, time, seconds).Path, time, Step(h.Velocity, settings.VelocitySteps));
+                yield return new(render ? sounds.Render(lane, file, values, trim, time, seconds) : sounds.Resolve(lane, file, values, trim, time, seconds).Path, time);
         }
     }
 
@@ -359,7 +357,7 @@ public static class OsuEndpoints
             string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes, own, n.Time, ramps);
             if (cuts is not null && order.Skip(i + 1).FirstOrDefault(x => x.Time - n.Time > NoteCut.Together) is { } next) file = cuts.Cut(file, next.Time - n.Time, render);
             var flat = values with { Pitch = 0 };                       // the pitch is the note's
-            yield return new(render ? sounds.Render(track.Lane, file, flat, null, n.Time, n.Length + tail) : sounds.Resolve(track.Lane, file, flat, null, n.Time, n.Length + tail).Path, n.Time, 1);
+            yield return new(render ? sounds.Render(track.Lane, file, flat, null, n.Time, n.Length + tail) : sounds.Resolve(track.Lane, file, flat, null, n.Time, n.Length + tail).Path, n.Time);
         }
     }
 
@@ -403,23 +401,23 @@ public static class OsuEndpoints
     /// <summary>
     /// A hit's volume as osu! plays it, carried by the green line at its moment (the loudest sound of a
     /// moment sets the line; quieter ones sharing it are baked relative to it): the lane's volume
-    /// automation, Main's volume automation, the velocity step, and the lane's and Main's faders, as
+    /// automation, Main's volume automation, and the lane's and Main's faders, as
     /// heard. The Global box is a listening level and stays out. Over 1 when the boxes are above 0 dB: a green line
     /// ends at 100 %, so the export bakes the rest into the files (StandardExport.AboveTheCeiling); 5 % is osu!'s floor.
     /// </summary>
-    public static double GreenLineVolume(ProjectSession p, AutomationFile automation, string lane, double time, double velocityStep, IReadOnlyList<TrackGroup>? groups = null)
+    public static double GreenLineVolume(ProjectSession p, AutomationFile automation, string lane, double time, IReadOnlyList<TrackGroup>? groups = null)
     {
         double group = TrackGroups.Of(groups ?? TrackGroups.Load(p), lane) is { } g ? Fader(p, g.Key) : 1;      // its group's box, as heard
-        return GreenLine(LaneAmplitude(p, automation, lane, time, velocityStep) * group * Fader(p, Playback.MainTrack.Id));
+        return GreenLine(LaneAmplitude(p, automation, lane, time) * group * Fader(p, Playback.MainTrack.Id));
     }
 
     /// <summary>A head's volume box as heard: its position squared.</summary>
     internal static double Fader(ProjectSession p, string key) => (p.Refine.Levels ?? []).TryGetValue(key, out double level) ? level * level : 1;
 
-    /// <summary>How loud a hit leaves its lane (into its group, or Main): the lane's and Main's volume automation, the velocity step and the lane's fader.</summary>
-    internal static double LaneAmplitude(ProjectSession p, AutomationFile automation, string lane, double time, double velocityStep)
+    /// <summary>How loud a hit leaves its lane (into its group, or Main): the lane's and Main's volume automation and the lane's fader.</summary>
+    internal static double LaneAmplitude(ProjectSession p, AutomationFile automation, string lane, double time)
     {
-        double automated = automation.At(lane, time).Volume / 100 * automation.At(Playback.MainTrack.Id, time).Volume / 100 * velocityStep;
+        double automated = automation.At(lane, time).Volume / 100 * automation.At(Playback.MainTrack.Id, time).Volume / 100;
         return Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(Math.Clamp(automated, 0, 1)) * Fader(p, lane);
     }
 
@@ -432,11 +430,6 @@ public static class OsuEndpoints
     public static string? SongsFolderOf(ProjectSession p) => SongsFolder(p, Load(p));
     public static string? SuggestedMapsetOf(ProjectSession p) => SuggestedMapset(p);
     public static SlotEntry SlotFor(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane);
-
-    /// <summary>A hit's velocity as the export carries it: one of <paramref name="steps"/> levels, or full with none.</summary>
-    internal static double Step(double velocity, int steps) =>
-        steps <= 0 ? 1 : Math.Clamp(Math.Ceiling(Math.Clamp(velocity, 0, 1) * steps - 1e-9) / steps, 1.0 / steps, 1);
-
 }
 
 /// <summary>
