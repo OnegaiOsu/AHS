@@ -347,23 +347,21 @@ public sealed class Editing(Studio studio, TimelineView view)
         Changed?.Invoke();
     }
 
-    /// <summary>A group muted or soloed counts for each of its tracks.</summary>
-    private IEnumerable<string> Expand(IEnumerable<string> keys)
+    private List<TrackGroup> Groups => Project is { } p ? TrackGroups.Load(p) : [];
+    private List<string> AllTracks => [.. LaneIds, .. studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))];
+
+    /// <summary>Whether a track that is there is armed (a deleted one's switch waits for undo).</summary>
+    public bool AnyArmed => TrackSwitches.On(Armed, AllTracks, []).Count > 0;
+
+    /// <summary>The tracks and groups changed: see <see cref="TrackSwitches.Forget"/>.</summary>
+    public void ForgetSwitches(IReadOnlySet<string>? before, IReadOnlySet<string> now, bool undone)
     {
-        var groups = Project is { } p ? HSAssist.Server.TrackGroups.Load(p) : [];
-        return keys.SelectMany(k => groups.FirstOrDefault(g => g.Key == k) is { } g ? g.Members : [k]);
+        foreach (var set in new[] { Muted, Soloed, Armed }) set.RemoveWhere(k => TrackSwitches.Forget(k, before, now, undone));
     }
 
     /// <summary>What the export leaves out: what is switched off, not what a solo silences.</summary>
-    public HSAssist.Server.OsuEndpoints.ExportMutes Mutes() => new(Expand(Muted).ToHashSet(StringComparer.OrdinalIgnoreCase), Soloed.Count > 0);
+    public HSAssist.Server.OsuEndpoints.ExportMutes Mutes() => new(TrackSwitches.On(Muted, AllTracks, Groups), TrackSwitches.On(Soloed, AllTracks, Groups).Count > 0);
 
     /// <summary>What the engine leaves silent: muted lanes, and every lane not soloed when any is.</summary>
-    public List<string> Silenced()
-    {
-        var muted = Expand(Muted).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var soloed = Expand(Soloed).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var all = LaneIds.Concat(studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id)));
-        return soloed.Count == 0 ? [.. muted]
-            : [.. all.Where(id => !soloed.Contains(id)).Concat(muted).Distinct(StringComparer.OrdinalIgnoreCase)];
-    }
+    public List<string> Silenced() => TrackSwitches.Silenced(AllTracks, Groups, Muted, Soloed);
 }

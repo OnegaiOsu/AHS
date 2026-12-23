@@ -707,6 +707,31 @@ public static class Smoke
                 bool undone = !p.Instruments.Contains(twin) && studio.Midi.Track(added.Id) is null && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, dl)) < 1e-9;
                 Check($"duplicate: lane {dl} as {twin} under it with {hitsBefore} hits, its sample, pan and devices ({laneOk}); MIDI track as \"{twinTrack.Name}\" ({midiOk}); four undos back to before ({undone})", laneOk && midiOk && undone);
             }
+            // A soloed track deleted: the others are heard; undo brings it back soloed; a new track that gets its key is not.
+            {
+                var silentBefore = timeline.Editing.Silenced();
+                studio.History.Commit();
+                var gone = studio.Midi.Add();
+                string key = Midi.MidiStore.LaneOf(gone.Id);
+                timeline.Rebuild();
+                timeline.Editing.Toggle(timeline.Editing.Soloed, key);
+                int others = studio.Silenced.Count;
+                studio.Midi.Remove(gone.Id);
+                timeline.Rebuild();
+                bool heard = studio.Silenced.SequenceEqual(silentBefore) && !studio.Mutes.Soloed;
+                studio.Undo();
+                timeline.Rebuild();
+                bool again = timeline.Editing.Soloed.Contains(key) && studio.Silenced.Count == others;
+                studio.Midi.Remove(gone.Id);
+                timeline.Rebuild();
+                bool fresh = studio.Midi.Add().Id == gone.Id;
+                timeline.Rebuild();
+                fresh &= !timeline.Editing.Soloed.Contains(key) && studio.Silenced.SequenceEqual(silentBefore);
+                studio.Midi.Remove(gone.Id);
+                timeline.Rebuild();
+                Check($"solo on a deleted track: {others} silenced while soloed, the others heard once it is deleted ({heard}), soloed again by undo ({again}), a new track with its key is not ({fresh})",
+                      others > 0 && heard && again && fresh);
+            }
             // Undo covers every saved edit: a level, a pan, a group, a MIDI track's name; each its own step, redo puts them back.
             {
                 string hl = p.Instruments[0];

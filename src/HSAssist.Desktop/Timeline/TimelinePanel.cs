@@ -186,8 +186,8 @@ public sealed class TimelinePanel : Grid, IDisposable
             Editing.Key = _heights.Key;
             Editing.RecordKeys.Clear();
             foreach (var (lane, name) in _heights.RecordKeys) if (Enum.TryParse<Avalonia.Input.Key>(name, out var k)) Editing.RecordKeys[lane] = k;
-            _studio.Recording = Editing.Armed.Count > 0;
             if (_studio.Stems.Count > 0) _stemsOpen = true;
+            _present = null;
             Dispatcher.UIThread.Post(OnEditingChanged);
         }
         else SaveHeightsSoon();      // a rebuild follows every switch on a head: keep what it shows
@@ -204,6 +204,16 @@ public sealed class TimelinePanel : Grid, IDisposable
             groups = HSAssist.Server.TrackGroups.Without(groups, known);
             HSAssist.Server.TrackGroups.Save(p, groups);
         }
+        // A deleted track's mute, solo and arm count no more (a solo left behind would silence every other track).
+        var present = new HashSet<string>(known.Concat(groups.Select(g => g.Key)), StringComparer.OrdinalIgnoreCase);
+        bool tracksChanged = _present?.SetEquals(present) != true;
+        if (tracksChanged)
+        {
+            Editing.ForgetSwitches(_present, present, undone: _studio.History.Steps != _stepsSeen);
+            _studio.Recording = Editing.AnyArmed;
+        }
+        _present = present;
+        _stepsSeen = _studio.History.Steps;
         var shown = new HashSet<string>();
         // A group's head comes before its first track; a folded group hides its tracks.
         bool Grouped(string lane)
@@ -237,7 +247,12 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0)
             AddRow(null, new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes (Ctrl+T)", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
                    new Border { Background = Look.BgBrush }, LaneHeight);
+        if (tracksChanged) OnEditingChanged();      // what is silent now, to the engine and the export
     }
+
+    /// <summary>The tracks and groups of the last rebuild (null: a project just opened), and the undo steps made by then.</summary>
+    private HashSet<string>? _present;
+    private int _stepsSeen;
 
     private static string Capital(string id) => id.Length == 0 ? id : char.ToUpperInvariant(id[0]) + id[1..];
 
@@ -769,7 +784,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             $"Arm (records on {key}; right-click: change key)", () =>
             {
                 if (!Editing.Armed.Remove(lane)) Editing.Armed.Add(lane);
-                _studio.Recording = Editing.Armed.Count > 0;
+                _studio.Recording = Editing.AnyArmed;
                 SaveHeightsSoon();
                 Rebuild();
             });

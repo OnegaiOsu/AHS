@@ -125,6 +125,9 @@ public sealed class ProjectHistory
         if (_pending) Settle_();
     }
 
+    /// <summary>Undos and redos made so far: a track that comes back with one is the one that was deleted, not a new one.</summary>
+    public int Steps { get; private set; }
+
     public bool Undo() { lock (_gate) return Step(_undo, _redo); }
     public bool Redo() { lock (_gate) return Step(_redo, _undo); }
 
@@ -136,6 +139,7 @@ public sealed class ProjectHistory
         var target = from[^1];
         from.RemoveAt(from.Count - 1);
         to.Add(_settled);
+        Steps++;
         Write(_folder, target, _settled);
         // Every in-memory copy of the files reads them again.
         _studio.Project!.ReloadFromDisk();
