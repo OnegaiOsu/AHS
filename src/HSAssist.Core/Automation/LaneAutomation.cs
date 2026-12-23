@@ -146,7 +146,8 @@ public sealed class AutomationFile
             .Select(p => p with { Value = Math.Clamp(p.Value, min, max) })
             .OrderBy(p => p.Time).ToList();
         if (!Lanes.TryGetValue(lane, out var curves)) Lanes[lane] = curves = [];
-        if (points.Count == 0) curves.Remove(parameter);
+        // A cleared curve takes its override along: else the next one drawn there would be silent from the start.
+        if (points.Count == 0) { curves.Remove(parameter); Overridden.Remove(KeyOf(lane, parameter)); }
         else curves[parameter] = new AutomationCurve(points, Math.Max(0, double.IsFinite(curve.Step) ? curve.Step : 0));
         if (curves.Count == 0) Lanes.Remove(lane);
     }
@@ -159,7 +160,7 @@ public sealed class AutomationFile
             .Select(p => p with { Value = Math.Clamp(p.Value, 0, 1) })
             .OrderBy(p => p.Time).ToList();
         if (!Devices.TryGetValue(lane, out var curves)) Devices[lane] = curves = [];
-        if (points.Count == 0) curves.Remove(key);
+        if (points.Count == 0) { curves.Remove(key); Overridden.Remove(DeviceKeyOf(lane, key)); }
         else curves[key] = curve with { Points = points, Step = Math.Clamp(double.IsFinite(curve.Step) ? curve.Step : DefaultDeviceStep, 0, 1), Default = Math.Clamp(curve.Default, 0, 1) };
         if (curves.Count == 0) Devices.Remove(lane);
     }

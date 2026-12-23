@@ -60,6 +60,7 @@ internal sealed class EditorWindow : Form
             var cls = _module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                       ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
             Plugin = _module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
+            FreshValues.Note(Plugin, args.Path, args.ClassId);
             if (args.State.Length > 0) Plugin.LoadState(Convert.FromBase64String(args.State));
         }
         catch

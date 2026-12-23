@@ -20,6 +20,8 @@ public sealed class WindowKnobsTests
         public (string Title, int Steps, bool Automatable, double Value)? Knob(uint id) => id == 99 ? null : ($"Knob {id}", id >= 50 ? 1 : 0, true, Values.GetValueOrDefault(id));
         public void Show(uint id, double value) { Shown.Add((id, value)); OnShow?.Invoke(id, value); }
         public void Send(KnobMove move) => Sent.Add(move);
+        public readonly List<KnobsSet> Sets = [];
+        public void Send(KnobsSet set) => Sets.Add(set);
     }
 
     private static LiveCurveState Curve(uint id) => new("m1", new LiveCurve("synth", id, [0], [0.5], [], 0.01), 48000, () => [], 0);
@@ -137,6 +139,8 @@ public sealed class WindowKnobsTests
         Assert.Empty(_window.Sent);
         Assert.False(curve.Held);
         Assert.Equal([(2u, 0.5), (2u, 0.5)], _window.Shown);
+        // The app reads the values anew, and shows none of them.
+        Assert.Equal([new KnobsSet("m1", "synth", null)], _window.Sets);
     }
 
     [Fact]
@@ -173,12 +177,23 @@ public sealed class WindowKnobsTests
         Assert.Empty(_window.Sent);
         Assert.False(frequency.Held);
         Assert.Equal([(2u, 0.5), (2u, 0.5)], _window.Shown);        // the curve's again
+        // Told once, with the first knob that slides (not the switch).
+        Assert.Equal((2u, 0.3), Assert.Single(_window.Sets).Shown is { } shown ? (shown.Parameter, shown.Points[0].Value) : default);
         // A switch by itself, and a double click that resets a band's dot, are.
         Click((50, 0));
         Tick();
         Click((2, 0.5), (3, 0.5));
         Tick();
         Assert.Equal([50u, 2u, 3u], _window.Sent.Select(m => m.Parameter).Take(1).Concat(_window.Sent.Skip(1).Select(m => m.Parameter).Order()));
+    }
+
+    [Fact]
+    public void Values_that_change_together_without_the_mouse_show_nothing()
+    {
+        foreach (uint id in new uint[] { 2, 3, 50 }) _knobs.Moved(id, 0.4);
+        Tick(); Tick(1000);
+        Assert.Empty(_window.Sent);
+        Assert.Null(Assert.Single(_window.Sets).Shown);
     }
 
     [Fact]

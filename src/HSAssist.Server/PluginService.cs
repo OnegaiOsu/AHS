@@ -61,6 +61,8 @@ public sealed class PluginService : IDisposable
 
     /// <summary>A knob turned in an open plug-in window: the project it belongs to, and what it did (from the host's reading thread, in order).</summary>
     public event Action<string, KnobMove>? KnobMoved;
+    /// <summary>Several set at once there (a preset, an equaliser's band added): none of them was turned.</summary>
+    public event Action<string, KnobsSet>? KnobsSet;
 
     private void OnHostEvent(string name, JsonObject message)
     {
@@ -68,6 +70,12 @@ public sealed class PluginService : IDisposable
         {
             if (message.Deserialize<KnobMove>(Protocol.Json) is { } move && _editors.Values.FirstOrDefault(e => e.Lane == move.Lane && e.Device == move.Device) is { OutDir: { } project })
                 KnobMoved?.Invoke(project, move);
+            return;
+        }
+        if (name == Ops.KnobsSet)
+        {
+            if (message.Deserialize<KnobsSet>(Protocol.Json) is { } set && _editors.Values.FirstOrDefault(e => e.Lane == set.Lane && e.Device == set.Device) is { OutDir: { } of })
+                KnobsSet?.Invoke(of, set);
             return;
         }
         if (name != Ops.EditorClosed) return;

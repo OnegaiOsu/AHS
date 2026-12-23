@@ -11,7 +11,7 @@ namespace HSAssist.Plugins;
 public static class Protocol
 {
     /// <summary>Both sides must agree on this; the app checks it with hello.</summary>
-    public const int Version = 3;
+    public const int Version = 4;     // 4: knobsSet
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -83,6 +83,8 @@ public static class Ops
     public const string EditorClosed = "editorClosed";
     /// <summary>Event: a knob turned in a live plug-in's own window (a <see cref="KnobMove"/>).</summary>
     public const string KnobMoved = "knobMoved";
+    /// <summary>Event: a plug-in set several knobs at once in its own window (a <see cref="KnobsSet"/>).</summary>
+    public const string KnobsSet = "knobsSet";
     public const string Quit = "quit";
 }
 
@@ -270,6 +272,13 @@ public sealed record LivePlayArgs(double From);
 /// <param name="From">The value before the move.</param>
 public sealed record KnobMove(string Lane, string Device, uint Parameter, string Title, int Steps, bool Automatable,
                               bool Began, bool Ended, bool ByHand, double From, List<KnobPoint> Points);
+
+/// <summary>
+/// Several knobs set in one go in a plug-in's own window, which is no turning of any of them: a preset, or a click that sets a
+/// few (an equaliser's band added). Their curves play on and nothing is recorded; their values are to be read anew.
+/// </summary>
+/// <param name="Shown">Of a click that set a few, the first one that slides; null for a preset.</param>
+public sealed record KnobsSet(string Lane, string Device, KnobMove? Shown);
 
 /// <summary>A knob's value (0..1), and the song time heard as it was set (null: stopped).</summary>
 public sealed record KnobPoint(double? Time, double Value);

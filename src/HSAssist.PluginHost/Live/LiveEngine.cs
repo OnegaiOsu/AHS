@@ -730,6 +730,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
         if (cls is null) { module.Dispose(); throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}."); }
         var instance = module.CreatePlugin(cls, rate, LiveMixer.Chunk, PluginOptions());
+        FreshValues.Note(instance, d.Path, d.ClassId);
         if (d.State.Length > 0) instance.LoadState(Convert.FromBase64String(d.State));
         var device = new LiveChainDevice
         {

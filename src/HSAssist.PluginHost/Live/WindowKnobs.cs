@@ -24,6 +24,8 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
         /// <summary>A running clock, ms.</summary>
         long Now { get; }
         void Send(KnobMove move);
+        /// <summary>Several knobs were set at once: none of them was turned.</summary>
+        void Send(KnobsSet set);
     }
 
     /// <summary>
@@ -44,6 +46,9 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
         public (string Title, int Steps, bool Automatable, double Value)? Knob;
         public double From = double.NaN;
         public long Last;
+        /// <summary>Which came first.</summary>
+        public readonly long Order = Interlocked.Increment(ref _order);
+        private static long _order;
         public List<KnobPoint> Points = [];
     }
 
@@ -101,6 +106,7 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
         long now = window.Now;
         double? heard = window.Heard;
         List<KnobMove> moves = [];
+        KnobsSet? together = null;
         uint[] unknown;
         lock (_lock)
         {
@@ -117,12 +123,18 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
             var free = starting.Where(h => h.Value.Off || !h.Value.ByHand).ToList();
             bool set = free.Count > Together || free.Count > 1 && free.Any(h => h.Value.Knob is { Steps: > 0 });
             if (set || starting.Count > MostHeld)
+            {
+                // A click that sets a few, not a preset: the first that slides stands for them.
+                var first = free.Count <= Together && starting.Count <= MostHeld ? free.OrderBy(h => h.Value.Order).FirstOrDefault(h => h.Value is { ByHand: true, Knob: { Steps: 0, Automatable: true } }) : default;
+                together = new(lane, device, first.Value is { Knob: { } shown } few
+                    ? new(lane, device, first.Key, shown.Title, shown.Steps, shown.Automatable, true, true, true, double.IsNaN(few.From) ? few.Points[0].Value : few.From, [few.Points[^1]]) : null);
                 foreach (var (id, hand) in starting.Count > MostHeld ? starting : free)
                 {
                     hand.Ignored = true;
                     // The plug-in is at the new values now: the curve says its own again.
                     foreach (var c in curves.Where(c => c.Id == id)) { c.Again(); c.Shown = double.NaN; }
                 }
+            }
             foreach (var (id, hand) in _hands.ToList())
             {
                 bool over = hand.Off || !hand.ByHand && now - hand.Last >= Quiet;
@@ -167,6 +179,7 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
             curve.Shown = value;
         }
         foreach (var move in moves) window.Send(move);
+        if (together is not null) window.Send(together);
     }
 
     /// <summary>The window closes: whatever is held is let go.</summary>
@@ -186,12 +199,13 @@ internal sealed class EditorKnobs : WindowKnobs.IWindow, IDisposable
     private readonly Vst3Plugin _plugin;
     private readonly string _lane, _device;
     private readonly Action<KnobMove> _send;
+    private readonly Action<KnobsSet>? _sendSet;
     private readonly WindowKnobs _knobs;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 33 };
 
-    public EditorKnobs(LiveEngine engine, Vst3Plugin plugin, string lane, string device, Action<KnobMove> send)
+    public EditorKnobs(LiveEngine engine, Vst3Plugin plugin, string lane, string device, Action<KnobMove> send, Action<KnobsSet>? sendSet = null)
     {
-        (_engine, _plugin, _lane, _device, _send) = (engine, plugin, lane, device, send);
+        (_engine, _plugin, _lane, _device, _send, _sendSet) = (engine, plugin, lane, device, send, sendSet);
         _knobs = new(lane, device, this);
         plugin.ControlHeld += _knobs.Held;
         plugin.ControlMoved += _knobs.Moved;
@@ -216,6 +230,7 @@ internal sealed class EditorKnobs : WindowKnobs.IWindow, IDisposable
     public IReadOnlyList<LiveCurveState> Curves => _engine.CurvesOf(_lane, _device);
     public long Now => Environment.TickCount64;
     public void Send(KnobMove move) => _send(move);
+    public void Send(KnobsSet set) => _sendSet?.Invoke(set);
 
     /// <summary>Before the plug-in's view goes.</summary>
     public void Dispose()

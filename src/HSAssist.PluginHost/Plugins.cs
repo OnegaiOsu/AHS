@@ -222,7 +222,7 @@ internal sealed class Plugins : IDisposable
         }
         _editors[args.Key] = editor;
         if (live is not null) editor.Settle = () => Live.Settle(live, wait: true);
-        if (live is not null) editor.Knobs = new Live.EditorKnobs(Live, live, args.Lane!, args.Device!, move => Send(Protocol.Event(Ops.KnobMoved, move)));
+        if (live is not null) editor.Knobs = new Live.EditorKnobs(Live, live, args.Lane!, args.Device!, move => Send(Protocol.Event(Ops.KnobMoved, move)), set => Send(Protocol.Event(Ops.KnobsSet, set)));
         var (w, h) = editor.ViewSize;
         return new(args.Key, w, h, false);
     }
@@ -234,12 +234,12 @@ internal sealed class Plugins : IDisposable
     private DeviceParametersResult DeviceParameters(DeviceParametersArgs args)
     {
         if (args.Key is { } key && _editors.TryGetValue(key, out var editor))
-            return Parameters(editor.Plugin, args.Values, live: true, editor.StateNow);
+            return Parameters(editor.Plugin, args, live: true, editor.StateNow);
         // The live engine's instance: a change is heard at once (and kept as the device's state).
         if (args.Lane is { } lane && args.Device is { } device && Live.InstanceOf(lane, device) is { } instance)
         {
             // The state is read once the change is in the processor: read at once, it could still be the one before.
-            var result = Parameters(instance, args.Values, live: true, () => { Live.Settle(instance, wait: true); return Convert.ToBase64String(instance.SaveState()); });
+            var result = Parameters(instance, args, live: true, () => { Live.Settle(instance, wait: true); return Convert.ToBase64String(instance.SaveState()); });
             Live.Adopt(lane, device, result.State);
             return result;
         }
@@ -247,19 +247,20 @@ internal sealed class Plugins : IDisposable
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
         using var plugin = module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
+        FreshValues.Note(plugin, args.Path, args.ClassId);
         if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
-        return Parameters(plugin, args.Values, live: false, () =>
+        return Parameters(plugin, args, live: false, () =>
         {
             HostOptions.TakeValues(plugin);
             return Convert.ToBase64String(plugin.SaveState());
         });
     }
 
-    private static DeviceParametersResult Parameters(Vst3Plugin plugin, Dictionary<uint, double>? values, bool live, Func<string> state)
+    private static DeviceParametersResult Parameters(Vst3Plugin plugin, DeviceParametersArgs args, bool live, Func<string> state)
     {
-        foreach (var (id, value) in values ?? [])
+        foreach (var (id, value) in args.Values ?? [])
             if (plugin.Parameters.TryGetById(id, out var p) && p is not null) p.NormalizedValue = Math.Clamp(value, 0, 1);
-        var list = Visible(plugin).Select(p => new ParameterInfo(p.Id, p.Title ?? "", p.Units ?? "", p.StepCount, p.DefaultNormalizedValue,
+        var list = Visible(plugin).Select(p => new ParameterInfo(p.Id, p.Title ?? "", p.Units ?? "", p.StepCount, FreshValues.Of(args.Path, args.ClassId, p.Id, p.DefaultNormalizedValue),
                                                                  p.NormalizedValue, p.CanAutomate, p.DisplayValue ?? "")).ToList();
         return new(list, state(), (int)plugin.LatencySamples, (int)Math.Min(int.MaxValue, plugin.TailSamples),
                    plugin.InputChannelCount, plugin.OutputChannelCount, live);
