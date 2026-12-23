@@ -183,7 +183,7 @@ public sealed class AppState
             .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
             // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
             .Select(x => new SavedProject(x.Folder, x.Song!, DisplayName(x.Folder, x.Project!.SourcePath ?? x.Song),
-                x.Project.SourcePath, x.Project.InstrumentLanes?.Select(l => l.Id).ToList() ?? x.Project.Instruments, File.GetLastWriteTimeUtc(x.File)))
+                x.Project.SourcePath, x.Project.InstrumentLanes?.Select(TrackNames.Of).ToList() ?? x.Project.Instruments?.Select(TrackNames.OfId).ToList(), File.GetLastWriteTimeUtc(x.File)))
             .ToList();
 
     /// <summary>Every folder holding a project (under projects\).</summary>
@@ -214,11 +214,13 @@ public sealed class AppState
         string own = mapset ?? FileProjectName(songPath);
         var match = System.Text.RegularExpressions.Regex.Match(folder, @"^(.*?)( \(\d+\))?$");
         string stem = match.Groups[1].Value, suffix = match.Groups[2].Value;
-        string songFolder = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(songPath)) ?? "") ?? "";
+        string sits = Path.GetDirectoryName(Path.GetFullPath(songPath)) ?? "";
+        // A song in the project's own folder says nothing about the folder's name.
+        string songFolder = sits.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(projectFolder)), StringComparison.OrdinalIgnoreCase) ? "" : Path.GetFileName(sits);
         string[] generated =
         [
             Safe(own), Safe(FileProjectName(songPath)), Safe(Path.GetFileNameWithoutExtension(songPath)),
-            Safe(songFolder), string.Concat(songFolder.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)),
+            songFolder.Length > 0 ? Safe(songFolder) : "", string.Concat(songFolder.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)),
         ];
         bool byHsAssist = generated.Contains(stem, StringComparer.OrdinalIgnoreCase) || GenericNames.Contains(stem);
         return byHsAssist ? own + suffix : folder;
@@ -241,11 +243,29 @@ public sealed class AppState
 
     private static readonly HashSet<string> GenericNames = new(StringComparer.OrdinalIgnoreCase) { "audio", "song", "track", "music", "master", "mix" };
 
-    private static string Safe(string name)
+    /// <summary>A name as a folder can have it.</summary>
+    public static string Safe(string name)
     {
         var safe = string.Concat(name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)).Trim().TrimEnd('.');
         return safe.Length == 0 ? "song" : safe.Length > 80 ? safe[..80] : safe;
     }
+
+    /// <summary>The open project is marked as open for other windows of the app.</summary>
+    private ProjectHold? _hold;
+
+    /// <summary>Saves the open project and lets it go: none is open then.</summary>
+    public void Close()
+    {
+        if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
+        Session?.Flush();
+        Session = null;
+        _hold?.Dispose();
+        _hold = null;
+    }
+
+    /// <summary>Whether this folder's project is the open one.</summary>
+    public bool IsOpen(string folder) =>
+        Session is { } p && Path.TrimEndingDirectorySeparator(Path.GetFullPath(p.OutDir)).Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder)), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Starts opening a song in the background; one at a time.</summary>
     public OpenJob StartOpen(string audioPath, string? projectFolder = null)
@@ -263,6 +283,8 @@ public sealed class AppState
             {
                 Session = ProjectSession.Open(audioPath, outDir, PipelineNow(), new SyncProgress<PipelineProgress>(job.Report),
                                               Stems, CancellationToken.None);
+                _hold?.Dispose();
+                _hold = new ProjectHold(outDir);
             }
             catch (ModelMissingException ex)
             {

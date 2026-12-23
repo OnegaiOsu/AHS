@@ -199,7 +199,23 @@ public sealed class ClipView : DockPanel
         tools.Children.Add(Look.Dim(sample is null ? "No sample" : Path.GetFileName(sample), 11));
 
         var box = new SampleBox(sample, trim);
-        var readout = new TextBlock { FontFamily = Look.Mono, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        // The numbers, and on a click what the peak means.
+        var readout = new Button { FontFamily = Look.Mono, FontSize = 11, Padding = new Thickness(4, 1), Classes = { "flat" } };
+        ToolTip.SetTip(readout, "What is kept, and when the sound peaks (click: what it means)");
+        readout.Click += (_, _) =>
+        {
+            var (title, late, lines) = PeakSaid();
+            new Flyout { Placement = PlacementMode.TopEdgeAlignedLeft, Content = Look.Explained(title, late, lines) }.ShowAt(readout);
+        };
+        bool Trims() => OsuEndpoints.SettingsOf(p).TrimLatePeaks;
+        (string Title, bool Late, string[] Lines) PeakSaid()
+        {
+            double peak = box.Readout().PeakMs;
+            const string rule = "osu! expects a hitsound to peak within 5 ms of its start, or it sounds late.";
+            return peak <= 5 ? ("The peak is on time", false, [$"This sample peaks {peak:0.#} ms after its start. {rule}"])
+                : Trims() ? ("The export takes care of it", false, [$"This sample peaks {peak:0.#} ms after its start. {rule}", "The export cuts what comes before the peak, so the map plays it on time (Export > Options > Trim late peaks)."])
+                : ("Sounds late in the map", true, [$"This sample peaks {peak:0.#} ms after its start. {rule}", "Move the start handle to the peak, or turn on Trim late peaks in Export > Options."]);
+        }
         var reset = new Button { Content = "Reset", FontSize = 11, Padding = new Thickness(8, 1) };
         ToolTip.SetTip(reset, "The whole sample at 0 dB");
         var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(8, 0, 8, 6), Children = { readout, reset } };
@@ -208,9 +224,8 @@ public sealed class ClipView : DockPanel
         void ShowReadout()
         {
             var (start, end, peak) = box.Readout();
-            readout.Text = $"{start:0.#}–{end:0.#} ms   peak +{peak:0.#} ms";
-            readout.Foreground = peak > 5 ? Look.FlagBrush : Look.MutedBrush;
-            ToolTip.SetTip(readout, peak > 5 ? "Peak over 5 ms from the start: move the start later" : "Peak within 5 ms");
+            readout.Content = $"{start:0.#}–{end:0.#} ms   peak +{peak:0.#} ms";
+            readout.Foreground = PeakSaid().Late ? Look.ErrorBrush : Look.MutedBrush;
         }
         ShowReadout();
         Children.Add(new Border { Margin = new Thickness(8, 0, 8, 8), Background = Look.SunkenBrush, Child = box });
@@ -281,10 +296,14 @@ public sealed class SampleBox : SkiaControl
     public (double StartMs, double EndMs, double PeakMs) Readout()
     {
         if (_peaks is null || _seconds <= 0) return (Trim.StartMs, Trim.EndMs, 0);
-        double total = _seconds * 1000, best = -1, at = 0;
+        // The first peak, as the export finds it: where the sound first has half its loudest or more.
+        double total = _seconds * 1000, at = 0;
         int from = (int)(Trim.StartMs / total * _peaks.Length), to = (int)Math.Ceiling(EndMs / total * _peaks.Length);
-        for (int b = Math.Max(0, from); b < Math.Min(_peaks.Length, to); b++)
-            if (_peaks[b] > best) { best = _peaks[b]; at = (b + 0.5) / _peaks.Length * total - Trim.StartMs; }
+        (from, to) = (Math.Max(0, from), Math.Min(_peaks.Length, to));
+        float best = 0;
+        for (int b = from; b < to; b++) best = Math.Max(best, _peaks[b]);
+        for (int b = from; b < to && best > 0; b++)
+            if (_peaks[b] >= best * 0.5f) { at = (b + 0.5) / _peaks.Length * total - Trim.StartMs; break; }
         return (Trim.StartMs, EndMs, Math.Max(0, at));
     }
 
@@ -354,7 +373,7 @@ public sealed class SampleBox : SkiaControl
 /// <summary>
 /// The device view: the lane's chain in the order the export renders it (sample → devices → pan).
 /// A panel: on/off, name, presets (.vstpreset), move left or right, remove; a plug-in opens its window
-/// or unfolds its parameters inside the panel; a built-in device shows its settings. Hear plays the lane's sample through the chain; Re-roll renders anew on export.
+/// or unfolds its parameters inside the panel; a built-in device shows its settings. Hear plays the lane's sample through the chain; Render anew does so on the next export.
 /// </summary>
 public sealed class DeviceView : ScrollViewer
 {
@@ -381,13 +400,13 @@ public sealed class DeviceView : ScrollViewer
         var chain = Chains.Read(p).Of(lane);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
         if (chain.Instrument is { } instrument) row.Children.Add(InstrumentPanel(instrument));
-        else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane", ""));
-        else if (lane.StartsWith("group:", StringComparison.Ordinal)) row.Children.Add(Fixed("Group", "its tracks, summed"));
-        else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "Instrument", Midi.MidiStore.TrackOf(lane) is null ? "box · pitch" : "none"));
+        else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane"));
+        else if (lane.StartsWith("group:", StringComparison.Ordinal)) row.Children.Add(Fixed("Group"));
+        else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "No instrument"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
         if (chain.Devices.Count == 0)
             row.Children.Add(new TextBlock { Text = "Double-click a plug-in in the browser to add it", Foreground = Look.MutedBrush, Width = 170, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(Fixed("Pan", ""));
+        row.Children.Add(Fixed("Pan"));
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id && !lane.StartsWith("group:", StringComparison.Ordinal))
         {
@@ -395,20 +414,20 @@ public sealed class DeviceView : ScrollViewer
             ToolTip.SetTip(hear, "Hear the sample through the devices");
             hear.Click += (_, _) => Run(async () => { var notes = await Chains.Audition(p, studio.Plugins, studio.Engine, lane); if (notes.Count > 0) studio.Say(string.Join(" ", notes)); });
             actions.Children.Add(hear);
-            var compare = new Button { Content = "Live vs export" };
-            ToolTip.SetTip(compare, "Compare 8 s live and exported");
+            var compare = new Button { Content = "Compare with export" };
+            ToolTip.SetTip(compare, "Plays nothing: renders 8 s from the start point as you hear it and as the export writes it, and says how far apart they are");
             compare.Click += (_, _) => Run(async () =>
             {
                 double start = Math.Max(0, _timeline().StartPoint() - 1);
                 var rows = await Task.Run(() => HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, start, 8, lane));
                 var row = rows.FirstOrDefault(r => string.Equals(r.Lane, lane, StringComparison.OrdinalIgnoreCase));
                 studio.Say(row is null ? $"{studio.NameOf(lane)} has no hits there."
-                    : $"Live vs export: {row.LevelDifferenceDb:+0.0;-0.0} dB level, difference {row.ResidualDb:0.0} dB{(row.ResidualDb > -20 ? " (audible)" : row.ResidualDb > -40 ? " (slight)" : " (same)")}.", info: true);
+                    : $"Playback against export: {row.LevelDifferenceDb:+0.0;-0.0} dB level, difference {row.ResidualDb:0.0} dB{(row.ResidualDb > -20 ? " (audible)" : row.ResidualDb > -40 ? " (slight)" : " (same)")}.", info: true);
             });
             actions.Children.Add(compare);
-            var reroll = new Button { Content = chain.Roll > 0 ? $"Re-roll ({chain.Roll})" : "Re-roll" };
-            ToolTip.SetTip(reroll, "Render again on the next export");
-            reroll.Click += (_, _) => Run(() => { Chains.Reroll(p, lane); return Task.CompletedTask; });
+            var reroll = new Button { Content = "Render anew" };
+            ToolTip.SetTip(reroll, "The next export renders these sounds again (a plug-in with chance in it comes out different)");
+            reroll.Click += (_, _) => Run(() => { Chains.Reroll(p, lane); studio.Say($"The next export renders {studio.NameOf(lane)} anew.", info: true); return Task.CompletedTask; });
             actions.Children.Add(reroll);
         }
         row.Children.Add(actions);
@@ -428,7 +447,7 @@ public sealed class DeviceView : ScrollViewer
         remove.Click += (_, _) => Run(() => { Chains.RemoveInstrument(p, _lane); return Task.CompletedTask; });
         var power = Icons.On(new ToggleButton { IsChecked = !i.Bypass, Padding = new Thickness(6, 2) }, "power", "On / off", 13);
         power.Click += (_, _) => Run(() => { Chains.InstrumentSettings(p, _lane, new ChainEndpoints.InstrumentSettings(null, null, null, null, !i.Bypass)); return Task.CompletedTask; });
-        return new Border
+        return Lit(i.Id, new Border
         {
             Width = 240, Background = Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8), BorderBrush = Look.AccentBrush, BorderThickness = new Thickness(1),
             Child = new StackPanel
@@ -441,13 +460,24 @@ public sealed class DeviceView : ScrollViewer
                     Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed on this computer", 11),
                 },
             },
-        };
+        });
     }
 
-    private static Control Fixed(string name, string detail) => new Border
+    /// <summary>The card of a device just added: scrolled to, and lit for a moment.</summary>
+    private Border Lit(string id, Border card)
     {
-        Width = 90, Background = Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
-        Child = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { Look.Label(name, 12, FontWeight.SemiBold), Look.Dim(detail, 11) } },
+        if (_studio.NewDevice is not { } added || added.Id != id || added.Until - DateTime.UtcNow is not { Ticks: > 0 } left) return card;
+        var (edge, back) = (card.BorderBrush, card.Background);
+        (card.BorderBrush, card.Background) = (Look.AccentBrush, Look.HoverBrush);
+        card.AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(card.BringIntoView, DispatcherPriority.Loaded);
+        DispatcherTimer.RunOnce(() => (card.BorderBrush, card.Background) = (edge, back), left);
+        return card;
+    }
+
+    private static Control Fixed(string name) => new Border
+    {
+        MinWidth = 60, Background = Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
+        Child = new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
     };
 
     /// <summary>A change to the chain, off the UI thread (the plug-in host may be asked), then the view is built again.</summary>
@@ -527,12 +557,12 @@ public sealed class DeviceView : ScrollViewer
             inside = beside;
         }
         DockPanel.SetDock(title, Dock.Top);
-        return new Border
+        return Lit(d.Id, new Border
         {
             Width = unfolded is null ? 260 : double.NaN, Background = d.Bypass ? Look.SunkenBrush : Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
             BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1),
             Child = new DockPanel { Children = { title, inside } },
-        };
+        });
     }
 
     /// <summary>The unfolded parameters now, by device (the checks).</summary>

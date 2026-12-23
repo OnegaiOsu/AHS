@@ -58,6 +58,7 @@ public sealed class ProjectView : Grid, IDisposable
         // Another MIDI clip of the same track clicked: the piano roll opens that clip (it kept the first).
         _studio = studio;
         studio.Midi.SelectionChanged += OnClipSelected;
+        studio.DeviceAdded += OnDeviceAdded;
         // As the project was left; a new one starts with the detail view closed.
         Detail.View = Timeline.DetailState.View;
         SetDetailOpen(Timeline.DetailState.Open);
@@ -100,9 +101,16 @@ public sealed class ProjectView : Grid, IDisposable
     private readonly Studio _studio;
     private void OnClipSelected() { if (VisualRoot is not null) Detail.Refresh(); }
 
+    /// <summary>A plug-in added from the browser: the devices of its track, unless another track was picked meanwhile.</summary>
+    private void OnDeviceAdded(string lane)
+    {
+        if (string.Equals(Timeline.Editing.SelectedLane, lane, StringComparison.OrdinalIgnoreCase)) Detail.Show(device: true);
+    }
+
     public void Dispose()
     {
         _studio.Midi.SelectionChanged -= OnClipSelected;
+        _studio.DeviceAdded -= OnDeviceAdded;
         Follower.Stop();
         Timeline.Dispose();
     }
@@ -137,6 +145,15 @@ public sealed class ProjectView : Grid, IDisposable
 
     /// <summary>The app menu's Timing: the project's timing in the detail view (shown if it was hidden).</summary>
     public void ShowTiming() => Detail.ShowTiming();
+
+    /// <summary>The menu's Timing: shown, or (showing it already) the detail view hidden.</summary>
+    public void ToggleTiming()
+    {
+        if (!Detail.IsVisible || !Detail.ShowingTiming) { ShowTiming(); return; }
+        SetDetailOpen(false);
+        KeepDetail();
+        Detail.Refresh();
+    }
 
     /// <summary>Ctrl+Alt+3 / Ctrl+Alt+4: the clip or device view; again (already showing it) hides the detail view.</summary>
     public void ToggleDetail(bool device)

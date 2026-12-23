@@ -247,6 +247,14 @@ public sealed class MainWindow : Window
             if (enabled is not null) item.AttachedToVisualTree += (_, _) => item.IsEnabled = enabled();
             return item;
         }
+        // A switch: a check mark while it is on, looked up each time the menu opens.
+        MenuItem On(MenuItem item, Func<ProjectView, bool> on)
+        {
+            item.ToggleType = MenuItemToggleType.CheckBox;
+            item.AttachedToVisualTree += (_, _) => item.IsChecked = _content.Content is ProjectView view && on(view);
+            return item;
+        }
+        bool Shows(ProjectView view, string what) => view.Detail.IsVisible && view.Detail.View == what;
         // An item that presses its key: the window's key handler does the rest (one place for each action).
         MenuItem KeyItem(string header, string keys, Func<bool>? enabled = null) =>
             Item(header, keys, () => Press(KeyGesture.Parse(keys)), enabled ?? Open);
@@ -262,6 +270,7 @@ public sealed class MainWindow : Window
             Top("File",
                 Item("Projects…", "Ctrl+O", ShowOpenScreen),
                 Item("Import a song…", null, Import),
+                Item("Import MIDI…", null, () => _ = ImportMidi(), Open),
                 Line,
                 Item("Save", "Ctrl+S", _studio.Save, Open),
                 Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
@@ -285,23 +294,26 @@ public sealed class MainWindow : Window
                 Line,
                 KeyItem("Split section at the start point", "Ctrl+E"),
                 KeyItem("Quantise", "Ctrl+U"),
+                Line,
                 KeyItem("Rename track…", "Ctrl+R"),
+                KeyItem("Group tracks", "Ctrl+G"),
+                KeyItem("Ungroup", "Ctrl+Shift+G"),
                 Line,
                 KeyItem("Loop selection", "Ctrl+L"),
-                KeyItem("Draw mode", "B")),
+                On(KeyItem("Draw mode", "B"), v => v.Timeline.Editing.DrawMode)),
             Top("Create",
                 KeyItem("Drum lane…", "Ctrl+T"),
                 KeyItem("MIDI track", "Ctrl+Shift+T")),
             Top("View",
-                KeyItem("Browser", "Ctrl+Alt+B"),
+                On(KeyItem("Browser", "Ctrl+Alt+B"), v => v.Browser.IsVisible),
                 KeyItem("Search the browser", "Ctrl+F"),
-                KeyItem("Clip view", "Ctrl+Alt+D3"),
-                KeyItem("Device view", "Ctrl+Alt+D4"),
-                Item("Timing", null, () => (_content.Content as ProjectView)?.ShowTiming(), Open),
+                On(KeyItem("Clip view", "Ctrl+Alt+D3"), v => Shows(v, "clip")),
+                On(KeyItem("Device view", "Ctrl+Alt+D4"), v => Shows(v, "device")),
+                On(Item("Timing", null, () => (_content.Content as ProjectView)?.ToggleTiming(), Open), v => Shows(v, "timing")),
                 Line,
-                KeyItem("Automation", "A"),
-                KeyItem("Stem waveforms", "G"),
-                KeyItem("Follow", "F"),
+                On(KeyItem("Automation", "A"), v => v.Timeline.Editing is { SelectedLane: { } lane } editing && editing.AutomationShown.Contains(lane)),
+                On(KeyItem("Stem waveforms", "G"), v => v.Timeline.Editing.Overlay?.Shown != false),
+                On(KeyItem("Follow", "F"), v => v.Timeline.View.Follow),
                 Line,
                 KeyItem("Zoom in", "OemPlus"),
                 KeyItem("Zoom out", "OemMinus"),
@@ -314,7 +326,8 @@ public sealed class MainWindow : Window
                 KeyItem("UI at 100 %", "Ctrl+D0", () => true)),
             Top("Help",
                 KeyItem("Keyboard shortcuts", "Shift+OemQuestion", () => true),
-                Item("Check for updates…", null, () => { _ = _studio.Updates.CheckAsync(); ShowSettings("Updates"); })),
+                Item("Check for updates…", null, () => { _ = _studio.Updates.CheckAsync(); ShowSettings("Updates"); }),
+                Item("About AHS", null, () => ShowSettings("About"))),
         ];
     }
 
@@ -348,6 +361,13 @@ public sealed class MainWindow : Window
         await new ExportDialog(_studio, ProjectView?.Follower).Scaled(this).ShowDialog(this);
     }
 
+    /// <summary>A .mid onto the selected MIDI track; with none selected, onto a new one.</summary>
+    private async Task ImportMidi()
+    {
+        if (ProjectView?.Timeline is not { } timeline) return;
+        await Midi.MidiImportDialog.Run(this, _studio, Midi.MidiStore.TrackOf(timeline.Editing.SelectedLane), timeline.StartPoint(), timeline);
+    }
+
     private void ExportMidi()
     {
         try { string file = _studio.ExportMidi(); _status.Say($"MIDI written: {Path.GetFileName(file)}", info: true, reveal: file); }
@@ -372,7 +392,13 @@ public sealed class MainWindow : Window
     private void ShowOpenScreen()
     {
         if (_studio.PlayingOrStarting) _studio.Stop();
-        Show(new OpenScreen(_studio, OpenFolder, Import));
+        Show(new OpenScreen(_studio, OpenFolder, Import, () =>
+        {
+            // The open project was renamed or deleted, so it was closed.
+            _transport.Refresh();
+            CountBudget();
+            Title = "AHS";
+        }));
         _transport.Refresh();
     }
 
@@ -829,7 +855,14 @@ public sealed class StatusBar : Border
         bar.Children.Add(_right);
         DockPanel.SetDock(_budget, Dock.Right);
         bar.Children.Add(_budget);
-        _budget.Click += (_, _) => ExportClicked?.Invoke();
+        _budget.Click += (_, _) =>
+        {
+            if (_counted is not { } b) return;
+            var open = new Button { Content = "Open Export" };
+            var about = new Flyout { Placement = PlacementMode.TopEdgeAlignedRight, Content = Look.Explained(b.Broken is null ? "The map works" : "The map would not play right", b.Broken is not null, [.. BudgetLines(b)], open) };
+            open.Click += (_, _) => { about.Hide(); ExportClicked?.Invoke(); };
+            about.ShowAt(_budget);
+        };
         DockPanel.SetDock(_update, Dock.Right);
         bar.Children.Add(_update);
         _update.Click += (_, _) => UpdateClicked?.Invoke();
@@ -869,10 +902,21 @@ public sealed class StatusBar : Border
     public void ShowBudget(AutomationBudget? b)
     {
         _budget.IsVisible = b is not null;
+        _counted = b;
         if (b is null) return;
-        _budget.Content = $"{b.Indices} indices · {b.SampleFiles} files{(b.Warnings.Count > 0 ? $" · {b.Warnings.Count} warning{(b.Warnings.Count == 1 ? "" : "s")}" : "")}";
-        _budget.Foreground = b.Warnings.Count > 0 ? Look.FlagBrush : Look.MutedBrush;
-        ToolTip.SetTip(_budget, string.Join("\n", [$"osu! export: {b.Indices} custom indices, {b.SampleFiles} hitsound files, {b.Moments} moments", .. b.Warnings]));
+        static string N(int n, string one, string more) => $"{n} {(n == 1 ? one : more)}";
+        _budget.Content = $"{N(b.Indices, "index", "indices")} · {N(b.SampleFiles, "file", "files")}{(b.Warnings.Count > 0 ? $" · {N(b.Warnings.Count, "warning", "warnings")}" : "")}";
+        _budget.Foreground = b.Broken is not null ? Look.ErrorBrush : Look.MutedBrush;
+        ToolTip.SetTip(_budget, "What the osu! export needs (click: what it means)");
+    }
+
+    private AutomationBudget? _counted;
+
+    private static IEnumerable<string> BudgetLines(AutomationBudget b)
+    {
+        yield return $"The osu! export would write {b.SampleFiles} hitsound file{(b.SampleFiles == 1 ? "" : "s")} for {b.Moments:N0} moments, numbered with {b.Indices} custom {(b.Indices == 1 ? "index" : "indices")}. Fewer different sounds make a smaller mapset.";
+        if (b.Broken is { } broken) yield return broken;
+        foreach (string w in b.Warnings) yield return w;
     }
 
     public void Say(string text, bool info = false, string? reveal = null)

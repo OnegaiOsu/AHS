@@ -164,14 +164,20 @@ public sealed class SettingsDialog : Window
         var theme = new ComboBox { ItemsSource = Palette.All.Select(t => t.Name).ToList(), Width = 160, SelectedIndex = Math.Max(0, Array.FindIndex(Palette.All, t => t.Id == settings.Theme)) };
         var tail = new NumericUpDown { Minimum = 0.25m, Maximum = 30, Increment = 0.25m, Value = (decimal)settings.TailCapSeconds, FormatString = "0.##", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
         var checkUpdates = new CheckBox { Content = "Check when AHS starts", IsChecked = settings.CheckUpdates };
+        var songsField = new FolderField(songs, "The osu! Songs folder");
+        var samplesField = new FolderField(samples, "A sample folder");
+        var vst3Field = new FolderField(vst3, "A VST3 folder");
         save.Click += (_, _) =>
         {
             bool asio = Drivers[driver.SelectedIndex].Id == "asio";
             var names = asio ? devices.Asio.ToList() : devices.Wasapi.Prepend("").ToList();
             string chosen = device.SelectedIndex >= 0 && device.SelectedIndex < names.Count ? names[device.SelectedIndex] : "";
             static List<string> Lines(string? text) => (text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
-            var folders = Lines(samples.Text).Concat(Lines(vst3.Text)).Append(songs.Text?.Trim() ?? "").Where(f => f.Length > 0 && !Directory.Exists(f)).ToList();
-            if (folders.Count > 0) { studio.Say($"No such folder: {string.Join(", ", folders)}"); return; }
+            // A folder that is not there is said under its field, on the page that has it.
+            string? wrong = null;
+            foreach (var (field, page) in new[] { (songsField, "Folders"), (samplesField, "Folders"), (vst3Field, "Plug-ins") })
+                if (!field.Check()) wrong ??= page;
+            if (wrong is not null) { ShowPage!(wrong); return; }
             bool libraryChanged = !Lines(samples.Text).SequenceEqual(settings.SampleFolders);
             (settings with
             {
@@ -198,8 +204,8 @@ public sealed class SettingsDialog : Window
         var pages = new (string Name, Control Body)[]
         {
             ("Audio", Page(Heading("Live playback output"), Row("Driver", driver), Row("Device", device), Row("Buffer size", buffer), asioRow)),
-            ("Plug-ins", Page(Heading("Plug-ins"), Row("VST3 folders", vst3, "The standard VST3 folder is always searched."), Row("Tail limit (s)", tail, "How long a render may ring after the sample."))),
-            ("Folders", Page(Heading("Folders"), Row("osu! Songs", songs), Row("Sample folders", samples, "Read when AHS starts."))),
+            ("Plug-ins", Page(Heading("Plug-ins"), Row("VST3 folders", vst3Field, "The standard VST3 folder is always searched."), Row("Tail limit (s)", tail, "How long a render may ring after the sample."))),
+            ("Folders", Page(Heading("Folders"), Row("osu! Songs", songsField), Row("Sample folders", samplesField, "Read when AHS starts."))),
             ("Recording", Page(Heading("Recording"), Row("Tap offset (ms)", offset, "Taps land this much earlier."))),
             ("Look", Page(Heading("Look"), Row("Theme", theme, "Applies on restart."))),
             ("Components", ComponentsPage.Build(studio)),
@@ -236,6 +242,53 @@ public sealed class SettingsDialog : Window
         Content = root;
     }
 
+    /// <summary>A folder's text field (or one for several, a line each) with a Browse button, and what is wrong with it below.</summary>
+    internal sealed class FolderField : StackPanel
+    {
+        private readonly TextBox _text;
+        private readonly TextBlock _wrong = new() { FontSize = 11, Foreground = Look.ErrorBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
+
+        public FolderField(TextBox text, string title)
+        {
+            _text = text;
+            Spacing = 3;
+            var browse = new Button { Content = "Browse…", VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(8, 0, 0, 0) };
+            browse.Click += async (_, _) =>
+            {
+                if (TopLevel.GetTopLevel(this) is not { } top) return;
+                var picked = await top.StorageProvider.OpenFolderPickerAsync(new Avalonia.Platform.Storage.FolderPickerOpenOptions { Title = title });
+                if (picked.Count > 0 && Avalonia.Platform.Storage.StorageProviderExtensions.TryGetLocalPath(picked[0]) is { } folder) Put(folder);
+            };
+            var line = new DockPanel();
+            DockPanel.SetDock(browse, Dock.Right);
+            line.Children.Add(browse);
+            line.Children.Add(text);
+            Children.Add(line);
+            Children.Add(_wrong);
+            // Typing in it: what was said is about the text before.
+            text.TextChanged += (_, _) => _wrong.IsVisible = false;
+        }
+
+        /// <summary>A folder picked: it replaces the one there, or is one more line.</summary>
+        internal void Put(string folder)
+        {
+            if (!_text.AcceptsReturn) { _text.Text = folder; return; }
+            var lines = Lines();
+            if (!lines.Contains(folder, StringComparer.OrdinalIgnoreCase)) _text.Text = string.Join(Environment.NewLine, [.. lines, folder]);
+        }
+
+        private List<string> Lines() => [.. (_text.Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+
+        /// <summary>Whether every folder in it is there; says which are not.</summary>
+        internal bool Check()
+        {
+            var missing = Lines().Where(f => !Directory.Exists(f)).ToList();
+            _wrong.Text = missing.Count == 0 ? "" : $"No such folder: {string.Join(", ", missing)}";
+            _wrong.IsVisible = missing.Count > 0;
+            return missing.Count == 0;
+        }
+    }
+
     /// <summary>A page's title.</summary>
     private static TextBlock Heading(string text) => new() { Text = text, FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
 
@@ -243,7 +296,7 @@ public sealed class SettingsDialog : Window
     private static Control Row(string label, Control control, string? note = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("140,*") };
-        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = 12, VerticalAlignment = note is not null || control is TextBox { AcceptsReturn: true } ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, note is not null || control is TextBox { AcceptsReturn: true } ? 8 : 0, 8, 0) };
+        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = 12, VerticalAlignment = note is not null || control is TextBox { AcceptsReturn: true } or FolderField ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, note is not null || control is TextBox { AcceptsReturn: true } ? 8 : 0, 8, 0) };
         grid.Children.Add(name);
         Control right = control;
         if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush } } };

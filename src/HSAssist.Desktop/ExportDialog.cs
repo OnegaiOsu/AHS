@@ -66,6 +66,10 @@ public sealed class ExportDialog : Window
     private ProjectSession P => _studio.Project!;
     private OsuEndpoints.OsuSettings Settings => OsuEndpoints.SettingsOf(P);
 
+    /// <summary>The tracks picked in the table: a sample set or sound chosen for one of them is set for all.</summary>
+    private readonly HashSet<string> _picked = new(StringComparer.OrdinalIgnoreCase);
+    private string? _pickedLast;
+
     private void Update(OsuEndpoints.OsuSettings next)
     {
         OsuEndpoints.SetSettings(P, next);
@@ -247,38 +251,68 @@ public sealed class ExportDialog : Window
 
         // ---- Lanes: a table, one row per lane and MIDI track ----
         static TextBlock Header(string text) => new() { Text = text, FontSize = 11, Foreground = Look.FaintBrush };
+        string[] keys = [.. p.Lanes.Select(l => l.Id), .. MidiTracks.Read(p).Tracks.Select(m => m.Lane)];
+        _picked.IntersectWith(keys);
+        // The two lists of a row; with several rows picked, a change in one of them goes to all of them.
+        (ComboBox Set, ComboBox Sound) Slot(string key, OsuEndpoints.SlotEntry slot)
+        {
+            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 120 };
+            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 120 };
+            void Save(Func<OsuEndpoints.SlotEntry, OsuEndpoints.SlotEntry> with)
+            {
+                var slots = new Dictionary<string, OsuEndpoints.SlotEntry>(s.Slots);
+                foreach (string k in _picked.Contains(key) ? [.. _picked] : new[] { key }) slots[k] = with(OsuEndpoints.SlotFor(p, s, k));
+                Update(s with { Slots = new(slots) });
+            }
+            set.SelectionChanged += (_, _) => { if (set.SelectedIndex >= 0 && set.SelectedIndex != (int)slot.Set) Save(x => x with { Set = (OsuSampleSet)set.SelectedIndex }); };
+            sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex >= 0 && sound.SelectedIndex != (int)slot.Sound) Save(x => x with { Sound = (OsuHitsound)sound.SelectedIndex }); };
+            return (set, sound);
+        }
+        // A row picked by a click outside its lists: Ctrl adds one, Shift all up to it, as the track heads do.
+        var rows = new Dictionary<string, Grid>();
+        void ShowPicked() { foreach (var (k, row) in rows) row.Background = _picked.Contains(k) ? Look.AccentSoftBrush : Brushes.Transparent; }
+        Grid Pick(string key, Grid row)
+        {
+            rows[key] = row;
+            row.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
+                bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift);
+                int from = Array.IndexOf(keys, _pickedLast ?? key), to = Array.IndexOf(keys, key);
+                if (shift && from >= 0) _picked.UnionWith(keys[Math.Min(from, to)..(Math.Max(from, to) + 1)]);
+                else if (ctrl) { if (!_picked.Remove(key)) _picked.Add(key); }
+                else { bool only = _picked.Count == 1 && _picked.Contains(key); _picked.Clear(); if (!only) _picked.Add(key); }
+                _pickedLast = key;
+                ShowPicked();
+                e.Handled = true;
+            };
+            return row;
+        }
         var laneRows = new List<Control> { TableRow(Header("Track"), Header("Hits"), Header("Sample set"), Header("Sound"), Header("Plays")) };
         foreach (var lane in p.Lanes)
         {
             var slot = OsuEndpoints.SlotFor(p, s, lane.Id);
-            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 120 };
-            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 120 };
-            void Save() => Update(s with { Slots = new(s.Slots) { [lane.Id] = new((OsuSampleSet)set.SelectedIndex, (OsuHitsound)sound.SelectedIndex) } });
-            set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
-            sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
+            var (set, sound) = Slot(lane.Id, slot);
             int hits = p.Hits.Count(h => !h.Silent && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase));
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
             if (_studio.Mutes.Muted.Contains(lane.Id)) sample = "muted (skipped)";
             var sk = Timeline.Paints.Of(lane);
-            laneRows.Add(TableRow(Named(TrackNames.Of(lane), Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound,
-                                  new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = 11, Foreground = sample.Length == 0 ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
+            laneRows.Add(Pick(lane.Id, TableRow(Named(TrackNames.Of(lane), Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound,
+                                  new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = 11, Foreground = sample.Length == 0 ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis })));
         }
 
         // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
         foreach (var track in MidiTracks.Read(p).Tracks)
         {
             var slot = OsuEndpoints.SlotFor(p, s, track.Lane);
-            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 120 };
-            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 120 };
-            void Save() => Update(s with { Slots = new(s.Slots) { [track.Lane] = new((OsuSampleSet)set.SelectedIndex, (OsuHitsound)sound.SelectedIndex) } });
-            set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
-            sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
+            var (set, sound) = Slot(track.Lane, slot);
             var instrument = Chains.Read(p).Of(track.Lane).Instrument;
             string what = track.Muted || _studio.Mutes.Muted.Contains(track.Lane) ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
-            laneRows.Add(TableRow(Named(track.Name, Look.MidiDefault), Column($"{MidiTracks.Played(track).Count} notes"), set, sound,
-                                  new TextBlock { Text = what, FontSize = 11, Foreground = instrument is null || track.Muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
+            laneRows.Add(Pick(track.Lane, TableRow(Named(track.Name, Look.MidiDefault), Column($"{MidiTracks.Played(track).Count} notes"), set, sound,
+                                  new TextBlock { Text = what, FontSize = 11, Foreground = instrument is null || track.Muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis })));
         }
         _root.Children.Add(Card("Tracks", "Hits at one moment are mixed into one file. Higher tracks pick the sample set.", [.. laneRows]));
+        ShowPicked();
 
         // ---- Options ----
         var mode = new ComboBox

@@ -111,6 +111,37 @@ public static class Prompt
     }
 }
 
+/// <summary>A question before something goes: its button (or Enter) does it, Cancel or Esc does not.</summary>
+public static class Confirm
+{
+    public static async Task<bool> Ask(Window owner, string title, string text, string yes)
+    {
+        bool answer = false;
+        var dialog = new Window
+        {
+            Title = "AHS", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, Background = Look.SurfaceBrush,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var ok = new Button { Content = yes, Classes = { "primary" } };
+        var cancel = new Button { Content = "Cancel" };
+        ok.Click += (_, _) => { answer = true; dialog.Close(); };
+        cancel.Click += (_, _) => dialog.Close();
+        DialogKeys.Attach(dialog, enter: ok);
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(18), Spacing = 10, Width = 400,
+            Children =
+            {
+                new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = text, FontSize = 12, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
+            },
+        };
+        await dialog.Scaled(owner).ShowDialog(owner);
+        return answer;
+    }
+}
+
 /// <summary>Ctrl+T: the new lane's sound type, with how many lanes of each the project has; or any other sound by name.</summary>
 public static class NewLaneDialog
 {

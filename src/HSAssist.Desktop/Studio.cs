@@ -142,6 +142,44 @@ public sealed class Studio : IDisposable
 
     public OpenJob OpenProject(string folder) => Watch(State.OpenProject(folder));
 
+    /// <summary>
+    /// Renames a saved project, or moves it to the Recycle Bin (<paramref name="name"/> null), and returns its folder's new
+    /// path. The open one is saved and closed first. Throws, with what to tell the user, when it cannot be done.
+    /// </summary>
+    public async Task<string?> ChangeProject(string folder, string? name)
+    {
+        if (name is not null && ProjectFolders.Problem(folder, name) is { } problem) throw new ArgumentException(problem);
+        if (State.IsOpen(folder))
+        {
+            string called = Path.GetFileName(folder);
+            if (Job is { } job) throw new InvalidOperationException($"\"{called}\" is busy ({job.What}): wait until it is done.");
+            if (Plugins.HasWindows(State.Session!.OutDir)) throw new InvalidOperationException($"\"{called}\" has plug-in windows open: close them first.");
+            Trial = null;
+            Engine.MarkStopped();
+            await Task.Run(Engine.Stop);
+            State.Close();
+            Midi.Load();
+            History.Reset();
+        }
+        return await Task.Run(() =>
+        {
+            if (name is not null) return ProjectFolders.Rename(folder, name);
+            ProjectFolders.Delete(folder);
+            return null;
+        });
+    }
+
+    /// <summary>A device was added to a track from the browser: its key.</summary>
+    public event Action<string>? DeviceAdded;
+    /// <summary>The device added last, and until when its card is lit.</summary>
+    public (string Id, DateTime Until)? NewDevice { get; private set; }
+
+    public void ShowAdded(string lane, string device)
+    {
+        NewDevice = (device, DateTime.UtcNow.AddSeconds(1.5));
+        DeviceAdded?.Invoke(lane);
+    }
+
     public OpenJob ImportSong(string path)
     {
         if (State.Sessions.Device == HSAssist.Core.Inference.InferenceDevice.Cpu && AppSettings.Load().SeparateStems)

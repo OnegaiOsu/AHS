@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Platform.Storage;
 using HSAssist.Server;
 
 namespace HSAssist.Desktop.Midi;
@@ -8,6 +9,36 @@ namespace HSAssist.Desktop.Midi;
 /// <summary>How a .mid comes in: split by channel, the drum channel as hits, and how it lines up with the song.</summary>
 public static class MidiImportDialog
 {
+    /// <summary>Asks for a .mid and how it comes in, and puts it on <paramref name="track"/> (null: a new MIDI track) at <paramref name="at"/>.</summary>
+    public static async Task Run(Window owner, Studio studio, string? track, double at, Timeline.TimelinePanel? timeline)
+    {
+        if (studio.Project is not { } p) return;
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import MIDI", FileTypeFilter = [new FilePickerFileType("MIDI") { Patterns = ["*.mid", "*.midi"] }] });
+        if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
+        MidiFileParts parts;
+        try { parts = MidiImport.Read(path); }
+        catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException) { studio.Say($"Could not read it as a MIDI file: {e.Message}"); return; }
+        if (await Ask(owner, Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase)) is not { } options) return;
+        Put(studio, track, path, at, options, timeline);
+    }
+
+    /// <summary>The import itself: one undo step, with the new track when it needed one.</summary>
+    internal static void Put(Studio studio, string? track, string path, double at, MidiImportOptions options, Timeline.TimelinePanel? timeline)
+    {
+        try
+        {
+            studio.History.Join(() =>
+            {
+                string onto = track ?? studio.Midi.Add().Id;
+                var r = studio.Midi.Import(onto, path, Math.Max(0, at), options);
+                if (track is null && timeline is not null) timeline.Editing.SelectedLane = MidiStore.LaneOf(onto);
+                studio.Say($"Imported {Path.GetFileName(path)}: {r.Notes} notes on {r.Tracks} track{(r.Tracks == 1 ? "" : "s")}{(r.Hits > 0 ? $", {r.Hits} drum hits on your lanes" : "")}{(r.UnmatchedDrums.Count > 0 ? $" (no lane for drum notes {string.Join(", ", r.UnmatchedDrums)})" : "")}.", info: true);
+            });
+            timeline?.Rebuild();
+        }
+        catch (InvalidOperationException e) { studio.Say(e.Message); }
+    }
+
     public static async Task<MidiImportOptions?> Ask(Window owner, string file, MidiFileParts parts, IReadOnlySet<string> laneTypes)
     {
         MidiImportOptions? answer = null;
@@ -20,7 +51,7 @@ public static class MidiImportDialog
         var drums = parts.Parts.FirstOrDefault(x => x.Drums);
         var listing = string.Join("\n", parts.Parts.Select(x => $"Ch {x.Channel}  {x.Name}  ({x.Notes.Count} notes)"));
         var split = new RadioButton { GroupName = "tracks", Content = $"One track per channel ({melodic.Count})", IsChecked = melodic.Count > 1, IsEnabled = melodic.Count > 1 };
-        var together = new RadioButton { GroupName = "tracks", Content = "All on this track", IsChecked = melodic.Count <= 1 };
+        var together = new RadioButton { GroupName = "tracks", Content = "All on one track", IsChecked = melodic.Count <= 1 };
         int lanesFound = drums is null ? 0 : drums.Notes.Select(n => MidiImport.DrumType(n.Pitch)).Where(t => t is not null).Distinct().Count(t => laneTypes.Contains(t!) || t == "clap" && laneTypes.Contains("snare"));
         var drumHits = new CheckBox
         {

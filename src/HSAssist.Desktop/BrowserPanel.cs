@@ -574,9 +574,12 @@ public sealed class BrowserPanel : DockPanel
         {
             try
             {
+                var before = Chains.Read(p).Of(lane).Devices.Select(d => d.Id).ToHashSet();
                 if (item.Instrument) await Chains.SetInstrument(p, plugins, lane, item.Path, item.ClassId);
                 else await Chains.AddDevice(p, plugins, lane, item.Path, item.ClassId, null);
-                Dispatcher.UIThread.Post(() => { _studio.Changed(); _changed(); _studio.Say(item.Instrument ? $"{item.Name} now plays {_studio.NameOf(lane)}." : $"{item.Name} added to {_studio.NameOf(lane)}.", info: true); });
+                var chain = Chains.Read(p).Of(lane);
+                string? added = item.Instrument ? chain.Instrument?.Id : chain.Devices.FirstOrDefault(d => !before.Contains(d.Id))?.Id;
+                Dispatcher.UIThread.Post(() => { _studio.Changed(); _changed(); if (added is not null && _studio.Project == p) _studio.ShowAdded(lane, added); _studio.Say(item.Instrument ? $"{item.Name} now plays {_studio.NameOf(lane)}." : $"{item.Name} added to {_studio.NameOf(lane)}.", info: true); });
             }
             catch (Exception e) when (e is InvalidOperationException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException or IOException)
             {

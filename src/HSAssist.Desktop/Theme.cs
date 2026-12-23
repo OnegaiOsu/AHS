@@ -358,6 +358,16 @@ public static class Look
     }
 
     /// <summary>A label in the muted ink, for secondary text.</summary>
+    /// <summary>What a number in the app means, for a flyout: a title (red when something is wrong), a few lines, and a button.</summary>
+    public static Control Explained(string title, bool wrong, string[] lines, Control? button = null)
+    {
+        var stack = new StackPanel { Spacing = 6, MaxWidth = 340, Margin = new Thickness(4) };
+        stack.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = wrong ? ErrorBrush : InkBrush });
+        foreach (string line in lines) stack.Children.Add(new TextBlock { Text = line, FontSize = 12, Foreground = MutedBrush, TextWrapping = TextWrapping.Wrap });
+        if (button is not null) { button.Margin = new Thickness(0, 4, 0, 0); stack.Children.Add(button); }
+        return stack;
+    }
+
     public static TextBlock Dim(string text, double size = 12) => new() { Text = text, Classes = { "dim" }, FontSize = size, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
 
     public static TextBlock Label(string text, double size = 13, FontWeight weight = FontWeight.Normal) =>

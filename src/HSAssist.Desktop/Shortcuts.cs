@@ -36,6 +36,7 @@ public static class Shortcuts
         ]),
         ("Project", [
             E("Ctrl+O", "Projects", "case Key.O when ctrl: ShowOpenScreen()"),
+            E("F2 / Delete (in the list of projects)", "Rename the selected project / move it to the Recycle Bin", "e.Key == Key.F2) _ = Rename(p)", "e.Key == Key.Delete) _ = Delete(p)"),
             E("Ctrl+S / Ctrl+Shift+S", "Save / save as a copy", "case Key.S when ctrl && shift: _ = SaveAs()", "case Key.S when ctrl: _studio.Save()"),
             E("Ctrl+Shift+R", "Export to osu!", "case Key.R when ctrl && shift: _ = ExportOsu()"),
             E("Ctrl+,", "Settings", "case Key.OemComma when ctrl: OpenSettings()"),
