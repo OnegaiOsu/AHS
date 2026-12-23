@@ -116,6 +116,13 @@ public sealed class ProjectView : Grid, IDisposable
         Browser.IsVisible = !shown;
     }
 
+    /// <summary>Ctrl+F: the browser (shown if it was hidden) with the cursor in its search box.</summary>
+    public void Search()
+    {
+        if (!Browser.IsVisible) ToggleBrowser();
+        Browser.FocusSearch();
+    }
+
     /// <summary>The app menu's Timing: the timing editor in the detail view (shown if it was hidden).</summary>
     public void ShowTiming() => Detail.ShowTiming();
 
@@ -151,6 +158,7 @@ public sealed class ProjectView : Grid, IDisposable
         bool alt = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Alt);
         if (ctrl && alt && e.Key == Avalonia.Input.Key.B) { ToggleBrowser(); return true; }
         if (ctrl && alt && e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4) { ToggleDetail(e.Key == Avalonia.Input.Key.D4); return true; }
+        if (ctrl && !alt && e.Key == Avalonia.Input.Key.F) { Search(); return true; }
         if (e.Key == Avalonia.Input.Key.Q && !ctrl) { Browser.UseSelected(); return true; }
         if (e.Key == Avalonia.Input.Key.Tab && !ctrl) { Detail.Toggle(); return true; }
         if (e.Key == Avalonia.Input.Key.T && !ctrl && Detail.Tap()) return true;

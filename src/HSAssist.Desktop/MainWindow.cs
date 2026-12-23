@@ -293,6 +293,7 @@ public sealed class MainWindow : Window
                 KeyItem("MIDI track", "Ctrl+Shift+T")),
             Top("View",
                 KeyItem("Browser", "Ctrl+Alt+B"),
+                KeyItem("Search the browser", "Ctrl+F"),
                 KeyItem("Clip view", "Ctrl+Alt+D3"),
                 KeyItem("Device view", "Ctrl+Alt+D4"),
                 Item("Timing", null, () => (_content.Content as ProjectView)?.ShowTiming(), Open),

@@ -126,10 +126,16 @@ public sealed class TimelinePanel : Grid, IDisposable
         Editing.Overlay = new StemOverlay(Redraw);
         Editing.Changed += OnEditingChanged;
         Editing.LaneSelected += Highlight;
-        Editing.PointsPicked += () => { foreach (var curve in _curves.Values) curve.InvalidateVisual(); };
+        Editing.PointsPicked += () => { if (Editing.PickedPoints is not null) Focus(); foreach (var curve in _curves.Values) curve.InvalidateVisual(); };
         studio.Midi.Changed += Redraw;
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        AddHandler(PointerPressedEvent, (_, _) => _braceFocus = false, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Focusable = true;
+        AddHandler(PointerPressedEvent, (_, _) =>
+        {
+            _braceFocus = false;
+            // A click here ends typing elsewhere: the next key is a shortcut, not a letter in the browser's search.
+            if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox) Focus();
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _ruler.PointerPressed += OnRulerPressed;
         _ruler.PointerMoved += OnRulerMoved;
         _ruler.PointerReleased += OnRulerReleased;
@@ -864,9 +870,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             $"Arm (records on {key}; right-click: change key)", () =>
             {
                 if (!Editing.Armed.Remove(lane)) Editing.Armed.Add(lane);
-                _studio.Recording = Editing.AnyArmed;
-                SaveHeightsSoon();
-                Rebuild();
+                ArmChanged();
             });
         var pick = new MenuItem { Header = $"Record key: {key}…" };
         pick.Click += async (_, _) =>
@@ -1553,6 +1557,73 @@ public sealed class TimelinePanel : Grid, IDisposable
         else if (g.Kind == "seek") SeekTo(g.DownTime);
     }
 
+    // ---- Track keys: S, C, U, 0 ----------------------------------------------------------------
+
+    /// <summary>The selected tracks a key works on; none of the kind says so. Switched together, to what the first of them is not.</summary>
+    private List<string> Selected(Func<string, bool> can, string none)
+    {
+        var tracks = Editing.SelectedTracks.ToList();
+        var able = tracks.Where(can).ToList();
+        if (able.Count == 0) Say(tracks.Count == 0 && Editing.SelectedLane != MainTrack.Id ? "Select a track first." : none);
+        return able;
+    }
+
+    private static bool IsGroup(string key) => key.StartsWith("group:", StringComparison.Ordinal);
+
+    private static void Switch(HashSet<string> set, List<string> tracks)
+    {
+        if (set.Contains(tracks[0])) set.ExceptWith(tracks); else set.UnionWith(tracks);
+    }
+
+    private void SoloSelected()
+    {
+        if (Selected(k => k != MainTrack.Id, "Main has no solo.") is not { Count: > 0 } tracks) return;
+        Switch(Editing.Soloed, tracks);
+        OnEditingChanged();
+        Rebuild();
+    }
+
+    private void MuteSelected()
+    {
+        if (Selected(k => k != MainTrack.Id, "Main cannot be muted.") is not { Count: > 0 } tracks) return;
+        bool Muted(string k) => Midi.MidiStore.TrackOf(k) is { } id ? _studio.Midi.Track(id)?.Muted == true : Editing.Muted.Contains(k);
+        bool mute = !Muted(tracks[0]);
+        foreach (string k in tracks.Where(k => Muted(k) != mute))
+            if (Midi.MidiStore.TrackOf(k) is { } id) _studio.Midi.Mute(id);
+            else Editing.Toggle(Editing.Muted, k);
+        Rebuild();
+    }
+
+    private void ArmSelected()
+    {
+        if (Selected(k => k != MainTrack.Id && !IsGroup(k) && Midi.MidiStore.TrackOf(k) is null, "Only drum lanes can be armed.") is not { Count: > 0 } lanes) return;
+        Switch(Editing.Armed, lanes);
+        ArmChanged();
+    }
+
+    private void ArmChanged()
+    {
+        _studio.Recording = Editing.AnyArmed;
+        SaveHeightsSoon();
+        Rebuild();
+    }
+
+    private void FoldSelected()
+    {
+        if (Selected(k => k != MainTrack.Id, "Main does not fold.") is not { Count: > 0 } tracks || _studio.Project is not { } p) return;
+        var groups = HSAssist.Server.TrackGroups.Load(p);
+        bool IsFolded(string k) => IsGroup(k) ? groups.FirstOrDefault(g => g.Key == k)?.Folded == true : Folded(k);
+        bool fold = !IsFolded(tracks[0]);
+        if (tracks.Any(k => IsGroup(k) && IsFolded(k) != fold))
+        {
+            HSAssist.Server.TrackGroups.Save(p, [.. groups.Select(g => tracks.Contains(g.Key) ? g with { Folded = fold } : g)]);
+            _studio.Changed();
+            OnEditingChanged();
+        }
+        foreach (string k in tracks.Where(k => !IsGroup(k) && Folded(k) != fold)) ToggleFold(k);
+        Rebuild();
+    }
+
     // ---- Keys ----------------------------------------------------------------------------------
 
     /// <summary>The arrangement's keys (Live's where it has them). Returns false for a key it does not use.</summary>
@@ -1579,7 +1650,11 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             case Avalonia.Input.Key.OemPlus or Avalonia.Input.Key.Add when !ctrl: _view.ZoomBy(1.5, PlayheadX()); return true;
             case Avalonia.Input.Key.OemMinus or Avalonia.Input.Key.Subtract when !ctrl: _view.ZoomBy(1 / 1.5, PlayheadX()); return true;
-            case Avalonia.Input.Key.D0 or Avalonia.Input.Key.NumPad0 when !ctrl: _view.Fit(); return true;
+            // Live's track keys, on every selected track.
+            case Avalonia.Input.Key.S when e.KeyModifiers == KeyModifiers.None: SoloSelected(); return true;
+            case Avalonia.Input.Key.C when e.KeyModifiers == KeyModifiers.None: ArmSelected(); return true;
+            case Avalonia.Input.Key.U when e.KeyModifiers == KeyModifiers.None: FoldSelected(); return true;
+            case Avalonia.Input.Key.D0 or Avalonia.Input.Key.NumPad0 when e.KeyModifiers == KeyModifiers.None: MuteSelected(); return true;
             case Avalonia.Input.Key.W when !ctrl: _view.Fit(); return true;
             case Avalonia.Input.Key.H when !ctrl: FitHeights(); return true;
             case Avalonia.Input.Key.F when !ctrl: _view.Follow = !_view.Follow; Say($"Follow {(_view.Follow ? "on" : "off")}"); return true;

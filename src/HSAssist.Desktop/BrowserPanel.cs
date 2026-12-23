@@ -199,6 +199,14 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>The Samples or Plug-ins tab (as its button does; the unattended stress check).</summary>
     public void ShowTab(bool plugins) => _showTab(plugins);
 
+    /// <summary>The cursor into the search box of the place that shows, what is in it selected.</summary>
+    public void FocusSearch()
+    {
+        var box = _pluginsTab.IsChecked == true ? _pluginSearch : _search;
+        // A browser shown just now has to be laid out before it can take the focus.
+        Dispatcher.UIThread.Post(() => { box.Focus(); box.SelectAll(); }, DispatcherPriority.Loaded);
+    }
+
     /// <summary>The search text (the unattended stress check).</summary>
     public void SetSearch(string text) => _search.Text = text;
 
