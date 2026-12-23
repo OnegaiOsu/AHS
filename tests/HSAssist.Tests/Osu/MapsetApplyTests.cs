@@ -149,6 +149,24 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_work, "sample-schema.json")));   // saved only by a write
     }
 
+    [Fact]
+    public void A_dry_run_sums_up_in_plain_words_with_dropped_hits_apart()
+    {
+        var plan = MapsetApply.Plan(Layers(), Options());
+        var found = ExportSummary.Of(plan);
+        Assert.Equal(plan.Files.Count, found.Files);
+        Assert.Equal(found.Files, found.New + found.Replaced + found.Removed);
+        Assert.Equal((6, 2), (found.OnObjects, found.Dropped));        // three land and one is dropped, in each of the two difficulties
+        Assert.Equal(["Normal: 1 of 4 hits land on no object and are dropped", "Old: 1 of 4 hits land on no object and are dropped"], found.DroppedLines);
+        Assert.True(found.Bytes > 0);
+        Assert.Contains("2 replaced", found.FilesText);
+        // The other warnings keep their text, without codes, and dropped hits are not said twice.
+        Assert.Equal(plan.Warnings.Count - 2, found.Warnings.Count);
+        Assert.DoesNotContain(found.Warnings, w => w.Contains("land on no object") || System.Text.RegularExpressions.Regex.IsMatch(w, "^[EFH][0-9]: "));
+        // Played by slider ticks and bodies instead: nothing is dropped.
+        Assert.Equal(0, ExportSummary.Of(MapsetApply.Plan(Layers(), Options() with { HitsOnNoObject = true })).Dropped);
+    }
+
     [Theory]
     [InlineData(0)]           // before it starts
     [InlineData(0.01)]        // at the first sample file

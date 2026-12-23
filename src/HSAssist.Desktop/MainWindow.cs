@@ -842,14 +842,7 @@ public sealed class StatusBar : Border
         DockPanel.SetDock(_job, Dock.Right);
         bar.Children.Add(_job);
         bar.Children.Add(_message);
-        _reveal.Click += (_, _) =>
-        {
-            if (_revealPath is not { } path) return;
-            // Explorer with the file selected (a folder opens as itself).
-            var start = File.Exists(path) ? new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"")
-                                          : new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{path}\"");
-            try { System.Diagnostics.Process.Start(start)?.Dispose(); } catch (System.ComponentModel.Win32Exception) { }
-        };
+        _reveal.Click += (_, _) => { if (_revealPath is { } path) Shell.Reveal(path); };
         Child = bar;
         // The GPU (asked off the UI thread: it runs nvidia-smi).
         _ = Task.Run(() =>

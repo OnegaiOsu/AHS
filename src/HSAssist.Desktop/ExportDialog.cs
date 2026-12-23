@@ -11,7 +11,7 @@ namespace HSAssist.Desktop;
 /// <summary>
 /// Export to osu! (Ctrl+Shift+R): pick the mapset and its difficulties, give each lane a sample set
 /// and slot, set the options, then a dry run works everything out on copies in the project folder
-/// (nothing in the mapset changes) and shows what would change; Write copies exactly that into the
+/// (nothing in the mapset changes) and shows what would change in a strip over the settings; Write copies exactly that into the
 /// mapset after backing up every file it replaces or removes; a backup can be restored.
 /// </summary>
 public sealed class ExportDialog : Window
@@ -22,14 +22,15 @@ public sealed class ExportDialog : Window
     private readonly Studio _studio;
     private readonly StackPanel _root = new() { Spacing = 12, Margin = new Thickness(16) };
     private readonly StackPanel _report = new() { Spacing = 6 };
-    /// <summary>The dry run's result, in a card of its own (kept: the report outlives a rebuild).</summary>
+    /// <summary>The dry run's result, a strip over the settings.</summary>
     private readonly Border _reportCard;
     /// <summary>The bar under the sections: Dry run, and what it does.</summary>
     private readonly Border _footer = new() { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 10) };
     /// <summary>The tag of the buttons that write to the mapset.</summary>
     private const string ChangesMapset = "changes the mapset";
     private bool _busy;
-    private bool _planned;
+    private readonly ScrollViewer _scroll;
+    private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, Height = 6, MinHeight = 6, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TimingFollower? _follower;
     /// <summary>The map's timing the user chose to export without: asked again only when the map changes once more.</summary>
     private string? _withoutTiming;
@@ -50,7 +51,7 @@ public sealed class ExportDialog : Window
         var layout = new DockPanel();
         DockPanel.SetDock(_footer, Dock.Bottom);
         layout.Children.Add(_footer);
-        layout.Children.Add(new ScrollViewer { Content = _root });
+        layout.Children.Add(_scroll = new ScrollViewer { Content = _root });
         Content = layout;
         // Esc closes, but not under a running dry run. Enter presses nothing here, not even the focused Write or
         // Restore: those change the mapset, so they take a click (or Space).
@@ -68,7 +69,7 @@ public sealed class ExportDialog : Window
     private void Update(OsuEndpoints.OsuSettings next)
     {
         OsuEndpoints.SetSettings(P, next);
-        _planned = false;
+        Outdate();
         Build();
     }
 
@@ -355,14 +356,15 @@ public sealed class ExportDialog : Window
             Option("Files", Row(kind, mono, kbps, quality)), Option("", estimate)));
 
         // ---- Dry run, write, backups ----
-        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", Classes = { "primary" }, IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
+        // One gold button at a time: Write, while there is a result to write.
+        if (_result is not (Result.Ready or Result.Written or Result.Asking)) dryRun.Classes.Add("primary");
         dryRun.Click += (_, _) => DryRun();
         var footer = new DockPanel();
         DockPanel.SetDock(dryRun, Dock.Right);
         footer.Children.Add(dryRun);
         footer.Children.Add(new TextBlock { Text = mapset is null ? "Pick a mapset" : s.Difficulties.Count == 0 ? "Tick a difficulty" : "Dry run works on copies: the mapset is not changed.", FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center });
         _footer.Child = footer;
-        if (_report.Children.Count > 0) _root.Children.Add(_reportCard);
         var backups = MapsetApply.Backups(OsuEndpoints.WorkFolder(p));
         if (backups.Count > 0)
         {
@@ -370,22 +372,123 @@ public sealed class ExportDialog : Window
             foreach (var (folder, manifest) in backups)
             {
                 var restore = new Button { Tag = ChangesMapset, Content = manifest.Restored ? "Restored" : "Restore", IsEnabled = !manifest.Restored };
-                restore.Click += (_, _) =>
-                {
-                    try { MapsetApply.Restore(folder); _studio.Say("Mapset restored from the backup.", info: true); Build(); }
-                    catch (Exception e) when (e is InvalidOperationException or IOException) { _studio.Say(e.Message); }
-                };
+                restore.Click += (_, _) => Restore(folder);
                 backupRows.Add(Row(restore, Look.Dim($"{manifest.Time.ToLocalTime():g} · {Path.GetFileName(manifest.MapsetFolder)} · {manifest.Created.Count} new, {manifest.Replaced.Count} replaced, {manifest.Removed.Count} removed", 11)));
             }
             _root.Children.Add(Card("Backups", null, [.. backupRows]));
         }
+        BuildResult();
     }
 
-    private const string OldTiming = "The map's timing changed and the project still has the old one: hits off the new timing land on no object and are dropped.";
+    // ---- The result: a strip over the settings ---------------------------------------------
+
+    /// <summary>What the strip over the settings shows.</summary>
+    private enum Result { None, Asking, Running, Ready, OutOfDate, Written, Stopped }
+    private Result _result;
+    private ApplyPlan? _plan;
+    private ExportSummary? _summary;
+    private WriteResult? _written;
+    private string _stopped = "";
+    private bool _allWarnings;
+
+    /// <summary>A setting or the mapset changed: what the last dry run found no longer holds, and cannot be written.</summary>
+    private void Outdate()
+    {
+        if (_result == Result.Ready) _result = Result.OutOfDate;
+        else if (_result is Result.Written or Result.Stopped or Result.Asking) _result = Result.None;
+    }
+
+    private void ShowResult(Result result)
+    {
+        _result = result;
+        Build();
+        // The strip is over the settings: brought into view, wherever they were scrolled to.
+        Dispatcher.UIThread.Post(() => _scroll.Offset = default, DispatcherPriority.Loaded);
+    }
+
+    private static TextBlock Line(string text, IBrush colour, double size = 12) => new() { Text = text, Foreground = colour, FontSize = size, TextWrapping = TextWrapping.Wrap };
+
+    /// <summary>A title with its buttons at the right end.</summary>
+    private static DockPanel Head(string title, IBrush colour, params Control[] buttons)
+    {
+        var right = Row(buttons);
+        DockPanel.SetDock(right, Dock.Right);
+        return new DockPanel { Children = { right, new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = colour, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap } } };
+    }
+
+    private void BuildResult()
+    {
+        _report.Children.Clear();
+        _report.Opacity = 1;
+        switch (_result)
+        {
+            case Result.Asking: Ask(); break;
+            case Result.Running:
+                // The window shows the job's bar too, with its own Cancel.
+                var stop = new Button { Content = "Cancel" };
+                stop.Click += (_, _) => _studio.CancelJob();
+                _report.Children.Add(Head("Dry run: rendering and exporting on copies…", Look.InkBrush, stop));
+                _report.Children.Add(_bar);
+                break;
+            case Result.Stopped: _report.Children.Add(Head(_stopped, Look.ErrorBrush)); break;
+            case Result.Ready or Result.OutOfDate when _summary is { } found: Found(found, _result == Result.Ready); break;
+            case Result.Written when _written is { } done: Written(done); break;
+        }
+        if (_report.Children.Count > 0) _root.Children.Insert(0, _reportCard);
+    }
+
+    /// <summary>What the dry run found: the numbers, dropped hits, then the other warnings.</summary>
+    private void Found(ExportSummary found, bool current)
+    {
+        if (!current) _report.Children.Add(Head("Out of date: something changed since this dry run", Look.FlagBrush));
+        else if (found.Files == 0) _report.Children.Add(Head("Dry run done: nothing in the mapset would change", Look.InkBrush));
+        else
+        {
+            var write = new Button { Tag = ChangesMapset, Content = $"Write {found.Files} file{(found.Files == 1 ? "" : "s")} into the mapset", Classes = { "primary" } };
+            write.Click += (_, _) => Write();
+            ToolTip.SetTip(write, "Backs up every file it replaces or removes first. Close the map in the osu! editor");
+            _report.Children.Add(Head("Dry run done", Look.InkBrush, write));
+        }
+        var body = new StackPanel { Spacing = 6, Opacity = current ? 1 : 0.55 };
+        _report.Children.Add(body);
+        foreach (string dropped in found.DroppedLines) body.Children.Add(Line(dropped, Look.FlagBrush, 13));
+        if (_withoutTiming is not null) body.Children.Add(Line("The map's timing changed and the project still has the old one: hits off the new timing land on no object.", Look.FlagBrush));
+        body.Children.Add(Line($"{found.FilesText}  ·  {found.OnObjects:N0} hits on objects  ·  {found.Dropped:N0} dropped", Look.InkBrush, 13));
+        foreach (var d in _plan!.Difficulties.Where(d => d.Error is null))
+            body.Children.Add(Look.Dim(d.WillWrite ? $"{d.Version}: {d.ObjectsChanged:N0} objects change" : $"{d.Version}: not written ({(d.TimingSafe ? "nothing in it changes" : "its timing would change")})", 12));
+        if (found.Warnings.Count == 0) return;
+        const int few = 4;
+        body.Children.Add(Line($"{found.Warnings.Count} warning{(found.Warnings.Count == 1 ? "" : "s")}", Look.InkBrush));
+        foreach (string w in found.Warnings.Take(_allWarnings ? int.MaxValue : few)) body.Children.Add(Line(w, Look.FlagBrush));
+        if (found.Warnings.Count <= few) return;
+        var more = new Button { Content = _allWarnings ? "Show fewer" : $"Show all {found.Warnings.Count}" };
+        more.Click += (_, _) => { _allWarnings = !_allWarnings; Build(); };
+        body.Children.Add(Row(more));
+    }
+
+    private void Written(WriteResult done)
+    {
+        var show = new Button { Content = "Show backup" };
+        show.Click += (_, _) => Shell.Reveal(done.BackupFolder);
+        var back = new Button { Tag = ChangesMapset, Content = "Restore the mapset" };
+        ToolTip.SetTip(back, "Puts the mapset back as it was before this write");
+        back.Click += (_, _) => Restore(done.BackupFolder);
+        _report.Children.Add(Head("Written", Look.InkBrush, show, back));
+        _report.Children.Add(Line($"{done.Created} new, {done.Replaced} replaced, {done.Removed} removed{(_summary is { } s ? $"  ·  {s.OnObjects:N0} hits on objects  ·  {s.Dropped:N0} dropped" : "")}", Look.InkBrush, 13));
+        _report.Children.Add(Look.Dim("Reload the map in the osu! editor to hear it.", 12));
+    }
+
+    private void Restore(string backup)
+    {
+        try { MapsetApply.Restore(backup); _studio.Say("Mapset restored from the backup.", info: true); OsuEndpoints.SetSettings(P, Settings); Outdate(); Build(); }
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _studio.Say(e.Message); }
+    }
+
+    // ---- The map's timing --------------------------------------------------------------------
 
     /// <summary>
     /// Before a dry run or a write: true when the map's timing is the project's, or the user already chose to go on without it.
-    /// Otherwise the report asks, and nothing runs.
+    /// Otherwise the strip asks, and nothing runs.
     /// </summary>
     private bool TimingIsSettled()
     {
@@ -393,81 +496,80 @@ public sealed class ExportDialog : Window
         var now = _follower.LookNow();
         if (now.State != TimingState.Changed) { _withoutTiming = null; return true; }
         if (_withoutTiming == now.What) return true;
-        _planned = false;
-        _report.Children.Clear();
-        _report.Children.Add(new TextBlock { Text = $"The map's timing changed: {now.What}, {_follower.Plan?.Moving}.", FontWeight = FontWeight.SemiBold, Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap });
-        _report.Children.Add(Look.Dim("Without the update, hits off the new timing land on no object and are dropped."));
+        ShowResult(Result.Asking);
+        return false;
+    }
+
+    private void Ask()
+    {
+        if (_follower is not { State: { State: TimingState.Changed } now }) { _result = Result.None; return; }
         var update = new Button { Content = "Update and dry run", Classes = { "primary" } };
         update.Click += (_, _) =>
         {
             _follower.Update();
             OsuEndpoints.SetSettings(P, Settings);      // a dry run from before no longer matches
-            _report.Children.Clear();
-            if (_follower.State.State != TimingState.Changed) DryRun(); else Build();
+            if (_follower.State.State != TimingState.Changed) DryRun(); else ShowResult(Result.None);
         };
         var skip = new Button { Content = "Dry run with the old timing" };
         skip.Click += (_, _) => { _withoutTiming = now.What; DryRun(); };
-        _report.Children.Add(Row(update, skip));
-        Build();
-        return false;
+        _report.Children.Add(Head("The map's timing changed", Look.FlagBrush, skip, update));
+        _report.Children.Add(Line($"{now.What}: {_follower.Plan?.Moving}.", Look.InkBrush, 13));
+        _report.Children.Add(Look.Dim("Without the update, hits off the new timing land on no object and are dropped.", 12));
     }
+
+    // ---- Dry run and write ---------------------------------------------------------------------
 
     private void DryRun()
     {
         if (!TimingIsSettled()) return;
         _busy = true;
-        _report.Children.Clear();
-        _report.Children.Add(Look.Dim("Rendering and exporting on copies…"));
-        Build();
+        (_plan, _summary, _written, _allWarnings) = (null, null, null, false);       // nothing old stays to look current
+        _bar.Value = 0;
+        ShowResult(Result.Running);
         var p = P;
-        // The window shows the job's bar too, with its own Cancel.
-        var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 6, MinHeight = 6, Width = 320, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-        var stop = new Button { Content = "Cancel" };
-        stop.Click += (_, _) => _studio.CancelJob();
-        _report.Children.Add(Row(bar, stop));
-        void Moved() { if (_studio.Job is { } j) bar.Value = j.Fraction; }
+        bool cancelled = false;
+        void Moved() { if (_studio.Job is { } j) (_bar.Value, cancelled) = (j.Fraction, cancelled || !j.CanCancel); }
         _studio.JobChanged += Moved;
         _ = Run();
         async Task Run()
         {
             var mutes = _studio.Mutes;
-            var result = await _studio.RunJob("osu! dry run", (progress, cancel) => ((ApplyPlan Plan, List<OsuLayer> Layers)?)OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel, mutes));
+            string? error = null;
+            var result = await _studio.RunJob("osu! dry run", (progress, cancel) =>
+            {
+                try
+                {
+                    var (plan, _) = OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel, mutes);
+                    return ((ApplyPlan Plan, ExportSummary Summary)?)(plan, ExportSummary.Of(plan));
+                }
+                catch (Exception e) { error = e.Message; throw; }       // said in the strip too, where the user is looking
+            });
             _studio.JobChanged -= Moved;
             _busy = false;
-            if (result is { } r) { _planned = true; Build(); Show(r.Plan, r.Layers); }
-            else { Build(); _report.Children.Clear(); _report.Children.Add(new TextBlock { Text = "Stopped, or it failed: see the status bar.", Foreground = Look.ErrorBrush, TextWrapping = TextWrapping.Wrap }); }
+            if (result is { } r) (_plan, _summary) = (r.Plan, r.Summary);
+            else _stopped = cancelled ? "Dry run cancelled. Nothing was changed." : $"The dry run failed: {error ?? "try again"}";
+            ShowResult(result is null ? Result.Stopped : Result.Ready);
+            Shell.Flash(this);
         }
     }
 
-    private void Show(ApplyPlan plan, List<OsuLayer> layers)
+    private void Write()
     {
-        _report.Children.Clear();
-        int Count(string action) => plan.Files.Count(f => f.Action == action);
-        _report.Children.Add(Look.Label("Dry run", 13, FontWeight.SemiBold));
-        _report.Children.Add(Look.Label($"{plan.Check.HitsPlaced}/{plan.Check.Hits} hits placed · {plan.Export.Moments} moments · {plan.Export.CustomIndices} custom indices · {plan.Export.SampleFiles.Count} hitsound files · {Count("new")} new / {Count("replace")} replaced / {Count("remove")} removed", 13));
-        _report.Children.Add(Look.Dim($"{layers.Count} layers: {string.Join(", ", layers.Take(8).Select(l => $"{l.Name} ({l.SampleSet} {l.Hitsound}, {l.TimesMs.Count})"))}{(layers.Count > 8 ? "…" : "")}", 12));
-        foreach (var d in plan.Difficulties)
-            _report.Children.Add(Look.Dim(d.Error is { } e ? $"{d.Version}: {e}" : $"{d.Version}: {d.Matched} hits on objects, {d.Unmatched} on none, {d.ObjectsChanged} objects changed{(d.WillWrite ? "" : " (not written)")}", 12));
-        if (_withoutTiming is not null) _report.Children.Add(new TextBlock { Text = OldTiming, Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
-        if (plan.Warnings.Count > 0)
+        if (!TimingIsSettled()) return;
+        try
         {
-            _report.Children.Add(Look.Label($"Warnings ({plan.Warnings.Count})", 13, FontWeight.SemiBold));
-            foreach (var w in plan.Warnings.Take(30)) _report.Children.Add(new TextBlock { Text = $"{w.Code}: {w.Text}", Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+            var result = _studio.History.Aside(() => OsuEndpoints.Write(P));
+            _studio.Changed();      // lanes may play the project's own copies of their samples now
+            _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed.", info: true, reveal: result.BackupFolder);
+            _written = result;
+            ShowResult(Result.Written);
         }
-        var write = new Button { Tag = ChangesMapset, Content = $"Write {plan.Files.Count} files into the mapset", Classes = { "primary" }, IsEnabled = _planned && plan.Files.Count > 0 };
-        write.Click += (_, _) =>
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
-            if (!TimingIsSettled()) return;
-            try
-            {
-                var result = _studio.History.Aside(() => OsuEndpoints.Write(P));
-                _studio.Changed();      // lanes may play the project's own copies of their samples now
-                _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed.", info: true, reveal: result.BackupFolder);
-                _planned = false;
-                Build();
-            }
-            catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _studio.Say(e.Message); }
-        };
-        _report.Children.Add(Row(write, Look.Dim("Backs up first. Close the map in the osu! editor.")));
+            _studio.Say(e.Message);
+            _stopped = $"Not written: {e.Message}";
+            ShowResult(Result.Stopped);
+        }
+        Shell.Flash(this);
     }
 }
