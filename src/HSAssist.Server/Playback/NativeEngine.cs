@@ -559,7 +559,7 @@ public sealed class NativeEngine : IDisposable
         foreach (string name in (string[])[AutomationFile.DefaultName, ChainFile.DefaultName, ClipEndpoints.FileName, TrackGroups.FileName, MidiTracks.FileName, "timing.json"])
             File(Path.Combine(p.OutDir, name));
         File(Path.Combine(OsuEndpoints.WorkFolder(p), "settings.json"));
-        text.Append("|chains").Append(ChainFile.Saves);
+        text.Append("|chains").Append(ChainFile.Saves(ChainEndpoints.PathOf(p)));
         foreach (string lane in p.Instruments) text.Append('|').Append(lane).Append('=').AppendJoin(';', p.LaneSamples(lane).Files);
         foreach (var track in MidiTracks.Read(p).Tracks) if (track.Frozen) File(MidiTracks.FrozenPath(p, track.Id));
         // The hits are a new list after every edit.

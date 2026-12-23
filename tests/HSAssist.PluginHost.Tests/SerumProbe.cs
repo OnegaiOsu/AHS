@@ -4,6 +4,7 @@ using Xunit.Abstractions;
 
 namespace HSAssist.PluginHost.Tests;
 
+[Collection("NativeSeams")]
 public sealed class SerumProbe(ITestOutputHelper output)
 {
     private const string Path = @"C:\Program Files\Common Files\VST3\Serum2.vst3";

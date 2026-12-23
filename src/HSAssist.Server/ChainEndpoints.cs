@@ -17,7 +17,7 @@ public static class ChainEndpoints
     public static ChainFile Load(ProjectSession p) => ChainFile.Load(PathOf(p));
 
     // chains.json is megabytes of plug-in states: read again only when it changed.
-    private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(ChainFile.Load, version: _ => ChainFile.Saves);
+    private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(ChainFile.Load, version: ChainFile.Saves);
 
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
     public static ChainFile Read(ProjectSession p) => Files.Get(PathOf(p));

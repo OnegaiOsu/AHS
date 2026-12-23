@@ -7,6 +7,7 @@ namespace HSAssist.PluginHost.Tests;
 /// Notes scheduled one after another while processing (as live playback does, a note per hit) reach the plug-in
 /// once each. Needs an instrument plug-in on the machine (Serum 2); without one the test has nothing to do.
 /// </summary>
+[Collection("NativeSeams")]      // never beside the tests that put a pretend loader in the place of the real one
 public sealed class ScheduleTests
 {
     private const string Path = @"C:\Program Files\Common Files\VST3\Serum2.vst3";

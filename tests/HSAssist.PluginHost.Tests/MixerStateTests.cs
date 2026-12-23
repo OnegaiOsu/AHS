@@ -14,9 +14,9 @@ public sealed class MixerStateTests
         Carry = new LaneCarry { DelayLine = new float[Math.Max(1, delay) * 2] },
     };
 
-    private static float[][] Flat(int length, float value) => [Enumerable.Repeat(value, length).ToArray(), Enumerable.Repeat(value, length).ToArray()];
+    internal static float[][] Flat(int length, float value) => [Enumerable.Repeat(value, length).ToArray(), Enumerable.Repeat(value, length).ToArray()];
 
-    private static LiveHitState Hit(long frame, int lane, float[][] data, int fadeOut = 0, double step = 1) =>
+    internal static LiveHitState Hit(long frame, int lane, float[][] data, int fadeOut = 0, double step = 1) =>
         new(frame, lane, data, 0, data[0].Length, 1, 1, step, 1, FadeOut: fadeOut);
 
     private static float[] Read(LiveMixer mixer, int frames)
@@ -144,28 +144,6 @@ public sealed class MixerStateTests
         Assert.Equal(1, mixer.Stolen);
     }
 
-    [Fact]
-    public void Playing_allocates_nothing_on_the_audio_thread()
-    {
-        var sample = Flat(2000, 0.1f);
-        var limiter = new LiveChainDevice { Id = "l", Native = NativeProcessor.Create("native:limiter", "{\"lookaheadMs\":10}", Rate), Bypass = false };
-        var lane = new LiveLaneState { Id = "kick", Devices = [limiter], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2] };
-        var mixer = new LiveMixer(Rate);
-        mixer.Load(new LivePrepared
-        {
-            Rate = Rate, Song = Flat(Rate * 4, 0.1f), Stems = [("drums", Flat(Rate * 4, 0.1f))], Lanes = [lane],
-            Hits = [.. Enumerable.Range(0, 200).Select(i => Hit(i * 500, 0, sample, fadeOut: 90, step: i % 2 == 0 ? 1 : 1.3))], SongSeconds = 4,
-            Clicks = [.. Enumerable.Range(0, 8).Select(i => ((long)i * 12000, i % 4 == 0))],
-        });
-        mixer.SetMix(new LiveMix(1, 1, 1, new() { ["drums"] = 1 }, new() { ["kick"] = 1 }, [], [0, 1], true));
-        mixer.Play(0);
-        var buffer = new float[LiveMixer.Chunk * 2];
-        for (int i = 0; i < 200; i++) mixer.Read(buffer);           // compiled and warm
-        long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 400; i++) mixer.Read(buffer);
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-    }
-
     [Theory]
     [InlineData(0.05), InlineData(1.5), InlineData(10)]
     public void The_limiter_does_what_scanning_its_whole_window_did(double lookaheadMs)
@@ -230,5 +208,45 @@ public sealed class MixerStateTests
         Assert.Equal(8 * 48000 + 100, DeviceRest.AfterFor(8 * 48000, 100, 48000));
         Assert.Equal(10 * 48000, DeviceRest.AfterFor(uint.MaxValue, 100, 48000));
         Assert.Equal(30 * 48000, DeviceRest.AfterFor(100 * 48000, 100, 48000));
+    }
+}
+
+/// <summary>Runs with no other test beside it.</summary>
+[CollectionDefinition("Alone", DisableParallelization = true)]
+public sealed class Alone;
+
+/// <summary>
+/// What the audio thread allocates. Alone: a garbage collection in the background, set off by another test, takes the
+/// rest of the thread's 8 KB block away, and the runtime counts that as allocated.
+/// </summary>
+[Collection("Alone")]
+public sealed class MixerAllocationTests
+{
+    private const int Rate = 48000;
+
+    [Fact]
+    public void Playing_allocates_nothing_on_the_audio_thread()
+    {
+        var sample = MixerStateTests.Flat(2000, 0.1f);
+        var limiter = new LiveChainDevice { Id = "l", Native = NativeProcessor.Create("native:limiter", "{\"lookaheadMs\":10}", Rate), Bypass = false };
+        var lane = new LiveLaneState { Id = "kick", Devices = [limiter], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2] };
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared
+        {
+            Rate = Rate, Song = MixerStateTests.Flat(Rate * 4, 0.1f), Stems = [("drums", MixerStateTests.Flat(Rate * 4, 0.1f))], Lanes = [lane],
+            Hits = [.. Enumerable.Range(0, 200).Select(i => MixerStateTests.Hit(i * 500, 0, sample, fadeOut: 90, step: i % 2 == 0 ? 1 : 1.3))], SongSeconds = 4,
+            Clicks = [.. Enumerable.Range(0, 8).Select(i => ((long)i * 12000, i % 4 == 0))],
+        });
+        mixer.SetMix(new LiveMix(1, 1, 1, new() { ["drums"] = 1 }, new() { ["kick"] = 1 }, [], [0, 1], true));
+        mixer.Play(0);
+        var buffer = new float[LiveMixer.Chunk * 2];
+        for (int i = 0; i < 200; i++) mixer.Read(buffer);           // compiled and warm
+        GC.Collect();                                               // one still running in the background ends too
+        int collections = GC.CollectionCount(0);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 400; i++) mixer.Read(buffer);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(collections, GC.CollectionCount(0));           // measured with none in between
+        Assert.Equal(0, allocated);
     }
 }

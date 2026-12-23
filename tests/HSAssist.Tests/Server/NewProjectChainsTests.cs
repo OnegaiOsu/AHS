@@ -12,7 +12,7 @@ public sealed class NewProjectChainsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private readonly FileCache<ChainFile> _files = new(ChainFile.Load, version: _ => ChainFile.Saves);
+    private readonly FileCache<ChainFile> _files = new(ChainFile.Load, version: ChainFile.Saves);
 
     [Fact]
     public void A_project_without_chains_json_reads_as_empty_chains()
@@ -32,6 +32,8 @@ public sealed class NewProjectChainsTests : IDisposable
         ChainFile.Empty().Save(path);
         var first = _files.Get(path);
         Assert.Same(first, _files.Get(path));
+        ChainFile.Empty().Save(Path.Combine(_folder, "another project.json"));
+        Assert.Same(first, _files.Get(path));       // another project's file is not this one
         new ChainFile(new() { ["kick"] = new([]) }).Save(path);
         Assert.Single(_files.Get(path).Lanes);
         File.Delete(path);

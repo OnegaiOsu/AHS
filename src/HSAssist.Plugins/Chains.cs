@@ -119,9 +119,9 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     }
 
     private static readonly object SaveTurn = new();
-    private static long _saves;
-    /// <summary>How many chain files this program has written: a change is noticed even when the file's time and size did not move.</summary>
-    public static long Saves => Interlocked.Read(ref _saves);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> Written = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>How many times this program has written the file: a change is noticed even when its time and size did not move.</summary>
+    public static long Saves(string path) => Written.GetValueOrDefault(Path.GetFullPath(path));
 
     public void Save(string path)
     {
@@ -144,7 +144,7 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
                     }
                 }
             }
-            Interlocked.Increment(ref _saves);
+            Written.AddOrUpdate(Path.GetFullPath(path), 1, (_, n) => n + 1);
         }
         finally
         {
