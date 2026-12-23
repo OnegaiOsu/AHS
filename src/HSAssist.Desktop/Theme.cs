@@ -168,8 +168,14 @@ public static class Look
     public static string Shown(string hex) => OldToNew.TryGetValue(hex, out var now) ? now : hex;
 
     /// <summary>Text on a fill of this colour: black, but for a fill too dark to read it on.</summary>
-    public static Color TextOn(Color fill) => 0.2126 * Lin(fill.R) + 0.7152 * Lin(fill.G) + 0.0722 * Lin(fill.B) > 0.16 ? OnLane : Ink;
-    private static double Lin(byte v) { var x = v / 255.0; return x <= 0.04045 ? x / 12.92 : Math.Pow((x + 0.055) / 1.055, 2.4); }
+    public static Color TextOn(Color fill)
+    {
+        var (r, g, b) = HSAssist.Server.TrackColours.TextOn((fill.R, fill.G, fill.B), (OnLane.R, OnLane.G, OnLane.B));
+        return Color.FromRgb(r, g, b);
+    }
+
+    /// <summary>Over the row of a selected track: a touch of white, so its lane is lighter than its neighbours in every theme.</summary>
+    public static readonly IBrush SelectedRow = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(24, 255, 255, 255));
 
     public static IBrush Brush(Color c) => new Avalonia.Media.Immutable.ImmutableSolidColorBrush(c);
     public static readonly IBrush BgBrush = Brush(Bg), SurfaceBrush = Brush(Surface), RaisedBrush = Brush(SurfaceRaised),

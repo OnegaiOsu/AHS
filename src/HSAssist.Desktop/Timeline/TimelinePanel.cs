@@ -307,7 +307,10 @@ public sealed class TimelinePanel : Grid, IDisposable
         height = Fitted(key, height, natural);
         head.Height = height;
         head.ClipToBounds = true;
-        var border = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1), Child = track, Height = height };
+        // Over the track while it is selected; clicks go through it.
+        var lit = new Border { Background = Look.SelectedRow, IsHitTestVisible = false, IsVisible = key is not null && _highlights.ContainsKey(key) && Editing.IsSelected(key) };
+        if (key is not null && _highlights.TryGetValue(key, out var show)) _highlights[key] = selected => { show(selected); lit.IsVisible = selected; };
+        var border = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1), Child = new Panel { Children = { track, lit } }, Height = height };
         var row = new Row(key, head, border, pinned, natural);
         _rows.Add(row);
         (pinned ? _pinnedHeads : _heads).Children.Add(head);
@@ -479,10 +482,21 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void Highlight() { foreach (var (key, show) in _highlights) show(Editing.IsSelected(key)); }
 
-    private void Highlighted(string key, Action<IBrush> background)
+    /// <summary>
+    /// A head that shows whether its track is selected: its title line filled with the track's colour (the name and the fold
+    /// arrow in what reads on it), the head itself a step lighter. Its lane gets lighter too, in <see cref="AddRow"/>.
+    /// </summary>
+    private void Highlighted(string key, Action<IBrush> background, Panel title, TextBlock name, IBrush colour, Action<IBrush?>? arrow = null)
     {
-        // Several selected stand out more than the one a click selects.
-        _highlights[key] = selected => background(!selected ? Look.RaisedBrush : Editing.SelectedTracks.Count > 1 ? Look.AccentSoftBrush : Look.HoverBrush);
+        var fill = (colour as ISolidColorBrush)?.Color ?? Look.Original;
+        var ink = Look.Brush(Look.TextOn(fill));
+        _highlights[key] = selected =>
+        {
+            background(selected ? Look.HoverBrush : Look.RaisedBrush);
+            title.Background = selected ? colour : null;
+            if (selected) name.Foreground = ink; else name.ClearValue(TextBlock.ForegroundProperty);
+            arrow?.Invoke(selected ? ink : null);
+        };
         _highlights[key](Editing.IsSelected(key));
     }
 
@@ -871,7 +885,8 @@ public sealed class TimelinePanel : Grid, IDisposable
             OnEditingChanged();
             Rebuild();
         }
-        var fold = new Button { Content = Icons.Get(group.Folded ? "fold-shut" : "fold-open"), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2, 0) };
+        string arrow = group.Folded ? "fold-shut" : "fold-open";
+        var fold = new Button { Content = Icons.Get(arrow), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2, 0) };
         ToolTip.SetTip(fold, group.Folded ? "Unfold" : "Fold");
         fold.Click += (_, _) => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList());
         int devices = HSAssist.Server.Chains.Read(p).Of(group.Key).Devices.Count;
@@ -886,7 +901,6 @@ public sealed class TimelinePanel : Grid, IDisposable
         var ungroup = Chip("icon:close", false, Look.AccentBrush, "Ungroup (the tracks stay)", () => Save(gs => gs.Where(g => g.Id != group.Id).ToList()));
         var head = new DockPanel();
         // Pressing the head selects the group: its devices show below, and a device added goes to it.
-        Highlighted(group.Key, brush => head.Background = brush);
         SelectOnPress(head, group.Key);
         var meter = new MiniMeter { Margin = new Thickness(0, 2, 3, 2) };
         _meters[group.Key] = meter;
@@ -902,6 +916,8 @@ public sealed class TimelinePanel : Grid, IDisposable
         line.Children.Add(right);
         line.Children.Add(name);
         head.Children.Add(line);
+        // A group has no colour of its own: a neutral light grey stands for it.
+        Highlighted(group.Key, brush => head.Background = brush, line, name, Look.OriginalBrush, ink => fold.Content = ink is null ? Icons.Get(arrow) : Icons.Get(arrow, 16, ink));
         return new Border { Child = head, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1) };
     }
 
@@ -983,7 +999,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// A head's frame: colour strip (click: colour), then the top line (name, controls), the lines under
     /// it shown as the height allows, and the meter on the right edge.
     /// </summary>
-    private Border HeadFrame(string key, IBrush colour, Action<Control>? pickColour, Control? controls, Control name, Control? second, Control? third, bool selectable = true)
+    private Border HeadFrame(string key, IBrush colour, Action<Control>? pickColour, Control? controls, TextBlock name, Control? second, Control? third, bool selectable = true)
     {
         var strip = new Border { Width = 6, Background = colour };
         if (pickColour is not null)
@@ -994,7 +1010,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         }
         var top = new DockPanel { Height = 18 };
         if (controls is not null) { DockPanel.SetDock(controls, Dock.Right); top.Children.Add(controls); }
-        if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); }
+        Action<IBrush?>? arrow = null;
+        if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); arrow = ink => fold.Child = Icons.Get(Folded(key) ? "fold-shut" : "fold-open", 10, ink ?? Look.MutedBrush); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); }
+        else if (selectable) (top.Margin, name.Margin) = (new Thickness(-4, 0, 0, 0), new Thickness(4, 0, 0, 0));      // the fill starts a little before the name
         top.Children.Add(name);
         var lines = new StackPanel { Margin = new Thickness(8, 4, 6, 4), Spacing = 3, VerticalAlignment = VerticalAlignment.Top, Children = { top } };
         // With its automation shown, the choosers are where the sample or instrument is named, beside the volume and pan.
@@ -1004,7 +1022,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             if (line.Children.OfType<TextBlock>().FirstOrDefault() is { } detail)
             {
                 line.Children.Remove(detail);
-                ToolTip.SetTip(name, $"{(name as TextBlock)?.Text}: {ToolTip.GetTip(detail) as string ?? detail.Text}");
+                ToolTip.SetTip(name, $"{name.Text}: {ToolTip.GetTip(detail) as string ?? detail.Text}");
             }
             choosers.Boxes = line;
             lines.Children.Add(choosers);
@@ -1029,7 +1047,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             Background = Look.RaisedBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1), Child = grid,
         };
-        if (selectable) Highlighted(key, brush => head.Background = brush);
+        if (selectable) Highlighted(key, brush => head.Background = brush, top, name, colour, arrow);
         // Lines that no longer fit are hidden, not squeezed.
         head.SizeChanged += (_, e) =>
         {
@@ -1179,9 +1197,15 @@ public sealed class TimelinePanel : Grid, IDisposable
         _ruler.InvalidateVisual();
         _overview.InvalidateVisual();
         foreach (var child in _tracks.Children.Concat(_pinnedTracks.Children))
-            if (child is Border { Child: Panel panel }) foreach (var layer in panel.Children) layer.InvalidateVisual();
-            else if (child is Border { Child: Control c }) c.InvalidateVisual();
+            if (child is Border { Child: { } track }) Repaint(track);
         _playhead.InvalidateVisual();
+    }
+
+    /// <summary>A track and what lies over it (its curve) drawn again.</summary>
+    private static void Repaint(Control layer)
+    {
+        layer.InvalidateVisual();
+        if (layer is Panel panel) foreach (var child in panel.Children) Repaint(child);
     }
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)

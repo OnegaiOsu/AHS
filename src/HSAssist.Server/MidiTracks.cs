@@ -152,12 +152,12 @@ public static class MidiTracks
         lock (Gate) Save(p, new MidiFileModel(tracks.Select(t => t with { Clips = Clean(t.Clips ?? []) }).ToList()));
     }
 
-    /// <summary>A new, empty track ("MIDI n") at the end; returns the tracks and the new one.</summary>
+    /// <summary>A new, empty track ("MIDI n") in the next colour, at the end; returns the tracks and the new one.</summary>
     public static (List<MidiTrack> Tracks, MidiTrack Added) AddTo(ProjectSession p, List<MidiTrack> tracks, string? name = null)
     {
         int n = 1;
         while (tracks.Any(t => t.Name == $"MIDI {n}")) n++;
-        var added = new MidiTrack(TrackLeftovers.NewMidiId(p, tracks), string.IsNullOrWhiteSpace(name) ? $"MIDI {n}" : name.Trim(), []);
+        var added = new MidiTrack(TrackLeftovers.NewMidiId(p, tracks), string.IsNullOrWhiteSpace(name) ? $"MIDI {n}" : name.Trim(), [], Colour: TrackColours.Next(tracks.Select(t => t.Colour)));
         tracks.Add(added);
         return (tracks, added);
     }
