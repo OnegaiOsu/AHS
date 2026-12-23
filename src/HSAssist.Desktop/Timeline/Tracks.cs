@@ -161,6 +161,7 @@ public sealed class LaneTrack : SkiaControl
         // What changes without a new picture: the selection, a dragged selection or hit.
         var selection = _editing.Covers(Lane.Id) ? _editing.Selection : null;
         var dragging = _editing.Dragging;
+        var check = _editing.HitsToCheck.Where(c => string.Equals(c.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase)).Select(c => c.Time).ToArray();
         var drawing = _editing.Drawing is { } dw && string.Equals(dw.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? dw.Times : null;
         var moving = _editing.MovingHit is { } m && string.Equals(m.Lane, Lane.Id, StringComparison.OrdinalIgnoreCase) ? m : ((string, double, double)?)null;
         var taken = _editing.Take.TryGetValue(Lane.Id, out var tk) ? tk.ToArray() : null;
@@ -204,6 +205,17 @@ public sealed class LaneTrack : SkiaControl
                     foreach (var hit in hits)
                         if (s.Contains(hit.OutputTime + 0.0005))
                             canvas.DrawRect((float)((hit.OutputTime + d.Offset - start) * pps), 4, width, h - 8, preview);
+                }
+            }
+            if (check.Length > 0)
+            {
+                using var fill = new SKPaint { Color = Paints.Accent.WithAlpha(70) };
+                using var edge = new SKPaint { Color = Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 2 };
+                foreach (double t in check)
+                {
+                    var box = new SKRect((float)((t - start) * pps) - 2, 2, (float)((t - start) * pps) + Math.Max(4, width) + 2, h - 2);
+                    canvas.DrawRect(box, fill);
+                    canvas.DrawRect(box, edge);
                 }
             }
             if (drawing is { } dr)

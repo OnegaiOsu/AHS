@@ -134,6 +134,18 @@ public sealed partial class ProjectSession
         return removed;
     }
 
+    /// <summary>Removes these hits (a lane and where each is heard), one undo step.</summary>
+    public int DeleteHits(IReadOnlyList<(string Lane, double Time)> hits)
+    {
+        int removed = 0;
+        Edit($"Delete {hits.Count} hits", () =>
+        {
+            foreach (var (lane, time) in hits)
+                if (Hits.FirstOrDefault(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && Math.Abs(h.OutputTime - time) < 0.0005) is { } hit && Remove(lane, hit.Time) is not null) removed++;
+        });
+        return removed;
+    }
+
     private int ClearRange(string lane, double start, double end)
     {
         var own = Hits.Where(h => string.Equals(h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), lane, StringComparison.OrdinalIgnoreCase)

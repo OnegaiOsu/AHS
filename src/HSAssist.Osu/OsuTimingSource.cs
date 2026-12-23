@@ -27,12 +27,19 @@ public static class OsuTimingSource
     {
         string? folder = System.IO.Path.GetDirectoryName(audioPath);
         if (folder is null || !Directory.Exists(folder)) return [];
-        string audioName = System.IO.Path.GetFileName(audioPath);
+        return Read(folder, System.IO.Path.GetFileName(audioPath));
+    }
+
+    /// <summary>Every difficulty of a mapset folder, whatever its song's file is called, most objects first.</summary>
+    public static IReadOnlyList<OsuTimingCandidate> In(string folder) => Read(folder, null);
+
+    private static List<OsuTimingCandidate> Read(string folder, string? audioName)
+    {
         var list = new List<OsuTimingCandidate>();
         foreach (string file in Directory.EnumerateFiles(folder, "*.osu"))
         {
             var parsed = Parse(File.ReadAllLines(file));
-            if (!string.Equals(parsed.AudioFilename, audioName, StringComparison.OrdinalIgnoreCase)) continue;
+            if (audioName is not null && !string.Equals(parsed.AudioFilename, audioName, StringComparison.OrdinalIgnoreCase)) continue;
             if (parsed.RedLines.Count == 0) continue;
             list.Add(new OsuTimingCandidate(file, parsed.Version ?? System.IO.Path.GetFileNameWithoutExtension(file), parsed.Mode,
                 parsed.ObjectTimes.Count, parsed.RedLines.Count, Math.Round(parsed.RedLines[0].Bpm, 3),

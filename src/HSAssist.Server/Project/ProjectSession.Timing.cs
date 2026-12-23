@@ -12,22 +12,53 @@ public sealed partial class ProjectSession
     private static readonly JsonSerializerOptions TimingJson = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     /// <summary>
-    /// Sets the project's timing (null: back to the detected beats) and snaps every hit again to the
-    /// new grid. Not part of the undo history.
+    /// Takes a planned timing with everything it moves (<see cref="TimingUpdate"/>): the files first, then what is in memory
+    /// from them. When one cannot be written, those before it get their old text back and the project stays as it was.
     /// </summary>
-    public void SetTiming(TimingMap? timing)
+    internal void Retime(TimingPlan plan)
     {
+        BeforeEdit?.Invoke();
         lock (_gate)
         {
-            if (timing is not null) timing.ToBeatGrid(Mix.DurationSeconds);   // throws on a timing without a usable red line
-            Timing = timing;
-            Grid = timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
-            Recompute();
-            if (timing is null) File.Delete(TimingPath);
-            else SaveTiming();
-            SaveFiles();
+            string[] files = [RefinePath, MidiTracks.PathOf(this), AutomationEndpoints.PathOf(this), TimingPath];
+            var before = files.ToDictionary(f => f, f => File.Exists(f) ? HSAssist.Core.IO.AtomicFile.ReadAllText(f) : null);
+            try
+            {
+                var refine = HSAssist.Core.Refinement.RefineFile.Parse(Refine.ToJson());
+                refine.Corrections = plan.Corrections;
+                refine.Sections = plan.Sections;
+                refine.Save(RefinePath);
+                if (before[files[1]] is not null) MidiTracks.SaveAll(this, plan.Tracks);
+                if (before[files[2]] is not null) AutomationEndpoints.Change(this, file => { (file.Lanes, file.Devices) = (plan.Automation.Lanes, plan.Automation.Devices); return true; });
+                HSAssist.Core.IO.AtomicFile.WriteAllText(TimingPath, JsonSerializer.Serialize(plan.Next, TimingJson));
+                ReloadFromDisk();
+                LastEdit = "Update the timing";
+            }
+            catch
+            {
+                foreach (var (file, text) in before)
+                {
+                    // Only those that were written: the one that could not be is as it was.
+                    if (text == (File.Exists(file) ? HSAssist.Core.IO.AtomicFile.ReadAllText(file) : null)) continue;
+                    if (text is not null) HSAssist.Core.IO.AtomicFile.WriteAllText(file, text);
+                    else File.Delete(file);
+                }
+                ReloadFromDisk();
+                throw;
+            }
         }
     }
+
+    /// <summary>The same red lines, from another difficulty from now on.</summary>
+    internal void Follow(TimingMap timing)
+    {
+        BeforeEdit?.Invoke();
+        lock (_gate) { Timing = timing; SaveTiming(); }
+    }
+
+    /// <summary>A timing with the audio offset that puts its beats on the detected ones (as it is when that is unclear).</summary>
+    internal TimingMap Estimated(TimingMap lifted) =>
+        TimingScores.Fit(lifted, DetectedGrid, Mix.DurationSeconds).SuggestedOffsetMs is { } offset && Math.Abs(offset) <= 60 ? lifted with { AudioOffsetMs = offset } : lifted;
 
     /// <summary>osu! difficulties of the song's own mapset (matched by AudioFilename), most objects first.</summary>
     public IReadOnlyList<OsuTimingCandidate> OsuTimingCandidates() =>
@@ -49,9 +80,6 @@ public sealed partial class ProjectSession
     private TimingMap? LiftOsuTiming()
     {
         var best = OsuTimingCandidates().FirstOrDefault();
-        if (best is null) return null;
-        var lifted = OsuTimingSource.Lift(best.Path);
-        var fit = TimingScores.Fit(lifted, DetectedGrid, Mix.DurationSeconds);
-        return fit.SuggestedOffsetMs is { } offset && Math.Abs(offset) <= 60 ? lifted with { AudioOffsetMs = offset } : lifted;
+        return best is null ? null : Estimated(OsuTimingSource.Lift(best.Path));
     }
 }

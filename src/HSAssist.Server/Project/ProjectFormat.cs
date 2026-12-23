@@ -42,15 +42,32 @@ public static class ProjectFormat
     /// Copies the project's JSON files into backups\v&lt;from&gt;-&lt;time&gt; (a few megabytes: the song and stems are not copied)
     /// before a migration rewrites them. Returns the folder, or null when there was nothing to copy.
     /// </summary>
-    public static string? Backup(string projectFolder, int from, DateTime? now = null)
+    public static string? Backup(string projectFolder, int from, DateTime? now = null) => Backup(projectFolder, $"v{from}-{(now ?? DateTime.Now):yyyyMMdd-HHmmss}");
+
+    /// <summary>The same into backups\&lt;name&gt; (or name-2, ... when that is taken).</summary>
+    public static string? Backup(string projectFolder, string name)
+    {
+        var files = BackedUp(projectFolder);
+        if (files.Count == 0) return null;
+        string folder = Path.Combine(projectFolder, BackupsFolder, name);
+        for (int n = 2; Directory.Exists(folder); n++) folder = Path.Combine(projectFolder, BackupsFolder, $"{name}-{n}");
+        Directory.CreateDirectory(folder);
+        foreach (string file in files)
+        {
+            string copy = Path.Combine(folder, Path.GetRelativePath(projectFolder, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
+            File.Copy(file, copy);
+        }
+        return folder;
+    }
+
+    /// <summary>The files a backup holds: the project's own JSON files, and its export settings.</summary>
+    public static List<string> BackedUp(string projectFolder)
     {
         var files = Directory.EnumerateFiles(projectFolder, "*.json").ToList();
-        if (files.Count == 0) return null;
-        string folder = Path.Combine(projectFolder, BackupsFolder, $"v{from}-{(now ?? DateTime.Now):yyyyMMdd-HHmmss}");
-        for (int n = 2; Directory.Exists(folder); n++) folder = Path.Combine(projectFolder, BackupsFolder, $"v{from}-{(now ?? DateTime.Now):yyyyMMdd-HHmmss}-{n}");
-        Directory.CreateDirectory(folder);
-        foreach (string file in files) File.Copy(file, Path.Combine(folder, Path.GetFileName(file)));
-        return folder;
+        string export = Path.Combine(projectFolder, "osu", "settings.json");
+        if (files.Count > 0 && File.Exists(export)) files.Add(export);
+        return files;
     }
 
     /// <summary>

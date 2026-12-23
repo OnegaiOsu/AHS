@@ -30,10 +30,15 @@ public sealed class ExportDialog : Window
     private const string ChangesMapset = "changes the mapset";
     private bool _busy;
     private bool _planned;
+    private readonly TimingFollower? _follower;
+    /// <summary>The map's timing the user chose to export without: asked again only when the map changes once more.</summary>
+    private string? _withoutTiming;
 
-    public ExportDialog(Studio studio)
+    /// <param name="follower">Compares the project's timing with the map's before a dry run and before writing.</param>
+    public ExportDialog(Studio studio, TimingFollower? follower = null)
     {
         _studio = studio;
+        _follower = follower;
         _reportCard = new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 12), Child = _report };
         Title = "Export to osu!";
         Width = 900;
@@ -376,8 +381,40 @@ public sealed class ExportDialog : Window
         }
     }
 
+    private const string OldTiming = "The map's timing changed and the project still has the old one: hits off the new timing land on no object and are dropped.";
+
+    /// <summary>
+    /// Before a dry run or a write: true when the map's timing is the project's, or the user already chose to go on without it.
+    /// Otherwise the report asks, and nothing runs.
+    /// </summary>
+    private bool TimingIsSettled()
+    {
+        if (_follower is null) return true;
+        var now = _follower.LookNow();
+        if (now.State != TimingState.Changed) { _withoutTiming = null; return true; }
+        if (_withoutTiming == now.What) return true;
+        _planned = false;
+        _report.Children.Clear();
+        _report.Children.Add(new TextBlock { Text = $"The map's timing changed: {now.What}, {_follower.Plan?.Moving}.", FontWeight = FontWeight.SemiBold, Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap });
+        _report.Children.Add(Look.Dim("Without the update, hits off the new timing land on no object and are dropped."));
+        var update = new Button { Content = "Update and dry run", Classes = { "primary" } };
+        update.Click += (_, _) =>
+        {
+            _follower.Update();
+            OsuEndpoints.SetSettings(P, Settings);      // a dry run from before no longer matches
+            _report.Children.Clear();
+            if (_follower.State.State != TimingState.Changed) DryRun(); else Build();
+        };
+        var skip = new Button { Content = "Dry run with the old timing" };
+        skip.Click += (_, _) => { _withoutTiming = now.What; DryRun(); };
+        _report.Children.Add(Row(update, skip));
+        Build();
+        return false;
+    }
+
     private void DryRun()
     {
+        if (!TimingIsSettled()) return;
         _busy = true;
         _report.Children.Clear();
         _report.Children.Add(Look.Dim("Rendering and exporting on copies…"));
@@ -411,6 +448,7 @@ public sealed class ExportDialog : Window
         _report.Children.Add(Look.Dim($"{layers.Count} layers: {string.Join(", ", layers.Take(8).Select(l => $"{l.Name} ({l.SampleSet} {l.Hitsound}, {l.TimesMs.Count})"))}{(layers.Count > 8 ? "…" : "")}", 12));
         foreach (var d in plan.Difficulties)
             _report.Children.Add(Look.Dim(d.Error is { } e ? $"{d.Version}: {e}" : $"{d.Version}: {d.Matched} hits on objects, {d.Unmatched} on none, {d.ObjectsChanged} objects changed{(d.WillWrite ? "" : " (not written)")}", 12));
+        if (_withoutTiming is not null) _report.Children.Add(new TextBlock { Text = OldTiming, Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap, FontSize = 12 });
         if (plan.Warnings.Count > 0)
         {
             _report.Children.Add(Look.Label($"Warnings ({plan.Warnings.Count})", 13, FontWeight.SemiBold));
@@ -419,6 +457,7 @@ public sealed class ExportDialog : Window
         var write = new Button { Tag = ChangesMapset, Content = $"Write {plan.Files.Count} files into the mapset", Classes = { "primary" }, IsEnabled = _planned && plan.Files.Count > 0 };
         write.Click += (_, _) =>
         {
+            if (!TimingIsSettled()) return;
             try
             {
                 var result = _studio.History.Aside(() => OsuEndpoints.Write(P));

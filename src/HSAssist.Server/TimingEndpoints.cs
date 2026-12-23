@@ -4,20 +4,11 @@ using HSAssist.Osu;
 namespace HSAssist.Server;
 
 /// <summary>
-/// The timing editor's API. The project's timing is either lifted from a difficulty of the song's
-/// osu! mapset, follows the detected beats, or is edited by hand; every change snaps the hits again.
+/// How well a timing fits the song. The project's timing comes from a difficulty of its osu! mapset
+/// (<see cref="TimingUpdate"/>), or follows the detected beats.
 /// </summary>
 public static class TimingEndpoints
 {
-
-    /// <summary>Takes a difficulty's red lines, with the audio offset estimated from the detected beats (0 when unclear).</summary>
-    public static void Lift(ProjectSession p, string path)
-    {
-        var lifted = OsuTimingSource.Lift(path);
-        var fit = TimingScores.Fit(lifted, p.DetectedGrid, p.Mix.DurationSeconds);
-        p.SetTiming(fit.SuggestedOffsetMs is { } offset && Math.Abs(offset) <= 60 ? lifted with { AudioOffsetMs = offset } : lifted);
-    }
-
     /// <summary>How well a timing fits the detected beats, and how many of the project's hits land on the mapset's objects.</summary>
     public static TimingScoreView ScoresOf(ProjectSession p, TimingMap timing) => (TimingScoreView)Scores(p, timing);
 

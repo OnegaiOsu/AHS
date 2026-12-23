@@ -97,19 +97,14 @@ public sealed class DetailPanel : DockPanel
         Refresh();
     }
 
+    /// <summary>Follows the map's timing (the project view's own).</summary>
+    public required TimingFollower Follower { get; init; }
+
     public void ShowTiming()
     {
         _timing = true;
         Asked?.Invoke();
         Refresh();
-    }
-
-    /// <summary>T while the timing view shows: a tap for tap-to-sync.</summary>
-    public bool Tap()
-    {
-        if (_body.Content is not TimingView timing) return false;
-        timing.Tap();
-        return true;
     }
 
     /// <summary>After the selected lane changed, or the project did.</summary>
@@ -131,7 +126,7 @@ public sealed class DetailPanel : DockPanel
         if (p is not null && _timing)
         {
             _title.Text = "Timing";
-            _body.Content = new TimingView(_studio, () => _timeline().Rebuild());
+            _body.Content = new TimingView(_studio, Follower);
             return;
         }
         if (p is not null && Midi.MidiStore.TrackOf(lane) is { } trackId && _studio.Midi.Track(trackId) is { } track)

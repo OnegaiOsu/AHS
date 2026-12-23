@@ -204,6 +204,7 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     public void Select(Span? span, IReadOnlyList<string>? lanes)
     {
+        HitsToCheck = [];
         Selection = span is { Length: > 0.001 } s ? s : null;
         SelectionLanes = Selection is null ? null : lanes;
         _selectedHit = null;
@@ -213,6 +214,14 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     /// <summary>The hit a click selected, while the selection is just that.</summary>
     private (string Lane, double Time)? _selectedHit;
+
+    /// <summary>Hits a timing update was not sure about, selected wherever they are: Delete takes them; any other selection lets them go.</summary>
+    public IReadOnlyList<(string Lane, double Time)> HitsToCheck
+    {
+        get => _hitsToCheck;
+        set { if (_hitsToCheck.Count == 0 && value.Count == 0) return; _hitsToCheck = value; Changed?.Invoke(); }
+    }
+    private IReadOnlyList<(string Lane, double Time)> _hitsToCheck = [];
 
     /// <summary>A click on a hit: the time selection becomes that hit's; with <paramref name="extend"/> (Shift) it grows to it, over the lanes between.</summary>
     public void SelectHit(string lane, double time, bool extend = false)
@@ -280,6 +289,11 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     public string Delete(string verb = "Deleted")
     {
+        if (Selection is null && HitsToCheck is { Count: > 0 } check)
+        {
+            HitsToCheck = [];
+            return Edit(p => { int n = p.DeleteHits(check); return $"{verb} {n} hit{(n == 1 ? "" : "s")}."; });
+        }
         if (Selection is not { } s) return "";
         var lanes = Lanes.ToList();
         return Edit(p => $"{verb} {p.DeleteHits(lanes, s.Start, s.End)} hits.");

@@ -54,7 +54,7 @@ public static class Shortcuts
             E("Ctrl+drag over automation", "Select the points there: dragging one moves them all, Delete removes them (Shift+drag draws a curve)", "PointEdits.Between(", "DeletePicked()"),
             E("A", "Show or hide the focused lane's (or Main's) automation row. While it shows, a knob turned in a plug-in's window comes up on it, and is recorded while the song plays", "case Avalonia.Input.Key.A when !ctrl"),
             E("Ctrl+Alt+B / Ctrl+F", "Show or hide the browser / search in it", "ctrl && alt && e.Key == Avalonia.Input.Key.B", "ctrl && !alt && e.Key == Avalonia.Input.Key.F"),
-            E("Ctrl+Alt+3 / Ctrl+Alt+4", "Show the clip view / the device view (again: hide the detail view); View > Timing opens the timing editor", "e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4"),
+            E("Ctrl+Alt+3 / Ctrl+Alt+4", "Show the clip view / the device view (again: hide the detail view); View > Timing opens the project's timing", "e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4"),
             E("Tab", "Switch the detail view between clip and devices (closed: open it)", "IsViewTab(e) && _content.Content is ProjectView"),
             E("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI size", "case Key.OemPlus or Key.Add when ctrl: StepScale(1)", "case Key.D0 or Key.NumPad0 when ctrl: Scale(1)"),
         ]),
@@ -100,9 +100,8 @@ public static class Shortcuts
             E("Drag the ruler", "Scroll sideways, zoom up and down (click: the start point; double-click: the whole clip)", "_roll.Fit(); return;"),
             E("Drag the clip's or the loop's end on the ruler", "Change its length", "KindAt(at)"),
         ]),
-        ("Browser and timing", [
+        ("Browser", [
             E("Enter (in the sample list)", "Use the sample on the selected lane; Esc ends an audition", "EnterUses(_samples, () => { UseSelected()"),
-            E("T (timing view)", "Tap along to sync the tempo", "e.Key == Avalonia.Input.Key.T && !ctrl && Detail.Tap()"),
         ]),
     ];
 

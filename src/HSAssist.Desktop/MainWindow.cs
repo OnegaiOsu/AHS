@@ -109,6 +109,7 @@ public sealed class MainWindow : Window
         AddHandler(KeyDownEvent, OnSpaceDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, OnSpaceUp, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Deactivated += (_, _) => _spaceDown = false;      // the release goes to another window
+        Activated += (_, _) => ProjectView?.Follower.Look();      // back from osu!, where the timing may have been changed
         Loaded += (_, _) => GuardCaptionButtons();
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) Dispatcher.UIThread.Post(GuardCaptionButtons, DispatcherPriority.Loaded); };
         ShowOpenScreen();
@@ -344,7 +345,7 @@ public sealed class MainWindow : Window
     {
         if (_studio.Project is null) return;
         if (_studio.Status?.Playing == true) _studio.Stop();
-        await new ExportDialog(_studio).ShowDialog(this);
+        await new ExportDialog(_studio, ProjectView?.Follower).ShowDialog(this);
     }
 
     private void ExportMidi()

@@ -33,7 +33,13 @@ public sealed class ProjectView : Grid, IDisposable
         Children.Add(Browser);
         Children.Add(Splitter(column: 1, row: 0, rowSpan: 3));
 
-        var arrangement = new Border { Background = Look.BgBrush, Child = Timeline, ClipToBounds = true };
+        Follower = new TimingFollower(studio, Timeline.Editing, Refresh);
+        TimingBar = new TimingBar(Follower, hit => { Timeline.View.Reveal(hit.Time); Timeline.Redraw(); });
+        var middle = new DockPanel();
+        DockPanel.SetDock(TimingBar, Dock.Top);
+        middle.Children.Add(TimingBar);
+        middle.Children.Add(Timeline);
+        var arrangement = new Border { Background = Look.BgBrush, Child = middle, ClipToBounds = true };
         SetColumn(arrangement, 2);
         Children.Add(arrangement);
         var split = Splitter(column: 2, row: 1);
@@ -42,7 +48,9 @@ public sealed class ProjectView : Grid, IDisposable
 
         (_split, _splitRow, _detailRow) = (split, RowDefinitions[1], RowDefinitions[2]);
         _browserColumn = ColumnDefinitions[0];
-        Detail = new DetailPanel(studio, () => Timeline);
+        Detail = new DetailPanel(studio, () => Timeline) { Follower = Follower };
+        // The Timing view says whether the map still is the project's: it follows what is found out.
+        Follower.Changed += () => { if (Detail.ShowingTiming) Detail.Refresh(); };
         SetColumn(Detail, 2);
         SetRow(Detail, 2);
         Children.Add(Detail);
@@ -67,6 +75,7 @@ public sealed class ProjectView : Grid, IDisposable
             if (Detail.IsVisible) SetDetailOpen(true);
         }
         SizeChanged += Sized;
+        Follower.Look();
     }
 
     /// <summary>The detail view open or closed: closed, the arrangement has all of the height.</summary>
@@ -94,12 +103,15 @@ public sealed class ProjectView : Grid, IDisposable
     public void Dispose()
     {
         _studio.Midi.SelectionChanged -= OnClipSelected;
+        Follower.Stop();
         Timeline.Dispose();
     }
 
     public Timeline.TimelinePanel Timeline { get; }
     public BrowserPanel Browser { get; }
     public DetailPanel Detail { get; }
+    public TimingFollower Follower { get; }
+    public TimingBar TimingBar { get; }
 
     private readonly RowDefinition _splitRow, _detailRow;
     private readonly GridSplitter _split;
@@ -123,7 +135,7 @@ public sealed class ProjectView : Grid, IDisposable
         Browser.FocusSearch();
     }
 
-    /// <summary>The app menu's Timing: the timing editor in the detail view (shown if it was hidden).</summary>
+    /// <summary>The app menu's Timing: the project's timing in the detail view (shown if it was hidden).</summary>
     public void ShowTiming() => Detail.ShowTiming();
 
     /// <summary>Ctrl+Alt+3 / Ctrl+Alt+4: the clip or device view; again (already showing it) hides the detail view.</summary>
@@ -161,7 +173,6 @@ public sealed class ProjectView : Grid, IDisposable
         if (ctrl && !alt && e.Key == Avalonia.Input.Key.F) { Search(); return true; }
         if (e.Key == Avalonia.Input.Key.Q && !ctrl) { Browser.UseSelected(); return true; }
         if (e.Key == Avalonia.Input.Key.Tab && !ctrl) { Detail.Toggle(); return true; }
-        if (e.Key == Avalonia.Input.Key.T && !ctrl && Detail.Tap()) return true;
         return Timeline.Key(e);
     }
 }
