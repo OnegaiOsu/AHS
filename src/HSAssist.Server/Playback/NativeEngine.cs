@@ -593,22 +593,22 @@ public sealed class NativeEngine : IDisposable
     /// Freezes a MIDI track: the track alone (its instrument and devices with their automation, its volume and pan automation)
     /// rendered over the song into its frozen file on the host's own offline engine. Its fader, its group and Main stay live:
     /// they work on the frozen audio as they did on the instrument. Progress comes as <see cref="RenderProgress"/>;
-    /// <see cref="CancelRender"/> stops it.
+    /// <paramref name="cancel"/> stops it at any point, and the frozen file from before stays.
     /// </summary>
-    public void Freeze(ProjectSession p, string trackId)
+    public void Freeze(ProjectSession p, string trackId, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         int rate = SaneRate(AppSettings.Load().EngineRate);
         var tracks = MidiTracks.Load(p).Tracks;
         var track = tracks.FirstOrDefault(t => t.Id == trackId) ?? throw new InvalidOperationException("No such MIDI track.");
         string wav = MidiTracks.FrozenPath(p, trackId);
         Directory.CreateDirectory(Path.GetDirectoryName(wav)!);
         var alone = new MixState("pattern", null, false, 1, 0, 1, [], new() { [track.Lane] = 1 }, [], null);
-        var arrangement = new ArrangementBuilder(p, alone, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Solo = trackId }.Build();
+        var arrangement = new ArrangementBuilder(p, alone, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Solo = trackId, Cancel = cancel }.Build();
         if (arrangement.Lanes.Count == 0) throw new InvalidOperationException($"{track.Name} has no instrument to freeze.");
         // No limiter: the audio is as loud as the instrument plays, over full scale or not.
         var mix = new LiveMix(1, 0, 1, [], new() { [track.Lane] = 1 }, [], null, false, Limit: false);
-        AtomicFile.Write(wav, temp => Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, mix, 0, p.Mix.DurationSeconds + 2, temp, SampleRate: rate), TimeSpan.FromSeconds(1800))
-            .GetAwaiter().GetResult());
+        AtomicFile.Write(wav, temp => RenderInHost(new LiveRenderArgs(arrangement, mix, 0, p.Mix.DurationSeconds + 2, temp, SampleRate: rate), cancel));
         MidiTracks.DropFrozen(p, trackId, tracks);
     }
 
@@ -639,8 +639,8 @@ public sealed class NativeEngine : IDisposable
         finally { Loads++; LastLoadMs = clock.Elapsed.TotalMilliseconds; }
     }
 
-    private ArrangementBuilder Builder(ProjectSession p, MixState mix, int rate, bool dragging = false) =>
-        new(p, mix, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Dragging = dragging };
+    private ArrangementBuilder Builder(ProjectSession p, MixState mix, int rate, bool dragging = false, CancellationToken cancel = default) =>
+        new(p, mix, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Dragging = dragging, Cancel = cancel };
 
     // ---- Notes of drum lanes' instruments that playback needs as files -------------------
 
@@ -706,10 +706,11 @@ public sealed class NativeEngine : IDisposable
     /// Everything heard, rendered as playback plays it (the lanes' chains and automation, MIDI tracks,
     /// Main, pans, levels, mutes and solos) on the host's own offline engine, from the start to the
     /// end of the song into a WAV at the rate playback runs at; playback on the real output goes on.
-    /// Nothing limits it (the caller does, once, on the whole song).
+    /// Nothing limits it (the caller does, once, on the whole song). <paramref name="cancel"/> stops it at any point.
     /// </summary>
-    public void RenderSong(ProjectSession p, MixState mix, string wav)
+    public void RenderSong(ProjectSession p, MixState mix, string wav, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         int rate = SaneRate(AppSettings.Load().EngineRate);
         double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
         var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false }, limit: false);
@@ -721,13 +722,13 @@ public sealed class NativeEngine : IDisposable
             // not loaded a second time); the next Play opens the output again. Playing: a separate engine.
             if (!Playing && Host.Running && _rate > 0 && Host.Generation == _generation)
             {
-                own = Builder(p, mix, _rate).Build();
+                own = Builder(p, mix, _rate, cancel: cancel).Build();
                 _busy = true;
             }
         }
         if (own is null)
         {
-            Render(Builder(p, mix, rate).Build(), onLive: false);
+            Render(Builder(p, mix, rate, cancel: cancel).Build(), onLive: false);
             return;
         }
         // The engine's lock is not held over the minutes this takes: the app asks for its status, and Play says why it waits.
@@ -745,17 +746,25 @@ public sealed class NativeEngine : IDisposable
         }
 
         void Render(LiveArrangement arrangement, bool onLive) =>
-            Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, renderMix, 0, seconds, wav, OnLive: onLive, SampleRate: rate), TimeSpan.FromSeconds(1800)).GetAwaiter().GetResult();
+            RenderInHost(new LiveRenderArgs(arrangement, renderMix, 0, seconds, wav, OnLive: onLive, SampleRate: rate), cancel);
     }
 
     /// <summary>How far a render or bounce in the host is (0..1), from its progress events.</summary>
     public event Action<double>? RenderProgress;
 
-    /// <summary>Stops the render or bounce running in the host (it fails with "Stopped.").</summary>
-    public void CancelRender()
+    private void RenderInHost(LiveRenderArgs args, CancellationToken cancel) =>
+        StoppableRender.Run(name => Host.CallAsync(Ops.LiveRender, args with { Name = name }, TimeSpan.FromSeconds(1800)), StopRender, cancel);
+
+    /// <summary>Tells the host to stop a render. False: it could not be told now (it is still starting).</summary>
+    private bool StopRender(string name)
     {
-        try { if (Host.Running) Call(Ops.CancelRender, null); }
-        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* nothing running */ }
+        try
+        {
+            if (!Host.Running) return false;
+            Call(Ops.CancelRender, new CancelRenderArgs(name));
+            return true;
+        }
+        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { return false; }
     }
 
     private sealed record Curves(string Project, AutomationFile File);

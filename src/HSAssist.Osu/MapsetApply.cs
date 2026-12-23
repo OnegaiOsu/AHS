@@ -134,11 +134,24 @@ public static class MapsetApply
     /// <param name="layers">What sounds when.</param>
     /// <param name="options">The mapset, its difficulties and how to export.</param>
     /// <param name="progress">How far it is, 0 to 1.</param>
-    /// <param name="cancel">Stops between two sample files; the mapset is not touched either way.</param>
+    /// <param name="cancel">Stops between two files, and the staged ones go; the mapset is not touched either way.</param>
     public static ApplyPlan Plan(IReadOnlyList<OsuLayer> layers, ApplyOptions options, Action<double>? progress = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(layers);
         ArgumentNullException.ThrowIfNull(options);
+        cancel.ThrowIfCancellationRequested();
+        try { return Stage(layers, options, progress, cancel); }
+        catch (OperationCanceledException)
+        {
+            string half = Path.Combine(options.WorkFolder, "staging");
+            try { if (Directory.Exists(half)) Directory.Delete(half, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next dry run clears it */ }
+            throw;
+        }
+    }
+
+    private static ApplyPlan Stage(IReadOnlyList<OsuLayer> layers, ApplyOptions options, Action<double>? progress, CancellationToken cancel)
+    {
         if (!Directory.Exists(options.MapsetFolder))
             throw new DirectoryNotFoundException($"Mapset folder not found: {options.MapsetFolder}");
         if (options.Difficulties.Count == 0)
@@ -195,15 +208,19 @@ public static class MapsetApply
 
         var difficulties = new List<DifficultyPlan>();
         foreach (string name in options.Difficulties.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            cancel.ThrowIfCancellationRequested();
             difficulties.Add(PlanDifficulty(name, options, export.BeatmapPath, copier, firstSamples, hitsoundFolder,
                 sourceSamples, tickSchema, difficultyFolder));
+        }
 
         var warnings = new List<string>();
-        var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings);
+        var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings, cancel: cancel);
         var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
         var files = PlanFiles(options.MapsetFolder, difficulties, difficultyFolder, export, hitsoundFolder, tickFiles, tickFolder, preview);
         var allWarnings = Warn(options, export, check, difficulties, files, warnings, preview is not null && PreviewNameTaken(options.MapsetFolder, preview));
+        cancel.ThrowIfCancellationRequested();
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
     }
 

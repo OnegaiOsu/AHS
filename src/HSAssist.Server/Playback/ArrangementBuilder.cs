@@ -23,6 +23,8 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     public string? Solo { get; init; }
     /// <summary>A curve is being dragged: pitched samples are played faster or slower at once, not rendered first.</summary>
     public bool Dragging { get; init; }
+    /// <summary>Stops the build between two files (decoding a song and its stems for the first time takes seconds).</summary>
+    public CancellationToken Cancel { get; init; }
 
     /// <summary>A note a drum lane's pitched hits play that is not rendered yet: its file, and the hit's time when automation makes it that hit's own.</summary>
     public sealed record MissingNote(string Lane, double? Time, string File);
@@ -47,6 +49,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
 
     public LiveArrangement Build()
     {
+        Cancel.ThrowIfCancellationRequested();
         if (Solo is null) _groups.AddRange(TrackGroups.Load(p));
         var settings = OsuEndpoints.SettingsOf(p);
         var clips = ClipEndpoints.Load(p);
@@ -116,6 +119,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         catch (InvalidOperationException) { all = [.. p.Hits]; }      // changed while copying: once more
         foreach (var hit in all)
         {
+            Cancel.ThrowIfCancellationRequested();
             if (hit.Silent) continue;
             string id = hit.Instrument ?? LaneTypes.SampleLaneOf(hit.Lane);
             if (!known.TryGetValue(id, out var lane)) continue;
@@ -251,6 +255,9 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
 
     private bool Exists(string file) => _exists.TryGetValue(file, out bool known) ? known : _exists[file] = File.Exists(file);
 
-    private string Decoded(string path, double gain) =>
-        _decoded.TryGetValue((path, gain), out var known) ? known : _decoded[(path, gain)] = LiveAudioCache.Decoded(path, gain, rate);
+    private string Decoded(string path, double gain)
+    {
+        Cancel.ThrowIfCancellationRequested();
+        return _decoded.TryGetValue((path, gain), out var known) ? known : _decoded[(path, gain)] = LiveAudioCache.Decoded(path, gain, rate);
+    }
 }

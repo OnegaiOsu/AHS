@@ -62,7 +62,7 @@ internal sealed class Plugins : IDisposable
         if (op == Ops.LiveMix) return Live.SetMix(Parse<LiveMix>(args));
         if (op == Ops.LivePreview) return Live.Preview(Parse<LivePreviewArgs>(args));
         if (op == Ops.LiveNotes) return Live.Notes(Parse<LiveNotesArgs>(args));
-        if (op == Ops.CancelRender) { global::HSAssist.PluginHost.Live.LiveEngine.Cancel(); return null; }
+        if (op == Ops.CancelRender) { _stopped[Parse<CancelRenderArgs>(args).Name] = 0; return null; }
         return Live.Stop();
     }
 
@@ -294,24 +294,31 @@ internal sealed class Plugins : IDisposable
         return null;
     }
 
-    private object? Bounce(LiveBounceArgs args)
-    {
-        global::HSAssist.PluginHost.Live.LiveEngine.ClearCancel();      // a cancel left from an earlier render would stop this one
-        return Live.Bounce(args);
-    }
+    private object? Bounce(LiveBounceArgs args) => Live.Bounce(args);
+
+    /// <summary>
+    /// The renders the app asked to stop, by name. The pipe thread notes them at once, so one asked while its render still waits
+    /// for the UI thread, or loads its plug-ins, counts too, and one that comes late stops no other render.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _stopped = new();
 
     private object? CloseLive() { Live.Close(); return null; }
 
     /// <summary>An arrangement through a throwaway offline engine, so playback on the real output carries on.</summary>
     private object? LiveRender(LiveRenderArgs args)
     {
-        global::HSAssist.PluginHost.Live.LiveEngine.ClearCancel();
+        Func<bool>? stopped = args.Name is { } name ? () => _stopped.ContainsKey(name) : null;
+        if (stopped?.Invoke() == true) { _stopped.TryRemove(args.Name!, out _); throw new OperationCanceledException("Stopped."); }
         global::HSAssist.PluginHost.Live.LiveEngine.Progress = f => Send(Protocol.Event(Ops.Progress, new { op = Ops.LiveRender, fraction = Math.Round(f, 3) }));
-        try { return Render(args); }
-        finally { global::HSAssist.PluginHost.Live.LiveEngine.Progress = null; }
+        try { return Render(args, stopped); }
+        finally
+        {
+            global::HSAssist.PluginHost.Live.LiveEngine.Progress = null;
+            if (args.Name is { } done) _stopped.TryRemove(done, out _);
+        }
     }
 
-    private object? Render(LiveRenderArgs args)
+    private object? Render(LiveRenderArgs args, Func<bool>? stopped)
     {
         // Stopped: playback's own instances render it (a heavy chain is not loaded a second time).
         if (args.OnLive && Live.HasMixer && !Live.Playing)
@@ -319,10 +326,15 @@ internal sealed class Plugins : IDisposable
             Live.ReleaseOutput();
             Live.Load(args.Arrangement);
             Live.SetMix(args.Mix);
+            Live.Stopped = stopped;           // not during the load: playback's own engine always holds a whole arrangement
             try { return Live.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output)); }
-            finally { Live.SetMix(args.Mix with { Limit = true }); }      // what is previewed next is held under full scale again
+            finally
+            {
+                Live.Stopped = null;
+                Live.SetMix(args.Mix with { Limit = true });      // what is previewed next is held under full scale again
+            }
         }
-        using var engine = new Live.LiveEngine(Ui);
+        using var engine = new Live.LiveEngine(Ui) { Stopped = stopped };
         engine.Open(new LiveOutput("offline", SampleRate: args.SampleRate));
         engine.Load(args.Arrangement);
         engine.SetMix(args.Mix);

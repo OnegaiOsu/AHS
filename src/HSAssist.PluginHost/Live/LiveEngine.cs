@@ -432,13 +432,14 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// <summary>Told how far a bounce is (0..1), every few thousand frames.</summary>
     public static Action<double>? Progress { get; set; }
 
-    private static bool _cancel;
+    /// <summary>Asked while an arrangement loads (between two lanes) and at every block of a bounce: true stops it.</summary>
+    public Func<bool>? Stopped { get; set; }
 
-    /// <summary>The bounce running now stops at its next block (from the pipe thread).</summary>
-    public static void Cancel() => Volatile.Write(ref _cancel, true);
+    private void ThrowIfStopped()
+    {
+        if (Stopped?.Invoke() == true) throw new OperationCanceledException("Stopped.");
+    }
 
-    /// <summary>A bounce starts with no cancel pending.</summary>
-    public static void ClearCancel() => Volatile.Write(ref _cancel, false);
     public bool HasMixer => _mixer is not null;
     public bool Playing => _mixer?.IsPlaying == true;
 
@@ -548,6 +549,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         };
         foreach (var lane in a.Lanes)
         {
+            ThrowIfStopped();
             var devices = lane.Devices.Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path))
                 .Select(d => Live(lane.Id, d, rate, used, automated)).ToArray();
             var instrument = lane.Instrument is { } i && LaneChainInstalled(i.Path) ? Live(lane.Id, i, rate, used, automated) : null;
@@ -845,13 +847,17 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     {
         var mixer = Mixer;
         if (_output is not null) throw new InvalidOperationException("Bounce runs on an offline engine (open with driver \"offline\").");
+        ThrowIfStopped();
         mixer.Play(args.From);
         int total = (int)(args.Seconds * mixer.Rate), block = Math.Clamp(args.BlockFrames, 16, 8192);
         var buffer = new float[block * 2];
         // Everything comes out late by the slowest chain's latency: run past it first, so the file
         // starts at the transport's time, as the position the app shows does.
         for (int late = mixer.Prepared?.MaxLatency ?? 0; late > 0; late -= block)
+        {
+            StopHere();
             mixer.Read(buffer.AsSpan(0, Math.Min(block, late) * 2));
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args.Output))!);
         var watch = Stopwatch.StartNew();
         double worst = 0;
@@ -860,7 +866,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         using (var writer = new WaveFileWriter(args.Output, WaveFormat.CreateIeeeFloatWaveFormat(mixer.Rate, 2)))
             for (int done = 0; done < total; done += block)
             {
-                if (Volatile.Read(ref _cancel)) { Volatile.Write(ref _cancel, false); mixer.Stop(); throw new OperationCanceledException("Stopped."); }
+                StopHere();
                 if (Progress is { } report && Stopwatch.GetElapsedTime(lastReport).TotalMilliseconds >= 100)
                 {
                     lastReport = Stopwatch.GetTimestamp();
@@ -880,6 +886,13 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         return new { args.Output, cpuPercent = Math.Round(seconds / args.Seconds * 100, 1), worstBlockMicroseconds = Math.Round(worst),
                      p99BlockMicroseconds = Math.Round(blocks[(int)(blocks.Count * 0.99)]), p999BlockMicroseconds = Math.Round(blocks[(int)(blocks.Count * 0.999)]),
                      budgetMicroseconds = Math.Round(block * 1e6 / mixer.Rate) };
+
+        void StopHere()
+        {
+            if (Stopped?.Invoke() != true) return;
+            mixer.Stop();
+            throw new OperationCanceledException("Stopped.");
+        }
     }
 
     public LiveState State()

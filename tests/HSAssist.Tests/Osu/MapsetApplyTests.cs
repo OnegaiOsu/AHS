@@ -149,6 +149,22 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_work, "sample-schema.json")));   // saved only by a write
     }
 
+    [Theory]
+    [InlineData(0)]           // before it starts
+    [InlineData(0.01)]        // at the first sample file
+    [InlineData(0.9)]         // after the last one, before the difficulties
+    public void A_cancelled_dry_run_leaves_no_staged_files_and_the_mapset_alone(double at)
+    {
+        var before = Snapshot();
+        using var cancel = new CancellationTokenSource();
+        if (at == 0) cancel.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => MapsetApply.Plan(Layers(), Options(), share => { if (share >= at) cancel.Cancel(); }, cancel.Token));
+        Assert.False(Directory.Exists(Path.Combine(_work, "staging")));
+        var after = Snapshot();
+        Assert.Equal(before.Keys.Order(), after.Keys.Order());
+        Assert.All(before, kv => Assert.Equal(kv.Value, after[kv.Key]));
+    }
+
     [Fact]
     public void The_preview_difficulty_is_written_only_when_ticked()
     {

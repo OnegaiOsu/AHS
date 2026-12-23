@@ -65,20 +65,17 @@ public sealed class Studio : IDisposable
     public JobState? Job { get; private set; }
     public event Action? JobChanged;
     private CancellationTokenSource? _jobCancel;
-    private Action? _jobCancelAction;
 
     /// <summary>
     /// Runs an export or bounce off the UI thread with a progress bar (one at a time): its progress
-    /// is reported 0..1; Cancel cancels its token and calls <paramref name="onCancel"/> (a render in
-    /// the plug-in host is stopped that way). Returns its result, or default when it failed or was
-    /// cancelled (said in the status bar).
+    /// is reported 0..1; Cancel cancels its token, which the work passes on to every step that takes a while.
+    /// Returns its result, or default when it failed or was cancelled (said in the status bar).
     /// </summary>
-    public async Task<T?> RunJob<T>(string what, Func<IProgress<double>, CancellationToken, T> work, Action? onCancel = null, bool canCancel = true)
+    public async Task<T?> RunJob<T>(string what, Func<IProgress<double>, CancellationToken, T> work, bool canCancel = true)
     {
         if (Job is not null || _jobCancel is not null) { Say($"{Job?.What ?? "An export"} is still running."); return default; }
         var cancel = new CancellationTokenSource();
         _jobCancel = cancel;
-        _jobCancelAction = onCancel;
         void Set(JobState? state)
         {
             if (Dispatcher.UIThread.CheckAccess()) { Job = state; JobChanged?.Invoke(); }
@@ -89,11 +86,11 @@ public sealed class Studio : IDisposable
         var progress = new Progress<double>(f => { if (Job is { } j && ReferenceEquals(_jobCancel, cancel)) Set(j with { Fraction = Math.Clamp(f, 0, 1) }); });
         try
         {
-            return await Task.Run(() => work(progress, cancel.Token));
+            return await Task.Run(() => { cancel.Token.ThrowIfCancellationRequested(); return work(progress, cancel.Token); });
         }
         catch (Exception e) when (cancel.IsCancellationRequested && e is OperationCanceledException or HSAssist.Plugins.PluginHostException)
         {
-            Say($"{what}: stopped.", info: true);
+            Say($"{what}: cancelled.", info: true);
             return default;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or InvalidDataException or UnauthorizedAccessException
@@ -105,7 +102,6 @@ public sealed class Studio : IDisposable
         finally
         {
             _jobCancel = null;
-            _jobCancelAction = null;
             Set(null);
         }
     }
@@ -117,13 +113,13 @@ public sealed class Studio : IDisposable
     public async Task<bool> FreezeMidi(string trackId)
     {
         if (Project is not { } p) return false;
-        bool? done = await RunJob($"Freezing {Midi.Track(trackId)?.Name ?? trackId}", (progress, _) =>
+        bool? done = await RunJob($"Freezing {Midi.Track(trackId)?.Name ?? trackId}", (progress, cancel) =>
         {
             void Report(double f) => progress.Report(f);
             Engine.RenderProgress += Report;
-            try { Engine.Freeze(p, trackId); return (bool?)true; }
+            try { Engine.Freeze(p, trackId, cancel); return (bool?)true; }
             finally { Engine.RenderProgress -= Report; }
-        }, onCancel: Engine.CancelRender);
+        });
         if (done != true) return false;
         Midi.SetFrozen(trackId, true);
         Changed();
@@ -136,9 +132,10 @@ public sealed class Studio : IDisposable
     /// <summary>Stops the running export or bounce.</summary>
     public void CancelJob()
     {
-        _jobCancel?.Cancel();
-        var stop = _jobCancelAction;
-        if (stop is not null) _ = Task.Run(stop);
+        if (_jobCancel is not { } cancel) return;
+        cancel.Cancel();
+        // Shown at once: a plug-in that is loading ends its load before the job can stop.
+        if (Job is { CanCancel: true } j) { Job = j with { What = $"{j.What} (cancelling)", CanCancel = false }; JobChanged?.Invoke(); }
     }
 
     // ---- Opening ---------------------------------------------------------------------------
@@ -435,22 +432,13 @@ public sealed class Studio : IDisposable
     /// limited; returns the file and the most they were.
     /// </summary>
     /// <param name="mix">What is heard, taken on the UI thread before the export starts (null: now).</param>
-    public (string Path, double LimitedDb) ExportMp3(MixState? mix = null)
+    /// <param name="cancel">Stops it at any point; an MP3 from before stays as it was.</param>
+    public (string Path, double LimitedDb) ExportMp3(MixState? mix = null, CancellationToken cancel = default)
     {
         var p = Project ?? throw new InvalidOperationException("No project is open.");
-        string wav = Path.Combine(Path.GetTempPath(), $"hsassist-mp3-{Guid.NewGuid():N}.wav");
-        try
-        {
-            Engine.RenderSong(p, mix ?? Mix(), wav);
-            var audio = HSAssist.Core.Audio.AudioFile.Read(wav);
-            var limiter = new HSAssist.Osu.Effects.Limiter(new HSAssist.Osu.Effects.LimiterSettings());
-            audio = limiter.Process(audio);
-            string name = string.Concat(Path.GetFileNameWithoutExtension(p.AudioPath).Split(Path.GetInvalidFileNameChars()));
-            string path = Path.Combine(p.OutDir, $"{name} - {Mode}.mp3");
-            HSAssist.Core.Audio.Mp3Writer.Write(path, audio);
-            return (path, limiter.LastReductionDb);
-        }
-        finally { File.Delete(wav); }
+        string name = string.Concat(Path.GetFileNameWithoutExtension(p.AudioPath).Split(Path.GetInvalidFileNameChars()));
+        string path = Path.Combine(p.OutDir, $"{name} - {Mode}.mp3");
+        return (path, SongExport.WriteMp3(path, wav => Engine.RenderSong(p, mix ?? Mix(), wav, cancel), cancel));
     }
 
     /// <summary>A lane's (or the song's, "song") level as a slider position 0..1, saved with the project.</summary>

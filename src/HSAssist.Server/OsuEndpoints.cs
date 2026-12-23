@@ -80,8 +80,11 @@ public static class OsuEndpoints
     public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins,
                                                                   IProgress<double>? progress = null, CancellationToken cancel = default, ExportMutes? mutes = null)
     {
+        cancel.ThrowIfCancellationRequested();
+        lock (Gate) LastPlans.Remove(p.OutDir);          // its staged files are about to go
         var settings = Load(p);
         plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
+        cancel.ThrowIfCancellationRequested();
         var renderNotes = new List<ApplyWarning>();
         // Progress: the sounds rendered (most of the time), then the export on the copies.
         int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Read(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0;

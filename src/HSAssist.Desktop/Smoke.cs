@@ -541,12 +541,12 @@ public static class Smoke
                     Thread.Sleep(300);                     // the last reports arrive on the UI thread
                     double dryMax; int dryCount; lock (seen) { dryMax = seen.DefaultIfEmpty(0).Max(); dryCount = seen.Count; seen.Clear(); }
                     var cancelled = Task.Run(async () => { await Task.Delay(1500); Dispatcher.UIThread.Post(studio.CancelJob); });
-                    var stopped = studio.RunJob("Exporting the MP3", (prog, _) =>
+                    var stopped = studio.RunJob("Exporting the MP3", (prog, ct) =>
                     {
                         void Report(double f) => prog.Report(f);
                         studio.Engine.RenderProgress += Report;
-                        try { return (object?)studio.ExportMp3(); } finally { studio.Engine.RenderProgress -= Report; }
-                    }, onCancel: studio.Engine.CancelRender).GetAwaiter().GetResult();
+                        try { return (object?)studio.ExportMp3(cancel: ct); } finally { studio.Engine.RenderProgress -= Report; }
+                    }).GetAwaiter().GetResult();
                     double mp3Max; int mp3Count; lock (seen) { mp3Max = seen.DefaultIfEmpty(0).Max(); mp3Count = seen.Count; }
                     Dispatcher.UIThread.Invoke(() => studio.JobChanged -= Watch);
                     Check($"progress: dry run {dryCount} updates up to {dryMax * 100:0} %; an MP3 cancelled after 1.5 s at {mp3Max * 100:0} % ({mp3Count} updates): {(stopped is null ? "stopped" : "not stopped")}",

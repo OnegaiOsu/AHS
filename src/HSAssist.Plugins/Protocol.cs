@@ -68,7 +68,7 @@ public static class Ops
     public const string OutputChanged = "outputChanged";
     /// <summary>Event: how far a bounce or render is (fraction 0..1).</summary>
     public const string Progress = "progress";
-    /// <summary>Stops the bounce or render running now (answered at once, on the pipe thread).</summary>
+    /// <summary>Stops a render by its name (<see cref="CancelRenderArgs"/>), whether it runs, waits or is still to come (answered at once, on the pipe thread).</summary>
     public const string CancelRender = "cancelRender";
     public const string LiveBounce = "liveBounce";
     public const string LiveRender = "liveRender";
@@ -299,7 +299,11 @@ public sealed record LiveBounceArgs(double From, double Seconds, string Output, 
 /// <summary>Plays an arrangement on a separate, offline live engine (its own instances) into a float WAV: the live side of the live versus export check.</summary>
 /// <param name="OnLive">Render on playback's own engine and plug-ins (playback stopped: its output is let go, and the next Play opens it), not a second set of instances.</param>
 /// <param name="SampleRate">The separate engine's rate, which the arrangement's audio files are at.</param>
-public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output, bool OnLive = false, int SampleRate = 48000);
+/// <param name="Name">What <see cref="Ops.CancelRender"/> calls it (null: it is not stopped).</param>
+public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output, bool OnLive = false, int SampleRate = 48000, string? Name = null);
+
+/// <summary>The render to stop, by its <see cref="LiveRenderArgs.Name"/>.</summary>
+public sealed record CancelRenderArgs(string Name);
 
 /// <summary>How long a render lets automated parameter values settle before its sound starts.</summary>
 public static class RenderSettle

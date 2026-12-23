@@ -355,13 +355,13 @@ public sealed class MainWindow : Window
     {
         if (_studio.Project is null) { _status.Say("No project is open."); return; }
         var mix = _studio.Mix();
-        var done = await _studio.RunJob("Exporting the MP3", (progress, _) =>
+        var done = await _studio.RunJob("Exporting the MP3", (progress, cancel) =>
         {
             void Report(double f) => progress.Report(f * 0.95);
             _studio.Engine.RenderProgress += Report;
-            try { return ((string Path, double Limited)?)_studio.ExportMp3(mix); }
+            try { return ((string Path, double Limited)?)_studio.ExportMp3(mix, cancel); }
             finally { _studio.Engine.RenderProgress -= Report; }
-        }, onCancel: _studio.Engine.CancelRender);
+        });
         if (done is { } r)
             _studio.Say($"MP3 written: {Path.GetFileName(r.Path)}{(r.Limited > 0 ? $" (limited {r.Limited:0.#} dB)" : "")}", info: true, reveal: r.Path);
     }
