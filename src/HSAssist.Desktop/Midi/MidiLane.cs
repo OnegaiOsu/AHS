@@ -1,3 +1,4 @@
+using Avalonia.Controls;
 using Avalonia.Input;
 using HSAssist.Core.Beats;
 using HSAssist.Desktop.Timeline;
@@ -14,7 +15,9 @@ namespace HSAssist.Desktop.Midi;
 /// </summary>
 public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, MidiStore store, string trackId) : SkiaControl
 {
-    private const float Header = 12, Edge = 6;
+    /// <summary>The strip on top of a clip, with its name.</summary>
+    internal const float Header = 12;
+    private const float Edge = 6;
     private (string Mode, MidiClip Original, double DownX, double DownTime, bool Moved, MidiClip Draft, bool Copy)? _drag;
 
     private MidiTrack? Track => store.Track(trackId);
@@ -58,7 +61,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 c.Save();
                 c.ClipRect(new SKRect(x0, 0, x1, h));
                 using var text = new SKPaint { Color = Paints.OnLane, IsAntialias = true };
-                c.DrawText($"{clip.Name ?? "Clip"}{(clip.Loop > 0 ? " · loop" : "")}", x0 + 4, 10, Paints.Small, text);
+                c.DrawText($"{clip.Name ?? "Clip"}{(clip.Loop > 0 ? " · loop" : "")}", Math.Max(x0, 0) + 4, 10, Paints.Small, text);      // a clip that began before the view keeps its name in it
                 int rows = Math.Max(1, high - low + 1);
                 float body2 = h - Header - 4;
                 using var note = new SKPaint();
@@ -96,8 +99,14 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         var point = e.GetCurrentPoint(this);
         double x = point.Position.X, t = view.Time(x);
         e.Handled = true;
-        if (!point.Properties.IsLeftButtonPressed) return;
         var clip = ClipAt(t);
+        if (point.Properties.IsRightButtonPressed && clip is not null)
+        {
+            Open(clip.Id);
+            ClipMenu(track, clip).Open(this);
+            return;
+        }
+        if (!point.Properties.IsLeftButtonPressed) return;
         if (e.ClickCount == 2 && clip is null)
         {
             // An empty bar: a one-bar clip there.
@@ -172,6 +181,42 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         store.SetClips(trackId, MidiStore.Place(track, d.Draft));
     }
 
+    /// <summary>A clip's menu (right-click): what its keys and the clip view do.</summary>
+    private ContextMenu ClipMenu(MidiTrack track, MidiClip clip)
+    {
+        MenuItem Item(string header, KeyGesture? key, Action act)
+        {
+            var item = new MenuItem { Header = header, InputGesture = key };
+            item.Click += (_, _) => act();
+            return item;
+        }
+        return new ContextMenu
+        {
+            ItemsSource = new[]
+            {
+                Item("Rename…", null, async () =>
+                {
+                    if (TopLevel.GetTopLevel(this) is not Window owner || await Prompt.Ask(owner, "Name of the clip", clip.Name ?? "") is not { } name) return;
+                    if (store.Clip(trackId, clip.Id) is not { } now) return;
+                    store.Checkpoint();
+                    store.SetClip(trackId, now with { Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim() });
+                }),
+                Item("Duplicate", new KeyGesture(Avalonia.Input.Key.D, KeyModifiers.Control), () => studio.Say(Duplicate(store, track, clip), info: true)),
+                Item("Delete", new KeyGesture(Avalonia.Input.Key.Delete), () => { store.Checkpoint(); store.SetClips(trackId, [.. (store.Track(trackId)?.Clips ?? []).Where(x => x.Id != clip.Id)]); }),
+            },
+        };
+    }
+
+    /// <summary>The clip once more, right after itself.</summary>
+    private static string Duplicate(MidiStore store, MidiTrack track, MidiClip clip)
+    {
+        var copy = clip with { Id = MidiStore.NewId(track), Start = clip.Start + clip.Length };
+        store.Checkpoint();
+        store.SetClips(track.Id, MidiStore.Place(track, copy));
+        store.Selected = (track.Id, copy.Id);
+        return "Clip duplicated.";
+    }
+
     // ---- Keys on the selected clip: Ctrl+C/X/V/D, Delete, Ctrl+E ------------------------------
 
     private static MidiClip? _clipboard;
@@ -195,13 +240,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
             case Avalonia.Input.Key.C when ctrl && clip is not null: _clipboard = clip; return "Clip copied.";
             case Avalonia.Input.Key.X when ctrl && clip is not null: _clipboard = clip; Edit([.. track.Clips!.Where(x => x.Id != clip.Id)]); return "Clip cut.";
             case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back when clip is not null: Edit([.. track.Clips!.Where(x => x.Id != clip.Id)]); return "";
-            case Avalonia.Input.Key.D when ctrl && clip is not null:
-            {
-                var copy = clip with { Id = MidiStore.NewId(track), Start = clip.Start + clip.Length };
-                Edit(MidiStore.Place(track, copy));
-                store.Selected = (trackId, copy.Id);
-                return "Clip duplicated.";
-            }
+            case Avalonia.Input.Key.D when ctrl && clip is not null: return Duplicate(store, track, clip);
             case Avalonia.Input.Key.V when ctrl && _clipboard is not null:
             {
                 var copy = _clipboard with { Id = MidiStore.NewId(track), Start = Math.Max(0, editing.SnapTime(startPoint)) };

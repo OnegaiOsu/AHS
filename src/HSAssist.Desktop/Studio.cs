@@ -194,6 +194,8 @@ public sealed class Studio : IDisposable
 
     /// <summary>The loop the engine plays while looping is on (null: no loop).</summary>
     public double[]? Loop { get; set; }
+    /// <summary>What a track is called in every message.</summary>
+    public string NameOf(string key) => Project is { } p ? TrackNames.Of(p, key) : key;
     /// <summary>Lanes left silent (muted, or not soloed).</summary>
     public List<string> Silenced { get; set; } = [];
     /// <summary>The switched-off tracks and whether any is soloed, for the export (it leaves out the first and ignores the second).</summary>
@@ -223,7 +225,16 @@ public sealed class Studio : IDisposable
     /// <summary>Stems heard with the song ("drums", "kit_kick", ...) and their levels (slider positions); muted until unmuted.</summary>
     public Dictionary<string, double> Stems { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>While playing, a browser sample heard in place of a lane's own (Enter keeps it, Esc goes back).</summary>
-    public TrialRef? Trial { get; set; }
+    public TrialRef? Trial
+    {
+        get => _trial;
+        set { if (_trial == value) return; _trial = value; TrialChanged?.Invoke(); }
+    }
+    private TrialRef? _trial;
+    /// <summary>Another sample is being tried, or none any more.</summary>
+    public event Action? TrialChanged;
+    /// <summary>The Song's own on/off switch (a stem that is on silences it too).</summary>
+    public bool SongMuted { get; set; }
     /// <summary>The listening level (the master fader).</summary>
     /// <summary>The listening level: Main's volume box (per project, saved with its levels).</summary>
     public double Master => LevelOf(GlobalKey, 1);
@@ -243,7 +254,7 @@ public sealed class Studio : IDisposable
                         .ToDictionary(l => l, l => Gain(Level(l, 1)), StringComparer.OrdinalIgnoreCase) ?? [];
         foreach (var g in groups) lanes[g.Key] = Gain(Level(g.Key, 1));
         // The global volume is the master (the song, the stems and Main); Main's volume is every lane's (the pattern bus).
-        return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), Gain(Level("song", 1)), Gain(Level(MainTrack.Id, 1)),
+        return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), SongMuted ? 0 : Gain(Level("song", 1)), Gain(Level(MainTrack.Id, 1)),
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans());
     }
 

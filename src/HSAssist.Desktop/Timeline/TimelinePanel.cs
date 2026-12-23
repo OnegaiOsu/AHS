@@ -126,6 +126,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _view.Changed += OnViewChanged;
         _tracks.SizeChanged += (_, e) => _view.SetWidth(e.NewSize.Width);
         studio.StatusChanged += OnStatus;
+        studio.TrialChanged += ShowTrial;
         // The stems' waveforms behind the lanes (G): their peaks load on a worker thread and redraw the lanes when they arrive.
         Editing.Overlay = new StemOverlay(Redraw);
         Editing.Changed += OnEditingChanged;
@@ -137,6 +138,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         AddHandler(PointerPressedEvent, (_, _) =>
         {
             _braceFocus = false;
+            _headPressed = false;
             // A click here ends typing elsewhere: the next key is a shortcut, not a letter in the browser's search.
             if (TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is TextBox) Focus();
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -160,6 +162,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     public void Dispose()
     {
         _studio.StatusChanged -= OnStatus;
+        _studio.TrialChanged -= ShowTrial;
         _studio.Midi.Changed -= Redraw;
         _view.Changed -= OnViewChanged;
         Editing.Changed -= OnEditingChanged;
@@ -189,6 +192,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _rows.Clear();
         _meters.Clear();
         _highlights.Clear();
+        _sampleNames.Clear();
         _curves.Clear();
         _automationHeads.Clear();
         Links.Clear();
@@ -204,6 +208,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             _studio.Stems.Clear();
             foreach (string stem in _heights.StemsOn) _studio.Stems[stem] = _studio.LevelOf($"stem:{stem}", 1);
             _studio.SongWithoutDrums = _heights.SongWithoutDrums;
+            _studio.SongMuted = _heights.SongMuted;
             Editing.Overlay!.Shown = _heights.ShowWaveforms;
             Editing.Armed.Clear(); Editing.Armed.UnionWith(_heights.Armed);
             Editing.Key = _heights.Key;
@@ -217,7 +222,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         int number = 0;
         _view.Duration = p.Mix.DurationSeconds;
         Editing.Overlay!.Reset(p);
-        AddRow("song", SongHead(), new WaveTrack(_studio, _view, Editing, () => (_studio.SongWithoutDrums ? Editing.Overlay.Row("nodrums") : null) ?? Editing.Overlay.Row(StemMap.Song), Look.Original), SongHeight);
+        AddRow("song", SongHead(), new WaveTrack(_studio, _view, Editing, () => (_studio.SongWithoutDrums ? Editing.Overlay.Row("nodrums") : null) ?? Editing.Overlay.Row(StemMap.Song), _studio.SongSilenced || _studio.SongMuted ? Look.LineStrong : Look.Original), SongHeight);
         AddStems(p);
         var groups = HSAssist.Server.TrackGroups.Load(p);
         // A track that was deleted leaves its group (a group with none left goes, with its devices).
@@ -242,7 +247,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         bool Grouped(string lane)
         {
             if (HSAssist.Server.TrackGroups.Of(groups, lane) is not { } g) return false;
-            if (shown.Add(g.Id)) AddRow(g.Key, GroupHead(g), new Border { Background = Look.SurfaceBrush }, 30);
+            if (shown.Add(g.Id)) AddRow(g.Key, GroupHead(g), g.Folded ? new GroupTrack(_studio, _view, Editing, g.Members) : new Border { Background = Look.SurfaceBrush }, 30);
             return g.Folded;
         }
         // Lanes and MIDI tracks as they were put, numbered from the top.
@@ -268,12 +273,29 @@ public sealed class TimelinePanel : Grid, IDisposable
         var (mainHead, mainTrack) = WithAutomation(MainTrack.Id, MainHead, new Border { Background = Look.SurfaceBrush });
         AddRow(MainTrack.Id, mainHead, mainTrack, 52, pinned: true);
         _start.IsVisible = p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0;
+        ShowTrial();
         if (tracksChanged) OnEditingChanged();      // what is silent now, to the engine and the export
     }
 
     /// <summary>The tracks and groups of the last rebuild (null: a project just opened), and the undo steps made by then.</summary>
     private HashSet<string>? _present;
     private int _stepsSeen;
+
+    /// <summary>Where each lane's head says what it plays: that text and the lane's name.</summary>
+    private readonly Dictionary<string, (TextBlock Sample, string Plays, TextBlock Name, string Called)> _sampleNames = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>A sample being tried stands on its lane's head until it is kept or dropped (beside the lane's name while automation has the place).</summary>
+    private void ShowTrial()
+    {
+        var trial = _studio.Trial;
+        foreach (var (lane, (sample, plays, name, called)) in _sampleNames)
+        {
+            string? tried = trial is not null && lane.Equals(trial.Lane, StringComparison.OrdinalIgnoreCase) ? Path.GetFileNameWithoutExtension(trial.Path) : null;
+            sample.Text = tried is null ? plays : $"Trying {tried}";
+            sample.Foreground = tried is null ? Look.MutedBrush : Look.AccentBrush;
+            name.Text = tried is null || sample.Parent is not null ? called : $"{called}: trying {tried}";
+        }
+    }
 
     private static string Capital(string id) => id.Length == 0 ? id : char.ToUpperInvariant(id[0]) + id[1..];
 
@@ -336,7 +358,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         (pinned ? _pinnedHeads : _heads).Children.Add(head);
         (pinned ? _pinnedTracks : _tracks).Children.Add(border);
         if (key is null) return;
-        bool NearEdge(PointerEventArgs e) => e.GetPosition(head).Y >= head.Bounds.Height - 5;
+        bool NearEdge(PointerEventArgs e) => e.GetPosition(head).Y >= head.Bounds.Height - 5 && !OnTarget(e.Source, head);
         head.AddHandler(PointerMovedEvent, (_, e) =>
         {
             if (_resizing is { } r && r.Row == row) { SetHeight(row, r.DownHeight + e.GetPosition(this).Y - r.DownY); return; }
@@ -418,6 +440,18 @@ public sealed class TimelinePanel : Grid, IDisposable
     }
 
     /// <summary>On one of a head's own controls (boxes, buttons, the colour strip, its resize edge): they keep their drags and clicks.</summary>
+    /// <summary>The style class of a head's switches: what is pressed is larger than what is drawn.</summary>
+    private const string TargetClass = "target";
+    /// <summary>The side of a switch's target.</summary>
+    internal const double TargetSize = 24;
+
+    private static bool OnTarget(object? source, Avalonia.Visual within)
+    {
+        for (var v = source as Avalonia.Visual; v is not null && v != within; v = v.GetVisualParent())
+            if (v is Border { Classes: var classes } && classes.Contains(TargetClass)) return true;
+        return false;
+    }
+
     private static bool OnControl(object? source, Avalonia.Visual within)
     {
         for (var v = source as Avalonia.Visual; v is not null && v != within; v = v.GetVisualParent())
@@ -530,6 +564,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void SelectOnPress(Control head, string key, TextBlock? renames = null) => head.PointerPressed += (_, e) =>
     {
         if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed) return;
+        _headPressed = true;
         if (e.ClickCount == 2 && e.KeyModifiers == KeyModifiers.None && !ReferenceEquals(e.Source, renames) && !OnControl(e.Source, head))
         {
             // A double-click beside the name and the controls: the detail view. Main and groups have only devices.
@@ -620,6 +655,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             _heights.Automation = [.. Editing.AutomationShown];
             _heights.StemsOn = [.. _studio.Stems.Keys];
             _heights.SongWithoutDrums = _studio.SongWithoutDrums;
+            _heights.SongMuted = _studio.SongMuted;
             _heights.ShowWaveforms = Editing.Overlay!.Shown;
             _heights.Armed = [.. Editing.Armed];
             _heights.Key = Editing.Key;
@@ -653,15 +689,10 @@ public sealed class TimelinePanel : Grid, IDisposable
         var instrument = HSAssist.Server.Chains.Read(p).Of(lane).Instrument;
         int notes = (track.Clips ?? []).Sum(c => Midi.MidiStore.Played(c).Count());
         var name = HeadName(track.Name);
-        name.DoubleTapped += async (_, _) =>
-        {
-            if (TopLevel.GetTopLevel(this) is not Window owner) return;
-            if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } n) { _studio.Midi.Rename(track.Id, n); Rebuild(); }
-        };
+        name.DoubleTapped += (_, _) => _ = Rename(lane);
         var colour = track.Colour is { } own && Color.TryParse(Look.Shown(own), out var parsed) ? new SolidColorBrush(parsed) : Look.MidiBrush;
         var activator = Chip(number.ToString(), !track.Muted, colour, "Track on/off", () => { _studio.Midi.Mute(track.Id); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(lane), Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane); Rebuild(); });
-        var remove = Chip("icon:close", false, Look.AccentBrush, "Remove track", () => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); });
         // Freeze: the instrument rendered to audio, which plays instead (lighter); again to unfreeze.
         var freeze = Chip("❄", track.Frozen, Look.AccentBrush, track.Frozen ? "Frozen: click to unfreeze" : "Freeze (render to audio)", async () =>
         {
@@ -671,7 +702,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         });
         // As a lane's head: number, S; volume and pan beside the instrument; clips and notes under it.
         void PickColour(Control at) => Swatches.Picker(hex => { _studio.Midi.SetColour(track.Id, hex); Rebuild(); }).ShowAt(at);
-        var head = HeadFrame(lane, colour, PickColour, Controls(activator, solo, freeze, remove), name,
+        var head = HeadFrame(lane, colour, PickColour, Switches(activator, solo, freeze), name,
             Line(Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins"), Volume(lane, 1), PanBox(lane)),
             Detail(track.Frozen ? $"frozen · {notes} notes (edits play after unfreezing)" : $"{track.Clips?.Count ?? 0} clips · {notes} notes"));
         SelectOnPress(head, lane, name);
@@ -680,13 +711,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             ItemsSource = new[]
             {
-                Item("Rename…", async () =>
-                {
-                    if (TopLevel.GetTopLevel(this) is not Window owner) return;
-                    if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } n) { _studio.Midi.Rename(track.Id, n); Rebuild(); }
-                }),
-                Item("Duplicate the track", () => { if (_studio.Midi.Duplicate(track.Id) is { } copy) { Editing.SelectedLane = Midi.MidiStore.LaneOf(copy.Id); _studio.Changed(); Rebuild(); } }),
-                Item("Remove the track", () => { _studio.Midi.Remove(track.Id); Editing.SelectedLane = null; Rebuild(); }),
+                Item("Rename…", () => _ = Rename(lane)),
+                Item("Duplicate", () => { if (_studio.Midi.Duplicate(track.Id) is { } copy) { Editing.SelectedLane = Midi.MidiStore.LaneOf(copy.Id); _studio.Changed(); Rebuild(); } }),
+                DeleteItem(lane),
             }.Concat(GroupItems(lane)).ToArray(),
         };
         return head;
@@ -709,7 +736,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         foreach (string name in names)
         {
             bool on = _studio.Stems.ContainsKey(name);
-            var unmute = Chip(on ? "On" : "Off", on, Look.AccentBrush, on ? "On (mutes the song)" : "Off", () =>
+            var unmute = Chip("icon:hear", on, Look.OriginalBrush, on ? "Stem on/off (on: the song is silent)" : "Stem on/off", () =>
             {
                 if (!_studio.Stems.Remove(name)) _studio.Stems[name] = _studio.LevelOf($"stem:{name}", 1);
                 _studio.ApplyMix();
@@ -719,8 +746,8 @@ public sealed class TimelinePanel : Grid, IDisposable
             var fader = new DragBox(DragBox.DbOf(_studio.LevelOf($"stem:{name}", 1)), DragBox.Floor, 6, 0, 0.4, DragBox.Db, DragBox.VolumeFill, "Volume") { IsEnabled = on };
             fader.Changed += db => { if (_studio.Stems.ContainsKey(name)) { _studio.Stems[name] = DragBox.LevelOf(db); _studio.ApplyMix(); } };
             fader.Committed += db => _studio.SetLevel($"stem:{name}", DragBox.LevelOf(db));
-            string label = name == "drums" ? "Drum stem" : $"{Capital(name[4..])} stem";
-            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Controls(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
+            string label = HSAssist.Server.TrackNames.OfStem(name);
+            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Switches(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
             head.Background = Look.SurfaceBrush;
             AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, Editing, () => Editing.Overlay!.Row(name), on ? Look.Original : Look.LineStrong), 52);
         }
@@ -740,11 +767,19 @@ public sealed class TimelinePanel : Grid, IDisposable
                 _studio.ApplyMix();
                 Rebuild();
             });
+        // On and off as a track's number: a stem that is on silences the song, and a click then takes the stems off.
+        bool heard = !_studio.SongSilenced && !_studio.SongMuted;
+        var mute = Chip("icon:hear", heard, Look.OriginalBrush, _studio.SongSilenced ? "Silent while a stem is on (click: stems off, song on)" : "Song on/off", () =>
+        {
+            if (_studio.SongSilenced) { _studio.Stems.Clear(); _studio.SongMuted = false; }
+            else _studio.SongMuted = !_studio.SongMuted;
+            _studio.ApplyMix();
+            Rebuild();
+        });
         Control second = _studio.SongSilenced
             ? Detail("silent while a stem is on")
             : Line(null, Volume("song", 1), PanBox("song"));
-        var head = HeadFrame("song", Look.OriginalBrush, null, Controls(stem), HeadName(_studio.SongWithoutDrums ? "Song (no drums)" : "Song"), second, null, selectable: false);
-        if (_studio.SongSilenced) head.Opacity = 0.6;
+        var head = HeadFrame("song", Look.OriginalBrush, null, Switches(mute, stem), HeadName(_studio.SongWithoutDrums ? "Song (no drums)" : "Song"), second, null, selectable: false);
         return head;
     }
 
@@ -754,6 +789,14 @@ public sealed class TimelinePanel : Grid, IDisposable
         var head = HeadFrame(MainTrack.Id, Look.PlayheadBrush, null, null, HeadName("Main"), Line(Detail("master"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
         ToolTip.SetTip(head, "Main: all tracks");
         SelectOnPress(head, MainTrack.Id);
+        head.ContextMenu = new ContextMenu
+        {
+            ItemsSource = new[]
+            {
+                Item("Show devices", () => { Editing.SelectedLane = MainTrack.Id; Editing.AskDetail(true); }),
+                Item(Editing.AutomationShown.Contains(MainTrack.Id) ? "Hide automation" : "Show automation", () => { Editing.SelectedLane = MainTrack.Id; ToggleAutomation(MainTrack.Id); }),
+            },
+        };
         return head;
     }
 
@@ -790,7 +833,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (_studio.Project is null) return;
         var file = Links.File();
         if (!file.Has(lane, parameter)) return;
-        Links.Bind(box, lane, AutomationFile.KeyOf(lane, parameter), $"{Capital(lane)} {parameter.ToString().ToLowerInvariant()}", (f, t) =>
+        Links.Bind(box, lane, AutomationFile.KeyOf(lane, parameter), $"{_studio.NameOf(lane)} {parameter.ToString().ToLowerInvariant()}", (f, t) =>
         {
             var values = f.At(lane, t);
             return parameter == AutomationParameter.Volume
@@ -884,13 +927,13 @@ public sealed class TimelinePanel : Grid, IDisposable
         pick.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
-            if (await KeyPicker.Ask(owner, lane, RecordKeyOf(lane, number)) is { } chosen)
+            if (await KeyPicker.Ask(owner, _studio.NameOf(lane), RecordKeyOf(lane, number)) is { } chosen)
             {
                 foreach (var other in Editing.RecordKeys.Where(kv => kv.Value == chosen && kv.Key != lane).Select(kv => kv.Key).ToList()) Editing.RecordKeys.Remove(other);
                 Editing.RecordKeys[lane] = chosen;
                 SaveHeightsSoon();
                 Rebuild();
-                Say($"{lane} records with {KeyName(chosen)}.");
+                Say($"{_studio.NameOf(lane)} records with {KeyName(chosen)}.");
             }
         };
         chip.ContextMenu = new ContextMenu { ItemsSource = new[] { pick } };
@@ -939,19 +982,12 @@ public sealed class TimelinePanel : Grid, IDisposable
             Rebuild();
         }
         string arrow = group.Folded ? "fold-shut" : "fold-open";
-        var fold = new Button { Content = Icons.Get(arrow), Background = Brushes.Transparent, BorderThickness = new Thickness(0), Padding = new Thickness(2, 0) };
-        ToolTip.SetTip(fold, group.Folded ? "Unfold" : "Fold");
-        fold.Click += (_, _) => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList());
+        var fold = Target(Icons.Get(arrow, 12), group.Folded ? "Unfold" : "Fold", () => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList()));
         int devices = HSAssist.Server.Chains.Read(p).Of(group.Key).Devices.Count;
         var name = HeadName($"{group.Name} ({group.Members.Count}){(devices > 0 ? $" · {devices} fx" : "")}");
-        name.DoubleTapped += async (_, _) =>
-        {
-            if (TopLevel.GetTopLevel(this) is not Window owner) return;
-            if (await Prompt.Ask(owner, "Name of the group", group.Name) is { Length: > 0 } n) Save(gs => gs.Select(g => g.Id == group.Id ? g with { Name = n } : g).ToList());
-        };
-        var mute = Chip("G", !Editing.Muted.Contains(group.Key), Look.AccentBrush, "Group on/off (all its tracks)", () => { Editing.Toggle(Editing.Muted, group.Key); Rebuild(); });
+        name.DoubleTapped += (_, _) => _ = Rename(group.Key);
+        var mute = Chip("icon:hear", !Editing.Muted.Contains(group.Key), Look.OriginalBrush, "Group on/off (all its tracks)", () => { Editing.Toggle(Editing.Muted, group.Key); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(group.Key), Look.AccentBrush, "Solo the group", () => { Editing.Toggle(Editing.Soloed, group.Key); Rebuild(); });
-        var ungroup = Chip("icon:close", false, Look.AccentBrush, "Ungroup (the tracks stay)", () => Save(gs => gs.Where(g => g.Id != group.Id).ToList()));
         var head = new DockPanel();
         // Pressing the head selects the group: its devices show below, and a device added goes to it.
         SelectOnPress(head, group.Key, name);
@@ -959,18 +995,21 @@ public sealed class TimelinePanel : Grid, IDisposable
         _meters[group.Key] = meter;
         DockPanel.SetDock(meter, Dock.Right);
         head.Children.Add(meter);
-        var line = new DockPanel { Margin = new Thickness(4, 2) };
+        var line = new DockPanel { Margin = new Thickness(3, 2) };
         DockPanel.SetDock(fold, Dock.Left);
         line.Children.Add(fold);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(Volume(group.Key, 1));
-        right.Children.Add(Controls(mute, solo, ungroup));
+        right.Children.Add(Switches(mute, solo));
         DockPanel.SetDock(right, Dock.Right);
         line.Children.Add(right);
         line.Children.Add(name);
         head.Children.Add(line);
         // A group has no colour of its own: a neutral light grey stands for it.
-        Highlighted(group.Key, brush => head.Background = brush, line, name, Look.OriginalBrush, ink => fold.Content = ink is null ? Icons.Get(arrow) : Icons.Get(arrow, 16, ink));
+        Highlighted(group.Key, brush => head.Background = brush, line, name, Look.OriginalBrush, ink => fold.Child = Icons.Get(arrow, 12, ink));
+        var ungroup = Item("Ungroup", () => DeleteTracks([group.Key]));
+        ungroup.InputGesture = new KeyGesture(Avalonia.Input.Key.G, KeyModifiers.Control | KeyModifiers.Shift);
+        head.ContextMenu = new ContextMenu { ItemsSource = new[] { Item("Rename…", () => _ = Rename(group.Key)), ungroup } };
         return new Border { Child = head, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1) };
     }
 
@@ -980,9 +1019,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         var p = _studio.Project!;
         var groups = HSAssist.Server.TrackGroups.Load(p);
         var own = HSAssist.Server.TrackGroups.Of(groups, lane);
-        var group = Item("Group this track", () => Group(Dragged(lane)));
+        var group = Item("Group", () => Group(Dragged(lane)));
         // Its text as the menu opens: what is selected then.
-        group.AttachedToVisualTree += (_, _) => group.Header = Dragged(lane).Count is > 1 and var n ? $"Group the {n} selected" : "Group this track";
+        group.AttachedToVisualTree += (_, _) => group.Header = Dragged(lane).Count is > 1 and var n ? $"Group the {n} selected" : "Group";
         group.InputGesture = new KeyGesture(Avalonia.Input.Key.G, KeyModifiers.Control);
         void Into(string groupId)
         {
@@ -1025,6 +1064,20 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private static TextBlock Detail(string text) => new() { Text = text, FontSize = 11, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis };
 
+    /// <summary>A head's switches side by side: their targets touch and do not overlap.</summary>
+    private static StackPanel Switches(params Control[] targets) { var s = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center }; foreach (var t in targets) s.Children.Add(t); return s; }
+
+    /// <summary>Something small to click, in the middle of a target of at least <see cref="TargetSize"/> each way.</summary>
+    private static Border Target(Control drawn, string tip, Action click)
+    {
+        var target = new Border { MinWidth = TargetSize, Height = TargetSize, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), Child = drawn, Classes = { TargetClass } };
+        drawn.HorizontalAlignment = HorizontalAlignment.Center;
+        drawn.VerticalAlignment = VerticalAlignment.Center;
+        ToolTip.SetTip(target, tip);
+        target.PointerPressed += (_, e) => { if (e.GetCurrentPoint(target).Properties.IsLeftButtonPressed) { click(); e.Handled = true; } };
+        return target;
+    }
+
     private static StackPanel Controls(params Control[] chips) { var s = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, VerticalAlignment = VerticalAlignment.Center }; foreach (var c in chips) s.Children.Add(c); return s; }
 
     /// <summary>A flat head button (Live's track activator and solo): lit in <paramref name="lit"/> when on.</summary>
@@ -1040,12 +1093,10 @@ public sealed class TimelinePanel : Grid, IDisposable
         var chip = new Border
         {
             MinWidth = 20, Height = 17, Padding = new Thickness(5, 0), CornerRadius = new CornerRadius(2),
-            Background = on ? lit : Look.FieldBrush, BorderBrush = Look.FieldLineBrush, BorderThickness = new Thickness(1), Cursor = new Cursor(StandardCursorType.Hand),
+            Background = on ? lit : Look.FieldBrush, BorderBrush = Look.FieldLineBrush, BorderThickness = new Thickness(1), Margin = new Thickness(2, 0),
             Child = child,
         };
-        ToolTip.SetTip(chip, tip);
-        chip.PointerPressed += (_, e) => { if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) { click(); e.Handled = true; } };
-        return chip;
+        return Target(chip, tip, click);
     }
 
     /// <summary>
@@ -1061,13 +1112,16 @@ public sealed class TimelinePanel : Grid, IDisposable
             ToolTip.SetTip(strip, "Colour");
             strip.PointerPressed += (_, e) => { pickColour(strip); e.Handled = true; };
         }
-        var top = new DockPanel { Height = 18 };
+        // The name's line is as high as its switches' targets; what is filled when the track is selected is lower.
+        var fill = new Panel { Height = 18, VerticalAlignment = VerticalAlignment.Center };
+        var top = new DockPanel();
+        var first = new Panel { Height = TargetSize, Margin = new Thickness(0, 0, 0, -3), Children = { fill, top } };
         if (controls is not null) { DockPanel.SetDock(controls, Dock.Right); top.Children.Add(controls); }
         Action<IBrush?>? arrow = null;
-        if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); arrow = ink => fold.Child = Icons.Get(Folded(key) ? "fold-shut" : "fold-open", 10, ink ?? Look.MutedBrush); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); }
-        else if (selectable) (top.Margin, name.Margin) = (new Thickness(-4, 0, 0, 0), new Thickness(4, 0, 0, 0));      // the fill starts a little before the name
+        if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); arrow = ink => fold.Child = Icons.Get(Folded(key) ? "fold-shut" : "fold-open", 10, ink ?? Look.MutedBrush); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); top.Margin = new Thickness(-5, 0, 0, 0); }
+        else if (selectable) fill.Margin = new Thickness(-4, 0, 0, 0);      // the fill starts a little before the name
         top.Children.Add(name);
-        var lines = new StackPanel { Margin = new Thickness(8, 4, 6, 4), Spacing = 3, VerticalAlignment = VerticalAlignment.Top, Children = { top } };
+        var lines = new StackPanel { Margin = new Thickness(8, 1, 6, 4), Spacing = 3, VerticalAlignment = VerticalAlignment.Top, Children = { first } };
         // With its automation shown, the choosers are where the sample or instrument is named, beside the volume and pan.
         var choosers = _automationHeads.GetValueOrDefault(key);
         if (choosers is not null && second is DockPanel line)
@@ -1100,7 +1154,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             Background = Look.RaisedBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 1), Child = grid,
         };
-        if (selectable) Highlighted(key, brush => head.Background = brush, top, name, colour, arrow);
+        if (selectable) Highlighted(key, brush => head.Background = brush, fill, name, colour, arrow);
         // Lines that no longer fit are hidden, not squeezed.
         head.SizeChanged += (_, e) =>
         {
@@ -1121,19 +1175,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private Border FoldButton(string key)
     {
         bool folded = Folded(key);
-        var button = new Border
-        {
-            Width = 14, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), VerticalAlignment = VerticalAlignment.Center,
-            Child = Icons.Get(folded ? "fold-shut" : "fold-open", 10, Look.MutedBrush),
-        };
-        ToolTip.SetTip(button, folded ? "Unfold" : "Fold");
-        button.PointerPressed += (_, e) =>
-        {
-            if (!e.GetCurrentPoint(button).Properties.IsLeftButtonPressed) return;
-            e.Handled = true;
-            ToggleFold(key);
-        };
-        return button;
+        return Target(Icons.Get(folded ? "fold-shut" : "fold-open", 10, Look.MutedBrush), folded ? "Unfold" : "Fold", () => ToggleFold(key));
     }
 
     private readonly Dictionary<string, double> _unfolded = new(StringComparer.OrdinalIgnoreCase);
@@ -1171,19 +1213,20 @@ public sealed class TimelinePanel : Grid, IDisposable
         ToolTip.SetTip(detail, sample ?? "Drop a .wav here");
         void PickColour(Control at) => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(at);
         // As Live's head: number, S and arm on the name's line; volume and pan under them, the sample beside.
-        var laneName = HeadName(lane.Name ?? Capital(lane.Id));
-        laneName.DoubleTapped += (_, _) => _ = Rename(lane);       // as a MIDI track's name
-        var head = HeadFrame(lane.Id, colour, PickColour, Controls(activator, solo, Arm(lane.Id, number)), laneName,
+        var laneName = HeadName(HSAssist.Server.TrackNames.Of(lane));
+        laneName.DoubleTapped += (_, _) => _ = Rename(lane.Id);       // as a MIDI track's name
+        var head = HeadFrame(lane.Id, colour, PickColour, Switches(activator, solo, Arm(lane.Id, number)), laneName,
                              Line(detail, Volume(lane.Id, 1), PanBox(lane.Id)), null);
+        _sampleNames[lane.Id] = (detail, detail.Text!, laneName, laneName.Text!);
         SelectOnPress(head, lane.Id, laneName);
         head.ContextMenu = new ContextMenu
         {
             ItemsSource = new[]
             {
-                Item("Rename…", () => _ = Rename(lane)),
+                Item("Rename…", () => _ = Rename(lane.Id)),
                 Item("Sample…", () => _ = PickSample(lane.Id)),
-                Item("Duplicate the lane", () => Run(p2 => { string copy = p2.DuplicateInstrument(lane.Id); HSAssist.Server.LaneCopy.Copy(p2, lane.Id, copy); Editing.SelectedLane = copy; })),
-                Item("Remove the lane", () => Run(p2 => p2.RemoveInstrument(lane.Id))),
+                Item("Duplicate", () => Run(p2 => { string copy = p2.DuplicateInstrument(lane.Id); HSAssist.Server.LaneCopy.Copy(p2, lane.Id, copy); Editing.SelectedLane = copy; })),
+                DeleteItem(lane.Id),
             }.Concat(GroupItems(lane.Id)).ToArray(),
         };
         DragDrop.SetAllowDrop(head, true);
@@ -1212,11 +1255,66 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void Say(string message) { if (message.Length > 0) _studio.Say(message, info: true); }
 
-    private async Task Rename(InstrumentEntry lane)
+    /// <summary>A lane, MIDI track or group renamed (a lane without a name has its sound's).</summary>
+    private async Task Rename(string key)
     {
-        if (TopLevel.GetTopLevel(this) is not Window owner) return;
-        string? name = await Prompt.Ask(owner, $"Name for this {lane.Type} lane (empty: the type's name)", lane.Name ?? "");
-        if (name is not null) Run(p => p.SetInstrument(lane.Id, string.IsNullOrWhiteSpace(name) ? null : name, lane.Note));
+        if (TopLevel.GetTopLevel(this) is not Window owner || _studio.Project is not { } p) return;
+        if (p.Lanes.FirstOrDefault(l => l.Id.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } lane)
+        {
+            string? name = await Prompt.Ask(owner, $"Name of the lane (empty: {HSAssist.Server.TrackNames.OfId(lane.Id)})", lane.Name ?? "");
+            if (name is not null) Run(p2 => p2.SetInstrument(lane.Id, string.IsNullOrWhiteSpace(name) ? null : name, lane.Note));
+        }
+        else if (Midi.MidiStore.TrackOf(key) is { } id && _studio.Midi.Track(id) is { } track)
+        {
+            if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } name) { _studio.Midi.Rename(id, name); Rebuild(); }
+        }
+        else if (HSAssist.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == key) is { } group)
+        {
+            if (await Prompt.Ask(owner, "Name of the group", group.Name) is not { Length: > 0 } name) return;
+            HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g.Key == key ? g with { Name = name } : g)]);
+            _studio.Changed();
+            Rebuild();
+        }
+    }
+
+    // ---- Deleting tracks -----------------------------------------------------------------------------
+
+    /// <summary>The last press was on a track's head: Delete is then for the track. A press anywhere else in the arrangement ends it.</summary>
+    private bool _headPressed;
+
+    private MenuItem DeleteItem(string key)
+    {
+        var item = Item("Delete", () => DeleteTracks(Dragged(key)));
+        item.AttachedToVisualTree += (_, _) => item.Header = Dragged(key).Count is > 1 and var n ? $"Delete the {n} selected" : "Delete";
+        item.InputGesture = new KeyGesture(Avalonia.Input.Key.Delete);
+        return item;
+    }
+
+    /// <summary>Lanes and MIDI tracks deleted, groups taken apart (their tracks stay): one undo step.</summary>
+    public void DeleteTracks(IReadOnlyCollection<string> keys)
+    {
+        if (_studio.Project is not { } p) return;
+        var groups = HSAssist.Server.TrackGroups.Load(p).Where(g => keys.Contains(g.Key)).ToList();
+        var lanes = p.Instruments.Where(l => keys.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList();
+        var midi = _studio.Midi.Tracks.Where(t => keys.Contains(Midi.MidiStore.LaneOf(t.Id), StringComparer.OrdinalIgnoreCase)).ToList();
+        if (groups.Count + lanes.Count + midi.Count == 0) return;
+        var gone = lanes.Select(_studio.NameOf).Concat(midi.Select(t => t.Name)).ToList();
+        _headPressed = false;
+        _studio.History.Join(() =>
+        {
+            if (groups.Count > 0) HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Where(g => groups.All(x => x.Id != g.Id))]);
+            foreach (string lane in lanes) p.RemoveInstrument(lane);
+            foreach (var track in midi) _studio.Midi.Remove(track.Id);
+        });
+        Editing.SelectedLane = gone.Count == 0 ? groups[0].Members[0] : null;
+        _studio.Changed();
+        OnEditingChanged();
+        Rebuild();
+        Say(string.Join(" ", new[]
+        {
+            gone.Count == 0 ? "" : $"{(gone.Count > 3 ? $"{gone.Count} tracks" : string.Join(", ", gone))} deleted (Ctrl+Z brings {(gone.Count == 1 ? "it" : "them")} back).",
+            groups.Count == 0 ? "" : $"{string.Join(", ", groups.Select(g => g.Name))} ungrouped.",
+        }.Where(s => s.Length > 0)));
     }
 
     private async Task PickSample(string lane)
@@ -1224,7 +1322,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (TopLevel.GetTopLevel(this) is not { } top) return;
         var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = $"Sample for {lane}", AllowMultiple = false,
+            Title = $"Sample for {_studio.NameOf(lane)}", AllowMultiple = false,
             FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }],
         });
         if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Run(p => p.SetLaneSamples(lane, [path]));
@@ -1476,7 +1574,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             int added = p.AddTake(take);
             _studio.Changed();
-            Say($"Recorded {added} hit{(added == 1 ? "" : "s")} on {string.Join(", ", take.Keys)} (one undo step; Ctrl+U quantises).");
+            Say($"Recorded {added} hit{(added == 1 ? "" : "s")} on {string.Join(", ", take.Keys.Select(_studio.NameOf))} (one undo step; Ctrl+U quantises).");
         }
         catch (ArgumentException e) { _studio.Say(e.Message); }
         Redraw();
@@ -1632,6 +1730,12 @@ public sealed class TimelinePanel : Grid, IDisposable
         Rebuild();
     }
 
+    private void ToggleAutomation(string lane)
+    {
+        if (!Editing.AutomationShown.Remove(lane)) Editing.AutomationShown.Add(lane);
+        Rebuild();
+    }
+
     // ---- Keys ----------------------------------------------------------------------------------
 
     /// <summary>The arrangement's keys (Live's where it has them). Returns false for a key it does not use.</summary>
@@ -1675,7 +1779,8 @@ public sealed class TimelinePanel : Grid, IDisposable
                 return true;
             case Avalonia.Input.Key.A when ctrl: Editing.SelectAll(); return true;
             case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back:
-                Say(Editing.Delete());
+                if (_headPressed && Editing.Selection is null && Editing.HitsToCheck.Count == 0) DeleteTracks(Editing.SelectedTracks);
+                else Say(Editing.Delete());
                 return true;
             case Avalonia.Input.Key.G when ctrl && shift: UngroupSelected(); return true;
             case Avalonia.Input.Key.G when ctrl: GroupSelected(); return true;
@@ -1697,13 +1802,12 @@ public sealed class TimelinePanel : Grid, IDisposable
                     Say("Select a track first.");
                     return true;
                 }
-                if (!Editing.AutomationShown.Remove(focused)) Editing.AutomationShown.Add(focused);
-                Rebuild();
+                ToggleAutomation(focused);
                 return true;
             }
             case Avalonia.Input.Key.B when !ctrl:
                 Editing.DrawMode = !Editing.DrawMode;
-                Say($"Draw mode {(Editing.DrawMode ? "on: click a lane to add or remove a hit, drag to fill the grid" : "off")}");
+                Say($"Draw mode {(Editing.DrawMode ? "on: click a lane to add or delete a hit, drag to fill the grid" : "off")}");
                 return true;
             case Avalonia.Input.Key.T when ctrl && shift:
             {
@@ -1716,7 +1820,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             case Avalonia.Input.Key.E when ctrl: SplitSection(); return true;
             case Avalonia.Input.Key.U when ctrl: Quantise(); return true;
             case Avalonia.Input.Key.R when ctrl && !shift:
-                if (_studio.Project?.Lanes.FirstOrDefault(i => string.Equals(i.Id, Editing.SelectedLane, StringComparison.OrdinalIgnoreCase)) is { } lane) _ = Rename(lane);
+                if (Editing.SelectedLane is { } named) _ = Rename(named);
                 return true;
             case Avalonia.Input.Key.Z when !ctrl: ZoomToSelection(); return true;
             case Avalonia.Input.Key.X when !ctrl:

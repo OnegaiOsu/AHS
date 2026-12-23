@@ -247,7 +247,7 @@ public sealed class ExportDialog : Window
 
         // ---- Lanes: a table, one row per lane and MIDI track ----
         static TextBlock Header(string text) => new() { Text = text, FontSize = 11, Foreground = Look.FaintBrush };
-        var laneRows = new List<Control> { TableRow(Header("Lane"), Header("Hits"), Header("Sample set"), Header("Sound"), Header("Plays")) };
+        var laneRows = new List<Control> { TableRow(Header("Track"), Header("Hits"), Header("Sample set"), Header("Sound"), Header("Plays")) };
         foreach (var lane in p.Lanes)
         {
             var slot = OsuEndpoints.SlotFor(p, s, lane.Id);
@@ -260,7 +260,7 @@ public sealed class ExportDialog : Window
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
             if (_studio.Mutes.Muted.Contains(lane.Id)) sample = "muted (skipped)";
             var sk = Timeline.Paints.Of(lane);
-            laneRows.Add(TableRow(Named(lane.Name ?? lane.Id, Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound,
+            laneRows.Add(TableRow(Named(TrackNames.Of(lane), Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound,
                                   new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = 11, Foreground = sample.Length == 0 ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
         }
 
@@ -278,7 +278,7 @@ public sealed class ExportDialog : Window
             laneRows.Add(TableRow(Named(track.Name, Look.MidiDefault), Column($"{MidiTracks.Played(track).Count} notes"), set, sound,
                                   new TextBlock { Text = what, FontSize = 11, Foreground = instrument is null || track.Muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
         }
-        _root.Children.Add(Card("Lanes", "Hits at one moment are mixed into one file. Higher lanes pick the sample set.", [.. laneRows]));
+        _root.Children.Add(Card("Tracks", "Hits at one moment are mixed into one file. Higher tracks pick the sample set.", [.. laneRows]));
 
         // ---- Options ----
         var mode = new ComboBox

@@ -278,7 +278,7 @@ public sealed class Editing(Studio studio, TimelineView view)
         if (Selection is not { } s) return "Select a time range first.";
         _clipboard = (s.Length, HitsIn(Lanes, s, 0));
         _automationClipboard = AutomationIn(Lanes, s);
-        return $"Copied {Count(_clipboard.Value.Lanes)} hits from {_clipboard.Value.Lanes.Count} lane(s){AutomationNote(_automationClipboard?.CurveCount ?? 0)}.";
+        return $"Copied {Count(_clipboard.Value.Lanes)} hits from {_clipboard.Value.Lanes.Count} lane{(_clipboard.Value.Lanes.Count == 1 ? "" : "s")}{AutomationNote(_automationClipboard?.CurveCount ?? 0)}.";
     }
 
     public string Cut()
@@ -330,9 +330,9 @@ public sealed class Editing(Studio studio, TimelineView view)
                 if (studio.Midi.Duplicate(track) is not { } twinTrack) return "";
                 SelectedLane = Midi.MidiStore.LaneOf(twinTrack.Id);
                 studio.Changed();
-                return $"Duplicated the MIDI track as {twinTrack.Name}.";
+                return $"Duplicated {studio.NameOf(lane)} as {twinTrack.Name}.";
             }
-            return Edit(p => { string twin = p.DuplicateInstrument(lane); LaneCopy.Copy(p, lane, twin); SelectedLane = twin; return $"Duplicated {lane} as {twin}."; });
+            return Edit(p => { string twin = p.DuplicateInstrument(lane); LaneCopy.Copy(p, lane, twin); SelectedLane = twin; return $"Duplicated {TrackNames.Of(p, lane)} as {TrackNames.Of(p, twin)}."; });
         }
         var copy = HitsIn(Lanes, s, s.End);
         var automation = AutomationIn(Lanes, s);
@@ -354,7 +354,7 @@ public sealed class Editing(Studio studio, TimelineView view)
         return message;
     }
 
-    public string AddHits(string lane, IReadOnlyList<double> times) => Edit(p => { p.AddHits(lane, times); return $"Drew {times.Count} {lane} hits."; });
+    public string AddHits(string lane, IReadOnlyList<double> times) => Edit(p => { p.AddHits(lane, times); return $"Drew {times.Count} hits on {TrackNames.Of(p, lane)}."; });
     public string AddHit(string lane, double t) => Edit(p => { p.AddHit(lane, SnapTime(t)); return ""; });
     public string RemoveHit(string lane, double time) => Edit(p => { p.RejectHit(lane, time); return ""; });
     public string MoveHit(string lane, double from, double to, bool copy)

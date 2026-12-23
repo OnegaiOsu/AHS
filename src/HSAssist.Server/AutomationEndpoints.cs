@@ -111,7 +111,7 @@ public static class AutomationEndpoints
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");
         else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");
         foreach (var lane in lanes.Where(l => l.Sounds > 24))
-            warnings.Add($"{lane.Lane}: {lane.Sounds} distinct sounds; a coarser pan, pitch or plug-in parameter step would need fewer files");
+            warnings.Add($"{TrackNames.Of(p, lane.Lane)}: {lane.Sounds} distinct sounds; a coarser pan, pitch or plug-in parameter step would need fewer files");
         return new AutomationBudget(lanes, moments, indices, sampleFiles, layers.Count, warnings);
     }
 }

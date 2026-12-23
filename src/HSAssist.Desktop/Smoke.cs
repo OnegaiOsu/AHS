@@ -1700,7 +1700,7 @@ public static class Smoke
                 await Settle();
 
                 // Clearing, each one undo.
-                foreach (string clear in new[] { "Clear envelope", $"Clear all envelopes of {large.Name}", "Clear all envelopes of this track" })
+                foreach (string clear in new[] { "Delete automation", $"Delete all automation of {large.Name}", "Delete all automation of this track" })
                 {
                     studio.History.Commit();
                     await Settle(500);
@@ -1708,8 +1708,8 @@ public static class Smoke
                     var item = timeline.AutomationHeadOf(lane)!.Menu().OfType<Avalonia.Controls.MenuItem>().First(m => (string?)m.Tag == clear);
                     item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.MenuItem.ClickEvent));
                     await Settle();
-                    bool gone = !Now().HasDevice(lane, key) && (clear != "Clear all envelopes of this track" || !Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume) && !Now().Devices.ContainsKey(lane));
-                    bool kept = clear == "Clear all envelopes of this track" || Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume);
+                    bool gone = !Now().HasDevice(lane, key) && (clear != "Delete all automation of this track" || !Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume) && !Now().Devices.ContainsKey(lane));
+                    bool kept = clear == "Delete all automation of this track" || Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume);
                     studio.Undo();
                     view.Refresh();
                     await Settle();

@@ -292,7 +292,7 @@ public static class OsuEndpoints
         {
             if (mutes?.Muted.Contains(lane.Key, StringComparer.OrdinalIgnoreCase) == true)
             {
-                notes.Add(new("lane-muted", $"{lane.Key} is switched off, so its {lane.Count()} hits are not exported."));
+                notes.Add(new("lane-muted", $"{TrackNames.Of(p, lane.Key)} is switched off, so its {lane.Count()} hits are not exported."));
                 continue;
             }
             var slot = SlotOf(p, settings, lane.Key);
@@ -516,7 +516,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     {
         foreach (var (laneId, chain) in _chains.Lanes)
             foreach (var missing in chain.Missing)
-                notes.Add(new("plugin-missing", $"{laneId}: {missing.Name} is not installed on this computer ({missing.Path}); {(laneId.StartsWith("group:", StringComparison.Ordinal) ? "the group's tracks are" : laneId == Playback.MainTrack.Id ? "every lane is" : "the lane is")} exported without it."));
+                notes.Add(new("plugin-missing", $"{TrackNames.Of(p, laneId)}: {missing.Name} is not installed on this computer ({missing.Path}); {(laneId.StartsWith("group:", StringComparison.Ordinal) ? "the group's tracks are" : laneId == Playback.MainTrack.Id ? "every lane is" : "the lane is")} exported without it."));
     }
 
     /// <summary>
@@ -535,7 +535,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
             ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
             : () =>
             {
-                var renderer = ChainEndpoints.Renderer(plugins, lane, Of(lane).Chain, _rules, Path.Combine(_bounces, "tmp"), notes, automation, ChainEndpoints.MusicalAt(p, time).Bpm);
+                var renderer = ChainEndpoints.Renderer(plugins, TrackNames.Of(p, lane), Of(lane).Chain, _rules, Path.Combine(_bounces, "tmp"), notes, automation, ChainEndpoints.MusicalAt(p, time).Bpm);
                 return SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, renderer);
             };
         return _sounds[id] = (path, render);

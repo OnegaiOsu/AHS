@@ -24,7 +24,7 @@ public static class MidiImportDialog
         int lanesFound = drums is null ? 0 : drums.Notes.Select(n => MidiImport.DrumType(n.Pitch)).Where(t => t is not null).Distinct().Count(t => laneTypes.Contains(t!) || t == "clap" && laneTypes.Contains("snare"));
         var drumHits = new CheckBox
         {
-            Content = drums is null ? "No drum channel" : $"Drums (ch 10) onto lanes ({lanesFound} matched)",
+            Content = drums is null ? "No drum channel" : $"Drums (ch 10) onto drum lanes ({lanesFound} matched)",
             IsChecked = drums is not null, IsEnabled = drums is not null,
         };
         var beats = new RadioButton { GroupName = "time", Content = "Beats on the song's grid", IsChecked = true };

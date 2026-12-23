@@ -306,10 +306,10 @@ public sealed class AutomationHead : Panel
         var file = File;
         var (id, control) = Current();
         var device = AutomationMenu.Devices(file, Chain, _lane).FirstOrDefault(d => d.Id == id);
-        yield return Item("Clear envelope", control?.Automated == true, () => Clear(f => AutomationMenu.Clear(f, _lane, control!) ? 1 : 0, control!.FullName));
+        yield return Item("Delete automation", control?.Automated == true, () => Clear(f => AutomationMenu.Clear(f, _lane, control!) ? 1 : 0, control!.FullName));
         if (device is not null)
-            yield return Item($"Clear all envelopes of {device.Name}", device.Automated, () => Clear(f => AutomationMenu.ClearDevice(f, _lane, device.Id), device.Name));
-        yield return Item("Clear all envelopes of this track", AutomationMenu.Devices(file, Chain, _lane).Any(d => d.Automated), () => Clear(f => AutomationMenu.ClearTrack(f, _lane), "the track"));
+            yield return Item($"Delete all automation of {device.Name}", device.Automated, () => Clear(f => AutomationMenu.ClearDevice(f, _lane, device.Id), device.Name));
+        yield return Item("Delete all automation of this track", AutomationMenu.Devices(file, Chain, _lane).Any(d => d.Automated), () => Clear(f => AutomationMenu.ClearTrack(f, _lane), _studio.NameOf(_lane)));
     }
 
     private static MenuItem Item(string header, bool enabled, Action act)
@@ -326,6 +326,6 @@ public sealed class AutomationHead : Panel
         int n = 0;
         if (!AutomationEndpoints.Change(_studio.Project!, f => (n = clear(f)) > 0)) return;
         _studio.Changed();
-        _studio.Say(n == 1 ? $"Cleared the envelope of {what}." : $"Cleared {n} envelopes of {what}.", info: true);
+        _studio.Say(n == 1 ? $"Deleted the automation of {what}." : $"Deleted {n} automation curves of {what}.", info: true);
     }
 }

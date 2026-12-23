@@ -93,7 +93,7 @@ public sealed class TrackLeftoversTests : IDisposable
         Assert.NotNull(ChainEndpoints.Read(p).Of("kick").Instrument);      // kept for undo
         // A second one is told apart from it, and a lane named by the user keeps that name.
         Assert.Equal("kick-3", p.AddInstrument("kick"));
-        Assert.Equal("Kick-2", p.Lanes[1].Name);
+        Assert.Equal("Kick 2", p.Lanes[1].Name);
         p.AddInstrument("perc", "Shaker");
         Assert.Equal("Shaker", p.Lanes[2].Name);
     }

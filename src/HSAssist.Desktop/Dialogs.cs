@@ -114,9 +114,6 @@ public static class Prompt
 /// <summary>Ctrl+T: the new lane's sound type, with how many lanes of each the project has; or any other sound by name.</summary>
 public static class NewLaneDialog
 {
-    private static readonly (string Type, string Label)[] Types =
-        [("kick", "Kick"), ("snare", "Snare"), ("clap", "Clap"), ("hat", "Closed hat"), ("openhat", "Open hat"), ("tom", "Toms"), ("crash", "Crash"), ("ride", "Ride")];
-
     public static async Task<(string Type, string? Name)?> Ask(Window owner, ProjectSession project)
     {
         (string, string?)? choice = null;
@@ -126,7 +123,7 @@ public static class NewLaneDialog
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         var grid = new WrapPanel { Width = 420 };
-        foreach (var (type, label) in Types)
+        foreach (var (type, label) in TrackNames.Types)
         {
             int count = project.Lanes.Count(l => l.Type == type);
             var colour = Timeline.Paints.Lane(type);

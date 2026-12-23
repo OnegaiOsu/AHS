@@ -278,6 +278,7 @@ public sealed class RowHeights
                 StemsOn = saved.StemsOn ?? [];
                 Automation = saved.Automation ?? [];
                 SongWithoutDrums = saved.SongWithoutDrums;
+                SongMuted = saved.SongMuted;
                 ShowWaveforms = saved.ShowWaveforms ?? true;
                 Armed = saved.Armed ?? [];
                 RecordKeys = saved.RecordKeys ?? [];
@@ -292,7 +293,7 @@ public sealed class RowHeights
 
     private sealed record ViewFile(Dictionary<string, double>? Heights, List<string>? Muted = null, List<string>? Soloed = null,
                                    List<string>? StemsOn = null, List<string>? Automation = null, bool SongWithoutDrums = false, bool? ShowWaveforms = null,
-                                   List<string>? Armed = null, Dictionary<string, string>? RecordKeys = null, string? Key = null, DetailState? Detail = null);
+                                   List<string>? Armed = null, Dictionary<string, string>? RecordKeys = null, string? Key = null, DetailState? Detail = null, bool SongMuted = false);
 
     /// <summary>The detail view: open or not (a project that never said: closed), what it shows ("clip", "device" or "timing"), and its height once it was dragged.</summary>
     public sealed record DetailState(bool Open = false, string View = "clip", double? Height = null);
@@ -302,6 +303,7 @@ public sealed class RowHeights
     public List<string> StemsOn { get; set; } = [];
     public List<string> Automation { get; set; } = [];
     public bool SongWithoutDrums { get; set; }
+    public bool SongMuted { get; set; }
     /// <summary>The stem waveforms behind the lanes shown: G, or the transport's Waveform switch.</summary>
     public bool ShowWaveforms { get; set; } = true;
     /// <summary>Lanes armed for recording, and each one's record key (a key name).</summary>
@@ -322,7 +324,7 @@ public sealed class RowHeights
     public void Save()
     {
         if (_path is null) return;
-        try { HSAssist.Core.IO.AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key, Detail), Json)); }
+        try { HSAssist.Core.IO.AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key, Detail, SongMuted), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }
@@ -366,7 +368,7 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
             studio.Changed();
             say($"{what}: automation overridden.");
         };
-        var reenable = new MenuItem { Header = "Re-enable Automation" };
+        var reenable = new MenuItem { Header = "Re-enable automation" };
         reenable.Click += (_, _) =>
         {
             AutomationEndpoints.SetOverride(p, key, false);

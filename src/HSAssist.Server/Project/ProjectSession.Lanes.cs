@@ -21,7 +21,7 @@ public sealed partial class ProjectSession
 
     private InstrumentEntry Entry(string id) =>
         Lanes.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
-        ?? throw new ArgumentException($"No lane '{id}' in this project.");
+        ?? throw new ArgumentException("That lane is not in this project any more.");
 
     public string TypeOf(string id) => Entry(id).Type;
 
@@ -56,8 +56,8 @@ public sealed partial class ProjectSession
                 return at;
             }
             string id = First(i => left.Contains(i) || Lanes.Any(l => l.Id.Equals(i, StringComparison.OrdinalIgnoreCase)));
-            string shown = First(i => Lanes.Any(l => (l.Name ?? l.Id).Equals(i, StringComparison.OrdinalIgnoreCase)));
-            name = !string.IsNullOrWhiteSpace(name) ? name.Trim() : shown == id ? null : char.ToUpperInvariant(shown[0]) + shown[1..];
+            string shown = First(i => Lanes.Any(l => TrackNames.Of(l).Equals(TrackNames.OfId(i), StringComparison.OrdinalIgnoreCase)));
+            name = !string.IsNullOrWhiteSpace(name) ? name.Trim() : shown == id ? null : TrackNames.OfId(shown);
             var entry = new InstrumentEntry { Id = id, Type = type, Name = name, Note = note, Colour = colour };
             Edit(id == type ? $"Add {type}" : $"Add {name ?? id}", () =>
             {
@@ -93,7 +93,7 @@ public sealed partial class ProjectSession
         {
             string type = entry.Type, copy = type;
             for (int n = 2; left.Contains(copy) || Lanes.Any(l => l.Id.Equals(copy, StringComparison.OrdinalIgnoreCase)); n++) copy = $"{type}-{n}";
-            string label = entry.Name ?? (char.ToUpperInvariant(type[0]) + type[1..]);
+            string label = entry.Name ?? TrackNames.OfId(type);
             int count = Lanes.Count(l => l.Type == type) + 1;
             var added = new InstrumentEntry { Id = copy, Type = type, Name = $"{label} {count}", Note = entry.Note, Colour = entry.Colour };
             Edit($"Duplicate {label}", () =>

@@ -52,7 +52,7 @@ public static class AutomationMenu
             list.Add(new(d.Id, n == 1 ? d.Name : $"{d.Name} {n}", Has(d.Id)));
         }
         foreach (var left in (curves ?? []).GroupBy(c => DeviceOf(c.Key)).Where(g => all.All(d => d.Id != g.Key)))
-            list.Add(new(left.Key, $"{Split(left.First().Value.Label).Device ?? "Device"} (removed)", true, Gone: true));
+            list.Add(new(left.Key, $"{Split(left.First().Value.Label).Device ?? "Device"} (deleted)", true, Gone: true));
         return list;
     }
 

@@ -37,7 +37,7 @@ public sealed class AutomationMenuTests
     {
         var chain = new LaneChain([Utility("u1")]) { Instrument = Plugin("instrument", "Synth") };
         var devices = AutomationMenu.Devices(File(), chain, "snare");
-        Assert.Equal(["Mixer", "Synth", "Utility", "Pro-Q 3 (removed)"], devices.Select(d => d.Name));
+        Assert.Equal(["Mixer", "Synth", "Utility", "Pro-Q 3 (deleted)"], devices.Select(d => d.Name));
         Assert.True(devices[^1].Gone);
         Assert.Equal(["Band 1 Q"], AutomationMenu.Controls(File(), chain, "snare", "q").Select(c => c.Name));
     }

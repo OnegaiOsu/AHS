@@ -189,19 +189,26 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         var band = _band;
         string? label = recording ? null : Label;
         var at = _label;
+        // A MIDI track's clips have their names on top: the knob's name goes under them.
+        float top = Midi.MidiStore.TrackOf(lane) is null ? 0 : Midi.MidiLane.Header;
+        (double, double)[] clips = Midi.MidiStore.TrackOf(lane) is { } midi ? [.. (studio.Midi.Track(midi)?.Clips ?? []).Select(x => (x.Start, x.Start + x.Length))] : [];
         return (c, w, h) =>
         {
             if (Overlay)
             {
+                // The track shows through, darker; the names of its clips stay as they are.
                 using var wash = new SKPaint { Color = Paints.Bg.WithAlpha(110) };
+                c.Save();
+                foreach (var (from, to) in clips) c.ClipRect(new SKRect((float)((from - start) * pps), 0, (float)((to - start) * pps), top), SKClipOperation.Difference);
                 c.DrawRect(0, 0, w, h, wash);
+                c.Restore();
             }
             else
             {
                 c.Clear(Paints.Sunken);
                 Paints.Grid(c, grid, start, pps, w, h, 1);
             }
-            float Y(double v) => (float)(h - 6 - (v - min) / (max - min) * (h - 12));
+            float Y(double v) => (float)Level(v, min, max, h);
             float X(double t) => (float)((t - start) * pps);
             using var line = new SKPaint { Color = Paints.LineStrong };
             c.DrawRect(0, (float)Math.Round(Y(def)), w, 1, line);
@@ -238,8 +245,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             {
                 using var ink = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, IsAntialias = true };
                 using var behind = new SKPaint { Color = Paints.Bg.WithAlpha(170) };
-                c.DrawRect(4, 3, Paints.Small.MeasureText(name) + 8, 15, behind);
-                c.DrawText(name, 8, 14, Paints.Small, ink);
+                c.DrawRect(4, top + 3, Paints.Small.MeasureText(name) + 8, 15, behind);
+                c.DrawText(name, 8, top + 14, Paints.Small, ink);
             }
             using var value = new SKPaint { Color = Paints.Flag };
             foreach (double t in hits)
@@ -272,17 +279,22 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     private (double Time, double Value) At(Point p, double min, double max)
     {
         double h = Bounds.Height;
-        double value = Math.Clamp(min + (h - 6 - p.Y) / (h - 12) * (max - min), min, max);
+        double value = Math.Clamp(min + (h - 6 - p.Y) / (h - 12 - Names(h)) * (max - min), min, max);
         return (Math.Clamp(editing.SnapTime(view.Time(p.X)), 0, view.Duration), value);
     }
 
+    /// <summary>Room the curve leaves on top for the names of a MIDI track's clips (a low row has none to spare).</summary>
+    private double Names(double h) => Midi.MidiStore.TrackOf(lane) is not null && h >= 48 ? Midi.MidiLane.Header : 0;
+
+    private double Level(double value, double min, double max, double h) => h - 6 - (value - min) / (max - min) * (h - 12 - Names(h));
+
     /// <summary>Where a point is drawn.</summary>
-    private Point Spot(AutomationPoint p, double min, double max) => new(view.X(p.Time), Bounds.Height - 6 - (p.Value - min) / (max - min) * (Bounds.Height - 12));
+    private Point Spot(AutomationPoint p, double min, double max) => new(view.X(p.Time), Level(p.Value, min, max, Bounds.Height));
 
     private int PointAt(List<AutomationPoint> points, Point at, double min, double max)
     {
         double h = Bounds.Height;
-        return points.FindIndex(pt => Math.Abs(view.X(pt.Time) - at.X) <= 6 && Math.Abs(h - 6 - (pt.Value - min) / (max - min) * (h - 12) - at.Y) <= 6);
+        return points.FindIndex(pt => Math.Abs(view.X(pt.Time) - at.X) <= 6 && Math.Abs(Level(pt.Value, min, max, h) - at.Y) <= 6);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -382,7 +394,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         }
         string what = target.DeviceKey ?? target.Parameter.ToString();
         var copy = new MenuItem { Header = $"Copy this curve ({points.Count} points)", IsEnabled = points.Count > 0 };
-        copy.Click += (_, _) => _copied = ([.. points], min, max, $"{lane} {what}");
+        copy.Click += (_, _) => _copied = ([.. points], min, max, $"{studio.NameOf(lane)} {what}");
         var paste = new MenuItem { Header = _copied is { } c ? $"Paste {c.What} here" : "Paste a curve here", IsEnabled = _copied is not null };
         paste.Click += (_, _) =>
         {

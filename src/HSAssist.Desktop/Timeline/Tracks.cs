@@ -272,18 +272,42 @@ public sealed class LaneTrack : SkiaControl
                 c.DrawRect(x0 + 0.5f, 0.5f, x1 - x0 - 1, h - 1, edge);
             }
         }
+        // A hit is a bright front edge with a body in the lane's colour. Where the next one touches it, the body ends
+        // there and fades towards it, so a dense run reads as edges and not as one block.
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
-        using var gap = new SKPaint { Color = Paints.Sunken, IsAntialias = false };
+        using var fade = new SKPaint { IsAntialias = false };
+        fade.Shader = SKShader.CreateLinearGradient(new(0, 0), new(width, 0), [colour.WithAlpha(150), colour.WithAlpha(40)], SKShaderTileMode.Clamp);
+        using var front = new SKPaint { Color = Lighter(colour), IsAntialias = false };
         float full = Math.Max(4, h - 8);
-        foreach (var hit in hits)
+        var shown = hits.Select(hit => (X: (float)((hit.OutputTime - start) * pps), hit.Silent)).Where(s => s.X >= -width && s.X <= w + width + 2).OrderBy(s => s.X).ToArray();
+        for (int i = 0; i < shown.Length; i++)
         {
-            float x = (float)((hit.OutputTime - start) * pps);
-            if (x < -width || x > w + 1) continue;
-            fill.Color = hit.Silent ? colour.WithAlpha(70) : colour;
-            c.DrawRect(x, 4, width, full, fill);
-            c.DrawRect(x + width - 1, 4, 1, full, gap);      // neighbours stay apart
+            var (x, silent) = shown[i];
+            float room = i + 1 < shown.Length ? shown[i + 1].X - x : float.MaxValue;
+            if (silent)
+            {
+                fill.Color = colour.WithAlpha(70);
+                c.DrawRect(x, 4, Math.Min(width, room), full, fill);
+                continue;
+            }
+            if (room <= width + 1)
+            {
+                c.Save();
+                c.Translate(x, 0);
+                c.DrawRect(0, 4, Math.Min(width, room), full, fade);
+                c.Restore();
+            }
+            else
+            {
+                fill.Color = colour;
+                c.DrawRect(x, 4, width, full, fill);
+            }
+            c.DrawRect(x, 4, room < 4 ? 1 : 2, full, front);
         }
     }
+
+    /// <summary>A hit's front edge: the lane's colour, most of the way to white.</summary>
+    private static SKColor Lighter(SKColor c) => new((byte)(c.Red + (255 - c.Red) * 0.6), (byte)(c.Green + (255 - c.Green) * 0.6), (byte)(c.Blue + (255 - c.Blue) * 0.6));
 
     // ---- Editing -----------------------------------------------------------------------------
 

@@ -162,7 +162,7 @@ public sealed class DetailPanel : DockPanel
             _body.Content = new TextBlock { Text = "No track selected", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
             return;
         }
-        _title.Text = entry.Name ?? entry.Id;
+        _title.Text = TrackNames.Of(entry);
         _body.Content = _device ? new DeviceView(_studio, entry.Id, Refresh, _timeline) : new ClipView(_studio, entry.Id, _timeline());
     }
 }
@@ -226,7 +226,7 @@ public sealed class ClipView : DockPanel
         swap.Click += async (_, _) =>
         {
             if (TopLevel.GetTopLevel(this) is not { } top) return;
-            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = $"Sample for {lane}", FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }] });
+            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = $"Sample for {studio.NameOf(lane)}", FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }] });
             if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) { p.SetLaneSamples(lane, [path]); studio.Changed(); timeline.Rebuild(); }
         };
         draw.Click += (_, _) => timeline.Editing.DrawMode = draw.IsChecked == true;
@@ -402,7 +402,7 @@ public sealed class DeviceView : ScrollViewer
                 double start = Math.Max(0, _timeline().StartPoint() - 1);
                 var rows = await Task.Run(() => HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, start, 8, lane));
                 var row = rows.FirstOrDefault(r => string.Equals(r.Lane, lane, StringComparison.OrdinalIgnoreCase));
-                studio.Say(row is null ? $"{lane} has no hits there."
+                studio.Say(row is null ? $"{studio.NameOf(lane)} has no hits there."
                     : $"Live vs export: {row.LevelDifferenceDb:+0.0;-0.0} dB level, difference {row.ResidualDb:0.0} dB{(row.ResidualDb > -20 ? " (audible)" : row.ResidualDb > -40 ? " (slight)" : " (same)")}.", info: true);
             });
             actions.Children.Add(compare);
@@ -424,7 +424,7 @@ public sealed class DeviceView : ScrollViewer
         var window = new Button { Content = open ? "Window open" : "Open window", IsEnabled = LaneChain.Installed(i) };
         ToolTip.SetTip(window, "Instrument window");
         window.Click += (_, _) => Run(() => Chains.OpenEditor(p, _studio.Plugins, _studio.Engine, _lane, i.Id));
-        var remove = Icons.On(new Button { Padding = new Thickness(6, 2) }, "close", "Remove", 12);
+        var remove = Icons.On(new Button { Padding = new Thickness(6, 2) }, "close", "Delete", 12);
         remove.Click += (_, _) => Run(() => { Chains.RemoveInstrument(p, _lane); return Task.CompletedTask; });
         var power = Icons.On(new ToggleButton { IsChecked = !i.Bypass, Padding = new Thickness(6, 2) }, "power", "On / off", 13);
         power.Click += (_, _) => Run(() => { Chains.InstrumentSettings(p, _lane, new ChainEndpoints.InstrumentSettings(null, null, null, null, !i.Bypass)); return Task.CompletedTask; });
@@ -469,7 +469,7 @@ public sealed class DeviceView : ScrollViewer
         power.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, !d.Bypass, null, null); return Task.CompletedTask; });
         var left = Icons.On(new Button { IsEnabled = index > 0, Padding = new Thickness(6, 2) }, "chev-left", "Move left", 12);
         var right = Icons.On(new Button { IsEnabled = index < count - 1, Padding = new Thickness(6, 2) }, "chev-right", "Move right", 12);
-        var remove = Icons.On(new Button { Padding = new Thickness(6, 2) }, "close", "Remove", 12);
+        var remove = Icons.On(new Button { Padding = new Thickness(6, 2) }, "close", "Delete", 12);
         left.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index - 1, null); return Task.CompletedTask; });
         right.Click += (_, _) => Run(() => { Chains.ChangeDevice(p, _lane, d.Id, null, index + 1, null); return Task.CompletedTask; });
         remove.Click += (_, _) => Run(() => { Chains.RemoveDevice(p, _lane, d.Id); return Task.CompletedTask; });

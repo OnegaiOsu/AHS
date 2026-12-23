@@ -285,7 +285,7 @@ public sealed class MainWindow : Window
                 Line,
                 KeyItem("Split section at the start point", "Ctrl+E"),
                 KeyItem("Quantise", "Ctrl+U"),
-                KeyItem("Rename lane", "Ctrl+R"),
+                KeyItem("Rename track…", "Ctrl+R"),
                 Line,
                 KeyItem("Loop selection", "Ctrl+L"),
                 KeyItem("Draw mode", "B")),

@@ -56,7 +56,7 @@ public sealed class BrowserPanel : DockPanel
     private static ToggleButton Place(string name) => new()
     {
         Content = name, FontSize = 12, Height = 22, MinHeight = 0, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(0),
-        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left,
+        HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center,
         Background = Brushes.Transparent, BorderThickness = new Thickness(0),
     };
 
@@ -322,16 +322,9 @@ public sealed class BrowserPanel : DockPanel
     public void SetSearch(string text) => _search.Text = text;
 
     /// <summary>A track as its head names it (a MIDI track's and a group's id say nothing).</summary>
-    private string TrackName(string lane) =>
-        Midi.MidiStore.TrackOf(lane) is { } midi ? _studio.Midi.Track(midi)?.Name ?? lane
-        : lane == HSAssist.Server.Playback.MainTrack.Id ? "Main"
-        : _studio.Project is not { } p ? lane
-        : lane.StartsWith("group:", StringComparison.Ordinal) ? HSAssist.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == lane)?.Name ?? lane
-        : p.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase))?.Name ?? lane;
-
     public void UpdateHint()
     {
-        _hint.Text = _lane() is { } lane ? $"Double-click: use on {TrackName(lane)}" : "";
+        _hint.Text = _lane() is { } lane ? $"Double-click: use on {_studio.NameOf(lane)}" : "";
         if (string.IsNullOrWhiteSpace(_search.Text) && _samplePlace == Where.Closest) Search();      // another lane: its closest sounds
     }
 
@@ -346,7 +339,7 @@ public sealed class BrowserPanel : DockPanel
         var p = _studio.Project;
         bool closest = query.Length == 0 && place == Where.Closest && lane is not null && p is not null && SoundProximity.Applies(p, lane);
         int run = ++_searchRun;
-        if (closest) _hint.Text = $"Matching {lane}…";
+        if (closest) _hint.Text = $"Matching {_studio.NameOf(lane!)}…";
         _ = Task.Run(() =>
         {
             List<BrowserRow> found;
@@ -422,7 +415,7 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>The list has folders: samples sit under the names, past the arrows.</summary>
     private bool _folders;
 
-    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Double-click: use on {TrackName(lane)}" : "";
+    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Double-click: use on {_studio.NameOf(lane)}" : "";
 
     /// <summary>
     /// A highlighted sample: while the song plays, heard in place of the selected lane's own (in the
@@ -434,7 +427,7 @@ public sealed class BrowserPanel : DockPanel
         {
             _studio.Trial = new HSAssist.Server.Playback.TrialRef(lane, e.Path);
             _studio.ApplyMix();
-            _studio.Say($"Trying {e.Name} on {lane} (Enter: keep, Esc: back).", info: true);
+            _studio.Say($"Trying {e.Name} on {_studio.NameOf(lane)} (Enter: keep, Esc: back).", info: true);
             return;
         }
         _studio.Preview(e.Path);
@@ -461,7 +454,7 @@ public sealed class BrowserPanel : DockPanel
         if (_studio.Trial is not null) { _studio.Trial = null; _studio.ApplyMix(); }
         _studio.Changed();
         _changed();
-        _studio.Say(addLayer ? $"{e.Name} added as a layer of {lane} ({current.Count + 1} samples)." : $"{e.Name} now plays {lane}.", info: true);
+        _studio.Say(addLayer ? $"{e.Name} added as a layer of {_studio.NameOf(lane)} ({current.Count + 1} samples)." : $"{e.Name} now plays {_studio.NameOf(lane)}.", info: true);
     }
 
     private void LoadPlugins()
@@ -576,14 +569,14 @@ public sealed class BrowserPanel : DockPanel
             return;
         }
         var plugins = _studio.Plugins;
-        _studio.Say($"Adding {item.Name} to {lane}…", info: true);
+        _studio.Say($"Adding {item.Name} to {_studio.NameOf(lane)}…", info: true);
         _ = Task.Run(async () =>
         {
             try
             {
                 if (item.Instrument) await Chains.SetInstrument(p, plugins, lane, item.Path, item.ClassId);
                 else await Chains.AddDevice(p, plugins, lane, item.Path, item.ClassId, null);
-                Dispatcher.UIThread.Post(() => { _studio.Changed(); _changed(); _studio.Say(item.Instrument ? $"{item.Name} now plays {lane}." : $"{item.Name} added to {lane}.", info: true); });
+                Dispatcher.UIThread.Post(() => { _studio.Changed(); _changed(); _studio.Say(item.Instrument ? $"{item.Name} now plays {_studio.NameOf(lane)}." : $"{item.Name} added to {_studio.NameOf(lane)}.", info: true); });
             }
             catch (Exception e) when (e is InvalidOperationException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException or IOException)
             {
