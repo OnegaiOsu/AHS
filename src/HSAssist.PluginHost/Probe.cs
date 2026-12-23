@@ -98,7 +98,6 @@ internal static class Probe
         using var plugin = module.CreatePlugin(cls, rate, 512, new Vst3PluginOptions());
         plugin.RestartRequested += (_, flags) => { lock (restarts) restarts.Add($"0x{flags:X}"); };
         HostLog.Line($"created in {watch.ElapsedMilliseconds} ms");
-        BusPatch.Apply(plugin);
         HostLog.Line($"instrument={plugin.IsInstrument}  in={plugin.InputChannelCount}ch out={plugin.OutputChannelCount}ch  latency={plugin.LatencySamples} tail={plugin.TailSamples}");
         HostLog.Line($"parameters={plugin.Parameters.Count}  separateController={plugin.HasSeparateController}  programLists={plugin.ProgramLists.Count} units={plugin.Units.Count}  programChange={plugin.SupportsProgramChange}  midiCC={plugin.SupportsMidiControllers}");
         HostLog.Line($"processContextRequirements=0x{plugin.ProcessContextRequirements:X}");
@@ -121,7 +120,6 @@ internal static class Probe
     private static void EditorProbe(Vst3Module module, Vst3ClassInfo cls, int rate)
     {
         using var plugin = module.CreatePlugin(cls, rate, 512, new Vst3PluginOptions());
-        BusPatch.Apply(plugin);
         using var window = new EditorWindow(new OpenEditorArgs("probe", "", cls.ClassId.ToString() ?? "", "", cls.Name ?? "probe", 0), plugin);
         bool ok = window.Open();
         HostLog.Line($"editor opened={ok}");
@@ -254,7 +252,6 @@ internal static class Probe
     private static void RenderEffect(Vst3Module module, Vst3ClassInfo cls, int rate, string name, Vst3PluginOptions options)
     {
         using var plugin = module.CreatePlugin(cls, rate, 512, options);
-        BusPatch.Apply(plugin);
         int inCh = Math.Max(1, plugin.InputChannelCount), outCh = Math.Max(1, plugin.OutputChannelCount);
         var input = new float[512 * inCh];
         var output = new float[512 * outCh];
@@ -337,7 +334,6 @@ internal static class Probe
         try
         {
             plugin = module.CreatePlugin(cls, rate, v.Block, v.Options);
-            BusPatch.Apply(plugin);
             var p = plugin;
             int inCh = Math.Max(1, p.InputChannelCount), outCh = Math.Max(1, p.OutputChannelCount), keep = Math.Min(2, outCh);
             int[] channels = v.Channels ?? [0];

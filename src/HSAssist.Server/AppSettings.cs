@@ -21,7 +21,7 @@ public sealed record AppSettings
     public int AudioLatencyMs { get; init; } = 30;
     /// <summary>The output's buffer in frames (as DAWs set it); 0: from <see cref="AudioLatencyMs"/> (settings saved before).</summary>
     public int AudioBufferFrames { get; init; }
-    /// <summary>The output's sample rate (ASIO); 0: 48 kHz where the driver takes it.</summary>
+    /// <summary>The output's sample rate (ASIO); 0: the driver's own.</summary>
     public int AudioSampleRate { get; init; }
     /// <summary>Recording: taps are placed this much earlier (ms), for the keyboard's and your own delay.</summary>
     public double RecordOffsetMs { get; init; }
@@ -40,16 +40,21 @@ public sealed record AppSettings
     public static string FilePath => Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    public static AppSettings Load()
+    private static readonly HSAssist.Core.IO.FileCache<AppSettings> Files = new(Read);
+
+    /// <summary>The settings as saved now (read again only when the file changed: the engine asks many times a second).</summary>
+    public static AppSettings Load() => Files.Get(FilePath);
+
+    private static AppSettings Read(string path)
     {
-        try { return File.Exists(FilePath) ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new() : new(); }
+        try { return File.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new() : new(); }
         catch (JsonException) { return new(); }
     }
 
     public void Save()
     {
         Directory.CreateDirectory(Folder);
-        File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        HSAssist.Core.IO.AtomicFile.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
     }
 
     /// <summary>The standard VST3 folder plus the user's own, existing ones only.</summary>

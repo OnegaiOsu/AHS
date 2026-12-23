@@ -30,13 +30,24 @@ public static class ArrangementDelta
     private static void AddDevice(ref Fnv h, LiveDevice? d)
     {
         if (d is null) { h.Add(-2L); return; }
-        h.Add(d.Id); h.Add(d.Path); h.Add(d.ClassId); h.Add(d.State); h.Add(d.Bypass ? 1L : 0L);
+        h.Add(d.Id); h.Add(d.Path); h.Add(d.ClassId); h.Add(StateStamp(d.State)); h.Add(d.Bypass ? 1L : 0L);
     }
+
+    // A plug-in's state is up to megabytes of text and the same string from one edit to the next (chains.json is only
+    // parsed again when it changed): each one is hashed once, and its hash goes when the string does.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, object> StateStamps = new();
+
+    private static long StateStamp(string state) => (long)StateStamps.GetValue(state, static s =>
+    {
+        var h = new Fnv();
+        h.Add(s);
+        return (object)h.Value;
+    });
 
     public static long LaneStamp(LiveLane lane, IEnumerable<LiveHit> hits)
     {
         var h = new Fnv();
-        h.Add(lane.Id); h.Add(lane.Note); h.Add(lane.NoteSeconds); h.Add(lane.Group);
+        h.Add(lane.Id); h.Add(lane.Note); h.Add(lane.NoteSeconds); h.Add(lane.Group); h.Add(lane.Audio);
         AddDevice(ref h, lane.Instrument);
         h.Add((long)lane.Devices.Count);
         foreach (var d in lane.Devices) AddDevice(ref h, d);
@@ -46,6 +57,7 @@ public static class ArrangementDelta
             n++;
             h.Add(x.Time); h.Add(x.Sample); h.Add(x.Start); h.Add(x.End); h.Add(x.Left); h.Add(x.Right); h.Add(x.Step); h.Add(x.Velocity);
             h.Add(x.Note ?? -1); h.Add(x.NoteSeconds ?? -1); h.Add(x.PostGain);
+            h.Add(x.PanL); h.Add(x.PanR); h.Add(x.FadeIn); h.Add(x.FadeOut);
             if (x.Parameters is { Count: > 0 } ps)
                 foreach (var kv in ps.OrderBy(k => k.Key, StringComparer.Ordinal)) { h.Add(kv.Key); h.Add(kv.Value); }
         }

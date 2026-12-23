@@ -37,16 +37,43 @@ public static class MidiTracks
 
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
 
-    /// <summary>A frozen track's audio: its instrument, devices and automation rendered over the song.</summary>
-    public static string FrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", $"{trackId}.wav");
+    /// <summary>A frozen track's audio: its instrument, devices and automation rendered over the song, before its fader, its group and Main.</summary>
+    public static string FrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", $"{trackId}.v2.wav");
 
-    public static MidiFileModel Load(ProjectSession p)
+    /// <summary>The audio of a track frozen by an older version: through Main as well. Still played when there is no newer one.</summary>
+    public static string OldFrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", $"{trackId}.wav");
+
+    /// <summary>Once a track is frozen anew: its older audio goes, and that of tracks that are no longer there (each is the song's length).</summary>
+    internal static void DropFrozen(ProjectSession p, string frozen, IReadOnlyList<MidiTrack> tracks)
+    {
+        string folder = Path.GetDirectoryName(FrozenPath(p, frozen))!;
+        var keep = tracks.SelectMany(t => t.Id == frozen ? (string[])[FrozenPath(p, t.Id)] : [FrozenPath(p, t.Id), OldFrozenPath(p, t.Id)]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(folder, "*.wav").Where(f => !keep.Contains(f)).ToList())
+                try { File.Delete(file); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* open: next time */ }
+        }
+        catch (IOException) { /* next time */ }
+    }
+
+    private static readonly HSAssist.Core.IO.FileCache<MidiFileModel> Files = new(LoadFile);
+
+    /// <summary>The tracks to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
+    public static MidiFileModel Read(ProjectSession p)
+    {
+        var model = Files.Get(PathOf(p));
+        return model.Tracks.Any(t => t.Clips is not { Count: > 0 } && t.Notes is { Count: > 0 }) ? new(model.Tracks.Select(t => Upgrade(t, p.Grid)).ToList()) : model;
+    }
+
+    public static MidiFileModel Load(ProjectSession p) => new([.. LoadFile(PathOf(p)).Tracks.Select(t => Upgrade(t, p.Grid))]);
+
+    private static MidiFileModel LoadFile(string path)
     {
         try
         {
-            string path = PathOf(p);
-            var model = File.Exists(path) ? JsonSerializer.Deserialize<MidiFileModel>(File.ReadAllText(path), Json) ?? new([]) : new([]);
-            return new(model.Tracks.Select(t => Upgrade(t, p.Grid)).ToList());
+            var model = File.Exists(path) ? JsonSerializer.Deserialize<MidiFileModel>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new([]) : new([]);
+            return new(model.Tracks ?? []);
         }
         catch (JsonException) { return new([]); }
     }
@@ -98,9 +125,7 @@ public static class MidiTracks
 
     private static void Save(ProjectSession p, MidiFileModel model)
     {
-        string path = PathOf(p), temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(model, Json));
-        File.Move(temp, path, overwrite: true);
+        HSAssist.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(model, Json));
     }
 
     /// <summary>Clamps notes (pitch 0-127, velocity 0.01-1, length at least 10 ms). Times may be below 0: hidden by a trimmed start.</summary>

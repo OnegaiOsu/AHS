@@ -15,11 +15,12 @@ public static class Protocol
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
+    // Written straight to text: an arrangement is megabytes, and building it as a tree of nodes first doubled the work.
     public static string Request(int id, string op, object? args) =>
-        new JsonObject { ["id"] = id, ["op"] = op, ["args"] = args is null ? null : JsonSerializer.SerializeToNode(args, Json) }.ToJsonString();
+        $"{{\"id\":{id},\"op\":{JsonSerializer.Serialize(op, Json)},\"args\":{(args is null ? "null" : JsonSerializer.Serialize(args, args.GetType(), Json))}}}";
 
     public static string Answer(int id, object? result) =>
-        new JsonObject { ["id"] = id, ["ok"] = true, ["result"] = result is null ? null : JsonSerializer.SerializeToNode(result, Json) }.ToJsonString();
+        $"{{\"id\":{id},\"ok\":true,\"result\":{(result is null ? "null" : JsonSerializer.Serialize(result, result.GetType(), Json))}}}";
 
     public static string Event(string name, object payload)
     {
@@ -61,6 +62,8 @@ public static class Ops
     public const string LivePreview = "livePreview";
     /// <summary>Notes played now on a lane's instrument (a chord heard as it is drawn).</summary>
     public const string LiveNotes = "liveNotes";
+    /// <summary>Event: the rate or buffer was changed in the ASIO driver's own panel and the output follows it (a <see cref="LiveOutput"/>).</summary>
+    public const string OutputChanged = "outputChanged";
     /// <summary>Event: how far a bounce or render is (fraction 0..1).</summary>
     public const string Progress = "progress";
     /// <summary>Stops the bounce or render running now (answered at once, on the pipe thread).</summary>
@@ -111,7 +114,8 @@ public sealed record RenderDevice(string Path, string ClassId, string State, Dic
 /// Renders <see cref="Input"/> (a WAV file) through the devices in order and writes
 /// <see cref="Output"/> (32-bit float WAV), each device's latency removed and its tail kept by the rules.
 /// </summary>
-public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512);
+/// <param name="Bpm">The song's tempo where the sound plays: tempo-synced effects (delays, LFOs) follow it, on a transport that runs with the sound.</param>
+public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512, double Bpm = 120);
 
 public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds);
 
@@ -149,10 +153,29 @@ public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, stri
 /// <see cref="Musical"/> gives the instrument a playing transport at <see cref="Bpm"/> (some synths
 /// need one). <see cref="WarmupMs"/> keeps feeding silence that long first, for instruments that
 /// load their samples in the background (Addictive Drums). The result is a one-shot sample of the note.
+/// The transport stands at the note while the instrument warms up and runs from the note on, block by block,
+/// at <see cref="Bpm"/> from <see cref="PhaseBeats"/> (the note's place in its bar, in beats), so a
+/// tempo-synced LFO moves through the note as it does in the song. <see cref="Ramps"/> change automated
+/// parameters during the note (each from the note's start, seconds), on top of the values at its start.
 /// </summary>
 public sealed record RenderNoteArgs(RenderDevice Instrument, int Note, double Velocity, double LengthSeconds, string Output,
                                     RenderRules Rules, int SampleRate = 44100, int BlockSize = 512, bool Musical = true, double Bpm = 120,
-                                    int WarmupBlocks = 2, int WarmupMs = 0);
+                                    int WarmupBlocks = 2, int WarmupMs = 0, double PhaseBeats = 0, int BeatsPerBar = 4,
+                                    List<ParameterRamp>? Ramps = null);
+
+/// <summary>An automated parameter's values during a rendered note: <see cref="Values"/>[i] from <see cref="Seconds"/>[i] (after the note's start) on.</summary>
+public sealed record ParameterRamp(uint Id, double[] Seconds, double[] Values)
+{
+    /// <summary>The value at a time after the note's start (the first before its first point).</summary>
+    public double At(double seconds)
+    {
+        if (Values.Length == 0) return 0;
+        int lo = 0, hi = Seconds.Length - 1;
+        if (seconds <= Seconds[0]) return Values[0];
+        while (lo < hi) { int mid = (lo + hi + 1) / 2; if (Seconds[mid] <= seconds) lo = mid; else hi = mid - 1; }
+        return Values[lo];
+    }
+}
 
 /// <summary>Times each device's process() over <see cref="Seconds"/> of signal in blocks of <see cref="BlockSize"/> (instruments get a note every 250 ms).</summary>
 public sealed record BenchmarkArgs(List<RenderDevice> Devices, int SampleRate = 48000, int BlockSize = 128, double Seconds = 10);
@@ -181,7 +204,7 @@ public sealed record LiveOpenResult(int SampleRate, int LatencyFrames, string Na
 public sealed record LiveDevice(string Id, string Path, string ClassId, string State, bool Bypass);
 
 /// <summary>A lane: its effects in order, and an instrument that plays its note instead of samples (null: samples).</summary>
-public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25, string? Group = null);
+public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25, string? Group = null, string? Audio = null);
 
 /// <summary>
 /// A group of lanes (its id is "group:" and the group's): with devices it is a bus (its lanes' output is summed, the
@@ -195,11 +218,13 @@ public sealed record LiveGroup(string Id, List<LiveDevice> Devices);
 /// box gain and pan), its speed (pitch), the instrument velocity, and the plug-in parameter values it
 /// sets ("deviceId:parameterId"). A MIDI track's note gives its own pitch and length (<see cref="Note"/>,
 /// <see cref="NoteSeconds"/>); a drum lane's instrument plays the lane's note. <see cref="PostGain"/> is the
-/// lane's level after its chain from this hit on (osu! applies a hit's volume to the finished file).
+/// lane's level after its chain from this hit on (osu! applies a hit's volume to the finished file), and so are
+/// <see cref="PanL"/> and <see cref="PanR"/> its pan there. The fades (frames) are the short ones at a cut start and end.
+/// A hit with a sample on an instrument lane plays the sample in the instrument's place.
 /// </summary>
 public sealed record LiveHit(double Time, int Lane, string? Sample, int Start, int End, float Left, float Right, double Step,
                              float Velocity, Dictionary<string, double>? Parameters = null, int? Note = null, double? NoteSeconds = null,
-                             float PostGain = 1);
+                             float PostGain = 1, float PanL = 1, float PanR = 1, int FadeIn = 0, int FadeOut = 0);
 
 public sealed record LiveTrack(string Name, string Path);
 
@@ -215,9 +240,9 @@ public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<L
 /// <summary>What the host answers to a loaded arrangement: which revision it now holds (a patch names the one it builds on).</summary>
 public sealed record LiveLoadResult(int Revision = 0);
 
-/// <summary>Gains (linear, squared from the sliders), lane mutes, the loop and the click.</summary>
+/// <summary>Gains (linear, squared from the sliders), lane mutes, the loop and the click. Without <see cref="Limit"/> nothing holds the output under full scale (a render limited later).</summary>
 public sealed record LiveMix(double Master, double Song, double Pattern, Dictionary<string, double> Stems, Dictionary<string, double> Lanes,
-                             List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null);
+                             List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null, bool Limit = true);
 
 public sealed record LivePlayArgs(double From);
 

@@ -74,15 +74,14 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     /// <summary>The selected lanes' automation over a range (copied with the hits).</summary>
     private HSAssist.Core.Automation.AutomationSlice? AutomationIn(IEnumerable<string> lanes, Span s) =>
-        Project is { } p ? HSAssist.Core.Automation.AutomationSlice.Of(HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p)), lanes, s.Start, s.End) : null;
+        Project is { } p ? HSAssist.Core.Automation.AutomationSlice.Of(AutomationEndpoints.Read(p), lanes, s.Start, s.End) : null;
 
     /// <summary>Writes copied automation at <paramref name="at"/>, each copied lane onto its target; returns how many curves.</summary>
     private int PasteAutomation(HSAssist.Core.Automation.AutomationSlice? slice, double at, IReadOnlyDictionary<string, string> lanes)
     {
         if (slice is not { CurveCount: > 0 } || Project is not { } p) return 0;
-        var file = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
-        int n = slice.PasteInto(file, at, lanes);
-        if (n > 0) { file.Save(AutomationEndpoints.PathOf(p)); studio.Changed(); }
+        int n = 0;
+        if (AutomationEndpoints.Change(p, file => (n = slice.PasteInto(file, at, lanes)) > 0)) studio.Changed();
         return n;
     }
 
@@ -309,12 +308,19 @@ public sealed class Editing(Studio studio, TimelineView view)
         Changed?.Invoke();
     }
 
+    /// <summary>A group muted or soloed counts for each of its tracks.</summary>
+    private IEnumerable<string> Expand(IEnumerable<string> keys)
+    {
+        var groups = Project is { } p ? HSAssist.Server.TrackGroups.Load(p) : [];
+        return keys.SelectMany(k => groups.FirstOrDefault(g => g.Key == k) is { } g ? g.Members : [k]);
+    }
+
+    /// <summary>What the export leaves out: what is switched off, not what a solo silences.</summary>
+    public HSAssist.Server.OsuEndpoints.ExportMutes Mutes() => new(Expand(Muted).ToHashSet(StringComparer.OrdinalIgnoreCase), Soloed.Count > 0);
+
     /// <summary>What the engine leaves silent: muted lanes, and every lane not soloed when any is.</summary>
     public List<string> Silenced()
     {
-        // A group muted or soloed counts for each of its tracks.
-        var groups = Project is { } p ? HSAssist.Server.TrackGroups.Load(p) : [];
-        IEnumerable<string> Expand(IEnumerable<string> keys) => keys.SelectMany(k => groups.FirstOrDefault(g => g.Key == k) is { } g ? g.Members : [k]);
         var muted = Expand(Muted).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var soloed = Expand(Soloed).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var all = LaneIds.Concat(studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id)));

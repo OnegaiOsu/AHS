@@ -282,6 +282,75 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => MapsetApply.Restore(backups[0].Folder));
     }
 
+    [Fact]
+    public void Sounds_changed_from_export_to_export_do_not_pile_up_numbers_and_files()
+    {
+        var counts = new List<int>();
+        for (int round = 0; round < 6; round++)
+        {
+            string kick = Path.Combine(_root, "samples", $"kick{round}.wav"), second = Path.Combine(_root, "samples", $"second{round}.wav");
+            AudioFile.WriteWav(kick, Burst(44100, 60 + round, 0.8f));
+            AudioFile.WriteWav(second, Burst(44100, 90 + round, 0.8f));
+            OsuLayer[] layers =
+            [
+                new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, kick, [1000, 2000]),
+                new("second", OsuSampleSet.Drum, OsuHitsound.Normal, second, [1500]),
+            ];
+            var plan = MapsetApply.Plan(layers, Options() with { Difficulties = [Normal] });
+            Assert.Equal(2, plan.Export.CustomIndices);
+            Assert.Equal(2, plan.Export.SampleFiles.Count);           // what earlier exports made is not made again
+            Assert.Empty(plan.Check.MissingFiles);
+            MapsetApply.Write(plan);
+            counts.Add(plan.Check.MaxIndex);
+        }
+        Assert.True(counts.Max() <= 4, string.Join(' ', counts));     // the last export's two numbers and this one's
+    }
+
+    [Fact]
+    public void A_number_another_difficulty_plays_keeps_its_sound()
+    {
+        OsuLayer[] With(string name, double hz)
+        {
+            string file = Path.Combine(_root, "samples", name + ".wav");
+            AudioFile.WriteWav(file, Burst(44100, hz, 0.8f));
+            return [new(name, OsuSampleSet.Drum, OsuHitsound.Normal, file, [1000, 1500, 2000])];
+        }
+        MapsetApply.Write(MapsetApply.Plan(With("first", 60), Options() with { Difficulties = [Old] }));
+        byte[] sound = File.ReadAllBytes(Path.Combine(_mapset, "drum-hitnormal.wav"));
+        for (int round = 0; round < 3; round++)
+            MapsetApply.Write(MapsetApply.Plan(With($"other{round}", 200 + 50 * round), Options() with { Difficulties = [Normal] }));
+        Assert.Contains(1, OsuFiles.CustomIndices(_mapset));
+        Assert.Equal(sound, File.ReadAllBytes(Path.Combine(_mapset, "drum-hitnormal.wav")));
+    }
+
+    [Fact]
+    public void The_numbers_a_mapset_plays_are_read_from_lines_and_objects_also_mania_holds()
+    {
+        string folder = Path.Combine(_root, "numbers");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "a.osu"), """
+            osu file format v14
+
+            [TimingPoints]
+            0,500,4,2,7,60,1,0
+            100,-100,4,2,0,60,0,0
+
+            [HitObjects]
+            256,192,1000,1,0,0:0:12:70:
+            256,192,2000,2,0,L|356:192,1,140,0|0,0:0|0:0,0:0:13:0:
+            64,192,3000,128,0,3500:0:0:14:0:
+            256,192,4000,1,0
+            """);
+        Assert.Equal([7, 12, 13, 14], OsuFiles.CustomIndices(folder).Order());
+    }
+
+    [Fact]
+    public void A_cancelled_dry_run_stops_while_it_writes_the_files()
+    {
+        using var cancel = new CancellationTokenSource();
+        Assert.ThrowsAny<OperationCanceledException>(() => MapsetApply.Plan(Layers(), Options(), _ => cancel.Cancel(), cancel.Token));
+    }
+
     private static AudioBuffer Burst(int rate, double frequency, float peak)
     {
         var data = new float[rate / 10];

@@ -334,7 +334,7 @@ public sealed class DeviceView : ScrollViewer
         HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
         VerticalScrollBarVisibility = ScrollBarVisibility.Disabled;
         var p = studio.Project!;
-        var chain = Chains.Load(p).Of(lane);
+        var chain = Chains.Read(p).Of(lane);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
         if (chain.Instrument is { } instrument) row.Children.Add(InstrumentPanel(instrument));
         else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane", ""));
@@ -356,7 +356,7 @@ public sealed class DeviceView : ScrollViewer
             compare.Click += (_, _) => Run(async () =>
             {
                 double start = Math.Max(0, _timeline().StartPoint() - 1);
-                var rows = await Task.Run(() => HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, start, 8));
+                var rows = await Task.Run(() => HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, start, 8, lane));
                 var row = rows.FirstOrDefault(r => string.Equals(r.Lane, lane, StringComparison.OrdinalIgnoreCase));
                 studio.Say(row is null ? $"{lane} has no hits there."
                     : $"Live vs export: {row.LevelDifferenceDb:+0.0;-0.0} dB level, difference {row.ResidualDb:0.0} dB{(row.ResidualDb > -20 ? " (audible)" : row.ResidualDb > -40 ? " (slight)" : " (same)")}.", info: true);
@@ -507,14 +507,14 @@ public sealed class DeviceView : ScrollViewer
             var show = new MenuItem { Header = "Show automation" };
             show.Click += (_, _) =>
             {
-                var f = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
-                if (!f.HasDevice(_lane, key))
+                bool added = AutomationEndpoints.Change(p, f =>
                 {
+                    if (f.HasDevice(_lane, key)) return false;
                     double now = x.Normalized(NativeDevices.ValueOf(d.Path, state, x.Id));
                     f.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, now)], x.Switch ? 1 : HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {x.Title}", now));
-                    f.Save(AutomationEndpoints.PathOf(p));
-                    _studio.Changed();
-                }
+                    return true;
+                });
+                if (added) _studio.Changed();
                 _timeline().ShowDeviceAutomation(_lane, key);
                 _refresh();
             };
@@ -549,13 +549,13 @@ public sealed class DeviceView : ScrollViewer
         catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException) { _studio.Say(e.Message); return; }
         var search = new TextBox { PlaceholderText = "Search parameters" };
         var list = new StackPanel { Spacing = 2 };
-        var automation = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
+        var automation = AutomationEndpoints.Read(p);
         // Parameters with a curve, as in Live: a red dot, the slider follows the curve while playing; moving
         // the slider by hand overrides it (grey dot) until right-click > Re-enable Automation.
         var followed = new List<(Slider Slider, Avalonia.Controls.Shapes.Ellipse Dot, string Key)>();
         var curves = new AutomationLinks(_studio, text => _studio.Say(text, info: true));
         IBrush red = Look.RecordBrush, grey = Look.FaintBrush;
-        bool IsOverridden(string key) => HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p)).Overridden.Contains(HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key));
+        bool IsOverridden(string key) => AutomationEndpoints.Read(p).Overridden.Contains(HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key));
         void Follow(double t)
         {
             if (followed.Count == 0) return;
@@ -597,10 +597,12 @@ public sealed class DeviceView : ScrollViewer
                 ToolTip.SetTip(automate, "Automate");
                 automate.Click += (_, _) =>
                 {
-                    var file = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p));
-                    if (file.Devices.GetValueOrDefault(_lane)?.ContainsKey(key) == true) return;
-                    file.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, parameter.Value)], HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {parameter.Title}", parameter.Value));
-                    file.Save(AutomationEndpoints.PathOf(p));
+                    if (!AutomationEndpoints.Change(p, file =>
+                    {
+                        if (file.HasDevice(_lane, key)) return false;
+                        file.SetDevice(_lane, key, new HSAssist.Core.Automation.DeviceCurve([new(0, parameter.Value)], HSAssist.Core.Automation.AutomationFile.DefaultDeviceStep, $"{d.Name}: {parameter.Title}", parameter.Value));
+                        return true;
+                    })) return;
                     _studio.Changed();
                     _timeline().ShowDeviceAutomation(_lane, key);
                     dot.IsVisible = true;

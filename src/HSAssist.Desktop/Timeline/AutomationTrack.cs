@@ -51,9 +51,9 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         return ([.. curve?.Points ?? []], curve?.Step ?? step, min, max, def);
     }
 
-    private void Save(List<AutomationPoint> points, double? step = null)
+    /// <summary>Puts this track's curve into a file (points in time order).</summary>
+    private void Put(AutomationFile file, List<AutomationPoint> points, double? step)
     {
-        var file = _dragFile ?? AutomationFile.Load(FilePath);
         var (_, oldStep, _, _, def) = Curve(file);
         points = [.. points.OrderBy(p => p.Time)];
         if (target.DeviceKey is { } key)
@@ -62,38 +62,50 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             file.SetDevice(lane, key, new DeviceCurve(points, step ?? oldStep, old?.Label ?? key, old?.Default ?? def));
         }
         else file.Set(lane, target.Parameter, new AutomationCurve(points, step ?? oldStep));
+    }
+
+    private void Save(List<AutomationPoint> points, double? step = null)
+    {
+        if (studio.Project is not { } p) return;
         if (_dragFile is not null)
         {
-            // Mid-drag: the engine follows the in-memory curve (one update at a time, the newest), the file waits for the release.
-            studio.Engine.SetLiveAutomation(_dragFile, studio.Project);
+            // Mid-drag: the engine follows a copy of the in-memory curve (it reads it on another thread while the drag
+            // goes on), one update at a time, the newest; the file waits for the release.
+            Put(_dragFile, points, step);
+            studio.Engine.SetLiveAutomation(_dragFile.Copy(), p);
             studio.SyncPlayback();
             InvalidateVisual();
             return;
         }
-        file.Save(FilePath);
+        AutomationEndpoints.Change(p, file => { Put(file, points, step); return true; });
         studio.Changed();
         InvalidateVisual();
     }
 
-    /// <summary>The drag ends (or is lost): the file is written once, the engine goes back to it, the project knows it changed.</summary>
+    /// <summary>The drag ends (or is lost): the curve is written once, the engine goes back to the file, the project knows it changed.</summary>
     private void EndDrag()
     {
         _drag = -1;
         if (_dragFile is not { } file) return;
         _dragFile = null;
-        file.Save(FilePath);
+        if (studio.Project is { } p)
+        {
+            // Only this curve: anything else in the file may have changed since the drag began.
+            var (points, step, _, _, _) = Curve(file);
+            AutomationEndpoints.Change(p, now => { Put(now, points, step); return true; });
+        }
         studio.Engine.SetLiveAutomation(null);
         studio.Changed();
         InvalidateVisual();
     }
 
-    public void SetStep(double step) { var (points, _, _, _, _) = Curve(AutomationFile.Load(FilePath)); if (points.Count > 0) Save(points, Math.Max(0, step)); }
+    public void SetStep(double step) { var (points, _, _, _, _) = Curve(AutomationFile.Shared(FilePath)); if (points.Count > 0) Save(points, Math.Max(0, step)); }
     public void Clear() => Save([]);
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p) return null;
-        var (points, step, min, max, def) = Curve(_dragFile ?? AutomationFile.Load(FilePath));
+        var (points, step, min, max, def) = Curve(_dragFile ?? AutomationFile.Shared(FilePath));
         var grid = p.Grid;
         double start = view.Start, pps = view.PxPerSec;
         var hits = p.Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent).Select(h => h.OutputTime).ToArray();
@@ -212,7 +224,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         if (_drag < 0 || studio.Project is null) return;
-        var (points, _, min, max, _) = Curve(_dragFile ?? AutomationFile.Load(FilePath));
+        var (points, _, min, max, _) = Curve(_dragFile ?? AutomationFile.Shared(FilePath));
         var (t, v) = At(e.GetPosition(this), min, max);
         if (_drawing) { points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6); points.Add(new AutomationPoint(t, v)); Save(points); return; }
         if (_drag >= points.Count) return;
@@ -261,7 +273,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     public static Control Head(Studio studio, string lane, AutomationTarget target, AutomationTrack track, SKColor colour)
     {
         var p = studio.Project!;
-        var file = AutomationFile.Load(AutomationEndpoints.PathOf(p));
+        var file = AutomationEndpoints.Read(p);
         var deviceCurves = file.Devices.GetValueOrDefault(lane)?.ToList() ?? [];
         var choices = new List<(string Label, AutomationParameter? Parameter, string? Key)>();
         foreach (var x in Enum.GetValues<AutomationParameter>())
@@ -272,7 +284,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         var step = new NumericUpDown { Minimum = 0, Maximum = 100, FormatString = "0.###", Width = 70, Classes = { "compact" }, MinHeight = 0, Height = 20, ShowButtonSpinner = false };
         void ShowStep()
         {
-            var f = AutomationFile.Load(AutomationEndpoints.PathOf(p));
+            var f = AutomationEndpoints.Read(p);
             step.Value = (decimal)(target.DeviceKey is { } k ? f.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(k)?.Step ?? AutomationFile.DefaultDeviceStep
                 : f.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter)?.Step ?? AutomationFile.Range(target.Parameter).Step);
             step.Increment = target.DeviceKey is not null ? 0.025m : target.Parameter == AutomationParameter.Volume ? 5 : target.Parameter == AutomationParameter.Pan ? 0.25m : 1;

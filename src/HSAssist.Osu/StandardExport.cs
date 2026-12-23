@@ -32,6 +32,12 @@ public sealed record StandardExportOptions
     /// </summary>
     public string? SchemaPath { get; init; }
 
+    /// <summary>
+    /// The custom indices of the saved plan that still count (null: all): those a difficulty of the mapset asks for. The
+    /// others are free again. Without this every export whose sounds changed added its indices to all the earlier ones.
+    /// </summary>
+    public IReadOnlySet<int>? IndicesInUse { get; init; }
+
     /// <summary>Effects on every mixed hitsound file (the limiter seam). None by default.</summary>
     public IReadOnlyList<ISampleEffect> SlotEffects { get; init; } = [];
 
@@ -54,13 +60,15 @@ public sealed record StandardExportOptions
 
     /// <summary>Hitsound files whose first peak comes later than 5 ms are trimmed so it comes at 1 ms (the ranking rule).</summary>
     public bool TrimLatePeaks { get; init; } = true;
+    /// <summary>Where the app keeps its own rendered sounds, as float WAV: they are written as 16-bit, never copied as they are (null: none).</summary>
+    public string? RenderFolder { get; init; }
 }
 
 /// <summary>What one export wrote.</summary>
 /// <param name="BeatmapPath">The hitsound difficulty.</param>
 /// <param name="SampleFiles">Sample file names written to the output folder, sorted.</param>
 /// <param name="Moments">Hit objects in the difficulty (one per moment).</param>
-/// <param name="CustomIndices">Custom indices the schema uses.</param>
+/// <param name="CustomIndices">Custom indices the difficulty uses.</param>
 /// <param name="IndexChanges">How often the index changes along the map.</param>
 /// <param name="Warnings">Things that were skipped or changed, in plain words.</param>
 public sealed record StandardExportResult(
@@ -87,7 +95,11 @@ public sealed record StandardExportResult(
 public static class StandardExport
 {
     /// <summary>Runs the export and writes into <see cref="StandardExportOptions.OutputFolder"/>.</summary>
-    public static StandardExportResult Run(IReadOnlyList<OsuLayer> layers, StandardExportOptions options)
+    /// <param name="layers">What sounds when.</param>
+    /// <param name="options">Where it goes, and how.</param>
+    /// <param name="progress">The share of the sample files written.</param>
+    /// <param name="cancel">Stops between two files.</param>
+    public static StandardExportResult Run(IReadOnlyList<OsuLayer> layers, StandardExportOptions options, Action<double>? progress = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(layers);
         ArgumentNullException.ThrowIfNull(options);
@@ -108,16 +120,21 @@ public static class StandardExport
         KeepSkinPlain(packages);
         // The green lines carry the sounds' own volumes on a 100 % scale (see WriteBeatmap).
         BelowTheFloor(packages, _ => 100);
+        AboveTheCeiling(packages);
 
         SampleSchema? previous = options.SchemaPath is { } schemaPath && File.Exists(schemaPath)
-            ? SchemaFile.Read(schemaPath)
+            ? SchemaFile.Read(schemaPath, options.IndicesInUse)
             : null;
         var standard = engine.BuildStandard(packages, previous, allowGrowth: true, options.FirstCustomIndex,
             s => IsValidSource(s) || s.Path == SkinHitnormal, comparer);
 
         Directory.CreateDirectory(options.OutputFolder);
         string beatmapPath = WriteBeatmap(engine, options, standard.Events);
-        var files = SampleWriter.WriteSchema(standard.Schema, options.OutputFolder, comparer, warnings, options.SlotEffects, options.TrimLatePeaks, options.Format);
+        // Only the indices this difficulty plays: the plan also holds those that other difficulties of the mapset play,
+        // whose files are in the mapset already.
+        var played = standard.Events.Select(e => e.CustomIndex).ToHashSet();
+        var files = SampleWriter.WriteSchema(standard.Schema.Where(entry => played.Contains(SchemaFile.IndexOf(entry.Key))), options.OutputFolder, comparer, warnings,
+            options.SlotEffects, options.TrimLatePeaks, options.Format, options.RenderFolder, progress, cancel);
         if (options.SchemaPath is not null)
             SchemaFile.Write(options.SchemaPath, standard.Schema);
 
@@ -125,7 +142,7 @@ public static class StandardExport
             beatmapPath,
             files,
             standard.Events.Count,
-            standard.Schema.GetCustomIndices(comparer).Count,
+            played.Count(index => index > 0),
             CountIndexChanges(standard.Events),
             warnings) { BorrowedHitnormals = Borrowed(packages, standard, comparer) };
     }
@@ -134,8 +151,8 @@ public static class StandardExport
     {
         if (checkFile && !File.Exists(layer.SamplePath))
             warnings.Add($"{layer.Name}: sample file not found, its {layer.TimesMs.Count} hits fall back to the skin sound ({layer.SamplePath})");
-        if (layer.Volume is < 0 or > 1 || double.IsNaN(layer.Volume))
-            throw new ArgumentOutOfRangeException(nameof(layer), $"{layer.Name}: volume {layer.Volume} is outside 0 to 1.");
+        if (layer.Volume is < 0 or > OsuLayer.MaxVolume || double.IsNaN(layer.Volume))
+            throw new ArgumentOutOfRangeException(nameof(layer), $"{layer.Name}: volume {layer.Volume} is outside 0 to {OsuLayer.MaxVolume}.");
 
         // osu! stores object times in whole milliseconds; rounding here also puts the green lines
         // on the same millisecond as their objects instead of a fraction after them.
@@ -221,6 +238,7 @@ public static class StandardExport
         engine.BalanceVolumes(packages, Math.Clamp(volumeTolerance, 0, 0.5), false);
         KeepSkinPlain(packages);
         BelowTheFloor(packages, _ => 100);
+        AboveTheCeiling(packages);
         var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);      // the skin's stand-in counts as a requirement
         int files = standard.Schema.Count(entry => entry.Value.Any(s => !string.IsNullOrWhiteSpace(s.Path) && s.Path != SkinHitnormal));
         return (standard.Events.Count, standard.Schema.GetCustomIndices(comparer).Count, files);
@@ -262,6 +280,28 @@ public static class StandardExport
                 sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
                     Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * ratio), 4);
             package.SetAllOutsideVolume(floor);
+        }
+    }
+
+    /// <summary>The boosts baked into files come in steps of this size, so a volume curve above 0 dB does not make a file per hit.</summary>
+    private const double BoostStepDb = 3;
+
+    /// <summary>
+    /// A moment louder than a 100 % green line (a track turned up above 0 dB): its sounds' files are made louder by the next
+    /// whole step and the green line takes back what that is too much, so the level is the one heard in playback.
+    /// </summary>
+    internal static void AboveTheCeiling(IEnumerable<SamplePackage> packages)
+    {
+        foreach (var package in packages)
+        {
+            double line = package.Samples.Count == 0 ? 1 : package.MaxOutsideVolume;
+            if (line <= 1) continue;
+            double over = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(line), db = 20 * Math.Log10(over);
+            double boost = Math.Pow(10, Math.Ceiling(db / BoostStepDb - 0.02) * BoostStepDb / 20);      // 0.06 dB over a step still counts as that step
+            foreach (var sample in package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal))
+                sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
+                    Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * boost), 4);
+            package.SetAllOutsideVolume(Math.Min(1, Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(over / boost)));
         }
     }
 

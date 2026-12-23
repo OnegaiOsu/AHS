@@ -6,18 +6,48 @@ using NAudio.Vst3;
 namespace HSAssist.PluginHost;
 
 /// <summary>The plug-ins loaded in this host, by instance id, and the operations on them.</summary>
-internal sealed class Plugins(Control ui) : IDisposable
+internal sealed class Plugins : IDisposable
 {
     private sealed record Loaded(Vst3Module Module, Vst3Plugin Plugin, string Path);
     private readonly Dictionary<int, Loaded> _loaded = [];
     private readonly Dictionary<string, EditorWindow> _editors = [];
     private int _next;
 
-    public Control Ui { get; } = ui;
+    public Plugins(Control ui)
+    {
+        Ui = ui;
+        Live = new(ui);
+        Live.Releasing = CloseWindowsOf;
+    }
+
+    public Control Ui { get; }
     /// <summary>Live playback: the arrangement and its lane chains in the audio callback.</summary>
-    public Live.LiveEngine Live { get; } = new(ui);
+    public Live.LiveEngine Live { get; }
+
+    /// <summary>
+    /// A live instance is about to be disposed: a window showing it closes first, its view detached while the
+    /// plug-in still exists. When the device itself is gone or now holds another plug-in, the window's state
+    /// is not reported (it would overwrite the device's).
+    /// </summary>
+    private void CloseWindowsOf(Vst3Plugin plugin, bool keepState)
+    {
+        foreach (var editor in _editors.Values.Where(e => e.Shared && ReferenceEquals(e.Plugin, plugin)).ToList())
+        {
+            if (!keepState) editor.ReportState = false;
+            editor.Close();
+        }
+    }
     /// <summary>Sends a line to the app (an event); set by the pipe.</summary>
-    public Action<string> Send { get; set; } = _ => { };
+    public Action<string> Send
+    {
+        get => _send;
+        set
+        {
+            _send = value;
+            global::HSAssist.PluginHost.Live.LiveEngine.OutputChanged = choice => Send(Protocol.Event(Ops.OutputChanged, choice));
+        }
+    }
+    private Action<string> _send = _ => { };
 
     private static object? Busy(int ms) { Thread.Sleep(Math.Clamp(ms, 0, 60_000)); return null; }
 
@@ -32,13 +62,9 @@ internal sealed class Plugins(Control ui) : IDisposable
         if (op == Ops.LivePreview) return Live.Preview(Parse<LivePreviewArgs>(args));
         if (op == Ops.LiveNotes) return Live.Notes(Parse<LiveNotesArgs>(args));
         if (op == Ops.CancelRender) { global::HSAssist.PluginHost.Live.LiveEngine.Cancel(); return null; }
-        Interlocked.Increment(ref _stops);
         return Live.Stop();
     }
 
-    private int _stops;
-    /// <summary>How many Stops came: a Play read before a Stop but run after it does not start.</summary>
-    public int Stops => Volatile.Read(ref _stops);
 
 
     public object? Handle(string op, JsonNode? args) => op switch
@@ -67,7 +93,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         Ops.LiveState => Live.State(),
         Ops.LivePreview => Live.Preview(Parse<LivePreviewArgs>(args)),
         Ops.LiveNotes => Live.Notes(Parse<LiveNotesArgs>(args)),
-        Ops.LiveBounce => Live.Bounce(Parse<LiveBounceArgs>(args)),
+        Ops.LiveBounce => Bounce(Parse<LiveBounceArgs>(args)),
         Ops.LiveRender => LiveRender(Parse<LiveRenderArgs>(args)),
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
         Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
@@ -111,7 +137,6 @@ internal sealed class Plugins(Control ui) : IDisposable
             var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                       ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
             var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Offline);
-            BusPatch.Apply(plugin);
             int instance = ++_next;
             _loaded[instance] = new(module, plugin, args.Path);
             bool hasEditor;
@@ -193,7 +218,7 @@ internal sealed class Plugins(Control ui) : IDisposable
         editor.ClosedWithState += (window, state) =>
         {
             _editors.Remove(window.Key);
-            if (window.Shared && args.Lane is { } l && args.Device is { } d) Live.Adopt(l, d, state);
+            if (window.Shared && window.ReportState && args.Lane is { } l && args.Device is { } d) Live.Adopt(l, d, state);
             Send(Protocol.Event(Ops.EditorClosed, new { key = window.Key, state }));
         };
         if (!editor.Open())
@@ -225,7 +250,6 @@ internal sealed class Plugins(Control ui) : IDisposable
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
         using var plugin = module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
-        BusPatch.Apply(plugin);
         if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
         return Parameters(plugin, args.Values, live: false, () =>
         {
@@ -255,7 +279,6 @@ internal sealed class Plugins(Control ui) : IDisposable
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
         using var plugin = module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
-        BusPatch.Apply(plugin);
         if (args.State.Length > 0) plugin.LoadState(Convert.FromBase64String(args.State));
         if (save)
         {
@@ -273,6 +296,12 @@ internal sealed class Plugins(Control ui) : IDisposable
     {
         if (_editors.TryGetValue(key, out var editor)) editor.Close();
         return null;
+    }
+
+    private object? Bounce(LiveBounceArgs args)
+    {
+        global::HSAssist.PluginHost.Live.LiveEngine.ClearCancel();      // a cancel left from an earlier render would stop this one
+        return Live.Bounce(args);
     }
 
     private object? CloseLive() { Live.Close(); return null; }
@@ -294,7 +323,8 @@ internal sealed class Plugins(Control ui) : IDisposable
             Live.ReleaseOutput();
             Live.Load(args.Arrangement);
             Live.SetMix(args.Mix);
-            return Live.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output));
+            try { return Live.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output)); }
+            finally { Live.SetMix(args.Mix with { Limit = true }); }      // what is previewed next is held under full scale again
         }
         using var engine = new Live.LiveEngine(Ui);
         engine.Open(new LiveOutput("offline"));
@@ -305,8 +335,9 @@ internal sealed class Plugins(Control ui) : IDisposable
 
     public void Dispose()
     {
-        Live.Dispose();
+        // Windows first: a shared one shows a live instance, whose view must be detached before the plug-in goes.
         foreach (var editor in _editors.Values.ToList()) editor.Close();
+        Live.Dispose();
         foreach (int instance in _loaded.Keys.ToList()) Unload(instance);
     }
 }

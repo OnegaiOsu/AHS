@@ -7,7 +7,7 @@ using HSAssist.Server.Playback;
 
 namespace HSAssist.Desktop;
 
-/// <summary>Audio output for live playback: driver, device and latency. Saved to settings.json; the next Play uses it.</summary>
+/// <summary>Audio output for live playback: driver, device and latency. Saved to settings.json; the output opens again with it at once.</summary>
 public sealed class SettingsDialog : Window
 {
     private static readonly (string Id, string Label)[] Drivers =
@@ -42,33 +42,42 @@ public sealed class SettingsDialog : Window
         var asioInfo = new TextBlock { FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var asioRow = new StackPanel { Spacing = 6 };
         List<int> buffers = [], rates = [];
+        bool panelUsed = false;
+        int? RatePicked() => rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count ? rates[rate.SelectedIndex] : null;
+        int? BufferPicked() => buffer.SelectedIndex >= 0 && buffer.SelectedIndex < buffers.Count ? buffers[buffer.SelectedIndex] : null;
         bool Asio() => Drivers[driver.SelectedIndex].Id == "asio";
         string DeviceName()
         {
             var names = Asio() ? devices.Asio.ToList() : devices.Wasapi.Prepend("").ToList();
             return device.SelectedIndex >= 0 && device.SelectedIndex < names.Count ? names[device.SelectedIndex] : "";
         }
+        // ASIO: 0 in both lists is "as the driver's own panel has it", what is used until something else is picked here.
+        bool wasAsio = settings.AudioDriver == "asio";
+        int wantRate = wasAsio ? settings.AudioSampleRate : 0, wantBuffer = wasAsio ? settings.AudioBufferFrames : 0;
+        AsioInfo? driverNow = null;
         static string Ms(int frames, int hz) => $"{frames} samples ({frames * 1000.0 / hz:0.#} ms)";
-        void Fill(List<int> sizes, int preferred, List<int> hzs, int current)
+        string SizeName(int frames, int hz) => frames > 0 ? Ms(frames, hz) : $"Driver's own: {Ms(driverNow?.BufferPreferred ?? 0, hz)}";
+        int RateShown() => rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count && rates[rate.SelectedIndex] is > 0 and var picked ? picked : driverNow?.CurrentRate is > 0 and var own ? own : 48000;
+        void Fill(List<int> sizes, List<int> hzs, int pickRate, int pickBuffer)
         {
-            buffers = sizes;
-            int hz = rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count ? rates[rate.SelectedIndex] : current > 0 ? current : 48000;
+            // Emptied first: the rate's change below must not list the sizes of the driver before.
+            buffers = [];
             rates = hzs;
-            rate.ItemsSource = hzs.Select(r => $"{r / 1000.0:0.#} kHz").ToList();
-            int want = settings.AudioSampleRate > 0 ? settings.AudioSampleRate : current > 0 ? current : 48000;
-            rate.SelectedIndex = Math.Max(0, hzs.IndexOf(hzs.Contains(want) ? want : hzs.Contains(48000) ? 48000 : hzs.FirstOrDefault()));
-            hz = rates.Count > 0 ? rates[Math.Max(0, rate.SelectedIndex)] : 48000;
-            buffer.ItemsSource = sizes.Select(f => Ms(f, hz) + (f == preferred ? " · driver's choice" : "")).ToList();
-            int pick = sizes.Contains(bufferNow) ? bufferNow : sizes.Contains(preferred) ? preferred : sizes.OrderBy(f => Math.Abs(f - bufferNow)).FirstOrDefault();
+            rate.ItemsSource = hzs.Select(r => r > 0 ? $"{r / 1000.0:0.#} kHz" : $"Driver's own: {(driverNow?.CurrentRate ?? 0) / 1000.0:0.#} kHz").ToList();
+            rate.SelectedIndex = Math.Max(0, hzs.IndexOf(pickRate));
+            buffers = sizes;
+            buffer.ItemsSource = sizes.Select(f => SizeName(f, RateShown())).ToList();
+            int pick = sizes.Contains(pickBuffer) ? pickBuffer : sizes.OrderBy(f => Math.Abs(f - pickBuffer)).FirstOrDefault();
             buffer.SelectedIndex = Math.Max(0, sizes.IndexOf(pick));
         }
-        void ReadDriver()
+        // After the driver's panel was used, what changed there is what is picked here.
+        void ReadDriver(bool afterPanel = false)
         {
             asioRow.IsVisible = Asio();
             if (!Asio())
             {
                 // WASAPI: its buffer is a request to Windows (shared mode rounds it to its own period).
-                Fill([64, 128, 256, 512, 1024, 2048, 4096], 0, [48000], 48000);
+                Fill([64, 128, 256, 512, 1024, 2048, 4096], [48000], 48000, bufferNow);
                 rate.IsEnabled = false;
                 return;
             }
@@ -82,14 +91,23 @@ public sealed class SettingsDialog : Window
                 {
                     var info = studio.Engine.AsioInfo(name);
                     var sizes = new List<int>();
-                    if (info.BufferGranularity == -1) for (int f = info.BufferMin; f <= info.BufferMax; f *= 2) sizes.Add(f);
-                    else if (info.BufferGranularity > 0) for (int f = info.BufferMin; f <= info.BufferMax && sizes.Count < 64; f += info.BufferGranularity) sizes.Add(f);
+                    if (info.BufferGranularity == -1) for (int f = Math.Max(1, info.BufferMin); f <= info.BufferMax; f *= 2) sizes.Add(f);
+                    else if (info.BufferGranularity > 0) for (int f = Math.Max(1, info.BufferMin); f <= info.BufferMax && sizes.Count < 64; f += info.BufferGranularity) sizes.Add(f);
                     else sizes.Add(info.BufferPreferred);
                     if (!sizes.Contains(info.BufferPreferred)) sizes.Add(info.BufferPreferred);
                     sizes.Sort();
+                    sizes.Insert(0, 0);
                     Avalonia.Threading.Dispatcher.UIThread.Post(() =>
                     {
-                        Fill(sizes, info.BufferPreferred, [.. info.SampleRates], info.CurrentRate);
+                        if (!Asio() || DeviceName() != name) return;          // another one was picked while this was read
+                        int pickRate = afterPanel && RatePicked() is { } r ? r : wantRate, pickBuffer = afterPanel && BufferPicked() is { } b ? b : wantBuffer;
+                        if (afterPanel && driverNow is { } before && before.Driver == info.Driver)
+                        {
+                            if (pickRate > 0 && info.CurrentRate != before.CurrentRate) pickRate = info.CurrentRate;
+                            if (pickBuffer > 0 && info.BufferPreferred != before.BufferPreferred) pickBuffer = info.BufferPreferred;
+                        }
+                        driverNow = info;
+                        Fill(sizes, [0, .. info.SampleRates], pickRate, pickBuffer);
                         asioInfo.Text = $"Buffers {info.BufferMin} to {info.BufferMax}, driver's choice {info.BufferPreferred}, now {info.CurrentRate / 1000.0:0.#} kHz";
                     });
                 }
@@ -113,15 +131,22 @@ public sealed class SettingsDialog : Window
         {
             if (rate.SelectedIndex < 0 || rate.SelectedIndex >= rates.Count || buffers.Count == 0) return;
             int keep = buffer.SelectedIndex;
-            buffer.ItemsSource = buffers.Select(f => Ms(f, rates[rate.SelectedIndex])).ToList();
+            buffer.ItemsSource = buffers.Select(f => SizeName(f, RateShown())).ToList();
             buffer.SelectedIndex = keep;
         };
         panel.Click += (_, _) =>
         {
             string name = DeviceName();
             asioInfo.Text = "Driver panel open.";
+            panelUsed = true;
             studio.Background(() => studio.Engine.ShowAsioPanel(name), "ASIO control panel");
-            Avalonia.Threading.DispatcherTimer.RunOnce(ReadDriver, TimeSpan.FromSeconds(2));
+        };
+        // Back from the driver's panel: read what it was left at (reading it after a fixed moment came too early, and closed the panel).
+        Activated += (_, _) =>
+        {
+            if (!panelUsed || !Asio()) return;
+            panelUsed = false;
+            ReadDriver(afterPanel: true);
         };
         ToolTip.SetTip(panel, "Driver settings");
         asioRow.Children.Add(Row("Sample rate", new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { rate, panel } }));
@@ -148,13 +173,15 @@ public sealed class SettingsDialog : Window
             bool libraryChanged = !Lines(samples.Text).SequenceEqual(settings.SampleFolders);
             (settings with
             {
-                AudioDriver = Drivers[driver.SelectedIndex].Id, AudioDevice = chosen, AudioBufferFrames = buffer.SelectedIndex >= 0 && buffer.SelectedIndex < buffers.Count ? buffers[buffer.SelectedIndex] : bufferNow,
-                AudioSampleRate = Asio() && rate.SelectedIndex >= 0 && rate.SelectedIndex < rates.Count ? rates[rate.SelectedIndex] : settings.AudioSampleRate, Playback = "native",
+                AudioDriver = Drivers[driver.SelectedIndex].Id, AudioDevice = chosen, AudioBufferFrames = BufferPicked() ?? (asio ? wantBuffer : bufferNow),
+                AudioSampleRate = asio ? RatePicked() ?? wantRate : settings.AudioSampleRate, Playback = "native",
                 OsuSongsFolder = string.IsNullOrWhiteSpace(songs.Text) ? null : songs.Text.Trim(),
                 SampleFolders = Lines(samples.Text), Vst3Folders = Lines(vst3.Text), TailCapSeconds = (double)(tail.Value ?? 5), RecordOffsetMs = (double)(offset.Value ?? 0),
                 Theme = Palette.All[Math.Max(0, theme.SelectedIndex)].Id,
             }).Save();
             bool restart = libraryChanged || Palette.All[Math.Max(0, theme.SelectedIndex)] != Look.Theme;
+            // The new output now, not at the next Play (what plays goes on).
+            studio.Background(studio.Engine.ReopenOutput, "Audio output");
             studio.Say(restart ? "Saved. Restart AHS to apply." : "Saved.", info: true);
             Close();
         };

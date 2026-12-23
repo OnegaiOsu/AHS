@@ -40,7 +40,7 @@ public sealed partial class ProjectSession
         catch (JsonException) { return null; }
     }
 
-    private void SaveTiming() => File.WriteAllText(TimingPath, JsonSerializer.Serialize(Timing, TimingJson));
+    private void SaveTiming() => HSAssist.Core.IO.AtomicFile.WriteAllText(TimingPath, JsonSerializer.Serialize(Timing, TimingJson));
 
     /// <summary>
     /// A song imported from an osu! mapset takes the timing of its difficulty with the most objects,

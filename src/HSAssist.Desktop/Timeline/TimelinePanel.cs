@@ -23,7 +23,7 @@ namespace HSAssist.Desktop.Timeline;
 /// where Play starts, drag to select time on every lane, click a section to select it; the loop
 /// brace as in Live (drag its middle or ends, drag the empty strip for a new one, click to select it).
 /// </summary>
-public sealed class TimelinePanel : Grid
+public sealed class TimelinePanel : Grid, IDisposable
 {
     public const double HeadWidth = 220, RulerHeight = 46, SongHeight = 70, LaneHeight = 64;
     private readonly Studio _studio;
@@ -134,6 +134,15 @@ public sealed class TimelinePanel : Grid
         Rebuild();
     }
 
+    /// <summary>The project's view closed: the studio outlives it, so nothing of the studio may keep it (and its song) in memory.</summary>
+    public void Dispose()
+    {
+        _studio.StatusChanged -= OnStatus;
+        _studio.Midi.Changed -= Redraw;
+        _view.Changed -= OnViewChanged;
+        Editing.Changed -= OnEditingChanged;
+    }
+
     public TimelineView View => _view;
     public Editing Editing { get; }
     /// <summary>Where Play starts (the start point).</summary>
@@ -175,7 +184,7 @@ public sealed class TimelinePanel : Grid
         int number = 0;
         _view.Duration = p.Mix.DurationSeconds;
         Editing.Overlay!.Reset(p);
-        AddRow("song", SongHead(), new WaveTrack(_studio, _view, () => Editing.Overlay.Row(StemMap.Song), Look.Original), SongHeight);
+        AddRow("song", SongHead(), new WaveTrack(_studio, _view, () => (_studio.SongWithoutDrums ? Editing.Overlay.Row("nodrums") : null) ?? Editing.Overlay.Row(StemMap.Song), Look.Original), SongHeight);
         AddStems(p);
         var groups = HSAssist.Server.TrackGroups.Load(p);
         // A track that was deleted leaves its group (a group with none left goes, with its devices).
@@ -501,7 +510,7 @@ public sealed class TimelinePanel : Grid
     {
         var p = _studio.Project!;
         string lane = Midi.MidiStore.LaneOf(track.Id);
-        var instrument = HSAssist.Server.Chains.Load(p).Of(lane).Instrument;
+        var instrument = HSAssist.Server.Chains.Read(p).Of(lane).Instrument;
         int notes = (track.Clips ?? []).Sum(c => Midi.MidiStore.Played(c).Count());
         var name = HeadName(track.Name);
         name.DoubleTapped += async (_, _) =>
@@ -755,7 +764,7 @@ public sealed class TimelinePanel : Grid
         var fold = new Button { Content = Icons.Get(group.Folded ? "fold-shut" : "fold-open"), Background = Brushes.Transparent, Padding = new Thickness(2, 0) };
         ToolTip.SetTip(fold, group.Folded ? "Unfold" : "Fold");
         fold.Click += (_, _) => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList());
-        int devices = HSAssist.Server.Chains.Load(p).Of(group.Key).Devices.Count;
+        int devices = HSAssist.Server.Chains.Read(p).Of(group.Key).Devices.Count;
         var name = HeadName($"{group.Name} ({group.Members.Count}){(devices > 0 ? $" · {devices} fx" : "")}");
         name.DoubleTapped += async (_, _) =>
         {
@@ -1046,6 +1055,7 @@ public sealed class TimelinePanel : Grid
         _studio.Loop = Editing.LoopOn && Editing.Loop is { } l ? [l.Start, l.End] : null;
         var silenced = Editing.Silenced();
         _studio.Silenced = silenced;
+        _studio.Mutes = Editing.Mutes();
         _studio.ApplyMix();
         Redraw();
     }
@@ -1090,7 +1100,7 @@ public sealed class TimelinePanel : Grid
     {
         t = Math.Clamp(t, 0, _view.Duration);
         _setCursor(t);
-        if (_clock.Playing && _studio.Project is { } p) _studio.Background(() => _studio.Engine.Play(p, t, _studio.Mix()), "Play");
+        if (_studio.PlayingOrStarting) _studio.Play(t);
         _playhead.InvalidateVisual();
     }
 

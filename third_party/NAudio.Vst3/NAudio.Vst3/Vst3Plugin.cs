@@ -93,6 +93,39 @@ public sealed class Vst3Plugin : IDisposable
 
 	private unsafe AudioBusBuffers* _outputBus;
 
+	/// <summary>HSAssist: each bus's negotiated arrangement (index 0 is the main bus), for the aux buses' channel counts.</summary>
+	private ulong[] _inputArrangements = Array.Empty<ulong>();
+
+	private ulong[] _outputArrangements = Array.Empty<ulong>();
+
+	/// <summary>HSAssist: this instance's own aux-bus memory: silence for side-chain inputs, a sink for extra outputs.</summary>
+	private unsafe float* _auxSilence;
+
+	private unsafe float* _auxSink;
+
+	private unsafe nint* _auxInputPtrs;
+
+	private unsafe nint* _auxOutputPtrs;
+
+	/// <summary>HSAssist: channel pointers each aux bus gets (a plug-in that ignores the channel count still finds memory).</summary>
+	private const int AuxPointerSlots = 32;
+
+	/// <summary>
+	/// HSAssist: who is inside the processor. 0: nobody; 1: <see cref="Process" /> (the audio thread); 2: a state
+	/// change (loading a state or preset, which stops processing around setState, or dispose) holds it. A state call waits for the block in flight to end; a block
+	/// that comes while a state call holds the processor is skipped (silence) instead of running beside it.
+	/// </summary>
+	private int _gate;
+
+	private int _holdOwner;
+
+	private int _holdDepth;
+
+	/// <summary>HSAssist: blocks skipped because a state call held the processor (diagnostics, tests).</summary>
+	public long SkippedBlocks => Interlocked.Read(ref _skippedBlocks);
+
+	private long _skippedBlocks;
+
 	private Vst3HostParameterChanges? _inputChanges;
 
 	private nint _inputChangesPtr;
@@ -143,7 +176,9 @@ public sealed class Vst3Plugin : IDisposable
 
 	private Vst3MusicalContext? _musicalContext;
 
-	private readonly Lock _clockLock = new Lock();
+	// HSAssist: a sequence counter instead of a lock (odd while the audio thread writes the two fields below), so a
+	// parameter moved in the plug-in's window never makes the audio thread wait.
+	private int _clockSequence;
 
 	private long _blockStartSample;
 
@@ -541,6 +576,8 @@ public sealed class Vst3Plugin : IDisposable
 		CacheProgramChangeParameter();
 		BuildUnitModel();
 		_inputChanges = new Vst3HostParameterChanges();
+		_inputChanges.Reserve(32);
+		ReserveForAudioThread();
 		nint orCreateComInterfaceForObject2 = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(_inputChanges, CreateComInterfaceFlags.None);
 		try
 		{
@@ -558,6 +595,7 @@ public sealed class Vst3Plugin : IDisposable
 		if (Options.OutputLists)
 		{
 			_outputChanges = new Vst3HostParameterChanges();
+			_outputChanges.Reserve(32);
 			_outputChangesPtr = QueryHostInterface(_outputChanges, Vst3StandardInterfaceIds.IParameterChanges);
 			_outputEvents = new Vst3HostEventList();
 			_outputEventsPtr = QueryHostInterface(_outputEvents, Vst3StandardInterfaceIds.IEventList);
@@ -701,6 +739,16 @@ public sealed class Vst3Plugin : IDisposable
 		_outputChannels = num8;
 		_inputBusCount = busCount;
 		_outputBusCount = busCount2;
+		_inputArrangements = new ulong[busCount];
+		_outputArrangements = new ulong[busCount2];
+		for (int k = 0; k < busCount; k++)
+		{
+			_inputArrangements[k] = ptr[k];
+		}
+		for (int k = 0; k < busCount2; k++)
+		{
+			_outputArrangements[k] = ptr2[k];
+		}
 	}
 
 	/// <summary>Number of set bits in a <c>SpeakerArrangement</c> mask = number of channels.</summary>
@@ -943,6 +991,7 @@ public sealed class Vst3Plugin : IDisposable
 	/// </remarks>
 	public byte[] SaveState()
 	{
+		// HSAssist: getState runs beside process() (the SDK allows it: no processing bracket), so it does not hold the processor.
 		IEditController? editController = _controller ?? throw new ObjectDisposedException("Vst3Plugin");
 		byte[] array = CaptureBlob((_component ?? throw new ObjectDisposedException("Vst3Plugin")).GetState);
 		byte[] array2 = CaptureBlob(editController.GetState);
@@ -1023,6 +1072,11 @@ public sealed class Vst3Plugin : IDisposable
 	/// <c>.vstpreset</c> need not carry a controller chunk).
 	/// </param>
 	private void ApplyComponentAndControllerState(byte[] componentBytes, byte[]? controllerBytes)
+	{
+		WhileHeld(() => ApplyComponentAndControllerStateHeld(componentBytes, controllerBytes));
+	}
+
+	private void ApplyComponentAndControllerStateHeld(byte[] componentBytes, byte[]? controllerBytes)
 	{
 		IEditController editController = _controller ?? throw new ObjectDisposedException("Vst3Plugin");
 		IComponent component = _component ?? throw new ObjectDisposedException("Vst3Plugin");
@@ -1207,6 +1261,145 @@ public sealed class Vst3Plugin : IDisposable
 		_outputBus->NumChannels = _outputChannels;
 		_outputBus->SilenceFlags = 0uL;
 		_outputBus->ChannelBuffers = (nint)_outputChannelPtrs;
+		AllocateAuxBuses(byteCount);
+	}
+
+	/// <summary>
+	/// HSAssist: real buffers for the buses past the main one. Stock 3.3.0 tells the plug-in about every bus but
+	/// fills in only bus 0, so an aux bus (a synth's extra outputs, an effect's side-chain) arrived with no
+	/// channels and a null pointer, and plug-ins that use it without checking crashed in process() (Serum 2:
+	/// 0xC0000005, VB-DANDY: 0xC0000409). Each aux bus gets its negotiated channel count and pointers into
+	/// memory of this instance only, sized for <see cref="MaxBlockSize" />: inputs read silence (cleared before
+	/// every block and flagged silent), outputs go to a sink nobody reads.
+	/// </summary>
+	private unsafe void AllocateAuxBuses(nuint byteCount)
+	{
+		bool auxIn = _inputBusCount > 1, auxOut = _outputBusCount > 1;
+		if (!auxIn && !auxOut)
+		{
+			return;
+		}
+		if (auxIn)
+		{
+			_auxSilence = (float*)NativeMemory.AllocZeroed(byteCount);
+			_auxInputPtrs = (nint*)NativeMemory.AllocZeroed((nuint)(AuxPointerSlots * sizeof(nint)));
+			for (int i = 0; i < AuxPointerSlots; i++)
+			{
+				_auxInputPtrs[i] = (nint)_auxSilence;
+			}
+			for (int b = 1; b < _inputBusCount; b++)
+			{
+				int channels = AuxChannels(_inputArrangements, b);
+				_inputBus[b].NumChannels = channels;
+				_inputBus[b].SilenceFlags = channels >= 64 ? ulong.MaxValue : (1uL << channels) - 1;
+				_inputBus[b].ChannelBuffers = (nint)_auxInputPtrs;
+			}
+		}
+		if (auxOut)
+		{
+			_auxSink = (float*)NativeMemory.AllocZeroed(byteCount);
+			_auxOutputPtrs = (nint*)NativeMemory.AllocZeroed((nuint)(AuxPointerSlots * sizeof(nint)));
+			for (int i = 0; i < AuxPointerSlots; i++)
+			{
+				_auxOutputPtrs[i] = (nint)_auxSink;
+			}
+			for (int b = 1; b < _outputBusCount; b++)
+			{
+				_outputBus[b].NumChannels = AuxChannels(_outputArrangements, b);
+				_outputBus[b].SilenceFlags = 0uL;
+				_outputBus[b].ChannelBuffers = (nint)_auxOutputPtrs;
+			}
+		}
+	}
+
+	/// <summary>HSAssist: an aux bus's channel count from its arrangement (stereo when it reports none), at most the pointer slots.</summary>
+	internal static int AuxChannels(ulong[] arrangements, int bus)
+	{
+		int channels = bus < arrangements.Length ? ChannelCount(arrangements[bus]) : 0;
+		return Math.Clamp(channels == 0 ? 2 : channels, 1, AuxPointerSlots);
+	}
+
+	/// <summary>HSAssist: how many channels each aux bus was given (input, then output), for diagnostics and tests.</summary>
+	public unsafe (int[] Inputs, int[] Outputs) AuxBusChannels()
+	{
+		int[] inputs = new int[Math.Max(0, _inputBusCount - 1)];
+		int[] outputs = new int[Math.Max(0, _outputBusCount - 1)];
+		for (int b = 1; b < _inputBusCount && _inputBus != null; b++)
+		{
+			inputs[b - 1] = _inputBus[b].ChannelBuffers != 0 ? _inputBus[b].NumChannels : 0;
+		}
+		for (int b = 1; b < _outputBusCount && _outputBus != null; b++)
+		{
+			outputs[b - 1] = _outputBus[b].ChannelBuffers != 0 ? _outputBus[b].NumChannels : 0;
+		}
+		return (inputs, outputs);
+	}
+
+	/// <summary>
+	/// HSAssist: keeps the audio thread out of the processor while a state call runs (see <see cref="_gate" />).
+	/// Waits for a block in flight (a few ms) and is re-entrant on its own thread.
+	/// </summary>
+	private void EnterHold()
+	{
+		int me = Environment.CurrentManagedThreadId;
+		if (Volatile.Read(ref _gate) == 2 && Volatile.Read(ref _holdOwner) == me)
+		{
+			_holdDepth++;
+			return;
+		}
+		SpinWait spin = default(SpinWait);
+		long deadline = Stopwatch.GetTimestamp() + Stopwatch.Frequency * 5;
+		while (Interlocked.CompareExchange(ref _gate, 2, 0) != 0)
+		{
+			if (Stopwatch.GetTimestamp() > deadline)
+			{
+				throw new TimeoutException("The plug-in's audio block did not finish within 5 s; its state was not changed.");
+			}
+			spin.SpinOnce(-1);
+		}
+		Volatile.Write(ref _holdOwner, me);
+		_holdDepth = 1;
+	}
+
+	private void ExitHold()
+	{
+		if (--_holdDepth > 0)
+		{
+			return;
+		}
+		Volatile.Write(ref _holdOwner, 0);
+		Volatile.Write(ref _gate, 0);
+	}
+
+	/// <summary>
+	/// HSAssist: runs <paramref name="action" /> with the processor held: no <see cref="Process" /> call runs
+	/// beside it (one that comes meanwhile is skipped). For calls a plug-in must not get during process().
+	/// </summary>
+	public T WhileHeld<T>(Func<T> action)
+	{
+		EnterHold();
+		try
+		{
+			return action();
+		}
+		finally
+		{
+			ExitHold();
+		}
+	}
+
+	/// <inheritdoc cref="WhileHeld{T}(Func{T})" />
+	public void WhileHeld(Action action)
+	{
+		EnterHold();
+		try
+		{
+			action();
+		}
+		finally
+		{
+			ExitHold();
+		}
 	}
 
 	/// <summary>
@@ -1230,7 +1423,114 @@ public sealed class Vst3Plugin : IDisposable
 	/// <exception cref="T:System.ArgumentOutOfRangeException"><paramref name="numSamples" /> is negative or exceeds <see cref="P:NAudio.Vst3.Vst3Plugin.MaxBlockSize" />.</exception>
 	/// <exception cref="T:System.ArgumentException">An input or output buffer is too small for the channel count.</exception>
 	/// <exception cref="T:System.InvalidOperationException"><c>IAudioProcessor::process</c> returned a failure HRESULT.</exception>
-	public unsafe void Process(ReadOnlySpan<float> interleavedInput, Span<float> interleavedOutput, int numSamples)
+	public void Process(ReadOnlySpan<float> interleavedInput, Span<float> interleavedOutput, int numSamples)
+	{
+		if (_processor == null)
+		{
+			throw new ObjectDisposedException("Vst3Plugin");
+		}
+		// HSAssist: never beside a state call (setState with setProcessing around it, a preset, dispose).
+		if (Interlocked.CompareExchange(ref _gate, 1, 0) != 0)
+		{
+			SkipHeldBlock(numSamples);
+			interleavedOutput.Slice(0, Math.Min(interleavedOutput.Length, Math.Clamp(numSamples, 0, MaxBlockSize) * Math.Max(1, _outputChannels))).Clear();
+			return;
+		}
+		try
+		{
+			ProcessInterleaved(interleavedInput, interleavedOutput, numSamples);
+		}
+		finally
+		{
+			Volatile.Write(ref _gate, 0);
+		}
+	}
+
+	/// <summary>
+	/// HSAssist: one block of a stereo path, in place, straight between the caller's buffers and the plug-in's own (no
+	/// interleaved copy on the way in or out). The first two input channels get left and right (none when
+	/// <paramref name="silentInput" />); the first two output channels come back (a mono output on both sides). Returns
+	/// the plug-in's HRESULT instead of throwing: when it is not 0, or a state call held the processor, the block is silent.
+	/// </summary>
+	public unsafe int ProcessStereo(Span<float> left, Span<float> right, int numSamples, bool silentInput)
+	{
+		if (_processor == null)
+		{
+			throw new ObjectDisposedException("Vst3Plugin");
+		}
+		ArgumentOutOfRangeException.ThrowIfNegative(numSamples, "numSamples");
+		ArgumentOutOfRangeException.ThrowIfGreaterThan(numSamples, MaxBlockSize, "numSamples");
+		left = left.Slice(0, numSamples);
+		right = right.Slice(0, numSamples);
+		if (Interlocked.CompareExchange(ref _gate, 1, 0) != 0)
+		{
+			SkipHeldBlock(numSamples);
+			left.Clear();
+			right.Clear();
+			return 0;
+		}
+		try
+		{
+			for (int i = 0; i < _inputChannels; i++)
+			{
+				Span<float> input = new Span<float>(_inputBuffers[i], numSamples);
+				if (silentInput || i > 1)
+				{
+					input.Clear();
+				}
+				else
+				{
+					(i == 0 ? left : right).CopyTo(input);
+				}
+			}
+			int result = RunBlock(numSamples);
+			if (result != 0 || _outputChannels == 0)
+			{
+				left.Clear();
+				right.Clear();
+				return result;
+			}
+			new ReadOnlySpan<float>(_outputBuffers[0], numSamples).CopyTo(left);
+			new ReadOnlySpan<float>(_outputBuffers[_outputChannels > 1 ? 1 : 0], numSamples).CopyTo(right);
+			return 0;
+		}
+		finally
+		{
+			Volatile.Write(ref _gate, 0);
+		}
+	}
+
+	/// <summary>HSAssist: a block that came while a state call held the processor: the clock moves on as if it ran (the caller's output is silence).</summary>
+	private void SkipHeldBlock(int numSamples)
+	{
+		_samplePosition += Math.Clamp(numSamples, 0, MaxBlockSize);
+		Interlocked.Increment(ref _skippedBlocks);
+	}
+
+	/// <summary>HSAssist: room made off the audio thread for what it queues while playing (a note per hit, parameter values, note ids).</summary>
+	private void ReserveForAudioThread()
+	{
+		_scheduledEvents.EnsureCapacity(1024);
+		_pendingLiveParamChanges.EnsureCapacity(256);
+		_pendingLiveEvents.EnsureCapacity(64);
+		// A concurrent queue keeps the largest ring it grew to: grown here, it does not grow in a callback.
+		for (int i = 0; i < 300; i++)
+		{
+			_immediateParamChanges.Enqueue((0u, 0.0));
+		}
+		while (_immediateParamChanges.TryDequeue(out _))
+		{
+		}
+		if (_isInstrument && Options.UniqueNoteIds)
+		{
+			for (int pitch = 0; pitch < 128; pitch++)
+			{
+				_openNoteIds[pitch] = new Queue<int>(8);
+			}
+		}
+	}
+
+	private unsafe void ProcessInterleaved(ReadOnlySpan<float> interleavedInput, Span<float> interleavedOutput, int numSamples)
 	{
 		if (_processor == null)
 		{
@@ -1254,15 +1554,40 @@ public sealed class Vst3Plugin : IDisposable
 				span[j] = interleavedInput[j * _inputChannels + i];
 			}
 		}
+		int num3 = RunBlock(numSamples);
+		if (num3 != 0)
+		{
+			throw new InvalidOperationException($"IAudioProcessor::process failed (HRESULT 0x{num3:X8}).");
+		}
+		for (int num4 = 0; num4 < _outputChannels; num4++)
+		{
+			ReadOnlySpan<float> readOnlySpan = new ReadOnlySpan<float>(_outputBuffers[num4], numSamples);
+			for (int num5 = 0; num5 < numSamples; num5++)
+			{
+				interleavedOutput[num5 * _outputChannels + num4] = readOnlySpan[num5];
+			}
+		}
+	}
+
+	/// <summary>
+	/// HSAssist: one block from the plug-in's own input buffers into its own output buffers, with the events and
+	/// parameter changes due in it. The clock moves on also when the plug-in refuses the block: notes are scheduled
+	/// against it, and a clock that stood still made every later one late.
+	/// </summary>
+	private unsafe int RunBlock(int numSamples)
+	{
 		for (int k = 0; k < _outputChannels; k++)
 		{
 			new Span<float>(_outputBuffers[k], numSamples).Clear();
 		}
-		using (_clockLock.EnterScope())
+		if (_auxSilence != null)
 		{
-			_blockStartSample = _samplePosition;
-			_blockStartTimestampTicks = Stopwatch.GetTimestamp();
+			new Span<float>(_auxSilence, numSamples).Clear();
 		}
+		Interlocked.Increment(ref _clockSequence);
+		Volatile.Write(ref _blockStartSample, _samplePosition);
+		Volatile.Write(ref _blockStartTimestampTicks, Stopwatch.GetTimestamp());
+		Interlocked.Increment(ref _clockSequence);
 		long num = _samplePosition + numSamples;
 		nint inputParameterChanges = IntPtr.Zero;
 		DrainLiveParamChangesIntoPending();
@@ -1354,20 +1679,13 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			FreeSysExBuffers();
 		}
+		_samplePosition += numSamples;
 		if (num3 != 0)
 		{
-			throw new InvalidOperationException($"IAudioProcessor::process failed (HRESULT 0x{num3:X8}).");
+			return num3;
 		}
 		_lastOutputSilenceFlags = _outputBus->SilenceFlags;
-		for (int num4 = 0; num4 < _outputChannels; num4++)
-		{
-			ReadOnlySpan<float> readOnlySpan = new ReadOnlySpan<float>(_outputBuffers[num4], numSamples);
-			for (int num5 = 0; num5 < numSamples; num5++)
-			{
-				interleavedOutput[num5 * _outputChannels + num4] = readOnlySpan[num5];
-			}
-		}
-		_samplePosition += numSamples;
+		return 0;
 	}
 
 	/// <summary>
@@ -1399,6 +1717,59 @@ public sealed class Vst3Plugin : IDisposable
 	public void QueueProcessorParameter(uint id, double value)
 	{
 		_immediateParamChanges.Enqueue((id, value));
+	}
+
+	/// <summary>
+	/// HSAssist: ends every scheduled note at <paramref name="atSample" /> (transport stop or a jump). A note
+	/// still to start is dropped; a note already sounding gets its own scheduled note-off, with its own note
+	/// id, moved to <paramref name="atSample" />. Before, Stop sent a new note-off with no id (-1), which a
+	/// synth that tracks note ids ignores (the note hung), and the old note-off stayed queued and later cut
+	/// a new note of the same pitch. Call on the thread that calls <see cref="Process" />.
+	/// </summary>
+	public void StopScheduledNotes(long atSample)
+	{
+		if (!_isInstrument)
+		{
+			return;
+		}
+		// Only what is still to be sent (the legacy replay keeps sent events before its cursor; they stay as they are).
+		int start = Options.LegacyScheduleReplay ? Math.Min(_scheduleCursor, _scheduledEvents.Count) : 0;
+		List<ScheduledEvent> kept = StopAt(_scheduledEvents, start, atSample, static e => e.NativeEvent.Type == (ushort)EventType.NoteOn,
+			static e => e.NativeEvent.Type == (ushort)EventType.NoteOff, static e => e.SampleTime, static (e, at) => new ScheduledEvent(at, e.NativeEvent, e.Sequence));
+		_scheduledEvents.RemoveRange(start, _scheduledEvents.Count - start);
+		_scheduledEvents.AddRange(kept);
+		_scheduleSorted = false;
+		_openNoteIds.Clear();
+	}
+
+	/// <summary>HSAssist: the events from <paramref name="start" /> on as a stop at <paramref name="at" /> leaves them: no note-on, every later note-off moved to it, the rest as they were.</summary>
+	internal static List<T> StopAt<T>(List<T> events, int start, long at, Func<T, bool> isOn, Func<T, bool> isOff, Func<T, long> time, Func<T, long, T> retime)
+	{
+		List<T> kept = new List<T>(Math.Max(0, events.Count - start));
+		for (int i = start; i < events.Count; i++)
+		{
+			T e = events[i];
+			if (isOn(e))
+			{
+				continue;
+			}
+			kept.Add(isOff(e) && time(e) > at ? retime(e, at) : e);
+		}
+		return kept;
+	}
+
+	/// <summary>HSAssist: scheduled events not yet sent (tests): their sample, whether a note-on, and the note id.</summary>
+	public unsafe IReadOnlyList<(long Sample, bool On, int NoteId)> PendingNotes()
+	{
+		List<(long, bool, int)> list = new List<(long, bool, int)>();
+		foreach (ScheduledEvent e in _scheduledEvents)
+		{
+			Event ev = e.NativeEvent;
+			bool on = ev.Type == (ushort)EventType.NoteOn;
+			int id = on ? ((NoteOnEvent*)ev.UnionData)->NoteId : ((NoteOffEvent*)ev.UnionData)->NoteId;
+			list.Add((e.SampleTime, on, id));
+		}
+		return list;
 	}
 
 	/// <summary>Clears all scheduled events and resets the sample clock to zero.</summary>
@@ -1816,10 +2187,17 @@ public sealed class Vst3Plugin : IDisposable
 	{
 		long blockStartSample;
 		long blockStartTimestampTicks;
-		using (_clockLock.EnterScope())
+		SpinWait spin = default;
+		while (true)
 		{
-			blockStartSample = _blockStartSample;
-			blockStartTimestampTicks = _blockStartTimestampTicks;
+			int before = Volatile.Read(ref _clockSequence);
+			blockStartSample = Volatile.Read(ref _blockStartSample);
+			blockStartTimestampTicks = Volatile.Read(ref _blockStartTimestampTicks);
+			if ((before & 1) == 0 && Interlocked.CompareExchange(ref _clockSequence, 0, 0) == before)
+			{
+				break;
+			}
+			spin.SpinOnce();
 		}
 		if (blockStartTimestampTicks == 0L)
 		{
@@ -2187,7 +2565,27 @@ public sealed class Vst3Plugin : IDisposable
 	/// <inheritdoc />
 	public void Dispose()
 	{
-		DisposeCore();
+		// HSAssist: a block in flight ends first, and none starts while the plug-in is torn down.
+		bool held = false;
+		try
+		{
+			EnterHold();
+			held = true;
+		}
+		catch (TimeoutException)
+		{
+		}
+		try
+		{
+			DisposeCore();
+		}
+		finally
+		{
+			if (held)
+			{
+				ExitHold();
+			}
+		}
 	}
 
 	private unsafe void DisposeCore()
@@ -2258,6 +2656,10 @@ public sealed class Vst3Plugin : IDisposable
 		}
 		FreeIfNonNull(ref _inputBus);
 		FreeIfNonNull(ref _outputBus);
+		FreeIfNonNull(ref _auxSilence);
+		FreeIfNonNull(ref _auxSink);
+		FreeIfNonNull<nint>(ref _auxInputPtrs);
+		FreeIfNonNull<nint>(ref _auxOutputPtrs);
 		FreeIfNonNull<nint>(ref _inputChannelPtrs);
 		FreeIfNonNull<nint>(ref _outputChannelPtrs);
 		FreePerChannelBuffers(ref _inputBuffers, _inputChannels);

@@ -15,6 +15,24 @@ public static class AutomationEndpoints
 
     private static readonly object PanGate = new();
 
+    /// <summary>The project's automation to read (shared, parsed again only when it changed); to change it, <see cref="Change"/>.</summary>
+    public static AutomationFile Read(ProjectSession p) => AutomationFile.Shared(PathOf(p));
+
+    /// <summary>
+    /// The one way automation.json is changed: read, changed and written under one lock, so two changes at once
+    /// (a curve released while a pan box is saved) both stay. <paramref name="change"/> returns whether it changed anything.
+    /// </summary>
+    public static bool Change(ProjectSession p, Func<AutomationFile, bool> change)
+    {
+        lock (PanGate)
+        {
+            var file = AutomationFile.Load(PathOf(p));
+            if (!change(file)) return false;
+            file.Save(PathOf(p));
+            return true;
+        }
+    }
+
     /// <summary>A lane's pan knob (-1..1), saved in automation.json: heard live and baked into the export's sounds.</summary>
     public static void SetPan(ProjectSession p, string lane, double pan)
     {
@@ -26,7 +44,7 @@ public static class AutomationEndpoints
         }
     }
 
-    public static double PanOf(ProjectSession p, string lane) => AutomationFile.Load(PathOf(p)).Pans.GetValueOrDefault(lane);
+    public static double PanOf(ProjectSession p, string lane) => Read(p).Pans.GetValueOrDefault(lane);
 
     /// <summary>Re-enables every overridden curve (Live's Re-Enable Automation button); returns how many.</summary>
     public static int ReenableAll(ProjectSession p)
@@ -42,7 +60,7 @@ public static class AutomationEndpoints
         }
     }
 
-    public static int OverriddenCount(ProjectSession p) => AutomationFile.Load(PathOf(p)).Overridden.Count;
+    public static int OverriddenCount(ProjectSession p) => Read(p).Overridden.Count;
 
     /// <summary>Overrides or re-enables any curve by its override key ("lane/Volume", "lane/deviceId:parameterId").</summary>
     public static void SetOverride(ProjectSession p, string key, bool overridden)
@@ -69,23 +87,21 @@ public static class AutomationEndpoints
     }
 
     /// <summary>The budget meter (D6): distinct sounds per lane, and what the export would need in all.</summary>
-    public static AutomationBudget BudgetOf(ProjectSession p) => (AutomationBudget)Budget(p);
-
-    private static object Budget(ProjectSession p)
+    public static AutomationBudget BudgetOf(ProjectSession p, OsuEndpoints.ExportMutes? mutes = null)
     {
-        var automation = AutomationFile.Load(PathOf(p));
+        var automation = Read(p);
         var settings = OsuEndpoints.SettingsOf(p);
         var lanes = p.Lanes.Select(l =>
         {
             var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
-            var values = hits.Select(h => automation.At(l.Id, h.OutputTime)).ToList();
+            var values = hits.Select(h => Playback.MainTrack.Combine(automation.At(l.Id, h.OutputTime), automation.At(Playback.MainTrack.Id, h.OutputTime))).ToList();
             var deviceValues = hits.Select(h => string.Join(';', automation.DeviceValuesAt(l.Id, h.OutputTime).Select(kv => $"{kv.Key}={kv.Value}"))).ToList();
             int files = Math.Max(1, p.LaneSamples(l.Id).Files.Count);
             return new LaneBudget(l.Id, hits.Count, values.Zip(deviceValues, (v, d) => (v.Pan, v.Pitch, d)).Distinct().Count() * files,
                                   values.Select(v => v.Volume).Distinct().Count());
         }).ToList();
 
-        var layers = OsuEndpoints.Layers(p, settings, render: false);
+        var layers = OsuEndpoints.Layers(p, settings, render: false, mutes: mutes);
         var (moments, indices, sampleFiles) = StandardExport.Estimate(layers, volumeTolerance: settings.VolumeTolerance, strictHitnormals: settings.StrictHitnormals);
         var warnings = new List<string>();
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");

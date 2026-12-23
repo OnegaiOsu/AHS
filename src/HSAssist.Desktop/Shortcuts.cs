@@ -23,7 +23,7 @@ public static class Shortcuts
         ("Playing", [
             E("Space", "Play or stop", "case Key.Space when _studio.Project is not null"),
             E("Home", "Back to the start", "case Key.Home when _studio.Project is not null"),
-            E("Esc", "Clear the selection; with none, stop playing", "case Key.Escape when _studio.Project is not null && _studio.Status?.Playing == true", "case Avalonia.Input.Key.Escape: Editing.Select(null, null)"),
+            E("Esc", "Clear the selection; with none, stop playing", "case Key.Escape when _studio.Project is not null && _studio.PlayingOrStarting", "case Avalonia.Input.Key.Escape: Editing.Select(null, null)"),
             E("O", "Metronome on or off", "case Key.O when !ctrl && _studio.Project is not null"),
             E("F", "Follow the playhead", "case Avalonia.Input.Key.F when !ctrl"),
             E("Ctrl+L", "Loop the selection (with none: loop on or off)", "case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection"),

@@ -73,6 +73,9 @@ public sealed class DrumPipeline : IDisposable
         _transcriber = transcriber ?? new KitOnsetTranscriber();
     }
 
+    /// <summary>The kit split's model is installed: a separated song has kit stems.</summary>
+    public bool SplitsKit => _options.KitSeparator is not null;
+
     /// <summary>The stages <see cref="Run"/> reports, in order.</summary>
     public static readonly IReadOnlyList<string> Stages =
         ["Beat grid", "Drum stem", "Kit split", "Kit onsets", "Grid check"];

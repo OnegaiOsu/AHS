@@ -125,6 +125,45 @@ public sealed class StandardExportTests : IDisposable
     }
 
     [Fact]
+    public void A_track_turned_up_above_0_dB_is_exported_as_loud_as_it_plays()
+    {
+        // The hat at 0 dB; the synth (peaking at 0.2) at +6 dB alone, then at +6 dB with the hat, then +4 dB alone.
+        string synth = Path.Combine(_folder, "synth.wav");
+        AudioFile.WriteWav(synth, Burst(44100, 2, 300, 0.2f));
+        double plus6 = AudioVolume.FromAmplitude(Math.Pow(1.4125375446227544, 2)), plus4 = AudioVolume.FromAmplitude(Math.Pow(10, 4 / 20.0));
+        var layers = new[]
+        {
+            new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Whistle, synth, [1000, 1500]) { Priority = 0, Volume = plus6 },
+            new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Whistle, synth, [2000]) { Priority = 0, Volume = plus4 },
+            new OsuLayer("hat", OsuSampleSet.Drum, OsuHitsound.Finish, _clap, [500, 1500]) { Priority = 1 },
+        };
+        string output = Path.Combine(_folder, "loud");
+        var result = StandardExport.Run(layers, Options(output) with { SchemaPath = null, StrictHitnormals = true });
+        Assert.Empty(result.Warnings);
+        var lines = File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0)
+            .Select(l => l.Split(',')).Select(f => (Time: double.Parse(f[0], System.Globalization.CultureInfo.InvariantCulture), Index: int.Parse(f[4]), Volume: int.Parse(f[5]))).ToList();
+        double Heard(double time, string slot)
+        {
+            var line = lines.Last(l => l.Time <= time);
+            string file = Path.Combine(output, $"drum-{slot}{(line.Index == 1 ? "" : line.Index.ToString())}.wav");
+            return AudioFile.Read(file).Channels[0].Max(Math.Abs) * AudioVolume.ToAmplitude(line.Volume / 100.0);
+        }
+        static void Same(double expected, double heard) => Assert.InRange(20 * Math.Log10(heard / expected), -0.15, 0.15);
+        Same(0.5, Heard(500, "hitfinish"));
+        Same(0.2 * Math.Pow(10, 6 / 20.0), Heard(1000, "hitwhistle"));
+        Same(0.2 * Math.Pow(10, 6 / 20.0), Heard(1500, "hitwhistle"));
+        Same(0.5, Heard(1500, "hitfinish"));
+        Same(0.2 * Math.Pow(10, 4 / 20.0), Heard(2000, "hitwhistle"));
+        Assert.Equal(StandardExport.Estimate(layers).SampleFiles, result.SampleFiles.Count);
+
+        // Up so far that the file is over full scale: limited, and said so.
+        var tooLoud = StandardExport.Run([new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1000]) { Volume = AudioVolume.FromAmplitude(4) }],
+                                         Options(Path.Combine(_folder, "too-loud")) with { SchemaPath = null });
+        Assert.Contains(tooLoud.Warnings, w => w.Contains("above 0 dB"));
+        Assert.InRange(AudioFile.Read(Path.Combine(_folder, "too-loud", tooLoud.SampleFiles[0])).Channels[0].Max(Math.Abs), 0.8, 1);
+    }
+
+    [Fact]
     public void Base_map_round_trips_unchanged()
     {
         var result = OsuRoundTrip.Check(_basePath);

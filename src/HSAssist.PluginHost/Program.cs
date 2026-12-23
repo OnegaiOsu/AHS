@@ -137,12 +137,9 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
                 {
                     int requestId = id;
                     var args = request["args"];
-                    int stops = _fast?.Stops ?? 0;
                     post(() =>
                     {
                         string done;
-                        // A Play that waited behind a busy plug-in while Stop came does not start.
-                        if (op == Ops.LivePlay && _fast is not null && _fast.Stops != stops) { Send(Protocol.Answer(requestId, null)); return; }
                         try { done = Protocol.Answer(requestId, handle((op, args))); }
                         catch (Exception e)
                         {

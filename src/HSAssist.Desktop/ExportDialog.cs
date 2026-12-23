@@ -221,13 +221,14 @@ public sealed class ExportDialog : Window
             sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
             int hits = p.Hits.Count(h => !h.Silent && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase));
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
+            if (_studio.Mutes.Muted.Contains(lane.Id)) sample = "muted (skipped)";
             var sk = Timeline.Paints.Of(lane);
             laneRows.Add(TableRow(Named(lane.Name ?? lane.Id, Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound,
                                   new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = 11, Foreground = sample.Length == 0 ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
         }
 
         // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
-        foreach (var track in MidiTracks.Load(p).Tracks)
+        foreach (var track in MidiTracks.Read(p).Tracks)
         {
             var slot = OsuEndpoints.SlotFor(p, s, track.Lane);
             var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 120 };
@@ -235,8 +236,8 @@ public sealed class ExportDialog : Window
             void Save() => Update(s with { Slots = new(s.Slots) { [track.Lane] = new((OsuSampleSet)set.SelectedIndex, (OsuHitsound)sound.SelectedIndex) } });
             set.SelectionChanged += (_, _) => { if (set.SelectedIndex != (int)slot.Set) Save(); };
             sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex != (int)slot.Sound) Save(); };
-            var instrument = Chains.Load(p).Of(track.Lane).Instrument;
-            string what = track.Muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
+            var instrument = Chains.Read(p).Of(track.Lane).Instrument;
+            string what = track.Muted || _studio.Mutes.Muted.Contains(track.Lane) ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
             laneRows.Add(TableRow(Named(track.Name, Look.MidiDefault), Column($"{MidiTracks.Played(track).Count} notes"), set, sound,
                                   new TextBlock { Text = what, FontSize = 11, Foreground = instrument is null || track.Muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis }));
         }
@@ -385,7 +386,8 @@ public sealed class ExportDialog : Window
         _ = Run();
         async Task Run()
         {
-            var result = await _studio.RunJob("osu! dry run", (progress, cancel) => ((ApplyPlan Plan, List<OsuLayer> Layers)?)OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel));
+            var mutes = _studio.Mutes;
+            var result = await _studio.RunJob("osu! dry run", (progress, cancel) => ((ApplyPlan Plan, List<OsuLayer> Layers)?)OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel, mutes));
             _studio.JobChanged -= Moved;
             _busy = false;
             if (result is { } r) { _planned = true; Build(); Show(r.Plan, r.Layers); }

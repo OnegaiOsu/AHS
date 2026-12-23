@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Mapping_Tools.Core.HitsoundStuff;
 
@@ -21,12 +22,22 @@ internal static class SchemaFile
         File.WriteAllText(path, JsonSerializer.Serialize(data, Json));
     }
 
-    public static SampleSchema Read(string path)
+    /// <summary>The custom index a schema entry belongs to: the number its file name ends with, 1 without one.</summary>
+    public static int IndexOf(string key)
+    {
+        int digits = key.Length;
+        while (digits > 0 && char.IsAsciiDigit(key[digits - 1])) digits--;
+        return int.TryParse(key.AsSpan(digits), CultureInfo.InvariantCulture, out int index) ? index : 1;
+    }
+
+    /// <param name="path">The saved schema.</param>
+    /// <param name="keep">Only the entries of these indices are read (null: all of them).</param>
+    public static SampleSchema Read(string path, IReadOnlySet<int>? keep = null)
     {
         var data = JsonSerializer.Deserialize<Dictionary<string, List<Source>>>(File.ReadAllText(path), Json)
                    ?? throw new InvalidDataException($"Empty sample schema: {path}");
         var schema = new SampleSchema();
-        foreach ((string key, var sources) in data)
+        foreach ((string key, var sources) in data.Where(entry => keep is null || keep.Contains(IndexOf(entry.Key))))
             schema[key] = sources.Select(s => new SampleGeneratingArgs(s.Path) { Volume = s.Volume }).ToList();
         return schema;
     }

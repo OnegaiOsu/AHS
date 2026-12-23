@@ -40,6 +40,8 @@ public sealed class PeakPyramid
     /// </summary>
     public static PeakPyramid Build(AudioBuffer audio, AudioBuffer? remove = null, long stamp = 0)
     {
+        // Sample by sample: a stem at another rate (44.1 kHz stems of a 48 kHz song) is brought to the audio's first.
+        if (remove is not null) remove = Resampler.Resample(remove, audio.SampleRate);
         int length = audio.Length;
         int bins = Math.Max(1, (length + BaseBin - 1) / BaseBin);
         var min = new float[bins];
@@ -81,6 +83,8 @@ public sealed class PeakPyramid
     {
         using var reader = new MediaFoundationReader(path, new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true });
         var source = reader.ToSampleProvider();
+        if (from is not null && from.SampleRate != source.WaveFormat.SampleRate)
+            throw new ArgumentException($"The audio is at {from.SampleRate} Hz, the file at {source.WaveFormat.SampleRate} Hz.", nameof(from));
         int channels = source.WaveFormat.Channels, rate = source.WaveFormat.SampleRate;
         var min = new List<float>();
         var max = new List<float>();

@@ -50,10 +50,6 @@ public static class SampleChecks
     }
 
     /// <summary>
-    /// When the sound's first peak comes: the first sample at half the file's loudest or more (a
-    /// kick's click counts, not the body that may be louder later). Null for a silent file.
-    /// </summary>
-    /// <summary>
     /// How much of a sound is stereo: the side (L-R) level against the middle (L+R), 0 for mono or
     /// centred, 1 for one channel only. Over 0.05 (-26 dB) a mono file audibly loses its pan or width.
     /// </summary>
@@ -70,6 +66,10 @@ public static class SampleChecks
         return mid <= 1e-12 ? (side > 1e-12 ? 1 : 0) : Math.Sqrt(side / mid);
     }
 
+    /// <summary>
+    /// When the sound's first peak comes: the first sample at half the file's loudest or more (a
+    /// kick's click counts, not the body that may be louder later). Null for a silent file.
+    /// </summary>
     public static double? FirstPeakMs(AudioBuffer audio)
     {
         float max = 0;
@@ -82,11 +82,16 @@ public static class SampleChecks
         return 1000.0 * first / audio.SampleRate;
     }
 
+    /// <summary>How many samples the export cuts from a sound's start: all but 1 ms before its first peak when that is later than <see cref="MaxPeakDelayMs"/>, else none.</summary>
+    public static int LateCut(AudioBuffer audio) => FirstPeakMs(audio) is { } ms && ms > MaxPeakDelayMs ? CutBefore(ms, audio.SampleRate) : 0;
+
+    private static int CutBefore(double peakMs, int rate) => Math.Max(0, (int)((peakMs - 1) / 1000 * rate));
+
     /// <summary>The sound with what comes before its first peak cut to 1 ms (a 0.5 ms fade in, no click).</summary>
     public static AudioBuffer TrimToPeak(AudioBuffer audio)
     {
         if (FirstPeakMs(audio) is not { } ms) return audio;
-        int cut = Math.Max(0, (int)((ms - 1) / 1000 * audio.SampleRate));
+        int cut = CutBefore(ms, audio.SampleRate);
         int fade = Math.Max(1, audio.SampleRate / 2000);
         var channels = audio.Channels.Select(data =>
         {

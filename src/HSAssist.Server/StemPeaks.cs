@@ -23,7 +23,9 @@ public static class StemPeaks
     {
         long song = p.Mix.Length * 31L + p.Mix.SampleRate;
         long Of(string file) => new FileInfo(Path.Combine(p.StemFolder, file + ".flac")) is { Exists: true } i ? i.Length ^ i.LastWriteTimeUtc.Ticks : 0;
-        return name switch { "song" => song, "nodrums" => song ^ Of("drums"), _ => Of(name) != 0 ? Of(name) : song };
+        return name switch { "song" => song, // (a song that is not at the stems' 44.1 kHz: a stamp of its own, the peaks saved before were lined up wrong)
+            "nodrums" => song ^ Of("drums") ^ (p.Mix.SampleRate == 44100 ? 0 : 0x5241_5445),
+            _ => Of(name) != 0 ? Of(name) : song };
     }
 
     public static PeaksResult Get(ProjectSession p, string name)
@@ -43,7 +45,7 @@ public static class StemPeaks
             var peaks = name switch
             {
                 "song" => PeakPyramid.Build(p.Mix, null, stamp),
-                "nodrums" => p.StemFile("drums") is null ? PeakPyramid.Build(p.Mix, p.Drums, stamp) : FromStem("drums", p.Mix),
+                "nodrums" => p.StemFile("drums") is null || p.Mix.SampleRate != 44100 ? PeakPyramid.Build(p.Mix, p.Drums, stamp) : FromStem("drums", p.Mix),
                 "drums" => FromStem("drums"),
                 _ when name.StartsWith("kit_", StringComparison.Ordinal) && p.Kit.Names.Contains(name["kit_".Length..], StringComparer.OrdinalIgnoreCase) => FromStem(name),
                 _ => throw new ArgumentException($"No audio '{name}'.", nameof(name)),

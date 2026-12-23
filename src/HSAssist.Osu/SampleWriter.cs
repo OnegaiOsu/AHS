@@ -15,70 +15,103 @@ internal static class SampleWriter
 {
     private static readonly string[] OsuFormats = [".wav", ".ogg", ".mp3"];
 
-    public static IReadOnlyList<string> WriteSchema(SampleSchema schema, string folder,
+    /// <summary>
+    /// Writes the entries' files, several at a time (mixing and encoding a packed export's hundreds of files is most of a dry run),
+    /// and returns their names, sorted. Warnings come in the entries' order.
+    /// </summary>
+    public static IReadOnlyList<string> WriteSchema(IEnumerable<KeyValuePair<string, List<SampleGeneratingArgs>>> schema, string folder,
         SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null, bool trimLatePeaks = false,
-        SampleFormat? format = null)
+        SampleFormat? format = null, string? renderFolder = null, Action<double>? progress = null, CancellationToken cancel = default)
     {
         format ??= SampleFormat.Default;
         effects = [.. (effects ?? []).Where(e => !e.Neutral)];
-        var written = new List<string>();
-        foreach ((string key, var sources) in schema)
+        var entries = schema.ToList();
+        var results = new (string? Name, List<string> Warnings)[entries.Count];
+        int done = 0;
+        // An effect keeps state while it runs, so with any of those the files are made one after another.
+        try
         {
-            var valid = sources.Where(s => !string.IsNullOrWhiteSpace(s.Path) && File.Exists(s.Path))
-                               .Distinct(comparer).ToList();
-            if (valid.Count == 0)
-                continue;
-
-            // A file of the same name in another format would shadow or confuse the new one.
-            foreach (string extension in OsuFormats)
-                File.Delete(Path.Combine(folder, key + extension));
-
-            string extensionOfSource = valid[0].GetExtension().ToLowerInvariant();
-            double? late = trimLatePeaks ? LatePeakMs(valid) : null;
-            if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource))
+            Parallel.For(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = effects.Count > 0 ? 1 : Workers, CancellationToken = cancel }, i =>
             {
-                string name = key + extensionOfSource;
-                File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
-                written.Add(name);
-                continue;
-            }
-
-            var mix = Mix(valid);
-            foreach (var effect in effects)
-                mix = effect.Process(mix);
-            // Fixed quietly: the tick box asked for it.
-            if (trimLatePeaks && SampleChecks.FirstPeakMs(mix) is { } peakMs && peakMs > SampleChecks.MaxPeakDelayMs)
-                mix = SampleChecks.TrimToPeak(mix);
-            // A file that sums several sounds is limited (at -0.3 dBFS) instead of clipping in osu!.
-            if (valid.Count > 1)
-            {
-                var limiter = new Effects.Limiter(new Effects.LimiterSettings());
-                mix = limiter.Process(mix);
-                if (limiter.LastReductionDb > 0.05)
-                    warnings.Add($"{key}.wav: {valid.Count} sounds summed peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
-            }
-            if (format.Mono && mix.ChannelCount > 1) mix = Mono(mix);
-            if (format.Kind is "wav" or "ogg" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);
-            if (format.Kind == "ogg")
-            {
-                OggWriter.Write(Path.Combine(folder, key + ".ogg"), mix, format.OggQuality);
-                written.Add(key + ".ogg");
-                continue;
-            }
-            if (format.Kind == "mp3")
-            {
-                Mp3Writer.Write(Path.Combine(folder, key + ".mp3"), mix, format.Mp3Kbps * 1000);
-                written.Add(key + ".mp3");
-                continue;
-            }
-            int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
-            if (clipped > 0)
-                warnings.Add($"{key}.wav: {clipped} samples clipped after mixing {valid.Count} sounds");
-            written.Add(key + ".wav");
+                results[i] = WriteEntry(entries[i].Key, entries[i].Value, folder, comparer, effects, trimLatePeaks, format, renderFolder);
+                progress?.Invoke(Interlocked.Increment(ref done) / (double)entries.Count);
+            });
         }
+        catch (AggregateException e) when (e.InnerException is not null)
+        {
+            // What went wrong with the file, as the message the user gets, not "one or more errors".
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw();
+        }
+        warnings.AddRange(results.SelectMany(r => r.Warnings));
+        var written = results.Select(r => r.Name).OfType<string>().ToList();
         written.Sort(StringComparer.OrdinalIgnoreCase);
         return written;
     }
+
+    /// <summary>One core stays free for the app and what it plays.</summary>
+    internal static int Workers => Math.Max(1, Environment.ProcessorCount - 1);
+
+    private static readonly Lock Mp3Gate = new();
+
+    /// <summary>One entry's file (no name: none of its sources exists), and what the user should know about it.</summary>
+    private static (string? Name, List<string> Warnings) WriteEntry(string key, List<SampleGeneratingArgs> sources, string folder, SampleGeneratingArgsComparer comparer,
+        IReadOnlyList<ISampleEffect> effects, bool trimLatePeaks, SampleFormat format, string? renderFolder)
+    {
+        var warnings = new List<string>();
+        var valid = sources.Where(s => !string.IsNullOrWhiteSpace(s.Path) && File.Exists(s.Path))
+                           .Distinct(comparer).ToList();
+        if (valid.Count == 0)
+            return (null, warnings);
+
+        // A file of the same name in another format would shadow or confuse the new one.
+        foreach (string extension in OsuFormats)
+            File.Delete(Path.Combine(folder, key + extension));
+
+        string extensionOfSource = valid[0].GetExtension().ToLowerInvariant();
+        double? late = trimLatePeaks ? LatePeakMs(valid) : null;
+        if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource) && !Rendered(valid[0].Path, renderFolder))
+        {
+            string name = key + extensionOfSource;
+            File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
+            return (name, warnings);
+        }
+
+        var mix = Mix(valid);
+        foreach (var effect in effects)
+            mix = effect.Process(mix);
+        // Fixed quietly: the tick box asked for it.
+        if (trimLatePeaks && SampleChecks.FirstPeakMs(mix) is { } peakMs && peakMs > SampleChecks.MaxPeakDelayMs)
+            mix = SampleChecks.TrimToPeak(mix);
+        // A file that sums several sounds, or one turned up above 0 dB, is limited (at -0.3 dBFS) instead of clipping in osu!.
+        if (valid.Count > 1 || valid[0].Volume > 1)
+        {
+            var limiter = new Effects.Limiter(new Effects.LimiterSettings());
+            mix = limiter.Process(mix);
+            if (limiter.LastReductionDb > 0.05)
+                warnings.Add(valid.Count > 1 ? $"{key}.wav: {valid.Count} sounds summed peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited"
+                                             : $"{key}.wav: turned up above 0 dB, it peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
+        }
+        if (format.Mono && mix.ChannelCount > 1) mix = Mono(mix);
+        if (format.Kind is "wav" or "ogg" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);
+        if (format.Kind == "ogg")
+        {
+            OggWriter.Write(Path.Combine(folder, key + ".ogg"), mix, format.OggQuality);
+            return (key + ".ogg", warnings);
+        }
+        if (format.Kind == "mp3")
+        {
+            // Windows' own encoder: one file at a time.
+            lock (Mp3Gate) Mp3Writer.Write(Path.Combine(folder, key + ".mp3"), mix, format.Mp3Kbps * 1000);
+            return (key + ".mp3", warnings);
+        }
+        int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
+        if (clipped > 0)
+            warnings.Add($"{key}.wav: {clipped} samples clipped after mixing {valid.Count} sounds");
+        return (key + ".wav", warnings);
+    }
+
+    private static bool Rendered(string path, string? folder) =>
+        folder is not null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A lone source's first peak when it is later than the 5 ms rule allows (it is then written, not copied).</summary>
     private static double? LatePeakMs(IReadOnlyList<SampleGeneratingArgs> sources)

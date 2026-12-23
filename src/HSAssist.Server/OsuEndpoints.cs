@@ -57,6 +57,9 @@ public static class OsuEndpoints
         ["perc"] = new(OsuSampleSet.Normal, OsuHitsound.Whistle),
     };
 
+    /// <summary>The lanes switched off (a group's members when the group is), and whether some track is soloed (a way of listening: the export ignores it, and says so).</summary>
+    public sealed record ExportMutes(IReadOnlyCollection<string> Muted, bool Soloed);
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
@@ -72,20 +75,21 @@ public static class OsuEndpoints
     /// The dry run: every hit rendered and named, exported into copies in the project's staging folder,
     /// read back and checked. Nothing in the mapset changes; the write step writes exactly this plan.
     /// </summary>
+    /// <param name="mutes">Tracks and groups switched off: left out of the export, as they are not heard.</param>
     public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins,
-                                                                  IProgress<double>? progress = null, CancellationToken cancel = default)
+                                                                  IProgress<double>? progress = null, CancellationToken cancel = default, ExportMutes? mutes = null)
     {
         var settings = Load(p);
         plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
         var renderNotes = new List<ApplyWarning>();
         // Progress: the sounds rendered (most of the time), then the export on the copies.
-        int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Load(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0;
+        int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Read(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0;
         void Step()
         {
             cancel.ThrowIfCancellationRequested();
             if (++done % 8 == 0) progress?.Report(0.85 * Math.Min(1, done / (double)total));
         }
-        var layers = Layers(p, settings, true, plugins, renderNotes, Step);
+        var layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes);
         progress?.Report(0.9);
         if (layers.Count == 0) throw new InvalidOperationException("No hits with a sample to export.");
         if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
@@ -103,7 +107,7 @@ public static class OsuEndpoints
             MuteSliderEnds = settings.MuteSliderEnds,
             VolumeTolerance = settings.VolumeTolerance,
             TrimLatePeaks = settings.TrimLatePeaks,
-        });
+        }, share => progress?.Report(0.9 + 0.1 * share), cancel);
         if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
         progress?.Report(1);
         lock (Gate) LastPlans[p.OutDir] = plan;
@@ -173,7 +177,7 @@ public static class OsuEndpoints
     private static OsuSettings Load(ProjectSession p)
     {
         string path = SettingsPath(p);
-        var settings = File.Exists(path) ? JsonSerializer.Deserialize<OsuSettings>(File.ReadAllText(path), Json) ?? new() : new();
+        var settings = File.Exists(path) ? JsonSerializer.Deserialize<OsuSettings>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new() : new();
         if (settings.MapsetFolder is null && SuggestedMapset(p) is { } suggested)
             settings = settings with { MapsetFolder = suggested };
         return settings;
@@ -182,7 +186,7 @@ public static class OsuEndpoints
     private static void Save(ProjectSession p, OsuSettings settings)
     {
         Directory.CreateDirectory(WorkFolder(p));
-        File.WriteAllText(SettingsPath(p), JsonSerializer.Serialize(settings, Json));
+        HSAssist.Core.IO.AtomicFile.WriteAllText(SettingsPath(p), JsonSerializer.Serialize(settings, Json));
     }
 
     /// <summary>The mapset the song was imported from, when it came from an osu! mapset.</summary>
@@ -214,36 +218,28 @@ public static class OsuEndpoints
     /// volume automation times the velocity step. Lane order is priority.
     /// </summary>
     internal static List<OsuLayer> Layers(ProjectSession p, OsuSettings settings, bool render = true,
-                                                                  PluginService? plugins = null, List<ApplyWarning>? notes = null, Action? step = null)
+                                                                  PluginService? plugins = null, List<ApplyWarning>? notes = null, Action? step = null, ExportMutes? mutes = null)
     {
         notes ??= [];
         var sounds = new SoundNamer(p, plugins, notes);
         sounds.ReportMissing();
         sounds.ReportBaking();
         var order = p.Instruments.ToList();
-        var automation = sounds.Automation;
-        var clips = sounds.Clips;
-        var hits = p.Hits.Where(h => !h.Silent).ToList();
+        var groups = TrackGroups.Load(p);
         var layers = new List<OsuLayer>();
-        var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
-        IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
-        string SoundOf(string lane, string file, AutomationValues v, SampleTrim? trim, double time) =>
-            render ? sounds.Render(lane, file, v, trim, time) : sounds.Resolve(lane, file, v, trim, time).Path;
-        foreach (var lane in hits.GroupBy(h => h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
+        if (mutes is { Soloed: true })
+            notes.Add(new("solo-ignored", "A track is soloed: solo is only for listening, so every track that is switched on is exported."));
+        foreach (var lane in p.Hits.Where(h => !h.Silent).GroupBy(h => h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
+            if (mutes?.Muted.Contains(lane.Key, StringComparer.OrdinalIgnoreCase) == true)
+            {
+                notes.Add(new("lane-muted", $"{lane.Key} is switched off, so its {lane.Count()} hits are not exported."));
+                continue;
+            }
             var slot = SlotOf(p, settings, lane.Key);
-            var trim = clips.GetValueOrDefault(lane.Key);
-            // An instrument lane plays its note (one rendered one-shot) on every hit, whatever the hit's own sample.
-            string? noteFile = ChainEndpoints.NoteFile(p, plugins, lane.Key, render, notes);
             int priority = order.FindIndex(id => id.Equals(lane.Key, StringComparison.OrdinalIgnoreCase));
-            var placed = lane.SelectMany(h =>
-                {
-                    step?.Invoke();
-                    var values = automation.At(lane.Key, h.OutputTime);
-                    double volume = GreenLineVolume(p, automation, lane.Key, h.OutputTime, Step(h.Velocity, settings.VelocitySteps), notes);
-                    double ms = p.Timing?.ToOsuMs(h.OutputTime) ?? h.OutputTime * 1000;
-                    return (noteFile is not null ? [noteFile] : MixRenderer.SamplesFor(h, lane.Key, FilesOf)).Select(file => (File: SoundOf(lane.Key, file, values, trim, h.OutputTime), Volume: volume, Ms: ms));
-                })
+            var placed = DrumSounds(p, settings, sounds, lane.Key, lane, render, plugins, notes, step)
+                .Select(x => (x.File, Volume: GreenLineVolume(p, sounds.Automation, lane.Key, x.Time, x.Step, groups), Ms: p.Timing?.ToOsuMs(x.Time) ?? x.Time * 1000))
                 .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))
                 layers.Add(new OsuLayer($"{lane.Key} {Path.GetFileNameWithoutExtension(group.Key.File)}", slot.Set, slot.Sound,
@@ -253,8 +249,66 @@ public static class OsuEndpoints
                     Volume = group.Key.Volume,
                 });
         }
-        layers.AddRange(MidiLayers(p, settings, sounds, render, plugins, notes, order.Count, step));
+        layers.AddRange(MidiLayers(p, settings, sounds, render, plugins, notes, order.Count, step, mutes));
         return layers;
+    }
+
+    /// <summary>A sound as the export places it: its file, when, and its velocity step.</summary>
+    internal readonly record struct PlacedSound(string File, double Time, double Step);
+
+    /// <summary>
+    /// A drum lane's hits as sounds (one for each of its samples), with the lane's and Main's pan and pitch automation,
+    /// the lane's, its group's and Main's devices baked in.
+    /// </summary>
+    internal static IEnumerable<PlacedSound> DrumSounds(ProjectSession p, OsuSettings settings, SoundNamer sounds, string lane, IEnumerable<DrumHit> hits, bool render,
+                                                        PluginService? plugins, List<ApplyWarning> notes, Action? step = null)
+    {
+        var automation = sounds.Automation;
+        var files = p.LaneSamples(lane).Files;
+        // An instrument lane plays its note (one rendered one-shot) on every hit, whatever the hit's own sample;
+        // with its instrument's parameters automated, the note at each hit carries the values there. The sample box
+        // is the sample's, so it does not cut the instrument's note (playback never did).
+        string? noteFile = ChainEndpoints.NoteFile(p, plugins, lane, render, notes);
+        bool instrumentAutomated = noteFile is not null && ChainEndpoints.NoteAutomated(automation, sounds.Chains, lane);
+        var trim = noteFile is null ? sounds.Clips.GetValueOrDefault(lane) : null;
+        foreach (var h in hits)
+        {
+            step?.Invoke();
+            double time = h.OutputTime;
+            var values = Playback.MainTrack.Combine(automation.At(lane, time), automation.At(Playback.MainTrack.Id, time));
+            string? note = instrumentAutomated ? ChainEndpoints.NoteFile(p, plugins, lane, render, notes, time, automation) : noteFile;
+            foreach (string file in note is not null ? [note] : MixRenderer.SamplesFor(h, lane, _ => files))
+                yield return new(render ? sounds.Render(lane, file, values, trim, time) : sounds.Resolve(lane, file, values, trim, time).Path, time, Step(h.Velocity, settings.VelocitySteps));
+        }
+    }
+
+    /// <summary>
+    /// A MIDI track's notes as sounds: each rendered by the track's instrument with its own automated parameters at the note
+    /// and while it sounds, on a transport at the song's tempo and the note's place in its bar, then through the devices.
+    /// On an instrument that plays one note at a time a note ends where the next one starts, as in playback: osu! plays
+    /// every file to its end, so the first note's release would sound through the second.
+    /// </summary>
+    internal static IEnumerable<PlacedSound> MidiSounds(ProjectSession p, SoundNamer sounds, MidiTrack track, ChainDevice instrument, IEnumerable<MidiNote> played, bool render,
+                                                        PluginService? plugins, List<ApplyWarning> notes, Action? step = null)
+    {
+        var chain = sounds.Chains.Of(track.Lane);
+        double tail = Math.Min(2, ChainEndpoints.Rules().CapSeconds);
+        var order = played.OrderBy(n => n.Time).ToList();
+        // Asked only when some note could reach into the next one.
+        bool reaches = order.Zip(order.Skip(1)).Any(x => x.Second.Time - x.First.Time > NoteCut.Together && x.Second.Time - x.First.Time < x.First.Length + tail);
+        var cuts = reaches && NoteCut.OneAtATime(p, plugins, instrument, render) ? new NoteCut() : null;
+        for (int i = 0; i < order.Count; i++)
+        {
+            var n = order[i];
+            step?.Invoke();
+            var values = Playback.MainTrack.Combine(sounds.Automation.At(track.Lane, n.Time), sounds.Automation.At(Playback.MainTrack.Id, n.Time));
+            int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
+            var (own, ramps) = ChainEndpoints.InstrumentAutomation(sounds.Automation, track.Lane, instrument, n.Time, n.Length + tail);
+            string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes, own, n.Time, ramps);
+            if (cuts is not null && order.Skip(i + 1).FirstOrDefault(x => x.Time - n.Time > NoteCut.Together) is { } next) file = cuts.Cut(file, next.Time - n.Time, render);
+            var flat = values with { Pitch = 0 };                       // the pitch is the note's
+            yield return new(render ? sounds.Render(track.Lane, file, flat, null, n.Time) : sounds.Resolve(track.Lane, file, flat, null, n.Time).Path, n.Time, 1);
+        }
     }
 
     /// <summary>
@@ -264,36 +318,29 @@ public static class OsuEndpoints
     /// notes share one file. A track without an instrument, or muted, is left out.
     /// </summary>
     public static List<OsuLayer> MidiLayers(ProjectSession p, OsuSettings settings, SoundNamer sounds, bool render,
-                                              PluginService? plugins, List<ApplyWarning> notes, int priority, Action? step = null)
+                                              PluginService? plugins, List<ApplyWarning> notes, int priority, Action? step = null, ExportMutes? mutes = null)
     {
         var layers = new List<OsuLayer>();
-        foreach (var track in MidiTracks.Load(p).Tracks)
+        var groups = TrackGroups.Load(p);
+        foreach (var track in MidiTracks.Read(p).Tracks)
         {
             var chain = sounds.Chains.Of(track.Lane);
             var played = MidiTracks.Played(track);
-            if (track.Muted || played.Count == 0) continue;
+            if (played.Count == 0) continue;
+            if (track.Muted || mutes?.Muted.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) == true)
+            {
+                notes.Add(new("lane-muted", $"{track.Name} is switched off, so its {played.Count} notes are not exported."));
+                continue;
+            }
             if (chain.Instrument is not { Bypass: false } instrument || !LaneChain.Installed(instrument))
             {
                 notes.Add(new("midi-no-instrument", $"{track.Name}: {(chain.Instrument is null ? "no instrument" : $"{chain.Instrument.Name} is off or not installed")}, so its {played.Count} notes are not exported."));
                 continue;
             }
             var slot = SlotOf(p, settings, track.Lane);
-            var placed = played.Select(n =>
-            {
-                step?.Invoke();
-                var values = sounds.Automation.At(track.Lane, n.Time);
-                int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
-                // The instrument's own automated parameters at the note, rendered into it.
-                var own = sounds.Automation.DeviceValuesAt(track.Lane, n.Time)
-                    .Where(kv => kv.Key.Split(':') is [var device, var id] && device == instrument.Id && uint.TryParse(id, out _))
-                    .ToDictionary(kv => uint.Parse(kv.Key.Split(':')[1]), kv => kv.Value);
-                string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes, own);
-                var flat = values with { Pitch = 0 };                       // the pitch is the note's
-                string sound = render ? sounds.Render(track.Lane, file, flat, null, n.Time) : sounds.Resolve(track.Lane, file, flat, null, n.Time).Path;
-                double volume = GreenLineVolume(p, sounds.Automation, track.Lane, n.Time, 1, notes);
-                double ms = p.Timing?.ToOsuMs(n.Time) ?? n.Time * 1000;
-                return (File: sound, Volume: volume, Ms: ms);
-            }).GroupBy(x => (x.File, x.Volume));
+            var placed = MidiSounds(p, sounds, track, instrument, played, render, plugins, notes, step)
+                .Select(x => (x.File, Volume: GreenLineVolume(p, sounds.Automation, track.Lane, x.Time, x.Step, groups), Ms: p.Timing?.ToOsuMs(x.Time) ?? x.Time * 1000))
+                .GroupBy(x => (x.File, x.Volume));
             foreach (var group in placed.OrderBy(g => g.Key.File).ThenByDescending(g => g.Key.Volume))
                 layers.Add(new OsuLayer($"{track.Name} {Path.GetFileNameWithoutExtension(group.Key.File)}", slot.Set, slot.Sound,
                     group.Key.File, group.Select(x => x.Ms).OrderBy(t => t).ToList())
@@ -309,20 +356,18 @@ public static class OsuEndpoints
     /// A hit's volume as osu! plays it, carried by the green line at its moment (the loudest sound of a
     /// moment sets the line; quieter ones sharing it are baked relative to it): the lane's volume
     /// automation, Main's volume automation, the velocity step, and the lane's and Main's faders, as
-    /// heard. The Global box is a listening level and stays out. A green line cannot go over 100 %:
-    /// louder is capped there (noted), and 5 % is osu!'s floor.
+    /// heard. The Global box is a listening level and stays out. Over 1 when the boxes are above 0 dB: a green line
+    /// ends at 100 %, so the export bakes the rest into the files (StandardExport.AboveTheCeiling); 5 % is osu!'s floor.
     /// </summary>
-    public static double GreenLineVolume(ProjectSession p, AutomationFile automation, string lane, double time, double velocityStep, List<ApplyWarning> notes)
+    public static double GreenLineVolume(ProjectSession p, AutomationFile automation, string lane, double time, double velocityStep, IReadOnlyList<TrackGroup>? groups = null)
     {
         double automated = automation.At(lane, time).Volume / 100 * automation.At(Playback.MainTrack.Id, time).Volume / 100 * velocityStep;
         var levels = p.Refine.Levels ?? [];
         double Fader(string key) => levels.TryGetValue(key, out double level) ? level * level : 1;      // a head's box: position squared, as heard
-        double group = TrackGroups.Of(TrackGroups.Load(p), lane) is { } g ? Fader(g.Key) : 1;      // its group's box, as heard
+        double group = TrackGroups.Of(groups ?? TrackGroups.Load(p), lane) is { } g ? Fader(g.Key) : 1;      // its group's box, as heard
         double amplitude = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(Math.Clamp(automated, 0, 1)) * Fader(lane) * Fader(Playback.MainTrack.Id) * group;
         double volume = Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(amplitude);
-        if (volume > 1.0001 && !notes.Any(n => n.Code == "volume-over" && n.Text.StartsWith(lane + ":")))
-            notes.Add(new("volume-over", $"{lane}: louder than osu!'s 100 % green line (its box or Main's is above 0 dB); exported at 100 %."));
-        return Math.Round(Math.Clamp(volume, 0.005, 1), 4);      // below 5 %: the export bakes the rest (StandardExport.BelowTheFloor)
+        return Math.Round(Math.Clamp(volume, 0.005, OsuLayer.MaxVolume), 4);      // below 5 %: the export bakes the rest (StandardExport.BelowTheFloor)
     }
 
     /// <summary>The project's saved osu! export settings.</summary>
@@ -331,7 +376,8 @@ public static class OsuEndpoints
     public static string? SuggestedMapsetOf(ProjectSession p) => SuggestedMapset(p);
     public static SlotEntry SlotFor(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane);
 
-    private static double Step(double velocity, int steps) =>
+    /// <summary>A hit's velocity as the export carries it: one of <paramref name="steps"/> levels, or full with none.</summary>
+    internal static double Step(double velocity, int steps) =>
         steps <= 0 ? 1 : Math.Clamp(Math.Ceiling(Math.Clamp(velocity, 0, 1) * steps - 1e-9) / steps, 1.0 / steps, 1);
 
 }
@@ -344,13 +390,13 @@ public static class OsuEndpoints
 /// </summary>
 public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<ApplyWarning> notes)
 {
-    private readonly ChainFile _chains = ChainEndpoints.Load(p);
+    private readonly ChainFile _chains = ChainEndpoints.Read(p);
     private readonly List<TrackGroup> _groups = TrackGroups.Load(p);
     private readonly RenderRules _rules = ChainEndpoints.Rules();
-    private readonly string _bounces = Path.Combine(OsuEndpoints.WorkFolder(p), "bounce");
+    private readonly string _bounces = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder);
     private readonly Dictionary<(string, double, double, SampleTrim?, string?), (string Path, Func<string>? Render)> _sounds = [];
 
-    public AutomationFile Automation { get; } = AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
+    public AutomationFile Automation { get; } = AutomationEndpoints.Read(p);
     public Dictionary<string, SampleTrim> Clips { get; } = ClipEndpoints.Load(p);
     public ChainFile Chains => _chains;
 
@@ -396,7 +442,6 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     /// </summary>
     public (string Path, Func<string>? Render) Resolve(string lane, string file, AutomationValues v, SampleTrim? trim, double time)
     {
-        var chain = ChainOf(lane);
         var (key, deviceValues) = ChainKeyAt(lane, time);
         if (v.NeutralSound && trim is null && key is null) return (file, null);
         var id = (file, v.Pan, v.Pitch, trim, key);
@@ -407,7 +452,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
             : () =>
             {
                 if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to render this lane's chain.");
-                var renderer = ChainEndpoints.Renderer(plugins, lane, chain, _rules, Path.Combine(_bounces, "tmp"), notes, deviceValues);
+                var renderer = ChainEndpoints.Renderer(plugins, lane, Of(lane).Chain, _rules, Path.Combine(_bounces, "tmp"), notes, deviceValues, ChainEndpoints.MusicalAt(p, time).Bpm);
                 return SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, renderer);
             };
         return _sounds[id] = (path, render);
@@ -423,20 +468,36 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         return done;
     }
 
+    /// <summary>What does not change from hit to hit on a lane: its devices all the way through, their cache name, and whose automated parameters count.</summary>
+    private sealed record LaneSounds(LaneChain Chain, string? Key, bool Plugins, List<(string Owner, HashSet<string> Active)> Automated);
+    private readonly Dictionary<string, LaneSounds> _lanes = new(StringComparer.OrdinalIgnoreCase);
+
+    private LaneSounds Of(string lane)
+    {
+        if (_lanes.TryGetValue(lane, out var known)) return known;
+        var chain = ChainOf(lane);
+        // The lane's own devices' curves, its group's (the group's devices run on each of its sounds) and Main's.
+        var owners = new List<string> { lane };
+        if (TrackGroups.Of(_groups, lane) is { } group) owners.Add(group.Key);
+        if (!lane.Equals(Playback.MainTrack.Id, StringComparison.OrdinalIgnoreCase)) owners.Add(Playback.MainTrack.Id);
+        var automated = owners.Where(Automation.Devices.ContainsKey).Select(o => (o, _chains.Of(o).Active.Select(d => d.Id).ToHashSet())).Where(x => x.Item2.Count > 0).ToList();
+        return _lanes[lane] = new(chain, chain.Key(_rules), chain.Active.Any(d => !LaneChain.IsNative(d)), automated);
+    }
+
     /// <summary>
     /// The lane's chain key at a time (null: no active device), with the plug-in automation values at
     /// that time for the lane's active plug-ins.
     /// </summary>
     private (string? Key, List<KeyValuePair<string, double>> DeviceValues) ChainKeyAt(string lane, double time)
     {
-        var chain = ChainOf(lane);
-        var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins
-        var mainIds = _chains.Of(Playback.MainTrack.Id).Active.Select(d => d.Id).ToHashSet();
-        var deviceValues = Automation.DeviceValuesAt(lane, time).Where(kv => activeIds.Contains(kv.Key.Split(':')[0]))
-            .Concat(lane.Equals(Playback.MainTrack.Id, StringComparison.OrdinalIgnoreCase) ? [] : Automation.DeviceValuesAt(Playback.MainTrack.Id, time).Where(kv => mainIds.Contains(kv.Key.Split(':')[0]))).ToList();
-        string? key = chain.Key(_rules) is { } chainKey
-            ? deviceValues.Count == 0 ? chainKey : chainKey + "|s" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))
-            : null;
-        return (key, deviceValues);
+        var sounds = Of(lane);
+        if (sounds.Key is null) return (null, []);
+        var deviceValues = new List<KeyValuePair<string, double>>();
+        foreach (var (owner, active) in sounds.Automated)
+            foreach (var kv in Automation.DeviceValuesAt(owner, time))
+                if (active.Contains(kv.Key[..Math.Max(0, kv.Key.IndexOf(':'))])) deviceValues.Add(kv);
+        // A chain with plug-ins renders at the song's tempo there (tempo-synced delays and LFOs follow it).
+        string tempo = sounds.Plugins ? FormattableString.Invariant($"|t{ChainEndpoints.MusicalAt(p, time).Bpm}") : "";
+        return (sounds.Key + tempo + (deviceValues.Count == 0 ? "" : "|s" + string.Join(';', deviceValues.Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))), deviceValues);
     }
 }

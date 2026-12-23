@@ -106,14 +106,14 @@ public sealed class RefineFile
 
     public static RefineFile Load(string path)
     {
-        var file = JsonSerializer.Deserialize<RefineFile>(File.ReadAllText(path), ReadOptions)
+        var file = JsonSerializer.Deserialize<RefineFile>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), ReadOptions)
                    ?? throw new InvalidDataException($"{path} is empty.");
         if (file.Sections is { Count: > 0 })
             _ = new SongSections(file.Sections.Select(s => new Section(s.FirstBar, s.LastBar, s.Name)));   // validates
         return file;
     }
 
-    public void Save(string path) => File.WriteAllText(path, ToJson());
+    public void Save(string path) => HSAssist.Core.IO.AtomicFile.WriteAllText(path, ToJson());
 
     public string ToJson() => JsonSerializer.Serialize(this, WriteOptions);
 

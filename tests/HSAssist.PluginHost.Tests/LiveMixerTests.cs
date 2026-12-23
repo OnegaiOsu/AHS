@@ -55,11 +55,43 @@ public sealed class LiveMixerTests
     private static LiveChainDevice Halve()
     {
         var device = new LiveChainDevice { Id = "u", Native = NativeProcessor.Create("native:utility", "{\"gainDb\":-6.0206}", Rate), Bypass = false };
-        device.Allocate(LiveMixer.Chunk);
         return device;
     }
 
     private static LiveMix GroupMix(double group = 1) => new(1, 1, 1, [], new() { ["kick"] = 1, ["snare"] = 1, ["group:g1"] = group }, [], null, false);
+
+    [Fact]
+    public void Plug_ins_run_at_the_songs_tempo_and_place_in_the_bar_as_in_the_export()
+    {
+        // 124 BPM, the first downbeat at 0.518 s.
+        const double beat = 60 / 124.0, first = 0.518;
+        var beats = Enumerable.Range(0, 200).Select(i => first + i * beat).ToList();
+        var prepared = new LivePrepared { Rate = Rate, Lanes = [Lane()], SongSeconds = 60, Tempo = LiveTempo.From(beats, 4) };
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(prepared);
+        mixer.SetMix(Mix());
+        // Bar 5, beat 3 and a half.
+        long frame = (long)Math.Round((first + 18.5 * beat) * Rate);
+        mixer.Play(frame / (double)Rate);
+        mixer.Read(new float[2 * LiveMixer.Chunk]);
+        var live = mixer.Context!.Value;
+        var export = ChainRenderer.ContextAt(0, Rate, 124, 2.5, 4, playing: true);
+        Assert.Equal(export.Tempo, live.Tempo);
+        Assert.Equal(export.ProjectTimeMusic - export.BarPositionMusic, live.ProjectTimeMusic - live.BarPositionMusic, 3);
+        Assert.Equal(export.TimeSigNumerator, live.TimeSigNumerator);
+        // A chunk later the beats have moved on by it.
+        mixer.Read(new float[2 * LiveMixer.Chunk]);
+        Assert.Equal(live.ProjectTimeMusic + LiveMixer.Chunk / (double)Rate / beat, mixer.Context!.Value.ProjectTimeMusic, 6);
+        // Stopped, a note tried out still has moving time.
+        mixer.Stop();
+        mixer.Read(new float[2 * LiveMixer.Chunk]);
+        double stopped = mixer.Context!.Value.ProjectTimeMusic;
+        mixer.Read(new float[2 * LiveMixer.Chunk]);
+        Assert.True(mixer.Context!.Value.ProjectTimeMusic > stopped);
+        // Before the first beat, and without a grid.
+        Assert.InRange(prepared.Tempo!.At(0, Rate).ProjectTimeMusic, 254, 255);
+        Assert.Null(LiveTempo.From([], 4));
+    }
 
     [Fact]
     public void A_groups_devices_run_on_its_tracks_summed_and_its_level_comes_after()
@@ -76,7 +108,6 @@ public sealed class LiveMixerTests
     private static LiveChainDevice MainLimiter(double ceilingDb)
     {
         var device = new LiveChainDevice { Id = "lim", Native = NativeProcessor.Create("native:limiter", $"{{\"ceilingDb\":{ceilingDb},\"releaseMs\":60,\"lookaheadMs\":1.5}}", Rate), Bypass = false };
-        device.Allocate(LiveMixer.Chunk);
         return device;
     }
 
@@ -161,7 +192,7 @@ public sealed class LiveMixerTests
         mixer.SetMix(Mix());
         mixer.Stop();
         Assert.All(Read(mixer, 480), v => Assert.Equal(0f, v));
-        Assert.False(mixer.Playing);
+        Assert.False(mixer.IsPlaying);
     }
 }
 

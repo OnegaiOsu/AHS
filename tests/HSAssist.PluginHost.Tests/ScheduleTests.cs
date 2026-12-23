@@ -17,7 +17,6 @@ public sealed class ScheduleTests
         using var module = Vst3Module.Load(PluginScanner.Binary(Path));
         var cls = module.GetClasses().First(c => c.IsAudioModule && c.ClassId.ToString() == ClassId);
         using var plugin = module.CreatePlugin(cls, 48000, 256, options);
-        BusPatch.Apply(plugin);
         int ons = 0, offs = 0, most = 0;
         plugin.BlockObserver = (_, _, events, count) =>
         {
@@ -66,7 +65,6 @@ public sealed class ScheduleTests
         using var module = Vst3Module.Load(PluginScanner.Binary(Path));
         var cls = module.GetClasses().First(c => c.IsAudioModule && c.ClassId.ToString() == ClassId);
         using var plugin = module.CreatePlugin(cls, 48000, 256, new Vst3PluginOptions { UniqueNoteIds = true });
-        BusPatch.Apply(plugin);
         var seen = new List<Vst3EventInfo>();
         plugin.BlockObserver = (_, _, events, count) => { for (int i = 0; i < count; i++) seen.Add(events[i]); };
         // The same pitch twice, overlapping: each note-off carries the id of the note-on it ends, oldest first.

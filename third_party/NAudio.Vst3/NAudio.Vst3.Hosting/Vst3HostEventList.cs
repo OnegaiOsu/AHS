@@ -18,7 +18,7 @@ namespace NAudio.Vst3.Hosting;
 [GeneratedComClass]
 internal sealed partial class Vst3HostEventList : IEventList
 {
-	private readonly List<Event> _events = new List<Event>();
+	private readonly List<Event> _events = new List<Event>(256);
 
 	/// <summary>Empties the list — called by the host at the start of each block.</summary>
 	public void Clear()

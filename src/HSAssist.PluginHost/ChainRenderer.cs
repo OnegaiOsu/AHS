@@ -22,7 +22,7 @@ internal static class ChainRenderer
         bool capped = false;
         foreach (var device in args.Devices)
         {
-            var result = Process(device, rate, audio, args.BlockSize, args.Rules);
+            var result = Process(device, rate, audio, args.BlockSize, args.Rules, args.Bpm > 0 ? args.Bpm : 120);
             audio = result.Audio;
             latencyTrimmed += result.Latency;
             capped |= result.Capped;
@@ -47,7 +47,6 @@ internal static class ChainRenderer
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}.");
         using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Offline);
-        BusPatch.Apply(plugin);
         if (!plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is not an instrument.");
         if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
         foreach (var (id, value) in d.Parameters ?? [])
@@ -58,11 +57,11 @@ internal static class ChainRenderer
                 parameter.NormalizedValue = Math.Clamp(value, 0, 1);
                 plugin.QueueProcessorParameter(id, Math.Clamp(value, 0, 1));
             }
-        if (args.Musical)
-        {
-            var context = new Vst3MusicalContext(true, 0, 0, 0, args.Bpm, 4, 4);
-            plugin.SetMusicalContext(in context);
-        }
+        // The transport: standing at the note while the instrument warms up, then running from the note on (a
+        // context set once froze it at 0 for the whole note, and Serum 2's tempo-synced LFOs stood still).
+        double bpm = args.Bpm > 0 ? args.Bpm : 120;
+        int beatsPerBar = Math.Max(1, args.BeatsPerBar);
+        if (args.Musical) plugin.SetMusicalContext(ContextAt(0, args.SampleRate, bpm, args.PhaseBeats, beatsPerBar, playing: false));
         int block = args.BlockSize, inCh = Math.Max(1, plugin.InputChannelCount), outCh = Math.Max(1, plugin.OutputChannelCount);
         int keep = Math.Min(2, outCh), latency = (int)Math.Max(0, plugin.LatencySamples);
         var inBlock = new float[block * inCh];
@@ -87,11 +86,23 @@ internal static class ChainRenderer
         var output = Enumerable.Range(0, keep).Select(_ => new List<float>(length + args.SampleRate)).ToArray();
         int position = 0, quiet = 0;
         bool capped = false;
+        var ramps = args.Ramps ?? [];
+        var sent = new double[ramps.Count];
+        Array.Fill(sent, double.NaN);
         while (true)
         {
             int pastEnd = position - (length + latency);
             if (pastEnd >= 0 && quiet >= hold) break;
             if (pastEnd >= cap) { capped = true; break; }
+            if (args.Musical) plugin.SetMusicalContext(ContextAt(position, args.SampleRate, bpm, args.PhaseBeats, beatsPerBar, playing: true));
+            // Automation during the note, as the block starts (the note's latency-free time).
+            for (int r = 0; r < ramps.Count; r++)
+            {
+                double value = Math.Clamp(ramps[r].At(position / (double)args.SampleRate), 0, 1);
+                if (value == sent[r]) continue;
+                sent[r] = value;
+                plugin.QueueProcessorParameter(ramps[r].Id, value);
+            }
             plugin.Process(inBlock, outBlock, block);
             for (int i = 0; i < block; i++)
             {
@@ -110,13 +121,25 @@ internal static class ChainRenderer
                    peak > 0 ? 20 * Math.Log10(peak) : -200, watch.Elapsed.TotalMilliseconds);
     }
 
-    private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules)
+    /// <summary>
+    /// The transport at <paramref name="frame"/> frames after the sound starts: <paramref name="startBeats"/> beats into
+    /// its bar, at <paramref name="bpm"/>. Placed some bars into the song, so a pre-roll or an LFO never sees a time before 0.
+    /// </summary>
+    internal static Vst3MusicalContext ContextAt(long frame, int rate, double bpm, double startBeats, int beatsPerBar, bool playing)
+    {
+        const int leadBars = 64;
+        double beats = Math.Max(0, leadBars * beatsPerBar + startBeats + frame / (double)rate * bpm / 60);
+        double bar = Math.Floor(beats / beatsPerBar + 1e-9) * beatsPerBar;
+        long samples = (long)Math.Round(beats * 60 / bpm * rate);
+        return new Vst3MusicalContext(playing, samples, beats, bar, bpm, beatsPerBar, 4);
+    }
+
+    private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm)
     {
         using var module = Vst3Module.Load(PluginScanner.Binary(device.Path));
         var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == device.ClassId)
                   ?? throw new InvalidOperationException($"No plug-in {device.ClassId} in {Path.GetFileName(device.Path)}.");
         using var plugin = module.CreatePlugin(cls, rate, block, HostOptions.Offline);
-        BusPatch.Apply(plugin);
         if (plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is an instrument; a lane's chain takes effects (instruments come with V8).");
         if (device.State.Length > 0) plugin.LoadState(Convert.FromBase64String(device.State));
         foreach (var (id, value) in device.Parameters ?? [])
@@ -142,6 +165,8 @@ internal static class ChainRenderer
         // the same hit in a running one. The pre-roll is discarded.
         // Silence first: 0.2 s, or long enough for automated values to finish gliding (as for notes).
         int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), HSAssist.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
+        // The song's tempo for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
+        plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, 4, playing: false));
         for (int warm = 0; warm < warmBlocks; warm++) plugin.Process(inBlock, outBlock, block);
         int quiet = 0, position = 0;
         bool capped = false;
@@ -151,6 +176,7 @@ internal static class ChainRenderer
             int pastEnd = position - (length + latency);
             if (pastEnd >= 0 && quiet >= hold) break;
             if (pastEnd >= cap) { capped = true; break; }
+            plugin.SetMusicalContext(ContextAt(position, rate, bpm, 0, 4, playing: true));
             int n = block;
             Array.Clear(inBlock);
             for (int i = 0; i < n; i++)
@@ -189,7 +215,6 @@ internal static class ChainRenderer
             using var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
             var cls = module.GetClasses().First(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
             using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Live);
-            BusPatch.Apply(plugin);
             if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
             int block = args.BlockSize, inCh = Math.Max(1, plugin.InputChannelCount), outCh = Math.Max(1, plugin.OutputChannelCount);
             var input = new float[block * inCh];
@@ -220,22 +245,38 @@ internal static class ChainRenderer
         return new(args.BlockSize * 1e6 / args.SampleRate, timings);
     }
 
+    /// <summary>A whole WAV as one array per channel, read straight into arrays of its own size through one small shared buffer.</summary>
     internal static (int Rate, float[][] Audio) Read(string path)
     {
         using var file = new WaveFileReader(path);
         var reader = file.ToSampleProvider();
         int channels = reader.WaveFormat.Channels;
-        var all = new List<float>();
-        var buffer = new float[reader.WaveFormat.SampleRate * channels];
-        int read;
-        while ((read = reader.Read(buffer.AsSpan())) > 0) all.AddRange(buffer.AsSpan(0, read));
-        int frames = all.Count / channels;
-        var audio = Enumerable.Range(0, channels).Select(c =>
+        var audio = new float[channels][];
+        int size = (int)Math.Clamp(file.SampleCount, 0, int.MaxValue / 8);
+        for (int c = 0; c < channels; c++) audio[c] = new float[size];
+        var buffer = System.Buffers.ArrayPool<float>.Shared.Rent(4096 * channels);
+        int frames = 0;
+        try
         {
-            var ch = new float[frames];
-            for (int i = 0; i < frames; i++) ch[i] = all[i * channels + c];
-            return ch;
-        }).ToArray();
+            int read;
+            while ((read = reader.Read(buffer.AsSpan(0, 4096 * channels)) / channels) > 0)
+            {
+                // The header may promise less than there is.
+                if (frames + read > size)
+                {
+                    size = Math.Max(frames + read, size * 2);
+                    for (int c = 0; c < channels; c++) Array.Resize(ref audio[c], size);
+                }
+                for (int c = 0; c < channels; c++)
+                {
+                    var channel = audio[c];
+                    for (int i = 0, at = c; i < read; i++, at += channels) channel[frames + i] = buffer[at];
+                }
+                frames += read;
+            }
+        }
+        finally { System.Buffers.ArrayPool<float>.Shared.Return(buffer); }
+        if (frames != size) for (int c = 0; c < channels; c++) Array.Resize(ref audio[c], frames);
         return (reader.WaveFormat.SampleRate, audio);
     }
 
@@ -243,11 +284,14 @@ internal static class ChainRenderer
     {
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         using var writer = new WaveFileWriter(path, WaveFormat.CreateIeeeFloatWaveFormat(rate, audio.Length));
-        var frame = new float[audio.Length];
-        for (int i = 0; i < audio[0].Length; i++)
+        int channels = audio.Length, length = audio[0].Length;
+        var block = new float[Math.Min(4096, Math.Max(1, length)) * channels];
+        for (int start = 0; start < length; start += 4096)
         {
-            for (int c = 0; c < audio.Length; c++) frame[c] = audio[c][i];
-            writer.WriteSamples(frame, 0, frame.Length);
+            int frames = Math.Min(4096, length - start);
+            for (int c = 0; c < channels; c++)
+                for (int i = 0, at = c; i < frames; i++, at += channels) block[at] = audio[c][start + i];
+            writer.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(block.AsSpan(0, frames * channels)));
         }
     }
 }

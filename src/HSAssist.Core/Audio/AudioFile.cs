@@ -70,7 +70,8 @@ public static class AudioFile
         {
             channels = reader.Channels;
             sampleRate = reader.SampleRate;
-            var samples = new List<float>();
+            // Sized from the file's own length: a list that grows as it goes copied the whole song about 25 times over.
+            var samples = new List<float>(Expected(reader.Length / sizeof(float)));
             var block = new float[channels * 8192];
             int read;
             while ((read = reader.ReadSamples(block, 0, block.Length)) > 0)
@@ -99,7 +100,7 @@ public static class AudioFile
     private static AudioBuffer ReadVorbis(string path)
     {
         using var reader = new VorbisReader(path);
-        var samples = new List<float>(capacity: (int)Math.Min(int.MaxValue, reader.TotalSamples * reader.Channels));
+        var samples = new List<float>(Expected(reader.TotalSamples * reader.Channels));
         var block = new float[reader.Channels * 8192];
         int read;
         while ((read = reader.ReadSamples(block, 0, block.Length)) > 0)
@@ -113,7 +114,7 @@ public static class AudioFile
         {
             var provider = stream.ToSampleProvider();
             int channels = provider.WaveFormat.Channels;
-            var samples = new List<float>();
+            var samples = new List<float>(Expected((long)(stream.TotalTime.TotalSeconds * provider.WaveFormat.SampleRate * channels) + channels * 64L));
             var block = new float[channels * 8192];
             int read;
             while ((read = provider.Read(block, 0, block.Length)) > 0)
@@ -121,6 +122,9 @@ public static class AudioFile
             return Deinterleave(samples, channels, provider.WaveFormat.SampleRate);
         }
     }
+
+    /// <summary>A list's first size for a length a file states (none when it does not say, or says nonsense: over an hour at 96 kHz stereo).</summary>
+    private static int Expected(long samples) => samples is > 0 and < 3600L * 96000 * 2 ? (int)samples : 0;
 
     private static AudioBuffer Deinterleave(List<float> interleaved, int channelCount, int sampleRate) =>
         Deinterleave(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(interleaved), channelCount, sampleRate);

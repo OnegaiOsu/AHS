@@ -1,9 +1,6 @@
-using HSAssist.Core.Drums;
-using System.Security.Cryptography;
 using System.Text;
-using HSAssist.Core.Audio;
 using HSAssist.Core.Automation;
-using HSAssist.Core.Refinement;
+using HSAssist.Core.IO;
 using HSAssist.Plugins;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -15,7 +12,12 @@ public sealed record MixState(
     string Mode, double[]? Loop, bool Metronome,
     double Master, double Song, double Pattern,
     Dictionary<string, double> Stems, Dictionary<string, double> Lanes, List<string> MutedLanes,
-    TrialRef? Trial, Dictionary<string, double>? Pans = null);
+    TrialRef? Trial, Dictionary<string, double>? Pans = null)
+{
+    private static long _stamps;
+    /// <summary>A number that goes up: of two mixes on their way to the engine, the later one is what the screen shows.</summary>
+    public long Stamp { get; init; } = Interlocked.Increment(ref _stamps);
+}
 
 /// <summary>What the engine is doing, for the transport and status bar (the /api/engine JSON).</summary>
 public sealed record EngineStatus(bool Playing, double Position, string? Now, string? NowTag, EngineOutput Output,
@@ -50,43 +52,67 @@ public sealed record TrialRef(string Lane, string Path);
 public sealed class NativeEngine : IDisposable
 {
     private readonly PluginService _plugins;
+    /// <summary>
+    /// Held while the host's output or arrangement changes (loads, edits, plays), over calls that take a while. What is
+    /// playing is under <see cref="_transport"/>, held only for a moment and never over a call, so Stop never waits.
+    /// </summary>
     private readonly object _gate = new();
+    private readonly object _transport = new();
     private readonly Timer _watch;
+    private volatile bool _disposed;
+
+    // Under _gate:
     private ProjectSession? _project;
-    /// <summary>What the last arrangement played as the song (the checks).</summary>
-    public string? LoadedSong { get; private set; }
     private MixState? _mix;
-    private string _fingerprint = "";
-    private int _rate;
+    /// <summary>What the host's arrangement was made of (empty: it holds none of ours).</summary>
+    private string _fingerprint = "", _loadedMix = "";
     private int _generation;
+    /// <summary>A render has the host's playback engine: nothing plays or loads on it until it is done.</summary>
+    private volatile bool _busy;
+    private bool _released;
+
+    /// <summary>The output's rate (0: never opened).</summary>
+    private volatile int _rate;
+
+    // Under _transport:
     private bool _playing;
+    /// <summary>Counts Stops (a Play still loading when one comes does not start) and every change of what plays (a status asked before it is old).</summary>
+    private int _stops, _plays;
     private double _lastPosition;
     private string? _now, _nowTag;
-    private string? _error;
-    private DateTime _errorAt;
+    /// <summary>When the last sound stopped: the device is let go after a while (other programs can use it).</summary>
+    private DateTime _idleSince = DateTime.MaxValue;
+    /// <summary>The host opened the output again at another rate by itself (the driver's changed): its arrangement is gone.</summary>
+    private bool _moved;
+    private LiveState? _last;
+
+    public static readonly TimeSpan ReleaseAfter = TimeSpan.FromSeconds(20);
+
+    /// <summary>What the last arrangement played as the song (the checks).</summary>
+    public string? LoadedSong { get; private set; }
+
+    private sealed record Message(string Text, DateTime At);
+    private volatile Message? _error;
     /// <summary>A message for the status bar, shown for a while (a recovered crash is not an error forever).</summary>
     private string? Error
     {
-        get => _error is not null && DateTime.UtcNow - _errorAt < TimeSpan.FromSeconds(15) ? _error : null;
-        set { _error = value; _errorAt = DateTime.UtcNow; }
+        get => _error is { } e && DateTime.UtcNow - e.At < TimeSpan.FromSeconds(15) ? e.Text : null;
+        set => _error = value is null ? null : new(value, DateTime.UtcNow);
     }
-    private LiveState? _last;
-    /// <summary>When the last sound stopped: the device is let go after a while (other programs can use it).</summary>
-    private DateTime _idleSince = DateTime.MaxValue;
-    public static readonly TimeSpan ReleaseAfter = TimeSpan.FromSeconds(20);
-    private bool _released;
 
     public NativeEngine(PluginService plugins)
     {
         _plugins = plugins;
-        _plugins.Host.HostStopped += () => { if (_playing) Error = "The plug-in host stopped (a plug-in crashed?); playback restarts where it was."; };
+        _plugins.Host.HostStopped += () => { if (Playing) Error = "The plug-in host stopped (a plug-in crashed?); playback restarts where it was."; };
         _plugins.Host.HostEvent += (name, message) =>
         {
             if (name == Ops.Progress && (double?)message["fraction"] is { } fraction) RenderProgress?.Invoke(fraction);
+            else if (name == Ops.OutputChanged) KeepOutput((string?)message["driver"], (string?)message["device"], (int?)message["bufferFrames"] ?? 0, (int?)message["sampleRate"] ?? 0);
         };
         _watch = new Timer(_ => Watch(), null, 250, 250);
     }
 
+    private bool Playing { get { lock (_transport) return _playing; } }
     private PluginHostClient Host => _plugins.Host;
     private static readonly TimeSpan Quick = TimeSpan.FromSeconds(10), Slow = TimeSpan.FromSeconds(120);
 
@@ -99,33 +125,80 @@ public sealed class NativeEngine : IDisposable
     /// <summary>Opens the host's output (again after a host restart or a Settings change).</summary>
     private void Open()
     {
-        _released = false;
-        _idleSince = DateTime.MaxValue;
+        lock (_transport) _idleSince = DateTime.MaxValue;
         var s = AppSettings.Load();
         var opened = Call<LiveOpenResult>(Ops.LiveOpen, new LiveOutput(s.AudioDriver, s.AudioDevice, s.AudioLatencyMs, s.AudioBufferFrames, s.AudioSampleRate), TimeSpan.FromSeconds(30));
-        if (opened.SampleRate != _rate || _generation != Host.Generation) { _fingerprint = ""; _sent = null; }
+        bool moved;
+        lock (_transport) { moved = _moved; _moved = false; }
+        if (moved || opened.SampleRate != _rate || _generation != Host.Generation) Forget();
+        _released = false;
         _rate = opened.SampleRate;
         _generation = Host.Generation;
     }
 
+    /// <summary>
+    /// What was changed in the ASIO driver's own panel becomes the setting: the old one was put back at the next Play, and at
+    /// every start of the app. A rate or buffer left to the driver stays so.
+    /// </summary>
+    private static void KeepOutput(string? driver, string? device, int bufferFrames, int sampleRate)
+    {
+        try
+        {
+            var s = AppSettings.Load();
+            if (driver != "asio" || s.AudioDriver != driver || s.AudioDevice != device) return;
+            var next = s with { AudioBufferFrames = s.AudioBufferFrames > 0 && bufferFrames > 0 ? bufferFrames : s.AudioBufferFrames, AudioSampleRate = s.AudioSampleRate > 0 && sampleRate > 0 ? sampleRate : s.AudioSampleRate };
+            if (next != s) next.Save();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the output has it; asked again next time */ }
+    }
+
+    /// <summary>The host no longer holds our arrangement: the next load sends it whole.</summary>
+    private void Forget() { _fingerprint = _loadedMix = ""; _sent = null; }
+
+    private void Idle() { lock (_transport) _idleSince = DateTime.UtcNow; }
+
+    private void ThrowIfBusy()
+    {
+        if (_busy) throw new InvalidOperationException("A file is being rendered; it plays again when that is done (or stopped).");
+    }
+
     public EngineStatus State()
     {
+        int plays;
+        lock (_transport) plays = _plays;
         LiveState? state = null;
         try { if (Host.Running) state = Call<LiveState>(Ops.LiveState, null); }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* reported below */ }
-        if (state is not null)
+        string? now, tag;
+        double last;
+        LiveState? s;
+        lock (_transport)
         {
-            _last = state;
-            if (_now == "song" && !state.Playing) { _now = null; _playing = false; }
-            if (_now is "sample" or "clips" && !state.Previewing) { _now = null; _nowTag = null; }
-            if (state.Playing) _lastPosition = state.Position;
+            if (state is not null)
+            {
+                _last = state;
+                // Asked before a Play, Stop or preview that has happened since: it says nothing about what plays now.
+                if (plays == _plays && !_busy)
+                {
+                    if (state.SampleRate > 0 && _rate > 0 && state.SampleRate != _rate) _moved = true;
+                    else if (_playing && !state.Playing)
+                    {
+                        // The song ended by itself.
+                        _playing = false;
+                        _now = null;
+                        _idleSince = DateTime.UtcNow;
+                    }
+                    if (_now is "sample" or "clips" && !state.Previewing) { _now = null; _nowTag = null; }
+                }
+                if (state.Playing && !_busy) _lastPosition = state.Position;
+            }
+            now = _now; tag = _nowTag; last = _lastPosition; s = _last;
         }
-        var s = _last;
         return new EngineStatus(
-            Playing: state?.Playing == true,
-            Position: state?.Position ?? _lastPosition,
-            Now: _now,
-            NowTag: _nowTag,
+            Playing: state?.Playing == true && !_busy,
+            Position: _busy ? last : state?.Position ?? last,
+            Now: now,
+            NowTag: tag,
             Output: new EngineOutput(s?.Output ?? "", s?.SampleRate ?? 0, s is { SampleRate: > 0 } ? s.OutputLatencyFrames * 1000.0 / s.SampleRate : 0),
             PluginLatencyMs: s is { SampleRate: > 0 } ? s.PluginLatencyFrames * 1000.0 / s.SampleRate : 0,
             Cpu: s?.CpuPercent ?? 0,
@@ -138,30 +211,63 @@ public sealed class NativeEngine : IDisposable
         };
     }
 
-    public void Play(ProjectSession p, double from, MixState mix)
+    /// <summary>
+    /// A place in the order Play and Stop were pressed in, taken as the key goes down: the calls themselves run on other
+    /// threads and may come in any order. A Play goes ahead only if no Stop and no newer Play came after its ticket.
+    /// </summary>
+    public readonly record struct Ticket(int Stops, int Number);
+    private int _tickets;
+    public Ticket Ask() { lock (_transport) return new(_stops, ++_tickets); }
+    private bool Outdated(Ticket t) { lock (_transport) return _stops != t.Stops || _tickets != t.Number; }
+
+    public void Play(ProjectSession p, double from, MixState mix) => Play(p, from, mix, Ask());
+
+    public void Play(ProjectSession p, double from, MixState mix, Ticket ticket)
     {
-        int stops = Volatile.Read(ref _stops);
+        int stops = ticket.Stops;
+        if (Outdated(ticket)) return;
         lock (_gate)
         {
+            if (Outdated(ticket)) return;
+            ThrowIfBusy();
             Error = null;
-            var before = _mix;
-            bool sameProject = ReferenceEquals(_project, p);
+            mix = Newest(p, mix);
             _project = p;
             _mix = mix;
+            _recoveries = 0;
             Open();
+            // The levels first, so nothing new is ever heard at the old ones.
+            Call(Ops.LiveMix, LiveMixOf(p, mix));
             // The arrangement is already in the host unless the project, its files, or what the mix
             // plays (mode, stems, trial sample) changed: a seek, a loop or a replay starts at once.
-            if (!sameProject || _fingerprint != Fingerprint(p) || before is null || before.Mode != mix.Mode
-                || before.Trial != mix.Trial || !SameKeys(before.Stems, mix.Stems))
-                Load(p, mix);
-            Call(Ops.LiveMix, LiveMixOf(p, mix));
-            if (Volatile.Read(ref _stops) != stops) return;      // stopped while this was loading
-            Call(Ops.LivePlay, new LivePlayArgs(from));
-            _playing = true;
-            _now = "song";
-            _nowTag = null;
-            _lastPosition = from;
+            if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
+            StartHost(from, stops);
         }
+    }
+
+    /// <summary>The mix to use: a newer one (a mute pressed while this Play waited) is not undone by an older.</summary>
+    private MixState Newest(ProjectSession p, MixState mix) => ReferenceEquals(p, _project) && _mix is { } held && held.Stamp > mix.Stamp ? held : mix;
+
+    /// <summary>Starts the host's transport, unless Stop was pressed since <paramref name="stops"/> was read (also while the call is under way).</summary>
+    private void StartHost(double from, int stops)
+    {
+        lock (_transport) if (_stops != stops) { _idleSince = DateTime.UtcNow; return; }
+        Call(Ops.LivePlay, new LivePlayArgs(from));
+        lock (_transport)
+        {
+            _plays++;
+            if (_stops == stops)
+            {
+                _playing = true;
+                _now = "song";
+                _nowTag = null;
+                _lastPosition = from;
+                _idleSince = DateTime.MaxValue;
+                return;
+            }
+            _idleSince = DateTime.UtcNow;
+        }
+        Call(Ops.LiveStop, null);      // Stop came between: the last word is Stop's
     }
 
     /// <summary>
@@ -174,13 +280,16 @@ public sealed class NativeEngine : IDisposable
         if (AppSettings.Load().Playback != "native") return;
         lock (_gate)
         {
+            if (_busy) return;
+            var mix = _mix ??= new MixState("layered", null, false, 0.72, 1, 0.9, [], [], [], null);
+            // Something else is playing (another project closing): this one must not take over its transport.
+            if (Playing && _project is not null && !ReferenceEquals(_project, p)) Stop();
             _project = p;
-            _mix ??= new MixState("layered", null, false, 0.72, 1, 0.9, [], [], [], null);
-            if (Host.Running && Host.Generation == _generation && _fingerprint == Fingerprint(p)) return;
+            if (Host.Running && Host.Generation == _generation && _fingerprint == Fingerprint(p, mix)) return;
             Open();
-            Load(p, _mix);
-            Call(Ops.LiveMix, LiveMixOf(p, _mix));
-            _idleSince = DateTime.UtcNow;
+            Call(Ops.LiveMix, LiveMixOf(p, mix));
+            Load(p, mix);
+            if (!Playing) Idle();
         }
     }
 
@@ -189,20 +298,16 @@ public sealed class NativeEngine : IDisposable
     {
         lock (_gate)
         {
-            if (!Host.Running || p is null) { _mix = mix; return; }
-            bool rebuild = _mix?.Trial != mix.Trial || _mix?.Mode != mix.Mode || !SameKeys(_mix?.Stems, mix.Stems);
+            if (p is not null && !ReferenceEquals(Newest(p, mix), mix)) return;
             _mix = mix;
+            // Nothing of this project in the host (not started, restarted, rendering, another project): its next load brings the mix.
+            if (p is null || _busy || !ReferenceEquals(p, _project) || !Host.Running || Host.Generation != _generation) return;
+            Call(Ops.LiveMix, LiveMixOf(p, mix));
             // The song is left out of the arrangement while a stem plays it: a change of mode or stems
             // rebuilds it also while stopped, or a bounce (or the next Play) would keep the old one.
-            if (rebuild && (_playing || _project is not null)) Load(p, mix);
-            Call(Ops.LiveMix, LiveMixOf(p, mix));
+            if (MixKey(mix) != _loadedMix) Load(p, mix);
         }
     }
-
-    private static bool SameKeys(Dictionary<string, double>? a, Dictionary<string, double> b) =>
-        a is not null && a.Count == b.Count && a.Keys.All(b.ContainsKey);
-
-    private int _stops;
 
     /// <summary>
     /// Stop at once: not behind a load or an edit holding the engine (the host answers Stop on its
@@ -210,11 +315,46 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public void Stop()
     {
-        Interlocked.Increment(ref _stops);
-        _playing = false;
-        _now = null;
-        _idleSince = DateTime.UtcNow;
-        if (Host.Running) Call(Ops.LiveStop, null);
+        MarkStopped();
+        if (!_busy && Host.Running) Call(Ops.LiveStop, null);
+    }
+
+    /// <summary>The part of <see cref="Stop"/> that calls nobody: from here on, no Play asked for before starts.</summary>
+    public void MarkStopped()
+    {
+        lock (_transport)
+        {
+            _stops++;
+            _plays++;
+            _playing = false;
+            _now = null;
+            _nowTag = null;
+            _idleSince = DateTime.UtcNow;
+        }
+    }
+
+    /// <summary>
+    /// The output as Settings has it now: opened again at once if it is open, and playback goes on where it was.
+    /// Without this a new device, rate or buffer waited for the next Play.
+    /// </summary>
+    public void ReopenOutput()
+    {
+        lock (_gate)
+        {
+            if (_busy || !Host.Running || _released || _rate == 0 || Host.Generation != _generation) return;
+            int stops;
+            bool playing;
+            double from;
+            lock (_transport) { stops = _stops; playing = _playing; from = _lastPosition; }
+            Open();
+            if (playing && _project is { } p && _mix is { } mix)
+            {
+                Call(Ops.LiveMix, LiveMixOf(p, mix));
+                if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
+                StartHost(from, stops);
+            }
+            else Idle();
+        }
     }
 
     /// <summary>The engine call waiting now, if any, and since when (a freeze report).</summary>
@@ -226,19 +366,31 @@ public sealed class NativeEngine : IDisposable
         lock (_gate) Call(Ops.LiveBounce, new LiveBounceArgs(from, seconds, output), TimeSpan.FromSeconds(600));
     }
 
+    private static LivePreviewArgs PreviewOf(string path, double startMs, double endMs, double gainDb, int rate, bool over)
+    {
+        int start = (int)Math.Round(Math.Max(0, startMs) / 1000 * rate), end = endMs > 0 ? (int)Math.Round(endMs / 1000 * rate) : 0;
+        return new(LiveAudioCache.Decoded(path, 1, rate), start, end, (float)Math.Pow(10, gainDb / 20), over);
+    }
+
     /// <summary>One sample once (a preview), through its sample box when given.</summary>
     public void Preview(string path, double startMs, double endMs, double gainDb, string tag)
     {
+        int stops;
+        lock (_transport) stops = _stops;
         lock (_gate)
         {
+            ThrowIfBusy();
             Open();
-            _playing = false;
-            string file = Decoded(path, 1);
-            int start = (int)(startMs / 1000 * _rate), end = endMs > 0 ? (int)(endMs / 1000 * _rate) : 0;
-            Call(Ops.LivePreview, new LivePreviewArgs(file, start, end, (float)Math.Pow(10, gainDb / 20)));
-            _idleSince = DateTime.UtcNow;
-            _now = "sample";
-            _nowTag = tag;
+            var preview = PreviewOf(path, startMs, endMs, gainDb, _rate, over: false);
+            lock (_transport) if (_stops != stops) { _idleSince = DateTime.UtcNow; return; }
+            Call(Ops.LivePreview, preview);
+            lock (_transport)
+            {
+                _plays++;
+                _playing = false;
+                _idleSince = DateTime.UtcNow;
+                if (_stops == stops) { _now = "sample"; _nowTag = tag; }
+            }
         }
     }
 
@@ -248,17 +400,20 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public void PreviewNotes(ProjectSession p, string lane, int[] pitches, double velocity, double seconds)
     {
-        if (_playing && Host.Running)
+        var notes = new LiveNotesArgs(lane, pitches, (float)velocity, seconds);
+        if (Playing && Host.Running)
         {
             // Over playback: nothing to prepare, so no wait behind an arrangement being sent.
-            Call(Ops.LiveNotes, new LiveNotesArgs(lane, pitches, (float)velocity, seconds));
+            Call(Ops.LiveNotes, notes);
             return;
         }
         lock (_gate)
         {
-            if (!_playing) { Prepare(p); Open(); }
-            Call(Ops.LiveNotes, new LiveNotesArgs(lane, pitches, (float)velocity, seconds));
-            _idleSince = DateTime.UtcNow;
+            ThrowIfBusy();
+            bool playing = Playing;
+            if (!playing) { Prepare(p); Open(); }
+            Call(Ops.LiveNotes, notes);
+            if (!playing) Idle();
         }
     }
 
@@ -266,15 +421,22 @@ public sealed class NativeEngine : IDisposable
     public void PreviewOver(string path, double startMs, double endMs, double gainDb)
     {
         // No engine lock: a tap must not wait for an arrangement being sent (the host answers it at once on its pipe thread).
-        if (!Host.Running) return;
         int rate = _rate;
-        string file = Decoded(path, 1);
-        int start = (int)(startMs / 1000 * rate), end = endMs > 0 ? (int)(endMs / 1000 * rate) : 0;
-        Call(Ops.LivePreview, new LivePreviewArgs(file, start, end, (float)Math.Pow(10, gainDb / 20), Over: true));
+        if (!Host.Running || rate <= 0 || _busy) return;
+        Call(Ops.LivePreview, PreviewOf(path, startMs, endMs, gainDb, rate, over: true));
     }
 
     /// <summary>Now rather than at the next watch: an edit while playing is sent at once.</summary>
     public void Sync() => Watch();
+
+    // Restarts after a crash: a plug-in that takes the host down every time stops playback after a few, not in a loop forever.
+    private const int MostRecoveries = 3;
+    private int _recoveries;
+    private DateTime _recoveredAt;
+    // An arrangement that failed to load is tried again when something changed, or after a while.
+    private string? _failed;
+    private DateTime _failedAt;
+    private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(3);
 
     /// <summary>
     /// While playing: a change to the project's files (hits, chains, automation, sample boxes, samples)
@@ -282,109 +444,194 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     private void Watch()
     {
-        if (!Monitor.TryEnter(_gate)) return;
+        if (_disposed || _busy || !Monitor.TryEnter(_gate)) return;
+        string? trying = null;
         try
         {
-            if (!_playing)
+            if (_disposed || _busy) return;
+            bool playing, moved;
+            double from;
+            int stops;
+            DateTime idle;
+            string? now;
+            lock (_transport) { playing = _playing; from = _lastPosition; stops = _stops; idle = _idleSince; now = _now; moved = _moved; }
+            if (!playing)
             {
+                RenderMissingNote();
                 // Idle for a while: let the device go; the next Play opens it again (the plug-ins stay loaded).
-                if (!_released && _now is null && DateTime.UtcNow - _idleSince > ReleaseAfter && Host.Running && AppSettings.Load().AudioDriver != "offline")
+                if (!_released && now is null && DateTime.UtcNow - idle > ReleaseAfter && Host.Running && AppSettings.Load().AudioDriver != "offline")
                 {
-                    Call(Ops.LiveRelease, null);
                     _released = true;
+                    Call(Ops.LiveRelease, null);
                 }
                 return;
             }
             if (_project is not { } p || _mix is not { } mix) return;
-            if (!Host.Running || Host.Generation != _generation)
+            bool crashed = !Host.Running || Host.Generation != _generation;
+            if (crashed || moved)
             {
-                double from = _lastPosition;
+                if (crashed && !Recovering()) return;
                 Open();
-                Load(p, mix);
                 Call(Ops.LiveMix, LiveMixOf(p, mix));
-                Call(Ops.LivePlay, new LivePlayArgs(from));
+                if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
+                StartHost(from, stops);
                 return;
             }
-            if (Fingerprint(p) != _fingerprint) Load(p, mix);
+            trying = Fingerprint(p, mix);
+            if (trying == _fingerprint) { _failed = null; return; }
+            if (trying == _failed && DateTime.UtcNow - _failedAt < RetryAfter) return;
+            Load(p, mix);
+            _failed = null;
         }
-        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException)
+        // On a timer: whatever goes wrong here must not end the program.
+        catch (Exception e) when (e is not OutOfMemoryException)
         {
-            Error = e.Message;
+            _failed = trying;
+            _failedAt = DateTime.UtcNow;
+            if (!_disposed) Error = e.Message;
         }
         finally { Monitor.Exit(_gate); }
     }
 
-    /// <summary>What the arrangement is made of: the project's saved files and its hits.</summary>
-    private string Fingerprint(ProjectSession p)
+    /// <summary>Whether to start the crashed host again: not when it went down several times in a row.</summary>
+    private bool Recovering()
     {
-        var text = new StringBuilder();
-        // view.json (track heights) changes nothing heard.
-        foreach (var f in Directory.EnumerateFiles(p.OutDir, "*.json").Where(f => !f.EndsWith("view.json", StringComparison.OrdinalIgnoreCase)).Order())
-            text.Append(f).Append(File.GetLastWriteTimeUtc(f).Ticks).Append('|');
+        if (DateTime.UtcNow - _recoveredAt > TimeSpan.FromSeconds(20)) _recoveries = 0;
+        if (_recoveries >= MostRecoveries)
+        {
+            lock (_transport) { _playing = false; _now = null; _plays++; _idleSince = DateTime.UtcNow; }
+            Error = $"Playback stopped: the plug-in host went down {_recoveries + 1} times in a row, so one of the project's plug-ins crashes it. Turn off the device you changed last, then press Play.";
+            return false;
+        }
+        _recoveries++;
+        _recoveredAt = DateTime.UtcNow;
+        return true;
+    }
+
+    private WeakReference<object>? _hitsSeen;
+    private int _hitsVersion;
+
+    /// <summary>What an arrangement is made of: the project's saved files, its hits and its samples, and what the mix plays.</summary>
+    private string Fingerprint(ProjectSession p, MixState mix)
+    {
+        var text = new StringBuilder(MixKey(mix)).Append('|').Append(p.OutDir);
+        void File(string path)
+        {
+            var info = new FileInfo(path);
+            text.Append('|').Append(Path.GetFileName(path)).Append(':');
+            if (info.Exists) text.Append(info.LastWriteTimeUtc.Ticks).Append('/').Append(info.Length);
+            text.Append('/').Append(AtomicFile.Version(path));
+        }
+        // refine.json and view.json are not here: they change with every fader and track height, and what they hold that is
+        // heard (the lanes and their samples) is below.
+        foreach (string name in (string[])[AutomationFile.DefaultName, ChainFile.DefaultName, ClipEndpoints.FileName, TrackGroups.FileName, MidiTracks.FileName, "timing.json"])
+            File(Path.Combine(p.OutDir, name));
+        File(Path.Combine(OsuEndpoints.WorkFolder(p), "settings.json"));
+        text.Append("|chains").Append(ChainFile.Saves);
+        foreach (string lane in p.Instruments) text.Append('|').Append(lane).Append('=').AppendJoin(';', p.LaneSamples(lane).Files);
+        foreach (var track in MidiTracks.Read(p).Tracks) if (track.Frozen) File(MidiTracks.FrozenPath(p, track.Id));
+        // The hits are a new list after every edit.
         var hits = p.Hits;
-        text.Append(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(hits)).Append(':').Append(hits.Count);
-        text.Append("|live").Append(_liveVersion);
+        if (_hitsSeen is null || !_hitsSeen.TryGetTarget(out var seen) || !ReferenceEquals(seen, hits)) { _hitsSeen = new(hits); _hitsVersion++; }
+        text.Append("|hits").Append(_hitsVersion).Append('/').Append(hits.Count);
+        text.Append("|live").Append(Volatile.Read(ref _liveVersion));
         return text.ToString();
     }
 
-    private LiveMix LiveMixOf(ProjectSession p, MixState mix)
+    /// <summary>What of the mix is in the arrangement itself, not a level: the mode, the stems that play, a sample on trial.</summary>
+    private static string MixKey(MixState mix) => $"{mix.Mode}|{string.Join(',', mix.Stems.Keys.Order(StringComparer.Ordinal))}|{mix.Trial}";
+
+    internal static LiveMix LiveMixOf(ProjectSession p, MixState mix, bool limit = true)
     {
-        // A frozen MIDI track plays its audio as a stem, at its fader and the lanes' bus (Main's box).
-        var stems = new Dictionary<string, double>(mix.Stems, StringComparer.OrdinalIgnoreCase);
-        var frozenGroups = TrackGroups.Load(p);
-        foreach (var track in MidiTracks.Load(p).Tracks.Where(t => t.Frozen && t.Id != _rendering))
-            stems[$"frozen:{track.Id}"] = track.Muted || mix.MutedLanes.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) ? 0
-                : mix.Lanes.GetValueOrDefault(track.Lane, 1) * (TrackGroups.Of(frozenGroups, track.Lane) is { } own ? mix.Lanes.GetValueOrDefault(own.Key, 1) : 1) * mix.Pattern;
-        return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans);
+        var stems = mix.Stems;
+        // A track frozen the old way (its audio holds Main) plays as a stem, at its fader and its group's.
+        var old = MidiTracks.Read(p).Tracks.Where(t => t.Frozen && !File.Exists(MidiTracks.FrozenPath(p, t.Id))).ToList();
+        if (old.Count > 0)
+        {
+            stems = new(mix.Stems, StringComparer.OrdinalIgnoreCase);
+            var groups = TrackGroups.Load(p);
+            foreach (var track in old)
+                stems[$"frozen:{track.Id}"] = track.Muted || mix.MutedLanes.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) ? 0
+                    : mix.Lanes.GetValueOrDefault(track.Lane, 1) * (TrackGroups.Of(groups, track.Lane) is { } own ? mix.Lanes.GetValueOrDefault(own.Key, 1) : 1) * mix.Pattern;
+        }
+        return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans, limit);
     }
 
-    /// <summary>The MIDI track being frozen: its instrument plays, not its frozen audio.</summary>
-    private string? _rendering;
-
     /// <summary>
-    /// Freezes a MIDI track: the track alone (its instrument, devices with their automation, pan, Main's
-    /// devices and automation; not its fader) rendered over the song into its frozen file on the host's
-    /// own offline engine. Progress comes as <see cref="RenderProgress"/>; <see cref="CancelRender"/> stops it.
+    /// Freezes a MIDI track: the track alone (its instrument and devices with their automation, its volume and pan automation)
+    /// rendered over the song into its frozen file on the host's own offline engine. Its fader, its group and Main stay live:
+    /// they work on the frozen audio as they did on the instrument. Progress comes as <see cref="RenderProgress"/>;
+    /// <see cref="CancelRender"/> stops it.
     /// </summary>
     public void Freeze(ProjectSession p, string trackId)
     {
-        var track = MidiTracks.Load(p).Tracks.FirstOrDefault(t => t.Id == trackId) ?? throw new InvalidOperationException("No such MIDI track.");
-        string wav = MidiTracks.FrozenPath(p, trackId), temp = wav + ".part";
+        const int rate = 48000;
+        var tracks = MidiTracks.Load(p).Tracks;
+        var track = tracks.FirstOrDefault(t => t.Id == trackId) ?? throw new InvalidOperationException("No such MIDI track.");
+        string wav = MidiTracks.FrozenPath(p, trackId);
         Directory.CreateDirectory(Path.GetDirectoryName(wav)!);
-        var others = p.Instruments.Concat(MidiTracks.Load(p).Tracks.Where(t => t.Id != trackId).Select(t => t.Lane)).ToList();
-        var alone = new MixState("pattern", null, false, 1, 0, 1, [], new() { [track.Lane] = 1 }, others, null);
-        LiveArrangement arrangement;
-        lock (_gate)
-        {
-            int was = _rate;
-            _rate = 48000;
-            _rendering = trackId;
-            try { arrangement = Arrangement(p, alone, 48000); }
-            finally { _rate = was; _rendering = null; }
-        }
-        var mix = new LiveMix(1, 0, 1, [], new() { [track.Lane] = 1 }, others, null, false);
-        Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement with { Stems = [] }, mix, 0, p.Mix.DurationSeconds + 2, temp), TimeSpan.FromSeconds(1800))
-            .GetAwaiter().GetResult();
-        File.Move(temp, wav, overwrite: true);
+        var alone = new MixState("pattern", null, false, 1, 0, 1, [], new() { [track.Lane] = 1 }, [], null);
+        var arrangement = new ArrangementBuilder(p, alone, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Solo = trackId }.Build();
+        if (arrangement.Lanes.Count == 0) throw new InvalidOperationException($"{track.Name} has no instrument to freeze.");
+        // No limiter: the audio is as loud as the instrument plays, over full scale or not.
+        var mix = new LiveMix(1, 0, 1, [], new() { [track.Lane] = 1 }, [], null, false, Limit: false);
+        AtomicFile.Write(wav, temp => Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, mix, 0, p.Mix.DurationSeconds + 2, temp), TimeSpan.FromSeconds(1800))
+            .GetAwaiter().GetResult());
+        MidiTracks.DropFrozen(p, trackId, tracks);
     }
 
-    /// <summary>Builds the host's arrangement from the project and sends it (the host keeps instances that did not change).</summary>
     /// <summary>Arrangements sent to the host, and how long the last one took (built here and loaded there), ms.</summary>
     public int Loads { get; private set; }
     public double LastLoadMs { get; private set; }
 
+    /// <summary>Builds the host's arrangement from the project and sends it (the host keeps instances that did not change).</summary>
     private void Load(ProjectSession p, MixState mix)
     {
-        var loadClock = System.Diagnostics.Stopwatch.StartNew();
-        try { LoadArrangement(p, mix); }
-        finally { Loads++; LastLoadMs = loadClock.Elapsed.TotalMilliseconds; }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try
+        {
+            // Before the build: an edit during it is seen as one after it. Kept only once the host has it: a load that fails is tried again.
+            string made = Fingerprint(p, mix);
+            _fingerprint = _loadedMix = "";
+            var live = LiveCurves(p);
+            var builder = Builder(p, mix, _rate, live is not null);
+            SendArrangement(builder.Build());
+            LoadedSong = $"{mix.Mode}: {builder.SongFile ?? "none"}";
+            _fingerprint = made;
+            _loadedMix = MixKey(mix);
+            _missing = (p, builder.MissingNotes);
+        }
+        finally { Loads++; LastLoadMs = clock.Elapsed.TotalMilliseconds; }
     }
 
-    private void LoadArrangement(ProjectSession p, MixState mix)
+    private ArrangementBuilder Builder(ProjectSession p, MixState mix, int rate, bool dragging = false) =>
+        new(p, mix, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Dragging = dragging };
+
+    // ---- Notes of drum lanes' instruments that playback needs as files -------------------
+
+    private (ProjectSession Project, List<ArrangementBuilder.MissingNote> Notes)? _missing;
+    private readonly HashSet<string> _notesTried = new(StringComparer.OrdinalIgnoreCase);
+    private Task? _noteTask;
+
+    /// <summary>
+    /// While stopped: renders one note a drum lane's pitched hits need (the instrument's own pitch plays until then),
+    /// as the export does, in the background. Each is tried once.
+    /// </summary>
+    private void RenderMissingNote()
     {
-        _fingerprint = Fingerprint(p);
-        var arrangement = Arrangement(p, mix, _rate);
-        SendArrangement(arrangement);
+        if (_missing is not { } missing || _noteTask is { IsCompleted: false } || !Host.Running) return;
+        var next = missing.Notes.FirstOrDefault(n => !_notesTried.Contains(n.File));
+        if (next is null) { _missing = null; return; }
+        _notesTried.Add(next.File);
+        _noteTask = Task.Run(() =>
+        {
+            try
+            {
+                ChainEndpoints.NoteFile(missing.Project, _plugins, next.Lane, render: true, time: next.Time, automation: next.Time is null ? null : AutomationOf(missing.Project));
+                Interlocked.Increment(ref _liveVersion);
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { if (!_disposed) Error = e.Message; }
+        });
     }
 
     /// <summary>What the host holds of what was sent: lane stamps and its revision, so an edit goes as the lanes that changed.</summary>
@@ -424,36 +671,45 @@ public sealed class NativeEngine : IDisposable
     /// Everything heard, rendered as playback plays it (the lanes' chains and automation, MIDI tracks,
     /// Main, pans, levels, mutes and solos) on the host's own offline engine, from the start to the
     /// end of the song into a WAV at <paramref name="rate"/>; playback on the real output goes on.
+    /// Nothing limits it (the caller does, once, on the whole song).
     /// </summary>
     public void RenderSong(ProjectSession p, MixState mix, string wav, int rate = 48000)
     {
         double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
-        var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false });
+        var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false }, limit: false);
+        LiveArrangement? own = null;
         lock (_gate)
         {
+            ThrowIfBusy();
             // Stopped, with playback's engine in the host: render on it at its own rate (its plug-ins are
             // not loaded a second time); the next Play opens the output again. Playing: a separate engine.
-            if (!_playing && Host.Running && _rate > 0 && Host.Generation == _generation)
+            if (!Playing && Host.Running && _rate > 0 && Host.Generation == _generation)
             {
-                var arrangement = Arrangement(p, mix, _rate);
-                Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, renderMix, 0, seconds, wav, OnLive: true), TimeSpan.FromSeconds(1800))
-                    .GetAwaiter().GetResult();
-                _released = true;
-                _idleSince = DateTime.UtcNow;
-                _fingerprint = "";          // the render's arrangement is in the host now: the next Play sends playback's
-                return;
+                own = Builder(p, mix, _rate).Build();
+                _busy = true;
             }
         }
-        LiveArrangement separate;
-        lock (_gate)
+        if (own is null)
         {
-            int was = _rate;
-            _rate = rate;
-            try { separate = Arrangement(p, mix, rate); }
-            finally { _rate = was; }
+            Render(Builder(p, mix, rate).Build(), onLive: false);
+            return;
         }
-        Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(separate, renderMix, 0, seconds, wav), TimeSpan.FromSeconds(1800))
-            .GetAwaiter().GetResult();
+        // The engine's lock is not held over the minutes this takes: the app asks for its status, and Play says why it waits.
+        try { Render(own, onLive: true); }
+        finally
+        {
+            lock (_gate)
+            {
+                // Done or not, the render's arrangement is in the host and the output is let go: the next Play sends and opens ours.
+                Forget();
+                _released = true;
+                Idle();
+                _busy = false;
+            }
+        }
+
+        void Render(LiveArrangement arrangement, bool onLive) =>
+            Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, renderMix, 0, seconds, wav, OnLive: onLive), TimeSpan.FromSeconds(1800)).GetAwaiter().GetResult();
     }
 
     /// <summary>How far a render or bounce in the host is (0..1), from its progress events.</summary>
@@ -466,15 +722,8 @@ public sealed class NativeEngine : IDisposable
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* nothing running */ }
     }
 
-    private LiveArrangement Arrangement(ProjectSession p, MixState mix, int rate)
-    {
-        _memo = new(StringComparer.OrdinalIgnoreCase);
-        try { return BuildArrangement(p, mix, rate); }
-        finally { _memo = null; }
-    }
-
-    private AutomationFile? _liveAutomation;
-    private string? _liveFor;
+    private sealed record Curves(string Project, AutomationFile File);
+    private volatile Curves? _live;
     private int _liveVersion;
 
     /// <summary>
@@ -483,187 +732,12 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public void SetLiveAutomation(AutomationFile? file, ProjectSession? project = null)
     {
-        _liveAutomation = file;
-        _liveFor = file is null ? null : project?.OutDir;
+        _live = file is null || project is null ? null : new(project.OutDir, file);
         Interlocked.Increment(ref _liveVersion);
     }
 
-    /// <summary>While an arrangement is built: each sample file is looked up (its decoded copy, whether it exists) once, not once per hit.</summary>
-    private Dictionary<string, string?>? _memo;
-
-    /// <summary>chains.json parsed again only when the file changed (it is megabytes of plug-in states); read-only here.</summary>
-    private (string Stamp, ChainFile File)? _chainsCache;
-
-    private ChainFile CachedChains(ProjectSession p) => CachedChains(ChainEndpoints.PathOf(p), ref _chainsCache);
-
-    /// <summary>A project without a chains.json (a new one) has no chains: empty, and nothing cached until the file exists.</summary>
-    internal static ChainFile CachedChains(string path, ref (string Stamp, ChainFile File)? cache)
-    {
-        var info = new FileInfo(path);
-        if (!info.Exists) { cache = null; return ChainFile.Load(path); }
-        string stamp = $"{info.FullName}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
-        if (cache is { } c && c.Stamp == stamp) return c.File;
-        var file = ChainFile.Load(path);
-        cache = (stamp, file);
-        return file;
-    }
-
-    private LiveArrangement BuildArrangement(ProjectSession p, MixState mix, int rate)
-    {
-        var chains = CachedChains(p);
-        var automation = (_liveFor == p.OutDir ? _liveAutomation : null) ?? AutomationFile.Load(Path.Combine(p.OutDir, AutomationFile.DefaultName));
-        var clips = ClipEndpoints.Load(p);
-        var laneIds = p.Instruments.ToList();
-        // Main, as in a DAW: one device chain on every lane and group summed (the host runs it after them);
-        // its automation rides on every lane's and its devices' parameters are set as hits start.
-        // Groups: a group with devices is a bus (its lanes are summed, its devices run on the sum, Main'"'"'s devices follow them);
-        // a group without any only carries its level. A track being frozen is rendered alone, outside its group.
-        var groupsNow = _rendering is null ? TrackGroups.Load(p) : [];
-        string? GroupKeyOf(string lane) => TrackGroups.Of(groupsNow, lane)?.Key;
-        bool Bussed(string? key) => key is not null && chains.Of(key).Devices.Any(d => LaneChain.Installed(d));
-        var mainChain = chains.Of(MainTrack.Id);
-        var mainDevices = mainChain.Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
-        var mainActive = mainChain.Active.Select(d => d.Id).ToHashSet();
-        bool mainChained = mainChain.Active.Count > 0;
-        var lanes = laneIds.Select(id =>
-        {
-            var chain = chains.Of(id);
-            var devices = chain.Devices.Where(d => LaneChain.Installed(d))
-                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
-            var instrument = chain.Instrument is { } i && LaneChain.Installed(i) ? new LiveDevice(i.Id, i.Path, i.ClassId, i.State, i.Bypass) : null;
-            return new LiveLane(id, devices, instrument, chain.Note, chain.LengthSeconds, GroupKeyOf(id));
-        }).ToList();
-
-        string? song = mix.Mode == "pattern" ? null
-            : p.PlaybackAudio(mix.Mode == "replaced" ? "nodrums" : "song") is { } s ? Decoded(s.Path, s.Gain) : null;
-        LoadedSong = $"{mix.Mode}: {song ?? "none"}";
-        var stems = mix.Stems.Keys.Select(name => p.PlaybackAudio(name) is { } a ? new LiveTrack(name, Decoded(a.Path, a.Gain)) : null)
-            .OfType<LiveTrack>().ToList();
-
-        var hits = new List<LiveHit>();
-        if (mix.Mode != "original")
-        {
-            var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
-            IReadOnlyList<string> FilesOf(string id) => laneFiles.TryGetValue(id, out var f) ? f : laneFiles[id] = p.LaneSamples(id).Files;
-            List<HSAssist.Core.Drums.DrumHit> all;
-            try { all = [.. p.Hits]; }
-            catch (InvalidOperationException) { all = [.. p.Hits]; }      // changed while copying: once more
-            foreach (var hit in all)
-            {
-                if (hit.Silent) continue;
-                string lane = hit.Instrument ?? LaneTypes.SampleLaneOf(hit.Lane);
-                int index = laneIds.FindIndex(id => id.Equals(lane, StringComparison.OrdinalIgnoreCase));
-                if (index < 0) continue;
-                var chain = chains.Of(lane);
-                var values = MainTrack.Combine(automation.At(lane, hit.OutputTime), automation.At(MainTrack.Id, hit.OutputTime));
-                // osu! applies a hit's volume to the finished file: on a lane with plug-ins it goes after
-                // the chain (a limiter or compressor must not undo it); velocity stays before, as playing.
-                float volume = (float)(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005);
-                bool chained = chain.Active.Count > 0 || chain.Instrument is { Bypass: false } || mainChained;
-                float gain = (float)(0.25 + 0.75 * hit.Velocity) * (chained ? 1 : volume);
-                float post = chained ? volume : 1;
-                float left = (float)Math.Min(1, 1 - values.Pan), right = (float)Math.Min(1, 1 + values.Pan);
-                double step = Math.Pow(2, values.Pitch / 12);
-                var activeIds = chain.Active.Select(d => d.Id).ToHashSet();       // plug-ins and built-ins (the host sets both per hit)
-                var parameters = automation.DeviceValuesAt(lane, hit.OutputTime).Where(kv => activeIds.Contains(kv.Key.Split(':')[0]))
-                    .Concat(automation.DeviceValuesAt(MainTrack.Id, hit.OutputTime).Where(kv => mainActive.Contains(kv.Key.Split(':')[0])))
-                    .ToDictionary(kv => kv.Key, kv => kv.Value);
-                if (chain.Instrument is { Bypass: false } && LaneChain.Installed(chain.Instrument))
-                {
-                    hits.Add(new(hit.OutputTime, index, null, 0, 0, gain * left, gain * right, step, (float)chain.Velocity, parameters, PostGain: post));
-                    continue;
-                }
-                bool trial = mix.Trial?.Lane == lane;
-                var files = trial ? [mix.Trial!.Path] : MixRenderer.SamplesFor(hit, lane, FilesOf);
-                var box = trial ? null : clips.GetValueOrDefault(lane);
-                foreach (string file in files)
-                {
-                    if (!ExistsMemo(file)) continue;
-                    string decoded;
-                    try { decoded = Decoded(file, 1); }
-                    catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException) { continue; }
-                    int start = box is null ? 0 : (int)(Math.Max(0, box.StartMs) / 1000 * rate);
-                    int end = box is null || box.EndMs <= 0 ? 0 : (int)(box.EndMs / 1000 * rate);
-                    float g = gain * (box is null ? 1 : (float)Math.Pow(10, box.GainDb / 20));
-                    hits.Add(new(hit.OutputTime, index, decoded, start, end, g * left, g * right, step, (float)hit.Velocity, parameters, PostGain: post));
-                }
-            }
-        }
-        // MIDI tracks: lanes whose instrument plays each note at its own pitch, length and velocity.
-        foreach (var track in MidiTracks.Load(p).Tracks)
-        {
-            // Frozen: its audio plays as a stem (its instrument is not loaded).
-            if (track.Frozen && track.Id != _rendering)
-            {
-                string frozen = MidiTracks.FrozenPath(p, track.Id);
-                if (File.Exists(frozen)) stems.Add(new LiveTrack($"frozen:{track.Id}", Decoded(frozen, 1)));
-                continue;
-            }
-            var chain = chains.Of(track.Lane);
-            if (chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
-            var devices = chain.Devices.Where(d => LaneChain.Installed(d))
-                .Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass)).ToList();
-            lanes.Add(new LiveLane(track.Lane, devices, new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, instrument.Bypass), Group: GroupKeyOf(track.Lane)));
-            if (track.Muted) continue;
-            int index = lanes.Count - 1;
-            var trackActive = chain.Active.Select(d => d.Id).Append(instrument.Id).ToHashSet();
-            foreach (var n in MidiTracks.Played(track))
-            {
-                // The track's automation as a lane's: volume after the instrument, pan (box plus curves),
-                // pitch in whole semitones, and its devices' and instrument's parameter curves; Main's on top.
-                var values = MainTrack.Combine(automation.At(track.Lane, n.Time), automation.At(MainTrack.Id, n.Time));
-                float volume = (float)(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005);
-                int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
-                var parameters = automation.DeviceValuesAt(track.Lane, n.Time).Where(kv => trackActive.Contains(kv.Key.Split(':')[0]))
-                    .Concat(automation.DeviceValuesAt(MainTrack.Id, n.Time).Where(kv => mainActive.Contains(kv.Key.Split(':')[0])))
-                    .ToDictionary(kv => kv.Key, kv => kv.Value);
-                hits.Add(new(n.Time, index, null, 0, 0, (float)Math.Min(1, 1 - values.Pan), (float)Math.Min(1, 1 + values.Pan), 1, (float)n.Velocity,
-                             parameters.Count > 0 ? parameters : null, pitch, n.Length, PostGain: volume));
-            }
-        }
-        var buses = groupsNow.Where(g => lanes.Any(l => l.Group == g.Key)).Select(g =>
-            new LiveGroup(g.Key, Bussed(g.Key) ? [.. chains.Of(g.Key).Devices.Where(d => LaneChain.Installed(d)).Select(d => new LiveDevice(d.Id, d.Path, d.ClassId, d.State, d.Bypass))] : [])).ToList();
-        return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses, new LiveGroup(MainTrack.Id, mainDevices));
-    }
-
-    private bool ExistsMemo(string file)
-    {
-        if (_memo is null) return File.Exists(file);
-        string key = "exists|" + file;
-        if (_memo.TryGetValue(key, out var v)) return v is not null;
-        bool exists = File.Exists(file);
-        _memo[key] = exists ? "1" : null;
-        return exists;
-    }
-
-    /// <summary>A file as float stereo WAV at the output's rate (and a gain), decoded once into the work folder.</summary>
-    private string Decoded(string path, double gain)
-    {
-        string memoKey = $"{path}|{gain:R}";
-        if (_memo is not null && _memo.TryGetValue(memoKey, out var known) && known is not null) return known;
-        string decoded = DecodedUncached(path, gain);
-        if (_memo is not null) _memo[memoKey] = decoded;
-        return decoded;
-    }
-
-    private string DecodedUncached(string path, double gain)
-    {
-        var info = new FileInfo(path);
-        string key = $"{Path.GetFullPath(path).ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{_rate}|{gain:R}";
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
-        string folder = Path.Combine(AppSettings.Folder, "live-cache");
-        string file = Path.Combine(folder, $"{hash}.wav");
-        if (File.Exists(file)) return file;
-        var audio = AudioFile.Read(path);
-        if (audio.SampleRate != _rate) audio = Resampler.Resample(audio, _rate);
-        var stereo = audio.ToStereo();
-        if (Math.Abs(gain - 1) > 1e-9)
-            foreach (var c in stereo.Channels) for (int i = 0; i < c.Length; i++) c[i] *= (float)gain;
-        string temp = file + ".tmp";
-        AudioFile.WriteWav(temp, stereo);
-        File.Move(temp, file, overwrite: true);
-        return file;
-    }
+    private AutomationFile? LiveCurves(ProjectSession p) => _live is { } live && live.Project == p.OutDir ? live.File : null;
+    private AutomationFile AutomationOf(ProjectSession p) => LiveCurves(p) ?? AutomationEndpoints.Read(p);
 
     /// <summary>An ASIO driver's sample rates and buffer sizes (asked of the plug-in host, which owns the driver).</summary>
     public AsioInfo AsioInfo(string driver) => Call<AsioInfo>(Ops.AsioInfo, new AsioArgs(driver), TimeSpan.FromSeconds(15));
@@ -687,8 +761,12 @@ public sealed class NativeEngine : IDisposable
 
     public void Dispose()
     {
+        _disposed = true;
         _watch.Dispose();
+        // A watch under way ends first (it could open the output again after this closed it), but the app does not wait long to close.
+        bool held = Monitor.TryEnter(_gate, TimeSpan.FromSeconds(2));
         try { if (Host.Running) Call(Ops.LiveClose, null); }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* going anyway */ }
+        finally { if (held) Monitor.Exit(_gate); }
     }
 }

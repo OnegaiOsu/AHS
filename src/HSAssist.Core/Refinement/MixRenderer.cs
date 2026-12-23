@@ -34,7 +34,7 @@ public static class MixRenderer
 
         if (mode != MixMode.Pattern)
         {
-            var stem = mode == MixMode.Replaced ? drums.ToStereo() : null;
+            var stem = mode == MixMode.Replaced ? Resampler.Resample(drums, rate).ToStereo() : null;
             float gain = (float)levels.Song;
             for (int c = 0; c < 2; c++)
                 for (int i = 0; i < song.Length; i++)

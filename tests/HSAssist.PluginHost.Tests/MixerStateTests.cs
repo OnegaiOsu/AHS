@@ -1,0 +1,217 @@
+using HSAssist.Plugins;
+using HSAssist.PluginHost.Live;
+
+namespace HSAssist.PluginHost.Tests;
+
+/// <summary>The mixer while things change under it: lanes moved, seeks, previews, the end of the song, and what it allocates.</summary>
+public sealed class MixerStateTests
+{
+    private const int Rate = 48000;
+
+    private static LiveLaneState Lane(string id, float[][]? source = null, int delay = 0) => new()
+    {
+        Id = id, Devices = [], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], Delay = delay, Source = source,
+        Carry = new LaneCarry { DelayLine = new float[Math.Max(1, delay) * 2] },
+    };
+
+    private static float[][] Flat(int length, float value) => [Enumerable.Repeat(value, length).ToArray(), Enumerable.Repeat(value, length).ToArray()];
+
+    private static LiveHitState Hit(long frame, int lane, float[][] data, int fadeOut = 0, double step = 1) =>
+        new(frame, lane, data, 0, data[0].Length, 1, 1, step, 1, [], FadeOut: fadeOut);
+
+    private static float[] Read(LiveMixer mixer, int frames)
+    {
+        var buffer = new float[frames * 2];
+        for (int at = 0; at < frames; at += LiveMixer.Chunk) mixer.Read(buffer.AsSpan(at * 2, Math.Min(LiveMixer.Chunk, frames - at) * 2));
+        return buffer;
+    }
+
+    private static LiveMix Mix(Dictionary<string, double> lanes, List<string>? muted = null, double master = 1, bool limit = true) =>
+        new(master, 1, 1, [], lanes, muted ?? [], null, false, Limit: limit);
+
+    [Fact]
+    public void Levels_and_mutes_stay_with_their_lane_when_lanes_change_places()
+    {
+        var long1 = Flat(Rate, 0.2f);
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("kick"), Lane("snare")], Hits = [Hit(0, 0, long1)], SongSeconds = 10 });
+        mixer.SetMix(Mix(new() { ["kick"] = 0.5, ["snare"] = 1 }, muted: ["snare"]));
+        mixer.Play(0);
+        Assert.Equal(0.1f, Read(mixer, 512)[^2], 3);
+        // The lanes swap places while playing and no new mix comes: the kick is still at half, the snare still muted.
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("snare"), Lane("kick")], Hits = [Hit(0, 1, long1), Hit(700, 0, long1)], SongSeconds = 10 });
+        Assert.Equal(0.1f, Read(mixer, 1024)[^2], 3);
+    }
+
+    [Fact]
+    public void A_removed_lanes_ringing_sample_ends_with_it()
+    {
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("kick"), Lane("snare")], Hits = [Hit(0, 0, Flat(Rate, 0.2f))], SongSeconds = 10 });
+        mixer.Play(0);
+        Read(mixer, 512);
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("snare")], SongSeconds = 10 });
+        Assert.All(Read(mixer, 512), v => Assert.Equal(0f, v));
+    }
+
+    [Fact]
+    public void A_seek_leaves_nothing_of_the_old_place_in_the_delay()
+    {
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("kick", delay: 400)], Hits = [Hit(0, 0, Flat(1000, 0.2f))], SongSeconds = 10 });
+        mixer.Play(0);
+        Assert.Contains(Read(mixer, 1024), v => v > 0.1f);
+        mixer.Play(5);
+        Assert.All(Read(mixer, 1024), v => Assert.Equal(0f, v));
+    }
+
+    [Fact]
+    public void A_preview_sounds_before_anything_is_loaded()
+    {
+        var mixer = new LiveMixer(Rate);
+        mixer.Preview(Flat(100, 0.25f), 0, 100, 1);
+        Assert.True(mixer.Previewing);
+        Assert.Equal(0.25f, Read(mixer, 256)[0], 3);
+        Assert.False(mixer.Previewing);
+    }
+
+    [Fact]
+    public void A_sample_plays_to_its_last_frame_and_fades_where_it_is_cut()
+    {
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("kick")], Hits = [Hit(0, 0, Flat(100, 0.5f)), Hit(256, 0, Flat(100, 0.5f), fadeOut: 10)], SongSeconds = 10 });
+        mixer.Play(0);
+        var output = Read(mixer, 512);
+        Assert.Equal(0.5f, output[2 * 99], 3);                      // the last frame was dropped before
+        Assert.Equal(0f, output[2 * 100]);
+        Assert.Equal(0.5f, output[2 * (256 + 89)], 3);
+        Assert.Equal(0.25f, output[2 * (256 + 94)], 3);             // half way down the ten-frame fade
+        Assert.Equal(0f, output[2 * (256 + 99)], 3);
+    }
+
+    [Fact]
+    public void Nothing_leaves_over_full_scale_with_the_global_box_up_unless_the_limiters_are_off()
+    {
+        var song = Flat(Rate, 0.9f);
+        LiveMixer Start(bool limit)
+        {
+            var mixer = new LiveMixer(Rate);
+            mixer.Load(new LivePrepared { Rate = Rate, Song = song, SongSeconds = 1 });
+            mixer.SetMix(Mix([], master: 2, limit: limit));
+            mixer.Play(0);
+            return mixer;
+        }
+        Assert.True(Read(Start(limit: true), 1024).Max() <= 1.0001f);
+        Assert.Equal(1.8f, Read(Start(limit: false), 1024).Max(), 3);
+    }
+
+    [Fact]
+    public void A_frozen_tracks_audio_plays_on_its_lane_from_any_place()
+    {
+        var ramp = new float[Rate];
+        for (int i = 0; i < ramp.Length; i++) ramp[i] = i / (float)Rate * 0.5f;
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("midi:1", [ramp, ramp])], SongSeconds = 1 });
+        mixer.SetMix(Mix(new() { ["midi:1"] = 0.5 }));
+        mixer.Play(0.5);
+        Assert.Equal(0.125f, Read(mixer, 256)[0], 3);               // half of the ramp at 0.5 s
+        mixer.SetMix(Mix(new() { ["midi:1"] = 0.5 }, muted: ["midi:1"]));
+        Assert.All(Read(mixer, 256), v => Assert.Equal(0f, v));
+    }
+
+    [Fact]
+    public void Parameter_values_go_out_early_but_never_into_the_hit_before()
+    {
+        (long Frame, string[] Keys)[] hits = [(1000, ["a"]), (1100, ["a", "b"]), (5000, ["a"])];
+        var times = LiveMixer.LeadTimes(hits, h => h.Frame, h => h.Keys, lead: 300);
+        Assert.Equal([(700L, 0, 0), (800L, 1, 1), (1001L, 1, 0), (4700L, 2, 0)], times);
+    }
+
+    [Fact]
+    public void A_play_pressed_as_the_song_ends_is_not_undone()
+    {
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared { Rate = Rate, SongSeconds = 0.01 });
+        mixer.Play(0);
+        for (int i = 0; i < 2 * Rate / LiveMixer.Chunk + 10; i++) mixer.Read(new float[LiveMixer.Chunk * 2]);
+        Assert.False(mixer.IsPlaying);
+        mixer.Play(0);
+        mixer.Read(new float[LiveMixer.Chunk * 2]);
+        Assert.True(mixer.IsPlaying);
+        Assert.Equal(LiveMixer.Chunk / (double)Rate, mixer.Position(0), 6);
+    }
+
+    [Fact]
+    public void More_sounds_than_voices_steal_the_oldest_rather_than_drop_the_new_one()
+    {
+        var mixer = new LiveMixer(Rate);
+        var hits = Enumerable.Range(0, 512).Select(_ => Hit(0, 0, Flat(Rate, 0f))).Append(Hit(300, 0, Flat(Rate, 0.25f))).ToArray();
+        mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("kick")], Hits = hits, SongSeconds = 10 });
+        mixer.Play(0);
+        Assert.Equal(0.25f, Read(mixer, 1024)[^2], 3);
+        Assert.Equal(1, mixer.Stolen);
+    }
+
+    [Fact]
+    public void Playing_allocates_nothing_on_the_audio_thread()
+    {
+        var sample = Flat(2000, 0.1f);
+        var limiter = new LiveChainDevice { Id = "l", Native = NativeProcessor.Create("native:limiter", "{\"lookaheadMs\":10}", Rate), Bypass = false };
+        var lane = new LiveLaneState { Id = "kick", Devices = [limiter], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], DelayLine = new float[2] };
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new LivePrepared
+        {
+            Rate = Rate, Song = Flat(Rate * 4, 0.1f), Stems = [("drums", Flat(Rate * 4, 0.1f))], Lanes = [lane],
+            Hits = [.. Enumerable.Range(0, 200).Select(i => Hit(i * 500, 0, sample, fadeOut: 90, step: i % 2 == 0 ? 1 : 1.3))], SongSeconds = 4,
+            Clicks = [.. Enumerable.Range(0, 8).Select(i => ((long)i * 12000, i % 4 == 0))],
+        });
+        mixer.SetMix(new LiveMix(1, 1, 1, new() { ["drums"] = 1 }, new() { ["kick"] = 1 }, [], [0, 1], true));
+        mixer.Play(0);
+        var buffer = new float[LiveMixer.Chunk * 2];
+        for (int i = 0; i < 200; i++) mixer.Read(buffer);           // compiled and warm
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        for (int i = 0; i < 400; i++) mixer.Read(buffer);
+        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+    }
+
+    [Theory]
+    [InlineData(0.05), InlineData(1.5), InlineData(10)]
+    public void The_limiter_does_what_scanning_its_whole_window_did(double lookaheadMs)
+    {
+        var random = new Random(7);
+        int n = 6000;
+        var l = new float[n]; var r = new float[n];
+        for (int i = 0; i < n; i++) { l[i] = (float)(random.NextDouble() * 2 - 1) * (i / 700 % 2 == 0 ? 2f : 0.3f); r[i] = (float)(random.NextDouble() - 0.5); }
+        var (wantL, wantR) = Scanned(l, r, lookaheadMs);
+        var limiter = NativeProcessor.Create("native:limiter", FormattableString.Invariant($"{{\"ceilingDb\":-3,\"releaseMs\":20,\"lookaheadMs\":{lookaheadMs}}}"), Rate)!;
+        for (int at = 0; at < n; at += 256)
+        {
+            int count = Math.Min(256, n - at);
+            float[] a = l[at..(at + count)], b = r[at..(at + count)];
+            limiter.Process(a, b, count);
+            Assert.Equal(wantL[at..(at + count)], a);
+            Assert.Equal(wantR[at..(at + count)], b);
+        }
+        Assert.True(limiter.TakeReductionDb() > 3);
+        Assert.Equal(0, limiter.TakeReductionDb());
+    }
+
+    private static (float[] L, float[] R) Scanned(float[] l, float[] r, double lookaheadMs)
+    {
+        float ceiling = (float)Math.Pow(10, -3.0 / 20), release = 1f / Math.Max(1, (float)(20.0 / 1000 * Rate)), gain = 1;
+        int ahead = Math.Max(1, (int)(lookaheadMs / 1000 * Rate));
+        var needs = new List<float>();
+        var outL = new float[l.Length]; var outR = new float[l.Length];
+        for (int i = 0; i < l.Length; i++)
+        {
+            float peak = Math.Max(Math.Abs(l[i]), Math.Abs(r[i]));
+            needs.Add(peak > ceiling ? ceiling / peak : 1);
+            float lowest = 1;
+            for (int k = Math.Max(0, i - ahead); k <= i; k++) lowest = Math.Min(lowest, needs[k]);
+            gain = lowest < gain ? lowest : Math.Min(lowest, gain + release);
+            outL[i] = i >= ahead ? l[i - ahead] * gain : 0;
+            outR[i] = i >= ahead ? r[i - ahead] * gain : 0;
+        }
+        return (outL, outR);
+    }
+}

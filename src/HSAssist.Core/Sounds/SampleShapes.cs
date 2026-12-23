@@ -83,7 +83,7 @@ public static class SampleShapes
         if (cachePath is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(cachePath))!);
-            File.WriteAllText(cachePath, JsonSerializer.Serialize(fresh));
+            HSAssist.Core.IO.AtomicFile.WriteAllText(cachePath, JsonSerializer.Serialize(fresh));
         }
         progress?.Report(1);
         return result.OrderBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToList();

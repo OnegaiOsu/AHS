@@ -1,0 +1,127 @@
+using System.Collections.Concurrent;
+
+namespace HSAssist.Core.IO;
+
+/// <summary>
+/// Writes a file whole or not at all: into a temporary file of its own beside it, then moved over it. A reader on
+/// another thread never sees half a file, a crash mid-write keeps the old one, and two writers never share a
+/// temporary file. Every write is counted, so an edit is noticed even when the file's time and size did not move.
+/// </summary>
+public static class AtomicFile
+{
+    private static readonly ConcurrentDictionary<string, long> Versions = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>How many times this program has written the file.</summary>
+    public static long Version(string path) => Versions.TryGetValue(Path.GetFullPath(path), out long n) ? n : 0;
+
+    public static void WriteAllText(string path, string text) => Write(path, temp => File.WriteAllText(temp, text));
+
+    /// <summary>Makes the file with <paramref name="write"/> (given the temporary path) and puts it in place.</summary>
+    public static void Write(string path, Action<string> write)
+    {
+        string full = Path.GetFullPath(path), temp = $"{full}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            write(temp);
+            Replace(temp, full);
+            Versions.AddOrUpdate(full, 1, (_, n) => n + 1);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind, never read */ }
+        }
+    }
+
+    /// <summary>
+    /// How long a save waits for a file others hold. Windows does not replace a file while it is open, not even for reading,
+    /// and a file read all the time is free only for moments: the wait is many short looks, not a few long ones.
+    /// </summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
+
+    // Saves of one file go one after another: two at once refuse each other on Windows. Paths share these locks by their hash.
+    private static readonly object[] Turns = [.. Enumerable.Range(0, 64).Select(_ => new object())];
+
+    /// <summary>Moves a finished file over another; whoever holds the old one for a moment (a reader, a virus scanner) is waited for.</summary>
+    public static void Replace(string from, string to) => Replace(from, to, static (a, b) => File.Move(a, b, overwrite: true));
+
+    internal static void Replace(string from, string to, Action<string, string> move)
+    {
+        string full = Path.GetFullPath(to);
+        lock (Turns[(StringComparer.OrdinalIgnoreCase.GetHashCode(full) & int.MaxValue) % Turns.Length])
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                try { move(from, full); return; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException && clock.Elapsed < Patience && File.Exists(from) && !Fixed(full))
+                {
+                    Thread.Sleep(Random.Shared.Next(1, clock.ElapsedMilliseconds < 200 ? 4 : 12));
+                }
+            }
+        }
+    }
+
+    /// <summary>Marked read-only: waiting does not help.</summary>
+    private static bool Fixed(string path)
+    {
+        try { return File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>A file's text, waited for when it is being replaced this very moment. A missing file throws at once, as with <see cref="File.ReadAllText(string)"/>.</summary>
+    public static string ReadAllText(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                // Shared with everyone: reading never stands in the way of another program or a save that can work around it.
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            catch (Exception e) when (e is IOException and not (FileNotFoundException or DirectoryNotFoundException) or UnauthorizedAccessException && attempt < 40)
+            {
+                Thread.Sleep(Random.Shared.Next(1, 8));
+            }
+        }
+    }
+}
+
+/// <summary>
+/// A file parsed again only when it changed (its time, its size, or a write by this program). What it returns is
+/// shared: read it, never change it. Holds the few files used last.
+/// </summary>
+public sealed class FileCache<T>(Func<string, T> read, int keep = 4, Func<string, long>? version = null) where T : class
+{
+    private readonly record struct Stamp(long Ticks, long Length, long Version);
+    private readonly object _gate = new();
+    private readonly List<(string Path, Stamp Stamp, T Value)> _files = [];
+
+    public T Get(string path)
+    {
+        var stamp = Of(path);
+        lock (_gate)
+        {
+            int at = _files.FindIndex(f => f.Path == path);
+            if (at >= 0 && _files[at].Stamp == stamp) return _files[at].Value;
+        }
+        var value = read(path);
+        lock (_gate)
+        {
+            _files.RemoveAll(f => f.Path == path);
+            // Written while it was read: what was read may be the older one, so the next reader looks again.
+            if (Of(path) == stamp) _files.Insert(0, (path, stamp, value));
+            if (_files.Count > keep) _files.RemoveAt(_files.Count - 1);
+        }
+        return value;
+    }
+
+    private Stamp Of(string path)
+    {
+        var info = new FileInfo(path);
+        long written = (version ?? AtomicFile.Version)(path);
+        return info.Exists ? new(info.LastWriteTimeUtc.Ticks, info.Length, written) : new(0, -1, written);
+    }
+}

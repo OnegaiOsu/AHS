@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using HSAssist.Core.Audio;
+using HSAssist.Core.IO;
 
 namespace HSAssist.Osu;
 
@@ -19,7 +20,9 @@ public sealed record SampleTrim(double StartMs = 0, double EndMs = 0, double Gai
 /// </summary>
 public static class SampleBouncer
 {
-    private const int Version = 1;
+    /// <summary>The rendered sounds' folder in the project's osu! work folder.</summary>
+    public const string Folder = "bounce";
+    private const int Version = 2;     // 2: float files
 
     /// <summary>
     /// The file that plays <paramref name="source"/> at this pan and pitch (not rendered yet).
@@ -59,20 +62,15 @@ public static class SampleBouncer
         var audio = Render(Trim(AudioFile.Read(source), trim ?? new SampleTrim()), 0, pitch);
         if (chain is not null) audio = chain(audio);
         audio = Render(audio, pan, 0);
-        string temp = path + ".tmp";
-        SampleWriter.WritePcm16(temp, audio);
-        File.Move(temp, path, overwrite: true);
+        Save(path, audio);
         return path;
     }
 
-    /// <summary>Writes a sound as 16-bit PCM WAV (what osu! plays everywhere), through a temporary file.</summary>
-    public static void Save(string path, AudioBuffer audio)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        string temp = path + ".tmp";
-        SampleWriter.WritePcm16(temp, audio);
-        File.Move(temp, path, overwrite: true);
-    }
+    /// <summary>
+    /// Writes a sound for the cache as float WAV, through a temporary file: a sound over full scale stays whole until the
+    /// export has its volume (it writes 16-bit files; osu! never gets this one).
+    /// </summary>
+    public static void Save(string path, AudioBuffer audio) => AtomicFile.Write(path, temp => AudioFile.WriteWav(temp, audio));
 
     /// <summary>The sample box: cut to start and end (a 2 ms fade where the end cuts the sound) and the gain applied.</summary>
     public static AudioBuffer Trim(AudioBuffer audio, SampleTrim trim)

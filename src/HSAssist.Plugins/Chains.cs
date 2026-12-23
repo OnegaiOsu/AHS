@@ -33,7 +33,7 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
     public string? NoteKey(RenderRules rules)
     {
         if (Instrument is not { } i || i.Bypass || !Installed(i)) return null;
-        string text = FormattableString.Invariant($"note{ChainFile.Version}|{rules}|{i.Path.ToLowerInvariant()}|{i.ClassId}|{i.State}|{Note}|{Velocity}|{LengthSeconds}|{WarmupMs}|roll{Roll}");
+        string text = FormattableString.Invariant($"note{ChainFile.Version}|{rules}|{i.Path.ToLowerInvariant()}|{i.ClassId}|{ChainFile.StateDigest(i.State)}|{Note}|{Velocity}|{LengthSeconds}|{WarmupMs}|roll{Roll}");
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..16].ToLowerInvariant();
     }
 
@@ -57,7 +57,7 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
         var active = Active;
         if (active.Count == 0) return null;
         var text = new StringBuilder($"chain{ChainFile.Version}|{rules}|roll{Roll}");
-        foreach (var d in active) text.Append('|').Append(d.Path.ToLowerInvariant()).Append('|').Append(d.ClassId).Append('|').Append(d.State);
+        foreach (var d in active) text.Append('|').Append(d.Path.ToLowerInvariant()).Append('|').Append(d.ClassId).Append('|').Append(ChainFile.StateDigest(d.State));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..12].ToLowerInvariant();
     }
 }
@@ -75,7 +75,14 @@ public sealed record RenderRules(double ThresholdDb = -80, double HoldMs = 250, 
 /// <summary>chains.json in the project folder: every lane's device chain.</summary>
 public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
 {
-    public const int Version = 2;     // 2: renders pre-roll 0.2 s of silence (plug-ins that glide their settings in)
+    /// <summary>Of the renders: 2 pre-roll 0.2 s of silence (plug-ins that glide their settings in); 3 are kept as float (nothing over full scale is cut before the export).</summary>
+    public const int Version = 3;
+
+    // A state is up to megabytes of text and names every sound it makes: hashed once, for as long as the string lives.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, string> Digests = new();
+    /// <summary>A device's saved state as a short name.</summary>
+    public static string StateDigest(string state) => Digests.GetValue(state, static s => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))));
+
     public const string DefaultName = "chains.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
@@ -88,16 +95,60 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
         try
         {
             if (!File.Exists(path)) return Empty();
-            var file = JsonSerializer.Deserialize<ChainFile>(File.ReadAllText(path), Json);
+            var file = JsonSerializer.Deserialize<ChainFile>(ReadText(path), Json);
             return new ChainFile(new Dictionary<string, LaneChain>(file?.Lanes ?? [], StringComparer.OrdinalIgnoreCase));
         }
-        catch (JsonException) { return Empty(); }
+        catch (JsonException)
+        {
+            // Damaged: kept aside before the next edit writes over it.
+            try { File.Copy(path, path + ".damaged", overwrite: false); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* kept already, or not possible */ }
+            return Empty();
+        }
     }
+
+    /// <summary>The file's text, waited for when it is being replaced this very moment.</summary>
+    private static string ReadText(string path)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try { return File.ReadAllText(path); }
+            catch (Exception e) when (e is IOException and not FileNotFoundException or UnauthorizedAccessException && attempt < 40) { Thread.Sleep(Random.Shared.Next(1, 8)); }
+        }
+    }
+
+    private static readonly object SaveTurn = new();
+    private static long _saves;
+    /// <summary>How many chain files this program has written: a change is noticed even when the file's time and size did not move.</summary>
+    public static long Saves => Interlocked.Read(ref _saves);
 
     public void Save(string path)
     {
-        string temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
-        File.Move(temp, path, overwrite: true);
+        // Whole or not at all, through a temporary file of its own (this project stands alone, so not HSAssist.Core's AtomicFile).
+        string temp = $"{path}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
+            // Windows does not replace a file while it is open, not even for reading: many short looks for a free moment.
+            lock (SaveTurn)
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (true)
+                {
+                    try { File.Move(temp, path, overwrite: true); break; }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException && clock.Elapsed < TimeSpan.FromSeconds(5)
+                                              && !(File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0))
+                    {
+                        Thread.Sleep(Random.Shared.Next(1, 12));
+                    }
+                }
+            }
+            Interlocked.Increment(ref _saves);
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind, never read */ }
+        }
     }
 }

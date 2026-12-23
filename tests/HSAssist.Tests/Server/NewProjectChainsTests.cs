@@ -1,6 +1,5 @@
+using HSAssist.Core.IO;
 using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
 
 namespace HSAssist.Tests.Server;
 
@@ -13,15 +12,15 @@ public sealed class NewProjectChainsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
+    private readonly FileCache<ChainFile> _files = new(ChainFile.Load, version: _ => ChainFile.Saves);
+
     [Fact]
     public void A_project_without_chains_json_reads_as_empty_chains()
     {
         string path = Path.Combine(_folder, ChainFile.DefaultName);
-        (string Stamp, ChainFile File)? cache = null;
-        var chains = NativeEngine.CachedChains(path, ref cache);
+        var chains = _files.Get(path);
         Assert.Empty(chains.Lanes);
         Assert.Empty(chains.Of("kick").Devices);
-        Assert.Null(cache);
         Assert.False(File.Exists(path));        // reading never creates it
     }
 
@@ -29,14 +28,13 @@ public sealed class NewProjectChainsTests : IDisposable
     public void The_chains_are_cached_once_the_file_exists_and_re_read_when_it_changes()
     {
         string path = Path.Combine(_folder, ChainFile.DefaultName);
-        (string Stamp, ChainFile File)? cache = null;
-        NativeEngine.CachedChains(path, ref cache);
+        _files.Get(path);
         ChainFile.Empty().Save(path);
-        var first = NativeEngine.CachedChains(path, ref cache);
-        Assert.NotNull(cache);
-        Assert.Same(first, NativeEngine.CachedChains(path, ref cache));
+        var first = _files.Get(path);
+        Assert.Same(first, _files.Get(path));
+        new ChainFile(new() { ["kick"] = new([]) }).Save(path);
+        Assert.Single(_files.Get(path).Lanes);
         File.Delete(path);
-        Assert.Empty(NativeEngine.CachedChains(path, ref cache).Lanes);
-        Assert.Null(cache);
+        Assert.Empty(_files.Get(path).Lanes);
     }
 }

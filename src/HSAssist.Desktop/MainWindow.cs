@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -81,9 +82,10 @@ public sealed class MainWindow : Window
         {
             _budgetTimer.Stop();
             if (_studio.Project is not { } p) { _status.ShowBudget(null); return; }
+            var mutes = _studio.Mutes;
             _ = Task.Run(() =>
             {
-                try { var b = AutomationEndpoints.BudgetOf(p); Dispatcher.UIThread.Post(() => { if (_studio.Project == p) _status.ShowBudget(b); }); }
+                try { var b = AutomationEndpoints.BudgetOf(p, mutes); Dispatcher.UIThread.Post(() => { if (_studio.Project == p) _status.ShowBudget(b); }); }
                 catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException) { App.Trace($"budget: {e.Message}"); }
             });
         };
@@ -95,17 +97,58 @@ public sealed class MainWindow : Window
         KeyDown += OnKey;
         // Space is play/stop only: caught before a focused button, toggle or list would take it
         // (a clicked Loop or Follow kept the keyboard focus and Space toggled it). Text fields keep it.
-        AddHandler(KeyDownEvent, (_, e) =>
-        {
-            // While recording, an armed lane's record key records first, whatever has the focus.
-            if (FocusManager?.GetFocusedElement() is not TextBox && _content.Content is ProjectView rv && rv.Timeline.TryRecord(e)) { e.Handled = true; return; }
-            if (e.Key != Key.Space || e.KeyModifiers != KeyModifiers.None || _studio.Project is null) return;
-            if (FocusManager?.GetFocusedElement() is TextBox) return;
-            _studio.PlayStop(_cursor);
-            e.Handled = true;
-        }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        AddHandler(KeyUpEvent, (_, e) => { if (e.Key == Key.Space && FocusManager?.GetFocusedElement() is not TextBox) e.Handled = true; }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyDownEvent, OnSpaceDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        AddHandler(KeyUpEvent, OnSpaceUp, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Deactivated += (_, _) => _spaceDown = false;      // the release goes to another window
+        Loaded += (_, _) => GuardCaptionButtons();
+        PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) Dispatcher.UIThread.Post(GuardCaptionButtons, DispatcherPriority.Loaded); };
         ShowOpenScreen();
+    }
+
+    private bool _spaceDown;
+
+    private void OnSpaceDown(object? sender, KeyEventArgs e)
+    {
+        // While recording, an armed lane's record key records first, whatever has the focus.
+        if (FocusManager?.GetFocusedElement() is not TextBox && _content.Content is ProjectView rv && rv.Timeline.TryRecord(e)) { e.Handled = true; return; }
+        if (e.Key != Key.Space || e.KeyModifiers != KeyModifiers.None || _studio.Project is null) return;
+        if (FocusManager?.GetFocusedElement() is TextBox) return;
+        e.Handled = true;
+        if (_spaceDown) return;           // held down: once
+        _spaceDown = true;
+        _studio.PlayStop(_cursor);
+    }
+
+    /// <summary>The key's release goes the way its press went: a button that never saw the press must not see the release, and one that did must.</summary>
+    private void OnSpaceUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Space || !_spaceDown) return;
+        _spaceDown = false;
+        e.Handled = true;
+    }
+
+    private Avalonia.Input.InputElement? _guarded;
+
+    /// <summary>
+    /// The window's own minimise, maximise and close buttons are not inside the window but beside it, so its handler above
+    /// never saw a Space pressed on them: once clicked they kept the keyboard, and Space maximised the window. They no
+    /// longer take the focus, and what holds them handles Space too.
+    /// </summary>
+    private void GuardCaptionButtons()
+    {
+        if (this.GetVisualParent() is not Avalonia.Input.InputElement host) return;
+        if (!ReferenceEquals(host, _guarded))
+        {
+            _guarded = host;
+            host.AddHandler(KeyDownEvent, OnSpaceDown, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            host.AddHandler(KeyUpEvent, OnSpaceUp, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        }
+        foreach (var beside in host.GetVisualChildren().Where(c => !ReferenceEquals(c, this)))
+            foreach (var button in beside.GetSelfAndVisualDescendants().OfType<Button>())
+            {
+                button.Focusable = false;
+                button.IsTabStop = false;
+            }
     }
 
     private bool _wasPlaying;
@@ -207,8 +250,8 @@ public sealed class MainWindow : Window
                 Line,
                 Item("Settings…", "Ctrl+OemComma", OpenSettings)),
             Top("Edit",
-                Item("Undo", "Ctrl+Z", () => Step(undo: true), () => Open() && _studio.Project?.UndoLabel is not null),
-                Item("Redo", "Ctrl+Y", () => Step(undo: false), () => Open() && _studio.Project?.RedoLabel is not null),
+                Item("Undo", "Ctrl+Z", () => Step(undo: true), () => Open() && _studio.History.CanUndo),
+                Item("Redo", "Ctrl+Y", () => Step(undo: false), () => Open() && _studio.History.CanRedo),
                 Line,
                 KeyItem("Cut", "Ctrl+X"),
                 KeyItem("Copy", "Ctrl+C"),
@@ -287,11 +330,13 @@ public sealed class MainWindow : Window
 
     private async void ExportMp3()
     {
+        if (_studio.Project is null) { _status.Say("No project is open."); return; }
+        var mix = _studio.Mix();
         var done = await _studio.RunJob("Exporting the MP3", (progress, _) =>
         {
             void Report(double f) => progress.Report(f * 0.95);
             _studio.Engine.RenderProgress += Report;
-            try { return ((string Path, double Limited)?)_studio.ExportMp3(); }
+            try { return ((string Path, double Limited)?)_studio.ExportMp3(mix); }
             finally { _studio.Engine.RenderProgress -= Report; }
         }, onCancel: _studio.Engine.CancelRender);
         if (done is { } r)
@@ -300,9 +345,17 @@ public sealed class MainWindow : Window
 
     private void ShowOpenScreen()
     {
-        if (_studio.Status?.Playing == true) _studio.Stop();
-        _content.Content = new OpenScreen(_studio, OpenFolder, Import);
+        if (_studio.PlayingOrStarting) _studio.Stop();
+        Show(new OpenScreen(_studio, OpenFolder, Import));
         _transport.Refresh();
+    }
+
+    /// <summary>What the window shows. The view before lets go of the studio: it stayed in memory with its whole song, and kept drawing.</summary>
+    private void Show(Control view)
+    {
+        var before = _content.Content as IDisposable;
+        _content.Content = view;
+        before?.Dispose();
     }
 
     private void OpenFolder(string folder)
@@ -325,14 +378,14 @@ public sealed class MainWindow : Window
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _status.Say(e.Message); }
     }
 
-    private void ShowJob(OpenJob job) => _content.Content = new ProcessingView(job);
+    private void ShowJob(OpenJob job) => Show(new ProcessingView(job));
 
     private void ShowProject()
     {
         var view = new ProjectView(_studio, () => _cursor, t => { _cursor = t; _transport.ShowCursor(t); });
         view.Timeline.WaveformsToggled += _ => _transport.Refresh();
         view.Timeline.RecordingChanged += _transport.ShowRecording;
-        _content.Content = view;
+        Show(view);
         _transport.Refresh();
         Title = _studio.Project is { } p ? $"{AppState.DisplayName(p.OutDir, p.Refine.SourcePath ?? p.AudioPath)} - AHS" : "AHS";
     }
@@ -356,7 +409,7 @@ public sealed class MainWindow : Window
                 break;
             case Key.Home when _studio.Project is not null:
                 _cursor = 0;
-                if (_studio.Status?.Playing == true) _studio.Background(() => _studio.Engine.Play(_studio.Project!, 0, _studio.Mix()), "Play");
+                if (_studio.PlayingOrStarting) _studio.Play(0);
                 _transport.ShowCursor(0);
                 break;
             case Key.Z when ctrl && !shift: Step(undo: true); break;
@@ -371,7 +424,7 @@ public sealed class MainWindow : Window
             case Key.OemPlus or Key.Add when ctrl: StepScale(1); break;
             case Key.OemMinus or Key.Subtract when ctrl: StepScale(-1); break;
             case Key.D0 or Key.NumPad0 when ctrl: Scale(1); break;
-            case Key.Escape when _studio.Project is not null && _studio.Status?.Playing == true && _content.Content is ProjectView { Timeline.Editing.Selection: null }: _studio.Stop(); break;
+            case Key.Escape when _studio.Project is not null && _studio.PlayingOrStarting && _content.Content is ProjectView { Timeline.Editing.Selection: null }: _studio.Stop(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;
             default:
                 if (_content.Content is ProjectView view && view.Key(e)) break;
@@ -446,7 +499,7 @@ public sealed class TransportBar : Border
         });
         var toStart = new Button { Content = Icons.Get("to-start", 14), Padding = new Thickness(6, 0) };
         ToolTip.SetTip(toStart, "To start (Home)");
-        toStart.Click += (_, _) => { if (studio.Project is { } p && studio.Status?.Playing == true) studio.Background(() => studio.Engine.Play(p, 0, studio.Mix()), "Play"); };
+        toStart.Click += (_, _) => { if (studio.PlayingOrStarting) studio.Play(0); };
         _play.Click += (_, _) => studio.PlayStop(_cursor());
         ToolTip.SetTip(_play, "Play / stop (Space)");
         ToolTip.SetTip(_loop, "Loop (Ctrl+L)");

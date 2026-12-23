@@ -131,7 +131,11 @@ public static class MapsetApply
 {
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
 
-    public static ApplyPlan Plan(IReadOnlyList<OsuLayer> layers, ApplyOptions options)
+    /// <param name="layers">What sounds when.</param>
+    /// <param name="options">The mapset, its difficulties and how to export.</param>
+    /// <param name="progress">How far it is, 0 to 1.</param>
+    /// <param name="cancel">Stops between two sample files; the mapset is not touched either way.</param>
+    public static ApplyPlan Plan(IReadOnlyList<OsuLayer> layers, ApplyOptions options, Action<double>? progress = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(layers);
         ArgumentNullException.ThrowIfNull(options);
@@ -163,11 +167,13 @@ public static class MapsetApply
             BaseBeatmapPath = basePath,
             OutputFolder = hitsoundFolder,
             SchemaPath = stagedSchema,
+            IndicesInUse = OsuFiles.CustomIndices(options.MapsetFolder),
             VolumeTolerance = options.VolumeTolerance,
             TrimLatePeaks = options.TrimLatePeaks,
+            RenderFolder = Path.Combine(options.WorkFolder, SampleBouncer.Folder),
             StrictHitnormals = options.StrictHitnormals,
             Format = options.Format,
-        });
+        }, share => progress?.Invoke(0.9 * share), cancel);
         var check = ExportCheck.Run(export, layers);
 
         var firstSamples = OsuFiles.FirstSamples(options.MapsetFolder);
@@ -371,10 +377,11 @@ public static class MapsetApply
 
         foreach (string w in export.Warnings.Concat(tickWarnings))
             warnings.Add(new("H2", w));
-        foreach (var file in files.Where(f => f.Source is not null && f.Action != "remove"
-                     && (f.Kind is "sample" or "tick sample" || f.Kind == "preview" && f.Name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase))))
-            foreach (string problem in SampleChecks.Check(file.Source!))
-                warnings.Add(new("H2", $"{file.Name}: {problem}"));
+        // The written files, read back as osu! will.
+        warnings.AddRange(files.Where(f => f.Source is not null && f.Action != "remove"
+                     && (f.Kind is "sample" or "tick sample" || f.Kind == "preview" && f.Name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase)))
+            .AsParallel().AsOrdered().WithDegreeOfParallelism(Math.Min(SampleWriter.Workers, 512))
+            .SelectMany(file => SampleChecks.Check(file.Source!).Select(problem => new ApplyWarning("H2", $"{file.Name}: {problem}"))));
 
         if (previewTaken)
             warnings.Add(new("F3", $"The mapset has its own difficulty called {PreviewExport.DefaultDifficultyName}, so the preview is not written. Rename yours to get one"));

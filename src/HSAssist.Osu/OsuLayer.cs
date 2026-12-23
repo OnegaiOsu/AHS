@@ -40,9 +40,12 @@ public sealed record OsuLayer(
     public int Priority { get; init; } = int.MaxValue;
 
     /// <summary>
-    /// Level on osu!'s volume scale, 0 to 1 (1 = the file as rendered). The loudest sound of each
+    /// Level on osu!'s volume scale (1 = the file as rendered). The loudest sound of each
     /// moment moves into the green line and the others are mixed relative to it, so a single sound
-    /// at any level costs no extra file.
+    /// at any level up to 1 costs no extra file. Over 1 (a track turned up above 0 dB) the boost goes into the file.
     /// </summary>
     public double Volume { get; init; } = 1;
+
+    /// <summary>The highest <see cref="Volume"/> (+18 dB: a track, its group and Main all the way up).</summary>
+    public const double MaxVolume = 4;
 }

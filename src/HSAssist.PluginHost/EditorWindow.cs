@@ -21,7 +21,10 @@ internal sealed class EditorWindow : Form
 
     public string Key { get; }
     public Vst3Plugin Plugin { get; }
-    /// <summary>Set when the window closes, with the state at that moment.</summary>
+    /// <summary>False when the window closes because its live instance went with its device (the state is not the device's any more).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool ReportState { get; set; } = true;
+    /// <summary>Set when the window closes, with the state at that moment ("" when <see cref="ReportState"/> is false).</summary>
     public event Action<EditorWindow, string>? ClosedWithState;
 
     public EditorWindow(OpenEditorArgs args, Vst3Plugin? live = null)
@@ -46,7 +49,6 @@ internal sealed class EditorWindow : Form
             var cls = _module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
                       ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
             Plugin = _module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
-            BusPatch.Apply(Plugin);
             if (args.State.Length > 0) Plugin.LoadState(Convert.FromBase64String(args.State));
         }
         catch
@@ -84,7 +86,7 @@ internal sealed class EditorWindow : Form
         Show();
         Activate();
         // Some plug-ins settle their size a moment after they are shown: once more when the window has run.
-        BeginInvoke(() => { FitToView(); HostLog.Line($"editor '{Text}': settled getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}"); });
+        BeginInvoke(() => { if (IsDisposed || _view is null) return; FitToView(); HostLog.Line($"editor '{Text}': settled getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}"); });
         return true;
     }
 
@@ -147,7 +149,7 @@ internal sealed class EditorWindow : Form
     private void OnViewResized(object? sender, Vst3ViewSize size)
     {
         HostLog.Line($"editor '{Text}': plug-in asked for {size.Width}x{size.Height} (client now {ClientSize.Width}x{ClientSize.Height}, DeviceDpi {DeviceDpi})");
-        if (InvokeRequired) { BeginInvoke(() => SetClient(size.Width, size.Height)); return; }
+        if (InvokeRequired) { BeginInvoke(() => { if (!IsDisposed && _view is not null) SetClient(size.Width, size.Height); }); return; }
         SetClient(size.Width, size.Height);
     }
 
@@ -213,7 +215,7 @@ internal sealed class EditorWindow : Form
         _view.SetContentScaleFactor(dpi / 96f);
         // WinForms has scaled the window; the plug-in's own size at the new scale decides.
         FitToView();
-        BeginInvoke(FitToView);
+        BeginInvoke(() => { if (!IsDisposed) FitToView(); });
     }
 
     /// <summary>
@@ -231,9 +233,10 @@ internal sealed class EditorWindow : Form
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        string state;
-        try { state = StateNow(); }
-        catch (Exception) { state = ""; }
+        string state = "";
+        if (ReportState)
+            try { state = StateNow(); }
+            catch (Exception) { state = ""; }
         base.OnFormClosing(e);
         ClosedWithState?.Invoke(this, state);
     }

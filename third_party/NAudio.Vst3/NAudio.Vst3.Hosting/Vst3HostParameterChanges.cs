@@ -33,6 +33,19 @@ internal sealed partial class Vst3HostParameterChanges : IParameterChanges, IDis
 
 	private bool _disposed;
 
+	/// <summary>HSAssist: makes the first queues (and their native pointers) up front, so the audio thread does not.</summary>
+	public void Reserve(int queues)
+	{
+		_active.EnsureCapacity(queues);
+		_pool.EnsureCapacity(queues);
+		while (_pool.Count + _active.Count < queues)
+		{
+			Vst3HostParamValueQueue queue = new Vst3HostParamValueQueue();
+			EnsureNativePointer(queue);
+			_pool.Add(queue);
+		}
+	}
+
 	/// <summary>
 	/// Pulls a queue out of the pool (or allocates a new one) configured for the given parameter
 	/// id. Caller follows up with <see cref="M:NAudio.Vst3.Hosting.Vst3HostParamValueQueue.Append(System.Int32,System.Double)" /> for each point.
@@ -40,6 +53,14 @@ internal sealed partial class Vst3HostParameterChanges : IParameterChanges, IDis
 	public Vst3HostParamValueQueue AcquireQueue(uint parameterId)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
+		// HSAssist: one queue per parameter and block, as IParameterChanges asks (3.3.0 made one per change).
+		for (int i = 0; i < _active.Count; i++)
+		{
+			if (_active[i].GetParameterId() == parameterId)
+			{
+				return _active[i];
+			}
+		}
 		Vst3HostParamValueQueue vst3HostParamValueQueue;
 		if (_pool.Count > 0)
 		{

@@ -16,7 +16,8 @@ namespace HSAssist.Server;
 /// </summary>
 public sealed partial class ProjectSession
 {
-    private const int MaxHistory = 100;
+    /// <summary>The session's own steps are used by the checks; the app's undo is its <c>ProjectHistory</c>, over every file.</summary>
+    private const int MaxHistory = 20;
 
     private readonly object _gate = new();
     private readonly StemCache _cache;
@@ -51,7 +52,9 @@ public sealed partial class ProjectSession
                 return read;
             }
         };
-        Kit = new LazyStems([.. result.Kit.Names], name => cached ? cache.ReadStem(hash, "kit_" + name) : result.Kit[name]);
+        // Only stems that are not in the cache are held through the pipeline's result: a lambda that named the result kept
+        // every separated stem (hundreds of MB) for as long as the project was open.
+        Kit = new LazyStems([.. result.Kit.Names], cached ? name => cache.ReadStem(hash, "kit_" + name) : FromKit(result.Kit));
         V1Hits = result.TranscribedHits;
         Refine = refine;
         Refine.SongPath = audioPath;
@@ -66,6 +69,8 @@ public sealed partial class ProjectSession
         DropRetiredFiles();
         Recompute();
     }
+
+    private static Func<string, AudioBuffer> FromKit(HSAssist.Core.Separation.StemSet kit) => name => kit[name];
 
     /// <summary>SHA-256 of the song's file: the key of its stems in the shared cache.</summary>
     public string Hash { get; }
@@ -121,7 +126,7 @@ public sealed partial class ProjectSession
         // stems are decoded later, one at a time, when something reads them. A project without
         // sections still needs them all (its sections are suggested from them).
         bool needAudio = !File.Exists(refinePath) || refine.Sections is not { Count: > 0 };
-        var stems = (needAudio ? null : cache.TryLoadNames(hash)) ?? cache.TryLoad(hash);
+        var stems = (needAudio ? null : cache.TryLoadNames(hash, needKit: pipeline.SplitsKit)) ?? cache.TryLoad(hash, needKit: pipeline.SplitsKit);
         progress.Report(new PipelineProgress("Read the stems", 1, stems is null ? "not separated yet" : null));
         // A project imported without stems separates nothing (stems already in the shared cache are
         // still used: they cost nothing), and leaves the cache without stems; its grid is kept.
@@ -154,8 +159,8 @@ public sealed partial class ProjectSession
     /// </summary>
     public (string Path, double Gain)? PlaybackAudio(string name)
     {
-        // Without stems the song plays whole: no drum stem to take out or play (nor cache under this song).
-        if (!Kit.Names.Any() && name is "nodrums" or "drums") return name == "nodrums" ? PlaybackAudio("song") : null;
+        // Without a drum stem the song plays whole: none to take out or play (nor a cache under this song).
+        if (name is "nodrums" or "drums" && !HasDrums) return name == "nodrums" ? PlaybackAudio("song") : null;
         Func<AudioBuffer>? make = name switch
         {
             "song" => () => Mix,
@@ -165,15 +170,42 @@ public sealed partial class ProjectSession
             _ => null,
         };
         if (make is null) return null;
+        // Songs that are not at the stems' 44.1 kHz were cached with the drums taken out at the wrong places: another name, made anew.
+        if (name == "nodrums" && Mix.SampleRate != StemRate)
+        {
+            _cache.Drop(Hash, "nodrums");
+            name = $"nodrums-{Mix.SampleRate}";
+        }
         return _cache.Playback(Hash, name, make);
     }
 
-    private static AudioBuffer Subtract(AudioBuffer mix, AudioBuffer drums)
+    /// <summary>The rate every separation model works at, so every stem's.</summary>
+    private const int StemRate = 44100;
+
+    /// <summary>The song has a drum stem (separated with or without the kit split).</summary>
+    public bool HasDrums => Kit.Names.Count > 0 || StemFile("drums") is not null;
+
+    /// <summary>
+    /// What the engine plays as the song ("song", or "nodrums" without its drums), made from what is in memory:
+    /// a name for it that changes when it does, and how to make it. No FLAC is written and read back for it.
+    /// </summary>
+    public (string Key, Func<AudioBuffer> Make) SongAudio(string name) =>
+        name == "nodrums" && HasDrums
+            ? ($"nodrums|{Hash}|{Mix.Length}|{Mix.SampleRate}|{(StemFile("drums") is { } file ? new FileInfo(file.Path).LastWriteTimeUtc.Ticks : 0)}", () => Subtract(Mix, Drums))
+            : ($"song|{Hash}|{Mix.Length}|{Mix.SampleRate}", () => Mix);
+
+    /// <summary>The song without its drum stem; the stem is brought to the song's sample rate first (stems are always 44.1 kHz).</summary>
+    internal static AudioBuffer Subtract(AudioBuffer mix, AudioBuffer drums)
     {
         var stereo = mix.ToStereo();
-        var d = drums.ToStereo();
+        var d = Resampler.Resample(drums, stereo.SampleRate).ToStereo();
         return new AudioBuffer(stereo.SampleRate, stereo.Channels.Select((ch, c) =>
-            ch.Select((v, i) => i < d.Length ? v - d.Channels[c][i] : v).ToArray()).ToArray());
+        {
+            var left = (float[])ch.Clone();
+            var drum = d.Channels[c];
+            for (int i = 0, n = Math.Min(left.Length, drum.Length); i < n; i++) left[i] -= drum[i];
+            return left;
+        }).ToArray());
     }
 
     // ---- Undo ----------------------------------------------------------------------------
@@ -308,7 +340,7 @@ public static class TranscribedHitsFile
     private sealed record Entry(DrumLane Lane, double Time, double Velocity, double Confidence, string? Flag);
 
     public static void Write(string path, IEnumerable<DrumHit> hits) =>
-        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new Entry(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag))));
+        HSAssist.Core.IO.AtomicFile.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new Entry(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag))));
 
     public static List<DrumHit> Read(string path) =>
         (System.Text.Json.JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? [])
@@ -319,7 +351,7 @@ public static class TranscribedHitsFile
 public static class HitsFile
 {
     public static void Write(string path, IEnumerable<DrumHit> hits) =>
-        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new
+        HSAssist.Core.IO.AtomicFile.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new
         {
             lane = h.Lane.ToString(),
             time = Math.Round(h.Time, 4),

@@ -20,21 +20,22 @@ public static class TrackGroups
 
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
 
-    public static List<TrackGroup> Load(ProjectSession p)
+    private static readonly HSAssist.Core.IO.FileCache<IReadOnlyList<TrackGroup>> Files = new(Read);
+
+    public static List<TrackGroup> Load(ProjectSession p) => [.. Files.Get(PathOf(p))];
+
+    private static List<TrackGroup> Read(string path)
     {
         try
         {
-            string path = PathOf(p);
-            return File.Exists(path) ? JsonSerializer.Deserialize<List<TrackGroup>>(File.ReadAllText(path), Json) ?? [] : [];
+            return File.Exists(path) ? JsonSerializer.Deserialize<List<TrackGroup>>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? [] : [];
         }
         catch (JsonException) { return []; }
     }
 
     public static void Save(ProjectSession p, List<TrackGroup> groups)
     {
-        string path = PathOf(p), temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(groups.Where(g => g.Members.Count > 0).ToList(), Json));
-        File.Move(temp, path, overwrite: true);
+        HSAssist.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(groups.Where(g => g.Members.Count > 0).ToList(), Json));
         // The devices of a group that is gone go with it (a later group of the same id starts empty).
         lock (ChainEndpoints.Gate)
         {

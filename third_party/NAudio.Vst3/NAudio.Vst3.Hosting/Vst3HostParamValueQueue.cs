@@ -18,7 +18,7 @@ internal sealed partial class Vst3HostParamValueQueue : IParamValueQueue
 {
 	private uint _parameterId;
 
-	private readonly List<(int SampleOffset, double Value)> _points = new List<(int, double)>();
+	private readonly List<(int SampleOffset, double Value)> _points = new List<(int, double)>(8);
 
 	/// <summary>Reuses this queue for a new parameter id, clearing any previous points.</summary>
 	public void Configure(uint parameterId)
@@ -30,6 +30,12 @@ internal sealed partial class Vst3HostParamValueQueue : IParamValueQueue
 	/// <summary>Host-side population — appends a point. Order matters; offsets should be monotonic.</summary>
 	internal void Append(int sampleOffset, double value)
 	{
+		// HSAssist: a later value at the same offset replaces the one before (a queue holds one point per offset).
+		if (_points.Count > 0 && _points[^1].SampleOffset == sampleOffset)
+		{
+			_points[^1] = (sampleOffset, value);
+			return;
+		}
 		_points.Add((sampleOffset, value));
 	}
 

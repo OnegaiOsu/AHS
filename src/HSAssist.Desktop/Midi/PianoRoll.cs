@@ -61,7 +61,7 @@ public sealed class PianoRollView : DockPanel
             try { string file = MidiTracks.Export(p, trackId); studio.Say($"Saved {Path.GetFileName(file)}", info: true, reveal: file); }
             catch (InvalidOperationException e) { studio.Say(e.Message); }
         };
-        var instrument = Chains.Load(p).Of(MidiStore.LaneOf(trackId)).Instrument;
+        var instrument = Chains.Read(p).Of(MidiStore.LaneOf(trackId)).Instrument;
         var instrumentName = new TextBlock { Text = instrument?.Name ?? "No instrument: double-click one in Plug-ins", Foreground = Look.MutedBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap };
         bar.Children.Add(instrumentName);
         var files = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { import, export } };
@@ -118,7 +118,7 @@ public sealed class PianoRollView : DockPanel
         root.IsEnabled = keyScale != Scales.None;
         var play = new Button { Content = Icons.Get("play", 12), Height = 24, MinHeight = 0, Padding = new Thickness(8, 0) };
         ToolTip.SetTip(play, "Play from the clip's start");
-        play.Click += (_, _) => studio.Background(() => studio.Engine.Play(p, clip.Start, studio.Mix()), "Play");
+        play.Click += (_, _) => studio.Play(clip.Start);
         var velocity = new NumericUpDown { Minimum = 1, Maximum = 127, Width = 64, Height = 24, MinHeight = 0, ShowButtonSpinner = false, FormatString = "0", IsEnabled = false, Classes = { "compact" } };
         ToolTip.SetTip(velocity, "Velocity");
         roll.SelectionChanged += v => { velocity.IsEnabled = v is not null; if (v is { } x) velocity.Value = (decimal)Math.Round(x * 127); };

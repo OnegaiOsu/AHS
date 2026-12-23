@@ -270,7 +270,7 @@ public sealed class RowHeights
         _path = Path.Combine(projectFolder, "view.json");
         try
         {
-            if (File.Exists(_path) && JsonSerializer.Deserialize<ViewFile>(File.ReadAllText(_path), Json) is { } saved)
+            if (File.Exists(_path) && JsonSerializer.Deserialize<ViewFile>(HSAssist.Core.IO.AtomicFile.ReadAllText(_path), Json) is { } saved)
             {
                 foreach (var (k, v) in saved.Heights ?? []) _heights[k] = Math.Clamp(v, Min, Max);
                 Muted = saved.Muted ?? [];
@@ -317,7 +317,7 @@ public sealed class RowHeights
     public void Save()
     {
         if (_path is null) return;
-        try { File.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key), Json)); }
+        try { HSAssist.Core.IO.AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }
@@ -332,7 +332,6 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
     private sealed record Link(DragBox Box, string Lane, string Key, Func<AutomationFile, double, double?> ValueAt);
     private readonly List<Link> _links = [];
     private AutomationFile? _file;
-    private DateTime _read;
     private long _checked;
 
     public IReadOnlyList<(string Lane, string Parameter, string State)> Controls =>
@@ -345,9 +344,7 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
     {
         if (_file is not null && Stopwatch.GetElapsedTime(_checked).TotalMilliseconds < 250) return _file;
         _checked = Stopwatch.GetTimestamp();
-        string path = AutomationEndpoints.PathOf(studio.Project!);
-        var written = System.IO.File.Exists(path) ? System.IO.File.GetLastWriteTimeUtc(path) : DateTime.MinValue;
-        if (_file is null || written != _read) { _file = AutomationFile.Load(path); _read = written; }
+        _file = AutomationFile.Shared(AutomationEndpoints.PathOf(studio.Project!));
         return _file;
     }
 

@@ -6,7 +6,7 @@ namespace HSAssist.Desktop;
 /// The open project in Live's fixed layout: the browser on the left, the arrangement (timeline) in the
 /// middle, the detail view (clip or devices of the selected lane) below it, with splitters between them.
 /// </summary>
-public sealed class ProjectView : Grid
+public sealed class ProjectView : Grid, IDisposable
 {
     /// <summary>
     /// The least the open project's layout is given (in the window's own pixels, before the UI size): the
@@ -48,8 +48,18 @@ public sealed class ProjectView : Grid
         Children.Add(Detail);
         Timeline.Editing.LaneSelected += () => { Detail.Refresh(); Browser.UpdateHint(); };
         // Another MIDI clip of the same track clicked: the piano roll opens that clip (it kept the first).
-        studio.Midi.SelectionChanged += () => { if (VisualRoot is not null) Detail.Refresh(); };
+        _studio = studio;
+        studio.Midi.SelectionChanged += OnClipSelected;
         Detail.Refresh();
+    }
+
+    private readonly Studio _studio;
+    private void OnClipSelected() { if (VisualRoot is not null) Detail.Refresh(); }
+
+    public void Dispose()
+    {
+        _studio.Midi.SelectionChanged -= OnClipSelected;
+        Timeline.Dispose();
     }
 
     public Timeline.TimelinePanel Timeline { get; }

@@ -101,10 +101,24 @@ public sealed class AutomationFile
         _ => throw new ArgumentOutOfRangeException(nameof(parameter)),
     };
 
+    private static readonly HSAssist.Core.IO.FileCache<AutomationFile> Files = new(Load);
+
+    /// <summary>The file as it is now, parsed again only when it changed. Shared: to read, never to change (that is <see cref="Load"/>'s).</summary>
+    public static AutomationFile Shared(string path) => Files.Get(path);
+
+    /// <summary>A copy that a change to this one does not reach (points are never changed in place, so they are shared).</summary>
+    public AutomationFile Copy() => new()
+    {
+        Lanes = Lanes.ToDictionary(kv => kv.Key, kv => new Dictionary<AutomationParameter, AutomationCurve>(kv.Value), StringComparer.OrdinalIgnoreCase),
+        Devices = Devices.ToDictionary(kv => kv.Key, kv => new Dictionary<string, DeviceCurve>(kv.Value), StringComparer.OrdinalIgnoreCase),
+        Pans = new(Pans, StringComparer.OrdinalIgnoreCase),
+        Overridden = new(Overridden, StringComparer.OrdinalIgnoreCase),
+    };
+
     public static AutomationFile Load(string path)
     {
         if (!File.Exists(path)) return new AutomationFile();
-        var file = JsonSerializer.Deserialize<AutomationFile>(File.ReadAllText(path), Json) ?? new AutomationFile();
+        var file = JsonSerializer.Deserialize<AutomationFile>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new AutomationFile();
         file.Lanes = new Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>>(file.Lanes, StringComparer.OrdinalIgnoreCase);
         file.Devices = new Dictionary<string, Dictionary<string, DeviceCurve>>(file.Devices ?? [], StringComparer.OrdinalIgnoreCase);
         file.Pans = new Dictionary<string, double>(file.Pans ?? [], StringComparer.OrdinalIgnoreCase);
@@ -113,12 +127,7 @@ public sealed class AutomationFile
     }
 
     /// <summary>Written whole to a temporary file and moved over the old one, so a crash mid-write never leaves half a file.</summary>
-    public void Save(string path)
-    {
-        string temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
-        File.Move(temp, path, overwrite: true);
-    }
+    public void Save(string path) => HSAssist.Core.IO.AtomicFile.WriteAllText(path, JsonSerializer.Serialize(this, Json));
 
     /// <summary>Sets or (with no points) clears one curve.</summary>
     public void Set(string lane, AutomationParameter parameter, AutomationCurve curve)
@@ -166,6 +175,31 @@ public sealed class AutomationFile
     }
 
     /// <summary>
+    /// The automation of one device parameter ("deviceId:parameterId") of a lane during a span: its value
+    /// at each step of <paramref name="resolution"/> seconds from <paramref name="start"/>, rounded as
+    /// <see cref="DeviceValuesAt"/> rounds, kept only where it changes (times after <paramref name="start"/>).
+    /// Empty when the lane has no such curve (or a hand on its control overrides it).
+    /// </summary>
+    public List<(double Seconds, double Value)> DeviceSpan(string lane, string key, double start, double seconds, double resolution = 0.01)
+    {
+        var span = new List<(double, double)>();
+        if (!Devices.TryGetValue(lane, out var curves) || !curves.TryGetValue(key, out var curve) || Overridden.Contains(DeviceKeyOf(lane, key))) return span;
+        var asCurve = new AutomationCurve(curve.Points, curve.Step);
+        int steps = Math.Max(0, (int)Math.Ceiling(seconds / Math.Max(1e-3, resolution)));
+        double last = double.NaN;
+        for (int i = 0; i <= steps; i++)
+        {
+            double t = i * resolution;
+            double raw = Evaluate(asCurve, start + t, curve.Default);
+            double rounded = Math.Round(Math.Clamp(curve.Step > 0 ? Math.Round(raw / curve.Step) * curve.Step : raw, 0, 1), 6);
+            if (rounded == last) continue;
+            last = rounded;
+            span.Add((Math.Round(t, 4), rounded));
+        }
+        return span;
+    }
+
+    /// <summary>
     /// A lane's volume, pan and pitch at <paramref name="time"/>, each rounded to its step; the lane's
     /// pan knob is added to its pan curve.
     /// </summary>
@@ -192,8 +226,13 @@ public sealed class AutomationFile
         if (points.Count == 0) return fallback;
         if (time <= points[0].Time) return points[0].Value;
         if (time >= points[^1].Time) return points[^1].Value;
-        int hi = 1;
-        while (points[hi].Time < time) hi++;
+        // The first point at or after the time (points are in time order; a drawn curve has thousands, a song thousands of hits).
+        int lo = 0, hi = points.Count - 1;
+        while (hi - lo > 1)
+        {
+            int mid = (lo + hi) / 2;
+            if (points[mid].Time < time) lo = mid; else hi = mid;
+        }
         var a = points[hi - 1];
         var b = points[hi];
         if (a.Hold || b.Time <= a.Time) return a.Value;

@@ -12,7 +12,7 @@ namespace HSAssist.Desktop;
 public sealed class Studio : IDisposable
 {
     private readonly CancellationTokenSource _stop = new();
-    private EngineStatus? _status;
+    private volatile EngineStatus? _status;
 
     public Studio()
     {
@@ -181,7 +181,7 @@ public sealed class Studio : IDisposable
             if (File.Exists(marker)) return;
             // Every project is marked at its first open in this version, so only one that already had Main devices is told.
             File.WriteAllText(marker, "Main's devices run once on everything summed (as in a DAW), not once per lane.");
-            if (HSAssist.Server.Chains.Load(p).Of(MainTrack.Id).Devices.Count == 0) return;
+            if (HSAssist.Server.Chains.Read(p).Of(MainTrack.Id).Devices.Count == 0) return;
             Say("Main's devices now run once on the whole mix, so a limiter or compressor there sounds different. The export still applies them to each sound.", info: true);
         }
         catch (IOException) { /* noted next time */ }
@@ -193,6 +193,8 @@ public sealed class Studio : IDisposable
     public double[]? Loop { get; set; }
     /// <summary>Lanes left silent (muted, or not soloed).</summary>
     public List<string> Silenced { get; set; } = [];
+    /// <summary>The switched-off tracks and whether any is soloed, for the export (it leaves out the first and ignores the second).</summary>
+    public OsuEndpoints.ExportMutes Mutes { get; set; } = new([], false);
     /// <summary>The Song track plays the song with its drum stem taken out (its [Stem] switch).</summary>
     public bool SongWithoutDrums { get; set; }
 
@@ -200,7 +202,7 @@ public sealed class Studio : IDisposable
     private Dictionary<string, double>? SongAndStemPans()
     {
         if (Project is not { } p) return null;
-        var pans = HSAssist.Core.Automation.AutomationFile.Load(AutomationEndpoints.PathOf(p)).Pans
+        var pans = AutomationEndpoints.Read(p).Pans
             .Where(kv => kv.Key == "song" || kv.Key.StartsWith("stem:", StringComparison.OrdinalIgnoreCase)).ToDictionary(kv => kv.Key, kv => kv.Value);
         return pans.Count > 0 ? pans : null;
     }
@@ -238,7 +240,7 @@ public sealed class Studio : IDisposable
                         .ToDictionary(l => l, l => Gain(Level(l, 1)), StringComparer.OrdinalIgnoreCase) ?? [];
         foreach (var g in groups) lanes[g.Key] = Gain(Level(g.Key, 1));
         // The global volume is the master (the song, the stems and Main); Main's volume is every lane's (the pattern bus).
-        return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), Gain(Level("song", 1)), Gain(Level("drums", 0.95)) * Gain(Level(MainTrack.Id, 1)),
+        return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), Gain(Level("song", 1)), Gain(Level(MainTrack.Id, 1)),
                             Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans());
     }
 
@@ -253,30 +255,72 @@ public sealed class Studio : IDisposable
     /// <summary>Recording now: Rec on, a lane armed, playing.</summary>
     public bool IsRecording => RecordOn && Recording && _status?.Playing == true;
 
+    // What the last Play or Stop asked for, until the engine has done it: a second Space before the status caught up
+    // started the song again instead of stopping it.
+    private bool? _wanted;
+    private int _wants;
+
+    /// <summary>Playing, or about to (the last Play is still loading).</summary>
+    public bool PlayingOrStarting => _wanted ?? _status?.Playing == true;
+
+    /// <summary>Where the count-in ends (the click goes off again there), or null.</summary>
+    private double? _countInUntil;
+
     public void PlayStop(double from)
     {
         if (Project is not { } p) return;
-        bool playing = _status?.Playing == true;
-        if (!playing && CountIn && Recording && RecordOn)
+        if (PlayingOrStarting) { Stop(); return; }
+        if (CountIn && Recording && RecordOn && !Metronome)
         {
             // One bar before, with the click for that bar (then the click is as it was).
-            double early = Math.Max(0, p.Grid.TimeAt(p.Grid.BeatPosition(from) - p.Grid.BeatsPerBar));
-            bool click = Metronome;
+            double beat = p.Grid.BeatPosition(from), early = Math.Max(0, p.Grid.TimeAt(beat - p.Grid.BeatsPerBar));
             Metronome = true;
             var mix = Mix();
-            Metronome = click;
-            Background(() => Engine.Play(p, early, mix), "Play");
-            Avalonia.Threading.DispatcherTimer.RunOnce(ApplyMix, TimeSpan.FromSeconds(Math.Max(0.05, from - early)));
+            Metronome = false;
+            Start(p, early, mix);
+            // Off again half a beat before the place itself, by where the song is: a slow start (plug-ins loading) must not leave it on.
+            _countInUntil = Math.Max(early, p.Grid.TimeAt(beat - 0.5));
             return;
         }
-        Background(() => { if (playing) Engine.Stop(); else Engine.Play(p, from, Mix()); }, playing ? "Stop" : "Play");
+        Play(CountIn && Recording && RecordOn ? Math.Max(0, p.Grid.TimeAt(p.Grid.BeatPosition(from) - p.Grid.BeatsPerBar)) : from);
     }
 
-    public void Stop() => Background(Engine.Stop, "Stop");
+    /// <summary>Plays from a place, or goes on there while playing.</summary>
+    public void Play(double from) { if (Project is { } p) Start(p, from, Mix()); }
 
-    /// <summary>Plays a sample on the output (the browser, the clip view): its box (ms; end 0 = the sample's end) and gain.</summary>
+    // The mix, and this Play's place among the other presses, are taken here on the UI thread; the engine works on another.
+    private void Start(ProjectSession p, double from, MixState mix)
+    {
+        _countInUntil = null;
+        var ticket = Engine.Ask();
+        Transport(true, () => Engine.Play(p, from, mix, ticket), "Play");
+    }
+
+    public void Stop()
+    {
+        _countInUntil = null;
+        Engine.MarkStopped();
+        Transport(false, Engine.Stop, "Stop");
+    }
+
+    private void Transport(bool wanted, Action action, string what)
+    {
+        _wanted = wanted;
+        int mine = Interlocked.Increment(ref _wants);
+        Background(() =>
+        {
+            try { action(); }
+            finally
+            {
+                try { _status = Engine.State(); }
+                finally { Dispatcher.UIThread.Post(() => { if (_wants == mine) _wanted = null; }); }
+            }
+        }, what);
+    }
+
+    /// <summary>Plays a sample on the output (the browser, the clip view): its box (ms; end 0 = the sample's end) and gain. Of several asked for at once, the last.</summary>
     public void Preview(string path, double startMs = 0, double endMs = 0, double gainDb = 0) =>
-        Background(() => Engine.Preview(path, startMs, endMs, gainDb, path), "Preview");
+        Latest("Preview", () => Engine.Preview(path, startMs, endMs, gainDb, path));
 
     /// <summary>A sample on top of playback (a recorded tap).</summary>
     public void PreviewOver(string path, double startMs, double endMs, double gainDb) =>
@@ -288,7 +332,11 @@ public sealed class Studio : IDisposable
     /// <summary>Levels, mutes, the mode, stems, the click and the loop changed: heard at once while playing.</summary>
     public void ApplyMix()
     {
-        if (Project is { } p && _status?.Playing == true) Latest("Mix", () => Engine.SetMix(p, Mix()));
+        if (Project is not { } p || !PlayingOrStarting) return;
+        var mix = Mix();
+        // During a count-in the click is on whatever its switch says.
+        if (_countInUntil is not null) mix = mix with { Metronome = true };
+        Latest("Mix", () => Engine.SetMix(p, mix));
     }
 
     /// <summary>Notes heard on an instrument now (the chord maker); only the newest waits behind a busy host.</summary>
@@ -343,13 +391,14 @@ public sealed class Studio : IDisposable
     /// solos, the stems or the song), on the plug-in host's own offline engine. Peaks over -0.3 dBFS are
     /// limited; returns the file and the most they were.
     /// </summary>
-    public (string Path, double LimitedDb) ExportMp3()
+    /// <param name="mix">What is heard, taken on the UI thread before the export starts (null: now).</param>
+    public (string Path, double LimitedDb) ExportMp3(MixState? mix = null)
     {
         var p = Project ?? throw new InvalidOperationException("No project is open.");
         string wav = Path.Combine(Path.GetTempPath(), $"hsassist-mp3-{Guid.NewGuid():N}.wav");
         try
         {
-            Engine.RenderSong(p, Mix(), wav);
+            Engine.RenderSong(p, mix ?? Mix(), wav);
             var audio = HSAssist.Core.Audio.AudioFile.Read(wav);
             var limiter = new HSAssist.Osu.Effects.Limiter(new HSAssist.Osu.Effects.LimiterSettings());
             audio = limiter.Process(audio);
@@ -402,7 +451,11 @@ public sealed class Studio : IDisposable
             {
                 var status = Engine.State();
                 _status = status;
-                Dispatcher.UIThread.Post(() => StatusChanged?.Invoke(status));
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_countInUntil is { } end && _wanted is null && (!status.Playing || status.Position >= end)) { _countInUntil = null; ApplyMix(); }
+                    StatusChanged?.Invoke(status);
+                });
             }
             catch (Exception e) when (e is not OutOfMemoryException) { /* the next poll tries again */ }
             // While playing, about 30 a second: the meters and the transport follow the sound closely.

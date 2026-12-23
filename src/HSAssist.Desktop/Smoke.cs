@@ -647,7 +647,9 @@ public static class Smoke
             // Sound proximity: the library's one-shots closest to the kick lane's hits in the kick stem.
             var proximityClock = Stopwatch.StartNew();
             var closest = HSAssist.Server.SoundProximity.Rank(studio.State, p, lane, 20);
-            Check($"closest sounds to {lane}: {closest.Count} in {proximityClock.ElapsedMilliseconds} ms, best {(closest.Count > 0 ? $"{Path.GetFileName(closest[0].Sample.Path)} ({closest[0].Distance:0.000})" : "none")}, 20th {(closest.Count > 19 ? closest[19].Distance.ToString("0.000") : "-")}",
+            // Settings without sample folders have nothing to rank.
+            if (studio.State.Library.Entries.Count == 0) line("  no sample folders in Settings: closest sounds not checked");
+            else Check($"closest sounds to {lane}: {closest.Count} in {proximityClock.ElapsedMilliseconds} ms, best {(closest.Count > 0 ? $"{Path.GetFileName(closest[0].Sample.Path)} ({closest[0].Distance:0.000})" : "none")}, 20th {(closest.Count > 19 ? closest[19].Distance.ToString("0.000") : "-")}",
                   closest.Count > 0);
             // Reordering: the first lane dragged to the end, one undo step back.
             var order = p.Instruments.ToList();
@@ -665,9 +667,11 @@ public static class Smoke
                 var ownGroups = HSAssist.Server.TrackGroups.Load(p);
                 var groups = new List<HSAssist.Server.TrackGroup> { new("gtest", "Drums", [ga, gb]) };
                 HSAssist.Server.TrackGroups.Save(p, groups);
-                double groupBefore = studio.Mix().Lanes[ga];
+                // A group's level is an entry of its own, over its tracks' (the engine multiplies them after the group's devices).
+                double Heard() { var m = studio.Mix(); return m.Lanes[ga] * m.Lanes["group:gtest"]; }
+                double groupBefore = Heard();
                 studio.SetLevel("group:gtest", DragBox.LevelOf(-6));
-                double groupLowered = studio.Mix().Lanes[ga];
+                double groupLowered = Heard();
                 timeline.Editing.Toggle(timeline.Editing.Muted, "group:gtest");
                 var mutedNow = timeline.Editing.Silenced();
                 timeline.Editing.Toggle(timeline.Editing.Muted, "group:gtest");
@@ -742,26 +746,25 @@ public static class Smoke
             Check($"global at -6 dB: master gain {20 * Math.Log10(master):0.0} dB; Main at -6 dB: lanes {20 * Math.Log10(withMain.Pattern / pattern0):0.0} dB, song {20 * Math.Log10(withMain.Song / song0):0.0} dB, master {20 * Math.Log10(withMain.Master):0.0} dB",
                   Math.Abs(20 * Math.Log10(master) + 6) < 0.05 && Math.Abs(20 * Math.Log10(withMain.Pattern / pattern0) + 6) < 0.05 && Math.Abs(withMain.Song - song0) < 1e-9 && Math.Abs(withMain.Master - 1) < 1e-9);
             // The export's green-line volume: the lane's box and Main's box as heard (-6 dB each halves the
-            // amplitude), Main's volume automation multiplied in, over 0 dB capped at 100 % with a note.
+            // amplitude), Main's volume automation multiplied in, and a box above 0 dB carried too (its boost goes into the files).
             {
                 string gl = p.Instruments[0];
                 var autoNow = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
-                var glNotes = new List<HSAssist.Osu.ApplyWarning>();
                 double t0 = 30;
                 double Amp(double v) => Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(v);
-                double glPlain = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                double glPlain = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
                 double laneLevel = studio.LevelOf(gl, 1), mainLevel = studio.LevelOf(HSAssist.Server.Playback.MainTrack.Id, 1);
                 studio.SetLevel(gl, laneLevel * DragBox.LevelOf(-6));
-                double laneDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                double laneDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
                 studio.SetLevel(gl, laneLevel);
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
-                double mainDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                double mainDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(6));
-                double over = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1, glNotes);
+                double over = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0, 1);
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, mainLevel);
                 double Db(double a, double b) => 20 * Math.Log10(Amp(a) / Amp(b));
-                Check($"green-line volume on {gl}: {glPlain * 100:0}%; its box -6 dB -> {laneDown * 100:0}% ({Db(laneDown, glPlain):0.0} dB), Main -6 dB -> {mainDown * 100:0}% ({Db(mainDown, glPlain):0.0} dB), Main +6 dB -> {over * 100:0}% ({glNotes.Count} note)",
-                      Math.Abs(Db(laneDown, glPlain) + 6) < 0.3 && Math.Abs(Db(mainDown, glPlain) + 6) < 0.3 && (glPlain < 0.6 || over == 1 && glNotes.Count == 1));
+                Check($"green-line volume on {gl}: {glPlain * 100:0}%; its box -6 dB -> {laneDown * 100:0}% ({Db(laneDown, glPlain):0.0} dB), Main -6 dB -> {mainDown * 100:0}% ({Db(mainDown, glPlain):0.0} dB), Main +6 dB -> {over * 100:0}% ({Db(over, glPlain):0.0} dB)",
+                      Math.Abs(Db(laneDown, glPlain) + 6) < 0.3 && Math.Abs(Db(mainDown, glPlain) + 6) < 0.3 && Math.Abs(Db(over, glPlain) - 6) < 0.3);
             }
             // Sections are drawn, looped and zoomed to on their bar lines (hits still count 30 ms early).
             if (p.Refine.Sections is { Count: > 1 } secs)
@@ -807,7 +810,9 @@ public static class Smoke
         timeline.Editing.SelectedLane = HSAssist.Server.Playback.MainTrack.Id;
         timeline.Rebuild();
         double before = 64;
-        double h = timeline.SetRowHeight(lane, 110);
+        // A lane in a folded group has no row to make taller: the first that shows one.
+        string tall = p.Instruments.FirstOrDefault(l => timeline.SetRowHeight(l, 110) > 0) ?? lane;
+        double h = timeline.SetRowHeight(tall, 110);
         // Automation on the controls: a dot where a lane has a volume or pan curve; an override keeps the curve but stops it.
         var dots = timeline.AutomatedControls;
         var auto = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
@@ -840,7 +845,7 @@ public static class Smoke
             Check("no ghosts.json left in the project", !File.Exists(Path.Combine(p.OutDir, "ghosts.json")));
         }
         string viewFile = Path.Combine(p.OutDir, "view.json");
-        Check($"{lane} track 110 px high, kept in view.json ({(File.Exists(viewFile) ? File.ReadAllText(viewFile).Length : 0)} bytes)", Math.Abs(h - 110) < 0.5 && File.Exists(viewFile));
+        Check($"{tall} track 110 px high, kept in view.json ({(File.Exists(viewFile) ? File.ReadAllText(viewFile).Length : 0)} bytes)", Math.Abs(h - 110) < 0.5 && File.Exists(viewFile));
         view.Detail.Show(device: true);
         DispatcherTimer.RunOnce(timeline.ScrollToEnd, TimeSpan.FromSeconds(0.5));
         DispatcherTimer.RunOnce(() =>
@@ -848,7 +853,7 @@ public static class Smoke
             var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
             using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
             line($"  picture: {picture}");
-            timeline.SetRowHeight(lane, before);
+            timeline.SetRowHeight(tall, before);
             var main = HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id);
             foreach (var d in main.Devices.ToList()) HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);
             string lastEdit = p.UndoLabel ?? "";
