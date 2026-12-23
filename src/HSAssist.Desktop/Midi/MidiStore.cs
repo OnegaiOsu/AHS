@@ -70,8 +70,9 @@ public sealed class MidiStore(Studio studio)
 
     public MidiTrack Add()
     {
+        if (studio.Project is not { } p) throw new InvalidOperationException("No project is open.");
         Checkpoint();
-        var (tracks, added) = MidiTracks.AddTo([.. Tracks]);
+        var (tracks, added) = MidiTracks.AddTo(p, [.. Tracks]);
         Tracks = tracks;
         Write();
         return added;
@@ -85,9 +86,7 @@ public sealed class MidiStore(Studio studio)
     {
         if (Track(id) is not { } track || studio.Project is not { } p) return null;
         Checkpoint();
-        int n = 1;
-        while (Tracks.Any(t => t.Id == $"m{n}")) n++;
-        var copy = track with { Id = $"m{n}", Name = $"{track.Name} copy", Frozen = false };
+        var copy = track with { Id = TrackLeftovers.NewMidiId(p, Tracks), Name = $"{track.Name} copy", Frozen = false };
         var list = Tracks.ToList();
         list.Insert(list.FindIndex(t => t.Id == id) + 1, copy);
         Tracks = list;

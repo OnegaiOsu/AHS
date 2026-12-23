@@ -90,7 +90,9 @@ public static class OsuEndpoints
             cancel.ThrowIfCancellationRequested();
             if (++done % 8 == 0) progress?.Report(0.85 * Math.Min(1, done / (double)total));
         }
-        var layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => total += more);
+        // Lane samples that sit in the mapset are read from the project's copies: this export may write over them.
+        var kept = settings.MapsetFolder is { } target && Directory.Exists(target) ? KeptSamples.Keep(p, target) : null;
+        var layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => total += more, kept);
         progress?.Report(0.9);
         if (layers.Count == 0) throw new InvalidOperationException("No hits with a sample to export.");
         if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
@@ -121,7 +123,7 @@ public static class OsuEndpoints
         ApplyPlan? plan;
         lock (Gate) LastPlans.Remove(p.OutDir, out plan);
         if (plan is null) throw new InvalidOperationException("Run a dry run first; only what it showed is written.");
-        return MapsetApply.Write(plan);
+        return KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan));
     }
 
     /// <summary>The project's export settings (saved; a saved dry run no longer matches and is dropped).</summary>
@@ -233,10 +235,10 @@ public static class OsuEndpoints
     /// </summary>
     internal static List<OsuLayer> Layers(ProjectSession p, OsuSettings settings, bool render = true,
                                                                   PluginService? plugins = null, List<ApplyWarning>? notes = null, Action? step = null, ExportMutes? mutes = null,
-                                                                  Action<int>? moreSteps = null)
+                                                                  Action<int>? moreSteps = null, IReadOnlyDictionary<string, string>? kept = null)
     {
         notes ??= [];
-        var sounds = new SoundNamer(p, plugins, notes);
+        var sounds = new SoundNamer(p, plugins, notes) { Kept = kept };
         sounds.ReportMissing();
         var sums = new BusSums(p, plugins, sounds, settings, render, notes);
         var order = TrackOrder.Of(p);
@@ -309,7 +311,7 @@ public static class OsuEndpoints
                                                         PluginService? plugins, List<ApplyWarning> notes, Action? step = null)
     {
         var automation = sounds.Automation;
-        var files = p.LaneSamples(lane).Files;
+        IReadOnlyList<string> files = [.. p.LaneSamples(lane).Files.Select(f => sounds.Kept?.GetValueOrDefault(f, f) ?? f)];
         // An instrument lane plays its note (one rendered one-shot) on every hit, whatever the hit's own sample;
         // with its instrument's parameters automated, the note at each hit carries the values there. The sample box
         // is the sample's, so it does not cut the instrument's note (playback never did).
@@ -453,6 +455,8 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     public ChainFile Chains => _chains;
     /// <summary>Only the lanes' own devices: what goes into a group's or Main's sum.</summary>
     public bool OwnOnly { get; init; }
+    /// <summary>The project's copies of lane samples that sit in the mapset, read in place of them (<see cref="KeptSamples"/>).</summary>
+    public IReadOnlyDictionary<string, string>? Kept { get; init; }
     /// <summary>Where the rendered sounds are kept.</summary>
     internal string Folder => _bounces;
     internal RenderRules Rules => _rules;

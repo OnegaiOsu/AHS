@@ -41,13 +41,17 @@ public sealed class SampleLibrary
     /// <summary>How long listing the library took (folders, names and the duplicate check).</summary>
     public double IndexSeconds { get; private set; }
 
-    /// <summary>Samples whose name, folder or tags contain every word of the query, in the library's own order.</summary>
+    /// <summary>
+    /// Samples whose name, folder or tags contain every word of the query, in the library's own order, then those of the
+    /// extra folders. The library comes first: the song's mapset is an extra folder, and an export leaves hundreds of files
+    /// there, which filled the whole list before the library got a row.
+    /// </summary>
     public IEnumerable<SampleEntry> Search(string? query, IEnumerable<string>? extraFolders = null, int limit = 300)
     {
         var words = (query ?? "").ToLowerInvariant().Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var extra = (extraFolders ?? []).Where(Directory.Exists)
             .SelectMany(f => Directory.EnumerateFiles(f, "*.wav")).Select(ToEntry);
-        return extra.Concat(Entries)
+        return Entries.Concat(extra)
             .DistinctBy(e => e.Path, StringComparer.OrdinalIgnoreCase)       // a sample is listed once
             .Where(e => words.All(w => e.Name.Contains(w, StringComparison.OrdinalIgnoreCase)
                                     || e.Folder.Contains(w, StringComparison.OrdinalIgnoreCase)

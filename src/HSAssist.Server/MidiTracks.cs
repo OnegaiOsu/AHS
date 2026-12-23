@@ -153,11 +153,11 @@ public static class MidiTracks
     }
 
     /// <summary>A new, empty track ("MIDI n") at the end; returns the tracks and the new one.</summary>
-    public static (List<MidiTrack> Tracks, MidiTrack Added) AddTo(List<MidiTrack> tracks, string? name = null)
+    public static (List<MidiTrack> Tracks, MidiTrack Added) AddTo(ProjectSession p, List<MidiTrack> tracks, string? name = null)
     {
         int n = 1;
-        while (tracks.Any(t => t.Id == $"m{n}")) n++;
-        var added = new MidiTrack($"m{n}", string.IsNullOrWhiteSpace(name) ? $"MIDI {n}" : name.Trim(), []);
+        while (tracks.Any(t => t.Name == $"MIDI {n}")) n++;
+        var added = new MidiTrack(TrackLeftovers.NewMidiId(p, tracks), string.IsNullOrWhiteSpace(name) ? $"MIDI {n}" : name.Trim(), []);
         tracks.Add(added);
         return (tracks, added);
     }

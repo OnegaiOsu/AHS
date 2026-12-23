@@ -46,6 +46,7 @@ public sealed partial class ProjectSession
         V1Hits = result.TranscribedHits;
         Refine = refine;
         Refine.SongPath = audioPath;
+        KeptSamples.Mend(outDir, Refine);
         Timing = LoadTiming() ?? LiftOsuTiming();
         Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
         if (Timing is not null) SaveTiming();
@@ -104,6 +105,7 @@ public sealed partial class ProjectSession
         bool existed = File.Exists(refinePath);
         var refine = existed ? RefineFile.Load(refinePath) : new RefineFile { FormatVersion = ProjectFormat.Current };
         if (existed) ProjectFormat.Prepare(outDir, refine);
+        if (existed) KeptSamples.Mend(outDir, refine);        // before looking for what is missing
         var notes = existed ? ProjectFormat.MissingThings(outDir, refine) : [];
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
@@ -209,6 +211,7 @@ public sealed partial class ProjectSession
         {
             Refine = RefineFile.Load(RefinePath);
             Refine.SongPath = AudioPath;
+            KeptSamples.Mend(OutDir, Refine);
             Timing = LoadTiming();
             Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
             Recompute();

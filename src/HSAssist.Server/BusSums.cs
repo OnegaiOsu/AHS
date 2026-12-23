@@ -38,7 +38,7 @@ internal sealed class BusSums
     {
         (_p, _plugins, _sounds, _settings, _render, _notes) = (p, plugins, sounds, settings, render, notes);
         _groups = TrackGroups.Load(p);
-        _own = new SoundNamer(p, plugins, notes) { OwnOnly = true };
+        _own = new SoundNamer(p, plugins, notes) { OwnOnly = true, Kept = sounds.Kept };
         foreach (string bus in _groups.Select(g => g.Key).Append(MainTrack.Id))
             if (sounds.Chains.Of(bus).Active.Count > 0 && ReactsToTheSum(bus)) _summed.Add(bus);
     }

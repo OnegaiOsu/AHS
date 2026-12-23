@@ -170,7 +170,7 @@ public static class MidiImport
             string target = trackId;
             if (g > 0)
             {
-                var (next, added) = MidiTracks.AddTo(tracks, group[0].Name);
+                var (next, added) = MidiTracks.AddTo(p, tracks, group[0].Name);
                 tracks = next;
                 target = added.Id;
             }

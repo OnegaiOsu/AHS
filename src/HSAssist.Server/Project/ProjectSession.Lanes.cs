@@ -39,18 +39,27 @@ public sealed partial class ProjectSession
 
     /// <summary>
     /// Adds a lane of a type (kick, snare, ..., or perc for any other sound). A second lane of a type is
-    /// a duplicate with its own sample, hits and note: kick-2, kick-3, ...
+    /// a duplicate with its own sample, hits and note: kick-2, kick-3, ... It starts empty: an id a deleted lane left
+    /// something under (undo needs it) is passed over, and the lane then has the name the free id would have shown.
     /// </summary>
     public string AddInstrument(string type, string? name = null, int? note = null, string? colour = null)
     {
         type = type.ToLowerInvariant();
         if (type != Perc) _ = LaneTypes.DrumLanesOf(type);
+        var left = TrackLeftovers.Keys(this);
         lock (_gate)
         {
-            string id = type;
-            for (int n = 2; Lanes.Any(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase)); n++) id = $"{type}-{n}";
-            var entry = new InstrumentEntry { Id = id, Type = type, Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Note = note, Colour = colour };
-            Edit(id == type ? $"Add {type}" : $"Add {entry.Name ?? id}", () =>
+            string First(Func<string, bool> taken)
+            {
+                string at = type;
+                for (int n = 2; taken(at); n++) at = $"{type}-{n}";
+                return at;
+            }
+            string id = First(i => left.Contains(i) || Lanes.Any(l => l.Id.Equals(i, StringComparison.OrdinalIgnoreCase)));
+            string shown = First(i => Lanes.Any(l => (l.Name ?? l.Id).Equals(i, StringComparison.OrdinalIgnoreCase)));
+            name = !string.IsNullOrWhiteSpace(name) ? name.Trim() : shown == id ? null : char.ToUpperInvariant(shown[0]) + shown[1..];
+            var entry = new InstrumentEntry { Id = id, Type = type, Name = name, Note = note, Colour = colour };
+            Edit(id == type ? $"Add {type}" : $"Add {name ?? id}", () =>
             {
                 Refine.InstrumentLanes = [.. Lanes, entry];
                 Refine.Instruments = null;
@@ -79,10 +88,11 @@ public sealed partial class ProjectSession
     public string DuplicateInstrument(string id)
     {
         var entry = Entry(id);
+        var left = TrackLeftovers.Keys(this);      // a deleted lane's hits and devices are not the copy's
         lock (_gate)
         {
             string type = entry.Type, copy = type;
-            for (int n = 2; Lanes.Any(l => l.Id.Equals(copy, StringComparison.OrdinalIgnoreCase)); n++) copy = $"{type}-{n}";
+            for (int n = 2; left.Contains(copy) || Lanes.Any(l => l.Id.Equals(copy, StringComparison.OrdinalIgnoreCase)); n++) copy = $"{type}-{n}";
             string label = entry.Name ?? (char.ToUpperInvariant(type[0]) + type[1..]);
             int count = Lanes.Count(l => l.Type == type) + 1;
             var added = new InstrumentEntry { Id = copy, Type = type, Name = $"{label} {count}", Note = entry.Note, Colour = entry.Colour };
@@ -175,6 +185,25 @@ public sealed partial class ProjectSession
             if (Refine.LaneSamples.TryGetValue(lane, out var files) && files.Count > 0) return (files, false);
             if (Refine.AutoSamples.TryGetValue(lane, out string? fixedPick) && File.Exists(fixedPick)) return ([fixedPick], true);
             return ([], true);
+        }
+    }
+
+    /// <summary>Every sample file the lanes point at.</summary>
+    internal List<string> SamplePaths()
+    {
+        lock (_gate)
+            return [.. Refine.LaneSamples.Values.SelectMany(files => files).Concat(Refine.AutoSamples.Values)
+                .Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    /// <summary>The lanes play these copies in place of the files they are of: the same sounds, so not an edit to undo.</summary>
+    internal void UseSamples(IReadOnlyDictionary<string, string> copies)
+    {
+        if (copies.Count == 0) return;
+        lock (_gate)
+        {
+            KeptSamples.Replace(Refine, file => copies.GetValueOrDefault(file, file));
+            Refine.Save(RefinePath);
         }
     }
 }

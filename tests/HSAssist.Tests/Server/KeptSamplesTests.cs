@@ -1,0 +1,308 @@
+using HSAssist.Core.Audio;
+using HSAssist.Core.Beats;
+using HSAssist.Core.Drums;
+using HSAssist.Core.Pipeline;
+using HSAssist.Core.Refinement;
+using HSAssist.Core.Separation;
+using HSAssist.Osu;
+using HSAssist.Server;
+
+namespace HSAssist.Tests.Server;
+
+/// <summary>Lanes whose samples sit in the mapset they are exported to: however often it is written, they keep their own sound.</summary>
+public sealed class KeptSamplesTests : IDisposable
+{
+    private const int Rate = 44100;
+    private const string Difficulty = "A - T (c) [Normal].osu";
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-kept-" + Guid.NewGuid().ToString("N"));
+    private readonly PluginService _plugins = new();
+    private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
+    private string Project => Path.Combine(_root, "project");
+    private string In(string name) => Path.Combine(Mapset, name);
+
+    public KeptSamplesTests()
+    {
+        Directory.CreateDirectory(Mapset);
+        Directory.CreateDirectory(Project);
+        File.WriteAllText(In(Difficulty), """
+            osu file format v14
+
+            [General]
+            AudioFilename: audio.mp3
+            SampleSet: Drum
+            Mode: 0
+
+            [Metadata]
+            Title:T
+            Artist:A
+            Creator:c
+            Version:Normal
+
+            [Difficulty]
+            HPDrainRate:5
+            CircleSize:4
+            OverallDifficulty:8
+            ApproachRate:9
+            SliderMultiplier:1.4
+            SliderTickRate:1
+
+            [Events]
+
+            [TimingPoints]
+            0,500,4,3,1,100,1,0
+
+            [HitObjects]
+            256,192,1000,1,0,0:0:0:0:
+            256,192,2000,1,0,0:0:0:0:
+            256,192,3000,1,0,0:0:0:0:
+
+            """.ReplaceLineEndings("\r\n"));
+    }
+
+    public void Dispose() { _plugins.Dispose(); Directory.Delete(_root, recursive: true); }
+
+    private static AudioBuffer Burst(double hz, double peak)
+    {
+        var x = Enumerable.Range(0, Rate / 5).Select(i => (float)(peak * Math.Cos(2 * Math.PI * hz * i / Rate) * Math.Exp(-i * 12.0 / Rate))).ToArray();
+        return new AudioBuffer(Rate, [x, (float[])x.Clone()]);
+    }
+
+    private static readonly AudioBuffer Kick = Burst(100, 0.8), Snare = Burst(1000, 0.4);
+
+    /// <summary>The project as its file has it (or a new one): its two lanes, and the kick and snare hits.</summary>
+    private ProjectSession Open(string? folder = null, RefineFile? made = null)
+    {
+        folder ??= Project;
+        var silence = new AudioBuffer(Rate, [new float[Rate * 16], new float[Rate * 16]]);
+        var grid = new BeatGrid(Enumerable.Range(0, 33).Select(i => i * 0.5).ToList(), 4, [new TempoSegment(0, 32, 0.5, true, 0)], 16);
+        var result = new DrumPipelineResult
+        {
+            Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
+            Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(grid, 0, 0, "test"),
+            SuggestedSections = new(() => new SongSections([new Section(1, 8, "Song")])), TranscribedHits = [], Timings = [],
+        };
+        return ProjectSession.FromResult(Path.Combine(_root, "song.wav"), folder, result, made ?? RefineFile.Load(Path.Combine(folder, "refine.json")), new StemCache(Path.Combine(_root, "stems")));
+    }
+
+    private ProjectSession Made(string kick, string snare, SampleFormat? format = null)
+    {
+        AudioFile.WriteWav(In(kick), Kick);
+        AudioFile.WriteWav(In(snare), Snare);
+        var refine = new RefineFile { InstrumentLanes = [new() { Id = "kick", Type = "kick" }, new() { Id = "snare", Type = "snare" }], PlacedOnly = true, AudioHash = "test" };
+        refine.LaneSamples["kick"] = [In(kick)];
+        refine.LaneSamples["snare"] = [In(snare)];
+        var p = Open(made: refine);
+        p.AddHits("kick", [1, 3]);
+        p.AddHits("snare", [2]);
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { MapsetFolder = Mapset, Difficulties = [Difficulty], Format = format ?? SampleFormat.Default });
+        return p;
+    }
+
+    private ApplyPlan DryRun(ProjectSession p) => OsuEndpoints.DryRun(p, _plugins).Plan;
+
+    private int _writes;
+    private ApplyPlan Export(ProjectSession p)
+    {
+        if (_writes++ > 0) Thread.Sleep(1050);       // a backup's folder is named by the second
+        var plan = DryRun(p);
+        OsuEndpoints.Write(p);
+        return plan;
+    }
+
+    private static byte[] Bytes(AudioBuffer audio, string folder)
+    {
+        string file = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".wav");
+        AudioFile.WriteWav(file, audio);
+        try { return File.ReadAllBytes(file); } finally { File.Delete(file); }
+    }
+
+    private void PlaysItsOwn(ProjectSession p, string lane, AudioBuffer sound) =>
+        Assert.Equal(Bytes(sound, _root), File.ReadAllBytes(Assert.Single(p.LaneSamples(lane).Files)));
+
+    /// <summary>What osu! plays on the object at a time: the peak and roughly the pitch of the hitsound file its line and set name.</summary>
+    private (double Db, double Hz) Heard(int ms)
+    {
+        string[] lines = File.ReadAllLines(In(Difficulty));
+        var line = lines.SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).Select(l => l.Split(',')).Last(l => double.Parse(l[0]) <= ms + 1);
+        string[] hit = lines.SkipWhile(l => l != "[HitObjects]").Skip(1).Select(l => l.Split(',')).First(l => l[0].Length > 0 && int.Parse(l[2]) == ms);
+        string[] own = hit[^1].Split(':');
+        string Set(string s) => s switch { "1" => "normal", "2" => "soft", _ => "drum" };
+        string set = own[0] == "0" ? line[3] : own[0], add = own[1] == "0" ? set : own[1], index = own[2] != "0" ? own[2] : line[4];
+        string number = index is "0" or "1" ? "" : index;
+        bool clap = (int.Parse(hit[4]) & 8) != 0;
+        string name = clap ? $"{Set(add)}-hitclap{number}" : $"{Set(set)}-hitnormal{number}";
+        string? file = new[] { ".wav", ".ogg" }.Select(x => In(name + x)).FirstOrDefault(File.Exists);
+        Assert.True(file is not null, $"{name} at {ms} ms is not in the mapset");
+        var x = AudioFile.Read(file!).Channels[0];
+        double volume = double.Parse(line[5]) / 100;
+        int turns = x.Take(Rate / 10).Zip(x.Skip(1).Take(Rate / 10)).Count(z => z.First < 0 != z.Second < 0);
+        return (20 * Math.Log10(x.Max(Math.Abs) * Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(volume)), turns * 5.0);
+    }
+
+    private void Hears(int ms, double db, double hz)
+    {
+        var (d, h) = Heard(ms);
+        Assert.InRange(d, db - 0.6, db + 0.6);
+        Assert.InRange(h, hz * 0.8, hz * 1.2);
+    }
+
+    public static TheoryData<string, string, string, double, string> Cases => new()
+    {
+        { "nothing done to the sounds", "drum-hitnormal.wav", "soft-hitclap.wav", 0, "wav" },
+        { "the kick turned down", "drum-hitnormal.wav", "soft-hitclap.wav", -6, "wav" },
+        { "each lane under the other's name", "soft-hitclap.wav", "drum-hitnormal.wav", 0, "wav" },
+        { "exported as ogg", "drum-hitnormal.wav", "soft-hitclap.wav", 0, "ogg" },
+        { "a file of an old preview", "hsa-kick.wav", "soft-hitclap.wav", 0, "wav" },
+    };
+
+    [Theory, MemberData(nameof(Cases))]
+    public void Three_exports_sound_the_same_and_the_lanes_keep_their_samples(string what, string kick, string snare, double gain, string format)
+    {
+        _ = what;
+        var p = Made(kick, snare, SampleFormat.Default with { Kind = format });
+        if (gain != 0) ClipEndpoints.Save(p, "kick", new SampleTrim(0, 0, gain));
+        var before = Directory.EnumerateFiles(Mapset).ToDictionary(f => Path.GetFileName(f), File.ReadAllBytes);
+        List<string>? names = null;
+        for (int i = 1; i <= 3; i++)
+        {
+            var plan = Export(p);
+            Assert.DoesNotContain(plan.Warnings, w => w.Text.Contains("not found"));
+            Hears(1000, -1.9 + gain, 100);
+            Hears(2000, -8.0, 1000);
+            Hears(3000, -1.9 + gain, 100);
+            PlaysItsOwn(p, "kick", Kick);
+            PlaysItsOwn(p, "snare", Snare);
+            names ??= [.. plan.Export.SampleFiles];
+            Assert.Equal(names, plan.Export.SampleFiles);        // no new number each time
+        }
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(Project, KeptSamples.Folder)).Length);      // one copy of each, not one per export
+
+        // Undone, newest first: the mapset is as it was, and the lanes still play their own.
+        foreach (var (folder, _) in MapsetApply.Backups(OsuEndpoints.WorkFolder(p))) { MapsetApply.Restore(folder); PlaysItsOwn(p, "kick", Kick); }
+        Assert.Equal(before.Keys.Order(), Directory.EnumerateFiles(Mapset).Select(Path.GetFileName).Order());
+        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllBytes(In(f.Key))));
+        var again = Open();
+        PlaysItsOwn(again, "kick", Kick);
+        PlaysItsOwn(again, "snare", Snare);
+    }
+
+    [Fact]
+    public void A_dry_run_changes_no_lane_and_nothing_in_the_mapset()
+    {
+        var p = Made("drum-hitnormal.wav", "soft-hitclap.wav");
+        p.Flush();
+        string refine = File.ReadAllText(p.RefinePath);
+        var before = Directory.EnumerateFiles(Mapset).ToDictionary(f => f, File.ReadAllBytes);
+        DryRun(p); DryRun(p);
+        Assert.Equal([In("drum-hitnormal.wav")], p.LaneSamples("kick").Files);
+        Assert.Equal(refine, File.ReadAllText(p.RefinePath));
+        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllBytes(f.Key)));
+        Assert.Equal(before.Count, Directory.GetFiles(Mapset).Length);
+    }
+
+    [Fact]
+    public void Reopened_after_an_export_the_lanes_play_their_own_samples_and_export_the_same()
+    {
+        var p = Made("soft-hitclap.wav", "drum-hitnormal.wav");
+        Export(p);
+        for (int i = 0; i < 2; i++)
+        {
+            p = Open();
+            PlaysItsOwn(p, "kick", Kick);
+            PlaysItsOwn(p, "snare", Snare);
+            Export(p);
+            Hears(1000, -1.9, 100);
+            Hears(2000, -8.0, 1000);
+        }
+    }
+
+    [Fact]
+    public void Undo_past_an_export_does_not_bring_the_replaced_file_back_to_the_lane()
+    {
+        var p = Made("soft-hitclap.wav", "drum-hitnormal.wav");
+        p.Flush();
+        string earlier = File.ReadAllText(p.RefinePath);         // what the app's undo puts back
+        Export(p); Export(p);
+        File.WriteAllText(p.RefinePath, earlier);
+        p.ReloadFromDisk();
+        PlaysItsOwn(p, "kick", Kick);
+        PlaysItsOwn(p, "snare", Snare);
+        // The export undone too: the mapset has the original again, and that is what plays.
+        foreach (var (folder, _) in MapsetApply.Backups(OsuEndpoints.WorkFolder(p))) MapsetApply.Restore(folder);
+        File.WriteAllText(p.RefinePath, earlier);
+        p.ReloadFromDisk();
+        PlaysItsOwn(p, "snare", Snare);
+    }
+
+    [Fact]
+    public void A_mapset_file_picked_after_an_export_plays_as_it_sounds_now()
+    {
+        var p = Made("soft-hitclap.wav", "drum-hitnormal.wav");
+        Export(p);
+        p.SetLaneSamples("snare", [In("drum-hitnormal.wav")]);           // the export's kick, chosen on purpose
+        PlaysItsOwn(p, "snare", Kick);
+        Export(p);
+        PlaysItsOwn(p, "snare", Kick);
+        var other = Burst(400, 0.6);
+        AudioFile.WriteWav(In("drum-hitnormal.wav"), other);             // the user's own new file under that name
+        p.SetLaneSamples("snare", [In("drum-hitnormal.wav")]);
+        PlaysItsOwn(p, "snare", other);
+        Export(p); Export(p);
+        PlaysItsOwn(p, "snare", other);
+        PlaysItsOwn(Open(), "snare", other);
+    }
+
+    [Fact]
+    public void A_write_that_fails_before_it_changes_anything_changes_no_lane()
+    {
+        var p = Made("drum-hitnormal.wav", "soft-hitclap.wav");
+        Assert.Throws<IOException>(() => KeptSamples.Around<int>(p, Mapset, () => throw new IOException("disk full")));
+        Assert.Equal([In("drum-hitnormal.wav")], p.LaneSamples("kick").Files);
+        // It got as far as the kick's file: the kick is saved, the snare is as it was.
+        Assert.Throws<IOException>(() => KeptSamples.Around<int>(p, Mapset, () => { AudioFile.WriteWav(In("drum-hitnormal.wav"), Snare); throw new IOException("disk full"); }));
+        PlaysItsOwn(p, "kick", Kick);
+        Assert.Equal([In("soft-hitclap.wav")], p.LaneSamples("snare").Files);
+    }
+
+    [Fact]
+    public void A_copy_of_the_project_plays_its_own_copies()
+    {
+        var p = Made("soft-hitclap.wav", "drum-hitnormal.wav");
+        Export(p);
+        p.Flush();
+        string second = Path.Combine(_root, "second");
+        foreach (string file in Directory.EnumerateFiles(Project, "*", SearchOption.AllDirectories))
+        {
+            string to = Path.Combine(second, Path.GetRelativePath(Project, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file, to);
+        }
+        var copy = Open(second);
+        Assert.StartsWith(second, copy.LaneSamples("kick").Files[0]);
+        PlaysItsOwn(copy, "kick", Kick);
+        copy.Flush();
+        Assert.StartsWith(second, Open(second).LaneSamples("snare").Files[0]);
+        Assert.StartsWith(Project, p.LaneSamples("kick").Files[0]);
+    }
+
+    [Fact]
+    public void Samples_elsewhere_midi_tracks_and_frozen_audio_are_left_alone()
+    {
+        var p = Made("drum-hitnormal.wav", "soft-hitclap.wav");
+        string library = Path.Combine(_root, "library.wav");
+        AudioFile.WriteWav(library, Snare);
+        p.SetLaneSamples("snare", [library]);
+        string midi = Path.Combine(Project, MidiTracks.FileName), frozen = MidiTracks.FrozenPath(p, "m1");
+        File.WriteAllText(midi, """{"tracks":[{"id":"m1","name":"Keys","frozen":true,"clips":[]}]}""");
+        Directory.CreateDirectory(Path.GetDirectoryName(frozen)!);
+        AudioFile.WriteWav(frozen, Snare);
+        byte[] was = File.ReadAllBytes(frozen);
+        string text = File.ReadAllText(midi);
+        for (int i = 0; i < 3; i++) Export(p);
+        Assert.Equal([library], p.LaneSamples("snare").Files);
+        Assert.Equal(text, File.ReadAllText(midi));
+        Assert.Equal(was, File.ReadAllBytes(frozen));
+        Assert.True(MidiTracks.Read(p).Tracks.Single().Frozen);
+        Assert.Single(Directory.GetFiles(Path.Combine(Project, KeptSamples.Folder)));
+    }
+}

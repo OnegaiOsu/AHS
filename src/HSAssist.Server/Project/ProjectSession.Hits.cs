@@ -34,7 +34,7 @@ public sealed partial class ProjectSession
         _ = Entry(lane);     // validates the lane
         Edit(files.Count == 0 ? $"Clear {lane} sample" : $"Pick {lane} sample", () =>
         {
-            if (files.Count > 0) Refine.LaneSamples[lane] = files.ToList();
+            if (files.Count > 0) Refine.LaneSamples[lane] = [.. files.Select(f => KeptSamples.Picked(OutDir, f))];
             else Refine.LaneSamples.Remove(lane);
         });
     }
