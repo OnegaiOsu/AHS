@@ -64,7 +64,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var zoom = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         foreach (var (icon, tip, act) in new (string, string, Action)[]
                  {
-                     ("minus", "Zoom out (-)", () => _view.ZoomBy(1 / 1.5, PlayheadX())), ("fit", "Whole song (0)", _view.Fit), ("plus", "Zoom in (+)", () => _view.ZoomBy(1.5, PlayheadX())),
+                     ("minus", "Zoom out (-)", () => _view.ZoomBy(1 / 1.5, PlayheadX())), ("fit", "Song into the width (W)", _view.Fit), ("plus", "Zoom in (+)", () => _view.ZoomBy(1.5, PlayheadX())),
                  })
         {
             var b = Icons.On(new Button { Padding = new Thickness(5, 0), Height = 22, MinHeight = 0 }, icon, tip, 12);
@@ -397,13 +397,19 @@ public sealed class TimelinePanel : Grid, IDisposable
         return blocks;
     }
 
+    /// <summary>On one of a head's own controls (boxes, buttons, the colour strip, its resize edge): they keep their drags and clicks.</summary>
+    private static bool OnControl(object? source, Avalonia.Visual within)
+    {
+        for (var v = source as Avalonia.Visual; v is not null && v != within; v = v.GetVisualParent())
+            if (v is DragBox or Chooser or Button or ToggleButton or ComboBox or TextBox or NumericUpDown or Slider || (v is InputElement { Cursor: not null } && v is Border)) return true;
+        return false;
+    }
+
     private void OnHeadsPressed(object? sender, PointerPressedEventArgs e)
     {
         _pressedPick = null;
         if (!e.GetCurrentPoint(_heads).Properties.IsLeftButtonPressed || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0) return;
-        // A head's own controls (boxes, buttons, the colour strip, its resize edge) keep their drags.
-        for (var v = e.Source as Avalonia.Visual; v is not null && v != _heads; v = v.GetVisualParent())
-            if (v is DragBox or Chooser or Button or ToggleButton or ComboBox or TextBox or NumericUpDown or Slider || (v is InputElement { Cursor: not null } && v is Border)) return;
+        if (OnControl(e.Source, _heads)) return;
         double y = e.GetPosition(_heads).Y;
         // A group's head drags the whole group; a track's head, the track (a track inside a group's block is its own block).
         var all = Blocks();
@@ -501,9 +507,16 @@ public sealed class TimelinePanel : Grid, IDisposable
     }
 
     /// <summary>A press on a head selects its track; with Ctrl it joins (or leaves) the selection, with Shift every track up to it does.</summary>
-    private void SelectOnPress(Control head, string key) => head.PointerPressed += (_, e) =>
+    private void SelectOnPress(Control head, string key, TextBlock? renames = null) => head.PointerPressed += (_, e) =>
     {
         if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed) return;
+        if (e.ClickCount == 2 && e.KeyModifiers == KeyModifiers.None && !ReferenceEquals(e.Source, renames) && !OnControl(e.Source, head))
+        {
+            // A double-click beside the name and the controls: the detail view. Main and groups have only devices.
+            Editing.SelectedLane = key;
+            Editing.AskDetail(key == MainTrack.Id || key.StartsWith("group:", StringComparison.Ordinal) ? true : null);
+            return;
+        }
         if (key != MainTrack.Id && e.KeyModifiers.HasFlag(KeyModifiers.Shift)) Editing.PickTo(key, [.. _rows.Where(r => !r.Pinned && _highlights.ContainsKey(r.Key ?? "")).Select(r => r.Key!)]);
         else if (key != MainTrack.Id && e.KeyModifiers.HasFlag(KeyModifiers.Control)) Editing.PickAlso(key);
         else if (Editing.SelectedTracks.Count > 1 && Editing.IsSelected(key)) _pressedPick = key;
@@ -550,6 +563,28 @@ public sealed class TimelinePanel : Grid, IDisposable
         SetHeight(row, height);
         _heights.Save();
         return row.Head.Height;
+    }
+
+    /// <summary>H: every track as high as lets all of them be seen at once (at the least height when they are too many).</summary>
+    public void FitHeights()
+    {
+        double room = _vertical.Bounds.Height;
+        if (room <= 0) return;
+        var rows = _rows.Where(r => !r.Pinned).ToList();
+        bool Fits(Row r) => r.Key is not null && !r.Key.StartsWith("group:", StringComparison.Ordinal);
+        double Total(double h) => rows.Sum(r => Fits(r) ? Fitted(r.Key, h, r.Natural) : r.Natural);
+        double? height = HSAssist.Server.ViewChoices.TrackHeight(room, RowHeights.Min, RowHeights.Max, Total);
+        foreach (var r in rows) if (r.Key is not null) _heights.Set(r.Key, Fits(r) ? height ?? RowHeights.Min : r.Natural);
+        _unfolded.Clear();
+        Rebuild();
+        Say(height is null ? "Too many tracks to show at once: each at its lowest" : "Tracks fitted to the height");
+    }
+
+    /// <summary>How the detail view was left (view.json); set, it is saved at once.</summary>
+    public RowHeights.DetailState DetailState
+    {
+        get => _heights.Detail;
+        set { if (_heights.Detail == value) return; _heights.Detail = value; _heights.Save(); }
     }
 
     /// <summary>The view state (heights, mutes, the key…) saved shortly.</summary>
@@ -619,7 +654,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var head = HeadFrame(lane, colour, PickColour, Controls(activator, solo, freeze, remove), name,
             Line(Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins"), Volume(lane, 1), PanBox(lane)),
             Detail(track.Frozen ? $"frozen · {notes} notes (edits play after unfreezing)" : $"{track.Clips?.Count ?? 0} clips · {notes} notes"));
-        SelectOnPress(head, lane);
+        SelectOnPress(head, lane, name);
         // The same menu as a sample lane's (the colour is picked by clicking the colour strip).
         head.ContextMenu = new ContextMenu
         {
@@ -901,7 +936,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var ungroup = Chip("icon:close", false, Look.AccentBrush, "Ungroup (the tracks stay)", () => Save(gs => gs.Where(g => g.Id != group.Id).ToList()));
         var head = new DockPanel();
         // Pressing the head selects the group: its devices show below, and a device added goes to it.
-        SelectOnPress(head, group.Key);
+        SelectOnPress(head, group.Key, name);
         var meter = new MiniMeter { Margin = new Thickness(0, 2, 3, 2) };
         _meters[group.Key] = meter;
         DockPanel.SetDock(meter, Dock.Right);
@@ -968,7 +1003,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     // ---- Track heads (as in Live: colour, name, numbered activator, solo; meter on the right edge) ----
 
-    private static TextBlock HeadName(string text) => new() { Text = text, FontSize = 12.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private static TextBlock HeadName(string text) => new() { Text = text, FontSize = 12.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
 
     private static TextBlock Detail(string text) => new() { Text = text, FontSize = 11, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis };
 
@@ -1122,7 +1157,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         laneName.DoubleTapped += (_, _) => _ = Rename(lane);       // as a MIDI track's name
         var head = HeadFrame(lane.Id, colour, PickColour, Controls(activator, solo, Arm(lane.Id, number)), laneName,
                              Line(detail, Volume(lane.Id, 1), PanBox(lane.Id)), null);
-        SelectOnPress(head, lane.Id);
+        SelectOnPress(head, lane.Id, laneName);
         head.ContextMenu = new ContextMenu
         {
             ItemsSource = new[]
@@ -1533,6 +1568,8 @@ public sealed class TimelinePanel : Grid, IDisposable
             case Avalonia.Input.Key.OemPlus or Avalonia.Input.Key.Add when !ctrl: _view.ZoomBy(1.5, PlayheadX()); return true;
             case Avalonia.Input.Key.OemMinus or Avalonia.Input.Key.Subtract when !ctrl: _view.ZoomBy(1 / 1.5, PlayheadX()); return true;
             case Avalonia.Input.Key.D0 or Avalonia.Input.Key.NumPad0 when !ctrl: _view.Fit(); return true;
+            case Avalonia.Input.Key.W when !ctrl: _view.Fit(); return true;
+            case Avalonia.Input.Key.H when !ctrl: FitHeights(); return true;
             case Avalonia.Input.Key.F when !ctrl: _view.Follow = !_view.Follow; Say($"Follow {(_view.Follow ? "on" : "off")}"); return true;
             case Avalonia.Input.Key.C when ctrl: Say(Editing.Copy()); return true;
             case Avalonia.Input.Key.X when ctrl: Say(Editing.Cut()); return true;
@@ -1605,7 +1642,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     // ---- Playhead ----------------------------------------------------------------------------
 
-    private double PlayheadTime()
+    internal double PlayheadTime()
     {
         if (!_clock.Playing) return _cursor();
         double t = _clock.Position + Stopwatch.GetElapsedTime(_clock.At).TotalSeconds;

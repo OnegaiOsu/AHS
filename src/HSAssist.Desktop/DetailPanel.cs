@@ -72,21 +72,35 @@ public sealed class DetailPanel : DockPanel
     }
 
     private bool _device, _timing;
+    /// <summary>The MIDI clip it showed last: it stays until another is selected, or another track.</summary>
+    private (string? Track, string? Clip) _clip;
     public bool ShowingDevice => _device;
     public bool ShowingTiming => _timing;
     /// <summary>Tab: between the selected lane's clip and its devices.</summary>
-    public void Toggle() => Show(!_device);
+    public void Toggle() => Show(IsVisible ? !_device : _device);
+
+    /// <summary>Asked to show something: the view opens when it is closed.</summary>
+    public event Action? Asked;
+
+    /// <summary>What it shows, as view.json keeps it.</summary>
+    public string View
+    {
+        get => _timing ? "timing" : _device ? "device" : "clip";
+        set => (_device, _timing) = (value == "device", value == "timing");
+    }
 
     public void Show(bool device)
     {
         _device = device;
         _timing = false;
+        Asked?.Invoke();
         Refresh();
     }
 
     public void ShowTiming()
     {
         _timing = true;
+        Asked?.Invoke();
         Refresh();
     }
 
@@ -101,7 +115,8 @@ public sealed class DetailPanel : DockPanel
     /// <summary>After the selected lane changed, or the project did.</summary>
     public void Refresh()
     {
-        Fill();
+        // Closed: nothing is built until it opens.
+        if (IsVisible) Fill(); else _body.Content = null;
         var roll = _body.Content as Midi.PianoRollView;
         _tools.Content = roll?.Tools;
         _readout.Content = roll?.Readout;
@@ -122,10 +137,13 @@ public sealed class DetailPanel : DockPanel
         if (p is not null && Midi.MidiStore.TrackOf(lane) is { } trackId && _studio.Midi.Track(trackId) is { } track)
         {
             _title.Text = track.Name;
+            var clip = ViewChoices.ClipToShow(track, _studio.Midi.Selected is { } s && s.Track == trackId ? s.Clip : null, _clip.Track == trackId ? _clip.Clip : null, _timeline().PlayheadTime());
+            _clip = (trackId, clip?.Id);
             _body.Content = _device ? new DeviceView(_studio, lane!, Refresh, _timeline)
-                : new Midi.PianoRollView(_studio, _studio.Midi, _timeline().Editing, trackId, _timeline().StartPoint, _timeline());
+                : new Midi.PianoRollView(_studio, _studio.Midi, _timeline().Editing, trackId, _timeline().StartPoint, _timeline(), clip);
             return;
         }
+        _clip = default;
         if (p is not null && lane == HSAssist.Server.Playback.MainTrack.Id)
         {
             _title.Text = "Main";

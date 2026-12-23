@@ -255,8 +255,8 @@ public static class Swatches
 /// <summary>
 /// How a project is being listened to and looked at, kept per project in view.json next to its
 /// refine.json (not an edit: not in the undo history): track heights (Alt+wheel, or drag a head's
-/// bottom edge), mutes and solos, which stems are on, the song without its drums, and which
-/// automation rows are open.
+/// bottom edge), mutes and solos, which stems are on, the song without its drums, which
+/// automation rows are open, and the detail view.
 /// </summary>
 public sealed class RowHeights
 {
@@ -282,6 +282,7 @@ public sealed class RowHeights
                 Armed = saved.Armed ?? [];
                 RecordKeys = saved.RecordKeys ?? [];
                 Key = saved.Key;
+                Detail = saved.Detail ?? new();
             }
         }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { }
@@ -291,7 +292,10 @@ public sealed class RowHeights
 
     private sealed record ViewFile(Dictionary<string, double>? Heights, List<string>? Muted = null, List<string>? Soloed = null,
                                    List<string>? StemsOn = null, List<string>? Automation = null, bool SongWithoutDrums = false, bool? ShowWaveforms = null,
-                                   List<string>? Armed = null, Dictionary<string, string>? RecordKeys = null, string? Key = null);
+                                   List<string>? Armed = null, Dictionary<string, string>? RecordKeys = null, string? Key = null, DetailState? Detail = null);
+
+    /// <summary>The detail view: open or not (a project that never said: closed), what it shows ("clip", "device" or "timing"), and its height once it was dragged.</summary>
+    public sealed record DetailState(bool Open = false, string View = "clip", double? Height = null);
 
     public List<string> Muted { get; set; } = [];
     public List<string> Soloed { get; set; } = [];
@@ -304,6 +308,7 @@ public sealed class RowHeights
     public List<string> Armed { get; set; } = [];
     public Dictionary<string, string> RecordKeys { get; set; } = [];
     public string? Key { get; set; }
+    public DetailState Detail { get; set; } = new();
 
     public double Of(string key, double fallback) => _heights.TryGetValue(key, out double h) ? h : fallback;
 
@@ -317,7 +322,7 @@ public sealed class RowHeights
     public void Save()
     {
         if (_path is null) return;
-        try { HSAssist.Core.IO.AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key), Json)); }
+        try { HSAssist.Core.IO.AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key, Detail), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

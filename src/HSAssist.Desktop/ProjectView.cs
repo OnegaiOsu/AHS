@@ -40,7 +40,7 @@ public sealed class ProjectView : Grid, IDisposable
         split.ResizeDirection = GridResizeDirection.Rows;
         Children.Add(split);
 
-        _detailRow = RowDefinitions[2];
+        (_split, _splitRow, _detailRow) = (split, RowDefinitions[1], RowDefinitions[2]);
         _browserColumn = ColumnDefinitions[0];
         Detail = new DetailPanel(studio, () => Timeline);
         SetColumn(Detail, 2);
@@ -50,18 +50,43 @@ public sealed class ProjectView : Grid, IDisposable
         // Another MIDI clip of the same track clicked: the piano roll opens that clip (it kept the first).
         _studio = studio;
         studio.Midi.SelectionChanged += OnClipSelected;
+        // As the project was left; a new one starts with the detail view closed.
+        Detail.View = Timeline.DetailState.View;
+        SetDetailOpen(Timeline.DetailState.Open);
+        Detail.Asked += () => { SetDetailOpen(true); KeepDetail(); };
+        Timeline.Editing.DetailAsked += device => { if (device is { } d) Detail.Show(d); else if (!Detail.IsVisible) Detail.Show(Detail.ShowingDevice); };
+        split.DragCompleted += (_, _) => { if (Detail.IsVisible) Timeline.DetailState = Timeline.DetailState with { Height = _detailRow.Height.Value }; };
         Detail.Refresh();
         // A window made lower takes from the detail view once the arrangement is at its least: its foot (the velocities) must not run out of the window.
         SizeChanged += (_, e) => _detailRow.MaxHeight = Math.Max(DetailMinimum, e.NewSize.Height - ArrangementMinimumHeight - 4);
-        // A tall window opens with a taller detail view: the piano roll shows twice the notes, and the arrangement keeps most of it.
-        void Roomy(object? sender, SizeChangedEventArgs e)
+        // Opened before the window's height was known: its height comes now.
+        void Sized(object? sender, SizeChangedEventArgs e)
         {
             if (e.NewSize.Height <= 0) return;
-            SizeChanged -= Roomy;
-            if (e.NewSize.Height >= 780 && _detailRow.Height.Value == DetailDefault) _detailRow.Height = _detailHeight = new GridLength(DetailTall);
+            SizeChanged -= Sized;
+            if (Detail.IsVisible) SetDetailOpen(true);
         }
-        SizeChanged += Roomy;
+        SizeChanged += Sized;
     }
+
+    /// <summary>The detail view open or closed: closed, the arrangement has all of the height.</summary>
+    private void SetDetailOpen(bool open)
+    {
+        _detailRow.MinHeight = open ? DetailMinimum : 0;
+        // As it was dragged; else by the window: in a tall one the piano roll shows twice the notes, and the arrangement keeps most of it.
+        if (!open) _detailRow.Height = new GridLength(0);
+        else if (_detailRow.Height.Value <= 0 || !Detail.IsVisible || !_sized)
+            _detailRow.Height = new GridLength(Math.Max(DetailMinimum, Timeline.DetailState.Height ?? (Bounds.Height >= 780 ? DetailTall : DetailDefault)));
+        _sized = Bounds.Height > 0;
+        _splitRow.Height = new GridLength(open ? 4 : 0);
+        _split.IsVisible = open;
+        Detail.IsVisible = open;
+    }
+
+    private bool _sized;
+
+    /// <summary>Whether the detail view is open and what it shows, kept with the project.</summary>
+    private void KeepDetail() => Timeline.DetailState = Timeline.DetailState with { Open = Detail.IsVisible, View = Detail.View };
 
     private readonly Studio _studio;
     private void OnClipSelected() { if (VisualRoot is not null) Detail.Refresh(); }
@@ -76,9 +101,10 @@ public sealed class ProjectView : Grid, IDisposable
     public BrowserPanel Browser { get; }
     public DetailPanel Detail { get; }
 
-    private readonly RowDefinition _detailRow;
+    private readonly RowDefinition _splitRow, _detailRow;
+    private readonly GridSplitter _split;
     private readonly ColumnDefinition _browserColumn;
-    private GridLength _browserWidth = new(270), _detailHeight = new(230);
+    private GridLength _browserWidth = new(270);
 
     /// <summary>Ctrl+Alt+B: the browser shown or hidden (its width is kept).</summary>
     public void ToggleBrowser()
@@ -91,29 +117,15 @@ public sealed class ProjectView : Grid, IDisposable
     }
 
     /// <summary>The app menu's Timing: the timing editor in the detail view (shown if it was hidden).</summary>
-    public void ShowTiming()
-    {
-        if (_detailRow.Height.Value <= 0) { _detailRow.MinHeight = DetailMinimum; _detailRow.Height = _detailHeight; }
-        Detail.IsVisible = true;
-        Detail.ShowTiming();
-    }
+    public void ShowTiming() => Detail.ShowTiming();
 
     /// <summary>Ctrl+Alt+3 / Ctrl+Alt+4: the clip or device view; again (already showing it) hides the detail view.</summary>
     public void ToggleDetail(bool device)
     {
-        bool shown = _detailRow.Height.Value > 0;
-        if (shown && Detail.ShowingDevice == device && !Detail.ShowingTiming)
-        {
-            _detailHeight = _detailRow.Height;
-            _detailRow.MinHeight = 0;
-            _detailRow.Height = new GridLength(0);
-            Detail.IsVisible = false;
-            return;
-        }
-        if (!shown) _detailRow.MinHeight = DetailMinimum;
-        _detailRow.Height = shown ? _detailRow.Height : _detailHeight;
-        Detail.IsVisible = true;
-        Detail.Show(device);
+        if (!Detail.IsVisible || Detail.ShowingDevice != device || Detail.ShowingTiming) { Detail.Show(device); return; }
+        SetDetailOpen(false);
+        KeepDetail();
+        Detail.Refresh();
     }
 
     private static GridSplitter Splitter(int column, int row, int rowSpan = 1)

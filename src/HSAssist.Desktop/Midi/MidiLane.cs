@@ -116,6 +116,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
             return;
         }
         Open(clip.Id);
+        if (e.ClickCount == 2) { _drag = null; e.Pointer.Capture(null); editing.AskDetail(false); return; }
         double x0 = view.X(clip.Start), x1 = view.X(clip.Start + clip.Length);
         string mode = x1 - x < Edge ? "end" : x - x0 < Edge ? "start" : "move";
         _drag = (mode, clip, x, t, false, clip, false);

@@ -80,6 +80,10 @@ public sealed class Editing(Studio studio, TimelineView view)
     }
     public event Action? LaneSelected;
 
+    /// <summary>The detail view is wanted for the selected track (a double-click): its devices, its clip, or null: what it showed last.</summary>
+    public event Action<bool?>? DetailAsked;
+    public void AskDetail(bool? device) => DetailAsked?.Invoke(device);
+
     /// <summary>
     /// Draw mode (B): a click on a lane adds or removes a hit, a drag places one on every grid cell it crosses. The one
     /// switch behind the key, the transport's button and the detail views' buttons: each shows it on <see cref="Changed"/>.

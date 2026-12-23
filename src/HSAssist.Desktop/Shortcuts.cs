@@ -43,7 +43,8 @@ public static class Shortcuts
             E("?", "This list", "case Key.OemQuestion when shift && !ctrl"),
         ]),
         ("View", [
-            E("+ / - / 0", "Zoom in, out, the whole song", "case Avalonia.Input.Key.OemPlus or Avalonia.Input.Key.Add when !ctrl", "case Avalonia.Input.Key.D0 or Avalonia.Input.Key.NumPad0 when !ctrl"),
+            E("+ / -", "Zoom in / out", "case Avalonia.Input.Key.OemPlus or Avalonia.Input.Key.Add when !ctrl"),
+            E("W / H", "The whole song in the width / every track in the height", "case Avalonia.Input.Key.W when !ctrl: _view.Fit()", "case Avalonia.Input.Key.H when !ctrl: FitHeights()"),
             E("Z / X", "Zoom to the selection, loop brace or section / back to the zoom before", "case Avalonia.Input.Key.Z when !ctrl: ZoomToSelection()", "case Avalonia.Input.Key.X when !ctrl"),
             E("Ctrl+wheel", "Zoom at the pointer", "e.KeyModifiers.HasFlag(KeyModifiers.Control)"),
             E("Shift+wheel (or sideways)", "Scroll the song; a plain wheel over the ruler scrolls it too, over the lanes it scrolls them", "e.KeyModifiers.HasFlag(KeyModifiers.Shift) || Math.Abs(e.Delta.X)"),
@@ -53,7 +54,7 @@ public static class Shortcuts
             E("A", "Show or hide the focused lane's (or Main's) automation row. While it shows, a knob turned in a plug-in's window comes up on it, and is recorded while the song plays", "case Avalonia.Input.Key.A when !ctrl"),
             E("Ctrl+Alt+B", "Show or hide the browser", "ctrl && alt && e.Key == Avalonia.Input.Key.B"),
             E("Ctrl+Alt+3 / Ctrl+Alt+4", "Show the clip view / the device view (again: hide the detail view); View > Timing opens the timing editor", "e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4"),
-            E("Tab", "Switch the detail view between clip and devices", "IsViewTab(e) && _content.Content is ProjectView"),
+            E("Tab", "Switch the detail view between clip and devices (closed: open it)", "IsViewTab(e) && _content.Content is ProjectView"),
             E("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI size", "case Key.OemPlus or Key.Add when ctrl: StepScale(1)", "case Key.D0 or Key.NumPad0 when ctrl: Scale(1)"),
         ]),
         ("Lanes and tracks", [
@@ -66,6 +67,7 @@ public static class Shortcuts
             E("Ctrl+G / Ctrl+Shift+G", "Group the selected tracks (audio and MIDI together) / ungroup", "case Avalonia.Input.Key.G when ctrl: GroupSelected()", "case Avalonia.Input.Key.G when ctrl && shift: UngroupSelected()"),
             E("Click a lane's number / colour strip", "Track on or off (mute) / its colour", "\"Track on/off\""),
             E("Double-click a name", "Rename the lane or MIDI track", "laneName.DoubleTapped"),
+            E("Double-click a MIDI clip, or a head beside its name", "Open the detail view (Ctrl+Alt+3 or 4 closes it)", "editing.AskDetail(false)", "Editing.AskDetail(key"),
             E("Double-click a volume or pan box", "Back to its default", "if (e.ClickCount == 2) { TakeOver(); Set(_default)"),
         ]),
         ("Hits and time", [

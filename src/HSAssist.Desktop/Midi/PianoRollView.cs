@@ -46,12 +46,11 @@ public sealed class PianoRollView : DockPanel
         return $"{n} bar{(n == "1" ? "" : "s")}";
     }
 
-    public PianoRollView(Studio studio, MidiStore store, Editing editing, string trackId, Func<double> startPoint, TimelinePanel? timeline = null)
+    public PianoRollView(Studio studio, MidiStore store, Editing editing, string trackId, Func<double> startPoint, TimelinePanel? timeline = null, MidiClip? clip = null)
     {
         (_studio, _store, _track) = (studio, store, trackId);
         var p = studio.Project!;
         var track = store.Track(trackId)!;
-        var clip = store.SelectedClip is { } c && store.Selected?.Track == trackId ? c : null;
         ClipId = clip?.Id;
         var scroll = new ScrollViewer { Content = _sections, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         _column = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = scroll };
@@ -78,7 +77,7 @@ public sealed class PianoRollView : DockPanel
             _sections.Children.Add(Section("Clip", null, Field("Plays", plays), Field("MIDI file", import, export)));
             Children.Add(new TextBlock
             {
-                Text = (track.Clips?.Count ?? 0) == 0 ? "No clips yet. Double-click the track to make one." : "Click a clip on the track to edit its notes.",
+                Text = "No clips yet. Double-click the track to make one.",
                 Foreground = Look.MutedBrush, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             });
             return;
