@@ -126,6 +126,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         Editing.Overlay = new StemOverlay(Redraw);
         Editing.Changed += OnEditingChanged;
         Editing.LaneSelected += Highlight;
+        Editing.PointsPicked += () => { foreach (var curve in _curves.Values) curve.InvalidateVisual(); };
         studio.Midi.Changed += Redraw;
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, _) => _braceFocus = false, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -284,7 +285,12 @@ public sealed class TimelinePanel : Grid, IDisposable
     {
         if (!Editing.AutomationShown.Contains(lane)) return (head(), track);
         var target = TargetOf(lane);
-        var overlay = _curves[lane] = new AutomationTrack(_studio, _view, Editing, lane, target) { Overlay = true };
+        var overlay = _curves[lane] = new AutomationTrack(_studio, _view, Editing, lane, target)
+        {
+            Overlay = true,
+            PointHeld = (file, time) => { if (target.DeviceKey is null) Links.Hold(AutomationFile.KeyOf(lane, target.Parameter), file, time); },
+            PointLeft = Links.LetGo,
+        };
         _automationHeads[lane] = new AutomationHead(_studio, this, lane, target, overlay);
         return (head(), new Panel { Children = { track, overlay } });
     }
@@ -1553,6 +1559,12 @@ public sealed class TimelinePanel : Grid, IDisposable
     public bool Key(KeyEventArgs e)
     {
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        // Automation points selected: Delete takes them, never what else is selected.
+        if (e.Key is Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back && Editing.PickedPoints is { } picked && _curves.GetValueOrDefault(picked.Lane)?.DeletePicked() is > 0 and var gone)
+        {
+            Say($"Deleted {gone} automation point{(gone == 1 ? "" : "s")}.");
+            return true;
+        }
         // A MIDI track selected: its selected clip takes the editing keys.
         if (Editing.Selection is null && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
         if (_braceFocus && e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right or Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
@@ -1587,7 +1599,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             case Avalonia.Input.Key.G when !ctrl:
                 SetWaveformsShown(!Editing.Overlay!.Shown);
                 return true;
-            case Avalonia.Input.Key.Escape: Editing.Select(null, null); return true;
+            case Avalonia.Input.Key.Escape: Editing.Select(null, null); Editing.PickedPoints = null; return true;
             case Avalonia.Input.Key.L when ctrl && shift: Editing.SelectLoop(); return true;
             case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection(_cursor()); return true;
             case Avalonia.Input.Key.D1 or Avalonia.Input.Key.D2 or Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4 or Avalonia.Input.Key.D5 when ctrl:

@@ -54,7 +54,8 @@ public sealed class AutomationTarget
 
 /// <summary>
 /// An automation lane under a track (A shows them): the curve on the same timeline as the hits. Click
-/// adds a point (on the grid), drag moves it, Shift+drag draws, right-click opens its menu (edit its value,
+/// adds a point (on the grid), drag moves it (Shift: in fine steps), Shift+drag on empty space draws, Ctrl+drag there selects
+/// points, which then move together, right-click opens its menu (edit its value,
 /// delete it), double-click switches a point between a step and a slide. The dots are the value each hit takes, rounded to
 /// the curve's step. Saved to automation.json at once (live playback follows it).
 /// </summary>
@@ -68,6 +69,21 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     private int _drag = -1;
     private bool _drawing;
+    /// <summary>A drag of points: the curve as it was, which of them move, where the hand is and where it has brought them (Shift: slower).</summary>
+    private (List<AutomationPoint> Points, HashSet<int> Moved, Point Hand, Point Start, Point Now, bool New)? _move;
+    /// <summary>Ctrl+drag over empty space: the range selected, in pixels.</summary>
+    private (double From, double To)? _band;
+    /// <summary>The point under the pointer or in the hand, whose value shows beside it.</summary>
+    private AutomationPoint? _label;
+
+    /// <summary>A point is dragged: the curve in the hand and the point's time (the head's box shows its value), and the drag's end.</summary>
+    public Action<AutomationFile, double>? PointHeld { get; init; }
+    public Action? PointLeft { get; init; }
+
+    /// <summary>The value shown beside the pointer now (the checks).</summary>
+    internal string? Label => _label is { } p && studio.Project is { } open ? $"{TextOf(p.Value)}   {ViewChoices.BarText(open.Grid, p.Time)}" : null;
+
+    private HashSet<int> Picked(List<AutomationPoint> points) => editing.PickedPoints?.In(lane, target.Id, points) ?? [];
     /// <summary>The automation while a point is dragged: kept in memory, handed to the engine, written once on release.</summary>
     private AutomationFile? _dragFile;
 
@@ -122,7 +138,10 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     private void EndDrag()
     {
         _drag = -1;
-        if (_dragFile is not { } file) return;
+        _move = null;
+        _band = null;
+        PointLeft?.Invoke();
+        if (_dragFile is not { } file) { InvalidateVisual(); return; }
         _dragFile = null;
         if (studio.Project is { } p)
         {
@@ -166,6 +185,10 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (name is not null && target.Knobs.GetValueOrDefault(target.DeviceKey!) is { } turned && (recording || points.Count == 0))
             name += $"  {AutomationMenu.Text(target.Parameter, AutomationMenu.NativeOf(Chains.Read(p).Of(lane), target.DeviceKey), true, turned.Value)}";
         var parameter = target.Parameter;
+        var picked = Picked(points);
+        var band = _band;
+        string? label = recording ? null : Label;
+        var at = _label;
         return (c, w, h) =>
         {
             if (Overlay)
@@ -205,6 +228,9 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
                 // A recorded curve's points lie close together: small, or they hide the line.
                 bool close = i > 0 && x - X(points[i - 1].Time) is > 0 and < 10 || i < points.Count - 1 && X(points[i + 1].Time) - x is > 0 and < 10;
                 float r = close ? 2 : 4;
+                bool own = picked.Contains(i);
+                if (own) r += 1.5f;
+                dot.Color = own ? Paints.Ink : Paints.Accent;
                 if (pt.Hold) c.DrawRect(x - r, Y(pt.Value) - r, 2 * r, 2 * r, dot);
                 else c.DrawCircle(x, Y(pt.Value), r, dot);
             }
@@ -223,6 +249,23 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
                 double v = device ? curve.DeviceAt(t, def) : AutomationFile.Quantise(curve.At(t, def), step, parameter);
                 c.DrawRect((float)Math.Round(x) - 1, (float)Math.Round(Y(v)) - 1, 3, 3, value);
             }
+            if (band is { } b)
+            {
+                using var over = new SKPaint { Color = Paints.Ink.WithAlpha(40) };
+                c.DrawRect((float)Math.Min(b.From, b.To), 0, (float)Math.Abs(b.To - b.From), h, over);
+            }
+            if (label is not null && at is { } point)
+            {
+                // Beside the point, over it when there is room; at the right edge on its other side.
+                float wide = Paints.Small.MeasureText(label) + 10, x = X(point.Time) + 9, y = Math.Clamp(Y(point.Value) - 19, 1, Math.Max(1, h - 17));
+                if (x + wide > w - 2) x = Math.Max(2, X(point.Time) - 9 - wide);
+                using var box = new SKPaint { Color = Paints.Bg.WithAlpha(235) };
+                using var edge = new SKPaint { Color = Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+                using var words = new SKPaint { Color = Paints.Ink, IsAntialias = true };
+                c.DrawRect(x, y, wide, 16, box);
+                c.DrawRect(x + 0.5f, y + 0.5f, wide - 1, 15, edge);
+                c.DrawText(label, x + 5, y + 12, Paints.Small, words);
+            }
         };
     }
 
@@ -230,8 +273,11 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     {
         double h = Bounds.Height;
         double value = Math.Clamp(min + (h - 6 - p.Y) / (h - 12) * (max - min), min, max);
-        return (Math.Max(0, editing.SnapTime(view.Time(p.X))), value);
+        return (Math.Clamp(editing.SnapTime(view.Time(p.X)), 0, view.Duration), value);
     }
+
+    /// <summary>Where a point is drawn.</summary>
+    private Point Spot(AutomationPoint p, double min, double max) => new(view.X(p.Time), Bounds.Height - 6 - (p.Value - min) / (max - min) * (Bounds.Height - 12));
 
     private int PointAt(List<AutomationPoint> points, Point at, double min, double max)
     {
@@ -255,7 +301,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         }
         if (!props.IsLeftButtonPressed) return;
         if (e.ClickCount != 2) e.Pointer.Capture(this);
-        Press(at, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        Press(at, e.ClickCount, e.KeyModifiers.HasFlag(KeyModifiers.Shift), e.KeyModifiers.HasFlag(KeyModifiers.Control));
     }
 
     /// <summary>The point pressed on and not moved yet: let go like that, it is deleted (as in Live). And the one a click just deleted.</summary>
@@ -266,8 +312,10 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     /// The left button goes down: on a point, it is picked up (or, on a double-click, holds its value until the next one or no longer);
     /// elsewhere a point is made.
     /// </summary>
-    internal void Press(Point at, int clicks, bool draw = false)
+    internal void Press(Point at, int clicks, bool draw = false, bool pick = false)
     {
+        _move = null;
+        _band = null;
         var loaded = AutomationFile.Load(FilePath);
         var (points, _, min, max, _) = Curve(loaded);
         var clicked = _clicked;
@@ -277,7 +325,19 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (clicks == 2 && clicked is { } back) points.Insert(points.FindLastIndex(pt => pt.Time < back.Time) + 1, back);
         int hit = clicks == 2 && clicked is { } known ? points.IndexOf(known) : PointAt(points, at, min, max);
         if (clicks == 2 && hit >= 0) { points[hit] = points[hit] with { Hold = !points[hit].Hold }; Save(points); return; }
-        if (hit >= 0) { _drag = hit; _drawing = false; _dragFile = loaded; _pressed = clicks == 1 ? at : null; return; }
+        if (hit >= 0)
+        {
+            _drag = hit;
+            _drawing = false;
+            _dragFile = loaded;
+            _pressed = clicks == 1 ? at : null;
+            // One of several selected points takes them all along; any other moves alone.
+            var spot = Spot(points[hit], min, max);
+            _move = (points, Picked(points) is { } all && all.Contains(hit) ? all : [hit], at, spot, spot, false);
+            return;
+        }
+        if (pick) { _band = (at.X, at.X); return; }
+        editing.PickedPoints = null;
         var (t, v) = At(at, min, max);
         points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6);
         // Inserted in time order, after any point at the same time (a stable order: points that share
@@ -287,6 +347,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         _drag = insert;
         _drawing = draw;
         _dragFile = loaded;
+        _move = (points, [insert], at, at, at, true);
+        _label = points[insert];
         Save(points);
     }
 
@@ -350,25 +412,80 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        Drag(e.GetPosition(this));
+        Drag(e.GetPosition(this), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
     }
 
-    internal void Drag(Point at)
+    protected override void OnPointerExited(PointerEventArgs e)
     {
-        if (_drag < 0 || studio.Project is null) return;
+        base.OnPointerExited(e);
+        if (_drag < 0) Point(null);
+    }
+
+    private void Point(AutomationPoint? point)
+    {
+        if (_label == point) return;
+        _label = point;
+        InvalidateVisual();
+    }
+
+    /// <summary>The selected points of the shown curve deleted, as one step; how many.</summary>
+    internal int DeletePicked()
+    {
+        if (studio.Project is null || !target.Shows || _drag >= 0) return 0;
+        var points = Curve(AutomationFile.Load(FilePath)).Points;
+        var picked = Picked(points);
+        if (picked.Count == 0) return 0;
+        studio.History.Commit();
+        editing.PickedPoints = null;
+        _label = null;
+        Save([.. points.Where((_, i) => !picked.Contains(i))]);
+        return picked.Count;
+    }
+
+    /// <summary>The pointer moved: a point in the hand goes with it, <paramref name="fine"/> (Shift) a tenth as far; else the point under it shows its value.</summary>
+    internal void Drag(Point at, bool fine = false)
+    {
+        if (studio.Project is null) return;
+        if (_band is { } b) { _band = (b.From, at.X); InvalidateVisual(); return; }
+        if (_drag < 0)
+        {
+            var (now, _, low, high, _) = Curve(AutomationFile.Shared(FilePath));
+            int over = target.Shows ? PointAt(now, at, low, high) : -1;
+            Point(over < 0 ? null : now[over]);
+            return;
+        }
         // A hand that shakes a little while it clicks does not move the point.
         if (_pressed is { } from && Math.Abs(at.X - from.X) <= 3 && Math.Abs(at.Y - from.Y) <= 3) return;
+        // The move is a step of its own: what was changed before it is settled first.
+        if (_pressed is not null) studio.History.Commit();
         _pressed = null;
         var (points, _, min, max, _) = Curve(_dragFile ?? AutomationFile.Shared(FilePath));
-        var (t, v) = At(at, min, max);
-        if (_drawing) { points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6); points.Add(new AutomationPoint(t, v)); Save(points); return; }
-        if (_drag >= points.Count) return;
-        // As in Live: a point moves between its neighbours and never past them, so points sharing a
+        if (_drawing)
+        {
+            var (t, v) = At(at, min, max);
+            points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6);
+            var drawn = new AutomationPoint(t, v);
+            points.Add(drawn);
+            _label = drawn;
+            Save(points);
+            PointHeld?.Invoke(_dragFile!, t);
+            return;
+        }
+        if (_move is not { } m || _drag >= m.Points.Count) return;
+        m.Now += (at - m.Hand) * (fine ? PointEdits.Fine : 1);
+        m.Hand = at;
+        _move = m;
+        var held = m.Points[_drag];
+        var (time, wanted) = At(m.Now, min, max);
+        // Straight up or down, a point keeps its time, on the grid or off it.
+        if (!m.New && Math.Abs(m.Now.X - m.Start.X) <= 3) time = held.Time;
+        // As in Live: points move between their neighbours and never past them, so points sharing a
         // time (a vertical step) keep their order instead of swapping on every move.
-        double earliest = _drag > 0 ? points[_drag - 1].Time : 0;
-        double latest = _drag < points.Count - 1 ? points[_drag + 1].Time : double.MaxValue;
-        points[_drag] = points[_drag] with { Time = Math.Clamp(t, earliest, latest), Value = v };
-        Save(points);
+        var next = PointEdits.Move(m.Points, m.Moved, time - held.Time, wanted - held.Value, min, max, view.Duration);
+        if (m.Moved.Count > 1) editing.PickedPoints = new PointPick(lane, target.Id, [.. m.Moved.Select(i => next[i])]);
+        _label = next[_drag];
+        Save(next);
+        PointHeld?.Invoke(_dragFile!, next[_drag].Time);
     }
 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
@@ -379,9 +496,23 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
 
     internal void Release()
     {
+        if (_band is { } band)
+        {
+            _band = null;
+            var there = PointEdits.Between(Curve(AutomationFile.Shared(FilePath)).Points, view.Time(band.From), view.Time(band.To));
+            if (Math.Abs(band.To - band.From) < 4 || there.Count == 0) { editing.PickedPoints = null; InvalidateVisual(); return; }
+            // The points are what the keys are for now: nothing else stays selected.
+            editing.Select(null, null);
+            studio.Midi.Selected = null;
+            editing.SelectedLane = lane;
+            editing.PickedPoints = new PointPick(lane, target.Id, there);
+            studio.Say($"{there.Count} automation point{(there.Count == 1 ? "" : "s")} selected.", info: true);
+            InvalidateVisual();
+            return;
+        }
         if (_pressed is null || _drag < 0) { EndDrag(); return; }
         (_pressed, int at) = (null, _drag);
-        (_drag, _dragFile) = (-1, null);
+        (_drag, _dragFile, _move, _label) = (-1, null, null, null);
         var points = Curve(AutomationFile.Shared(FilePath)).Points;
         if (at >= points.Count) return;
         _clicked = points[at];

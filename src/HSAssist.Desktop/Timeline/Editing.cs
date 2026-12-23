@@ -40,6 +40,7 @@ public sealed class Editing(Studio studio, TimelineView view)
         {
             if (_selectedLane == value && _picked.Count == 0) return;
             _picked.Clear();
+            if (_selectedLane != value) PickedPoints = null;
             _selectedLane = value;
             LaneSelected?.Invoke();
         }
@@ -192,11 +193,21 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     // ---- Selection ---------------------------------------------------------------------------
 
+    /// <summary>Automation points selected on the selected lane's curve (Ctrl+drag): Delete takes them and nothing else.</summary>
+    public PointPick? PickedPoints
+    {
+        get => _pickedPoints;
+        set { if (_pickedPoints == value) return; _pickedPoints = value; PointsPicked?.Invoke(); }
+    }
+    private PointPick? _pickedPoints;
+    public event Action? PointsPicked;
+
     public void Select(Span? span, IReadOnlyList<string>? lanes)
     {
         Selection = span is { Length: > 0.001 } s ? s : null;
         SelectionLanes = Selection is null ? null : lanes;
         _selectedHit = null;
+        if (Selection is not null) PickedPoints = null;
         Changed?.Invoke();
     }
 

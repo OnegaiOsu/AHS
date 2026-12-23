@@ -380,12 +380,29 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
         box.ContextMenu = menu;
     }
 
+    private Link? _held;
+    private double _heldValue;
+
+    /// <summary>A point of its curve is being dragged: the control shows the value there, playing or not, until <see cref="LetGo"/>.</summary>
+    public void Hold(string key, AutomationFile file, double time)
+    {
+        if (_links.FirstOrDefault(l => l.Key == key) is not { Box.Automation: DragBox.Automated.On } link || link.ValueAt(file, time) is not { } v) return;
+        if (_held != link) (_held, _heldValue) = (link, link.Box.Value);
+        link.Box.Show(v);
+    }
+
+    public void LetGo()
+    {
+        if (_held is { } link) link.Box.Show(_heldValue);
+        _held = null;
+    }
+
     /// <summary>While playing: each followed control shows the value it plays now.</summary>
     public void Follow(double time)
     {
         if (_links.Count == 0 || studio.Project is null) return;
         var file = File();
         foreach (var link in _links)
-            if (link.Box.Automation == DragBox.Automated.On && link.ValueAt(file, time) is { } v) link.Box.Show(v);
+            if (link != _held && link.Box.Automation == DragBox.Automated.On && link.ValueAt(file, time) is { } v) link.Box.Show(v);
     }
 }

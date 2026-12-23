@@ -461,7 +461,7 @@ public sealed class MainWindow : Window
             case Key.OemPlus or Key.Add when ctrl: StepScale(1); break;
             case Key.OemMinus or Key.Subtract when ctrl: StepScale(-1); break;
             case Key.D0 or Key.NumPad0 when ctrl: Scale(1); break;
-            case Key.Escape when _studio.Project is not null && _studio.PlayingOrStarting && _content.Content is ProjectView { Timeline.Editing.Selection: null }: _studio.Stop(); break;
+            case Key.Escape when _studio.Project is not null && _studio.PlayingOrStarting && _content.Content is ProjectView { Timeline.Editing: { Selection: null, PickedPoints: null } }: _studio.Stop(); break;
             case Key.O when ctrl: ShowOpenScreen(); break;
             default:
                 if (_content.Content is ProjectView view && view.Key(e)) break;
