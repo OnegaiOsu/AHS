@@ -117,8 +117,10 @@ public sealed class ExportDialog : Window
     /// <summary>The last dry run's files that are panned or wide (cached by the folder's time).</summary>
     private static (string Folder, DateTime Time, (int Panned, int Total, bool WasMono) Result)? _stereo;
 
-    private static (int Panned, int Total, bool WasMono) StereoFiles(string folder)
+    /// <summary>Null: a write has emptied the folder since, and they were not looked at before.</summary>
+    private static (int Panned, int Total, bool WasMono)? StereoFiles(string folder)
     {
+        if (!Directory.Exists(folder)) return _stereo is { } last && last.Folder == folder ? last.Result : null;
         var time = Directory.GetLastWriteTimeUtc(folder);
         if (_stereo is { } c && c.Folder == folder && c.Time == time) return c.Result;
         int panned = 0, total = 0, stereo = 0;
@@ -136,6 +138,26 @@ public sealed class ExportDialog : Window
         var result = (panned, total, total > 0 && stereo == 0);
         _stereo = (folder, time, result);
         return result;
+    }
+
+    private static string StagedSounds(ProjectSession p) => Path.Combine(OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
+
+    /// <summary>The last dry run's files by length, rate, channels and size (cached by the folder's time; kept when a write empties it).</summary>
+    private static (string Folder, DateTime Time, List<(double Seconds, int Rate, int Channels, long Bytes)> Files)? _measured;
+
+    private static List<(double Seconds, int Rate, int Channels, long Bytes)>? MeasuredFiles(string folder)
+    {
+        if (!Directory.Exists(folder)) return _measured is { } last && last.Folder == folder ? last.Files : null;
+        var time = Directory.GetLastWriteTimeUtc(folder);
+        if (_measured is { } known && known.Folder == folder && known.Time == time) return known.Files;
+        var files = new List<(double, int, int, long)>();
+        foreach (string file in Directory.EnumerateFiles(folder).Where(x => new[] { ".wav", ".mp3", ".ogg" }.Contains(Path.GetExtension(x).ToLowerInvariant())))
+        {
+            try { var (seconds, rate, channels) = Measure(file); files.Add((seconds, rate, channels, new FileInfo(file).Length)); }
+            catch (Exception e) when (e is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException) { }
+        }
+        _measured = (folder, time, files);
+        return files;
     }
 
     /// <summary>A sample file's length, rate and channels (WAV and MP3 by their header; OGG decoded).</summary>
@@ -318,28 +340,16 @@ public sealed class ExportDialog : Window
             var picked = Picked();
             kbps.IsVisible = picked.Kind == "mp3";
             quality.IsVisible = picked.Kind == "ogg";
-            string staged = Path.Combine(OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
-            if (!Directory.Exists(staged)) { estimate.Text = "Estimated size: after a dry run"; return; }
-            long now = 0, then = 0;
-            int files = 0;
-            foreach (string file in Directory.EnumerateFiles(staged).Where(x => new[] { ".wav", ".mp3", ".ogg" }.Contains(Path.GetExtension(x).ToLowerInvariant())))
-            {
-                try
-                {
-                    var (seconds, rate, channels) = Measure(file);
-                    now += new FileInfo(file).Length;
-                    then += picked.EstimateBytes(seconds, rate, channels);
-                    files++;
-                }
-                catch (Exception e) when (e is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException) { }
-            }
-            estimate.Text = $"About {then / 1048576.0:0.0} MB in {files} files (last dry run: {now / 1048576.0:0.0} MB)";
+            string staged = StagedSounds(p);
+            if (MeasuredFiles(staged) is not { } measured) { estimate.Text = "Estimated size: after a dry run"; return; }
+            double then = measured.Sum(m => (double)picked.EstimateBytes(m.Seconds, m.Rate, m.Channels));
+            estimate.Text = $"About {then / 1048576.0:0.0} MB in {measured.Count} files (last dry run: {measured.Sum(m => m.Bytes) / 1048576.0:0.0} MB)";
             // Mono centres every file: what the last dry run has panned or wide is lost (osu! still
             // pans each hitsound by the object's place on the playfield, in mono and stereo alike).
             if (picked.Mono)
             {
-                var (panned, total, wasMono) = StereoFiles(staged);
-                if (wasMono) estimate.Text += "\nMono: the last dry run was mono, so its pans can't be checked; dry run in stereo to see what mono would centre.";
+                if (StereoFiles(staged) is not var (panned, total, wasMono)) estimate.Text += "\nMono centres files that are panned or wide: a dry run shows how many.";
+                else if (wasMono) estimate.Text += "\nMono: the last dry run was mono, so its pans can't be checked; dry run in stereo to see what mono would centre.";
                 else if (panned > 0) estimate.Text += $"\nMono centres {panned} of {total} files that are panned or wide (lane pan, pan automation, stereo devices or samples). Untick Mono to keep them.";
                 else estimate.Text += "\nMono loses nothing here: no file of the last dry run is panned or wide.";
             }
@@ -476,6 +486,9 @@ public sealed class ExportDialog : Window
         _report.Children.Add(Head("Written", Look.InkBrush, show, back));
         _report.Children.Add(Line($"{done.Created} new, {done.Replaced} replaced, {done.Removed} removed{(_summary is { } s ? $"  ·  {s.OnObjects:N0} hits on objects  ·  {s.Dropped:N0} dropped" : "")}", Look.InkBrush, 13));
         _report.Children.Add(Look.Dim("Reload the map in the osu! editor to hear it.", 12));
+        if (_cleaned is not { } c) return;
+        var went = new[] { (c.Sounds, "rendered sound"), (c.Backups, "older backup") }.Where(x => x.Item1 > 0).Select(x => $"{x.Item1:N0} {x.Item2}{(x.Item1 == 1 ? "" : "s")}");
+        _report.Children.Add(Look.Dim($"Cleaned up {string.Join(" and ", went)} that nothing needs any more: {ExportSummary.Size(c.Bytes)}.", 12));
     }
 
     private void Restore(string backup)
@@ -561,8 +574,9 @@ public sealed class ExportDialog : Window
             var result = _studio.History.Aside(() => OsuEndpoints.Write(P));
             _studio.Changed();      // lanes may play the project's own copies of their samples now
             _studio.Say($"Written: {result.Created} new, {result.Replaced} replaced, {result.Removed} removed.", info: true, reveal: result.BackupFolder);
-            _written = result;
+            (_written, _cleaned) = (result, null);
             ShowResult(Result.Written);
+            CleanUp(P, _plan!.Options.MapsetFolder);
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException)
         {
@@ -571,5 +585,16 @@ public sealed class ExportDialog : Window
             ShowResult(Result.Stopped);
         }
         Shell.Flash(this);
+    }
+
+    private OsuEndpoints.Cleaned? _cleaned;
+
+    /// <summary>What the write left behind that nothing needs, beside the window; the strip says what went.</summary>
+    private async void CleanUp(ProjectSession p, string mapset)
+    {
+        var cleaned = await Task.Run(() => OsuEndpoints.CleanUp(p, mapset));
+        if (_result != Result.Written || cleaned is { Backups: 0, Sounds: 0 }) return;
+        _cleaned = cleaned;
+        Build();
     }
 }

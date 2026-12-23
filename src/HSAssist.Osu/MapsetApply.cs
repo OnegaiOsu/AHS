@@ -88,7 +88,7 @@ public sealed record DifficultyPlan(
 /// <summary>One file the write step creates, replaces or removes in the mapset folder.</summary>
 /// <param name="Name">File name in the mapset folder.</param>
 /// <param name="Action">"new", "replace" or "remove".</param>
-/// <param name="Kind">"difficulty", "sample", "tick sample" or "preview".</param>
+/// <param name="Kind">"difficulty", "sample", "tick sample", "preview" or "old sample" (one of an earlier export that nothing plays any more).</param>
 /// <param name="Source">The staged file that is copied in (null for a removal).</param>
 public sealed record PlannedFile(string Name, string Action, string Kind, string? Source);
 
@@ -110,7 +110,13 @@ public sealed record ApplyPlan(
 /// <summary>A finished write, and where its backup is.</summary>
 public sealed record WriteResult(string BackupFolder, int Created, int Replaced, int Removed);
 
-/// <summary>A backup of one write: restoring it puts the mapset back as it was before.</summary>
+/// <summary>
+/// A backup of one write: restoring it puts the mapset back as it was before. The three lists after its first ones are what
+/// <see cref="ExportLedger"/> reads (null: written before they were kept).
+/// </summary>
+/// <param name="Known">What the app last wrote under each name still in the mapset after this write, as hashes.</param>
+/// <param name="Made">The files in the mapset after this write that the app made there.</param>
+/// <param name="Ours">The backed up files whose content the app itself had written.</param>
 public sealed record BackupManifest(
     string MapsetFolder,
     DateTime Time,
@@ -118,7 +124,10 @@ public sealed record BackupManifest(
     List<string> Replaced,
     List<string> Removed,
     bool Complete,
-    bool Restored);
+    bool Restored,
+    Dictionary<string, string>? Known = null,
+    List<string>? Made = null,
+    List<string>? Ours = null);
 
 /// <summary>
 /// Applies HSAssist's hitsounds to a mapset in two steps. <see cref="Plan"/> runs everything on
@@ -219,6 +228,7 @@ public static class MapsetApply
         var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
         var files = PlanFiles(options.MapsetFolder, difficulties, difficultyFolder, export, hitsoundFolder, tickFiles, tickFolder, preview);
+        files.AddRange(OldSamples(options.MapsetFolder, options.WorkFolder, files).Select(name => new PlannedFile(name, "remove", "old sample", null)));
         var allWarnings = Warn(options, export, check, difficulties, files, warnings, preview is not null && PreviewNameTaken(options.MapsetFolder, preview));
         cancel.ThrowIfCancellationRequested();
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
@@ -379,6 +389,25 @@ public static class MapsetApply
         return files;
     }
 
+    /// <summary>
+    /// Samples of earlier exports that nothing plays once <paramref name="files"/> are written: the app made them, they still
+    /// have what it wrote, and no difficulty or storyboard of the mapset asks for them. When a file cannot be read, none.
+    /// </summary>
+    private static List<string> OldSamples(string mapset, string workFolder, IReadOnlyList<PlannedFile> files)
+    {
+        try
+        {
+            var ledger = ExportLedger.Of(workFolder, mapset);
+            var planned = files.Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var candidates = ledger.Made.Where(n => !planned.Contains(n) && OsuFiles.SampleFormats.Contains(Path.GetExtension(n).ToLowerInvariant()) && File.Exists(Path.Combine(mapset, n))).ToList();
+            if (candidates.Count == 0) return [];
+            var use = SampleUse.Of(mapset, files.Where(f => Path.GetExtension(f.Name).Equals(".osu", StringComparison.OrdinalIgnoreCase))
+                .ToDictionary(f => f.Name, f => f.Source, StringComparer.OrdinalIgnoreCase));
+            return [.. candidates.Where(n => !use.Uses(n) && ledger.IsOurs(mapset, n)).Order(StringComparer.OrdinalIgnoreCase)];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
+    }
+
     /// <summary>The mapset already has a difficulty under the preview's file name that is not one of ours.</summary>
     private static bool PreviewNameTaken(string mapset, PreviewExportResult preview)
     {
@@ -435,21 +464,38 @@ public static class MapsetApply
         foreach (var file in plan.Files.Where(f => f.Source is not null && !File.Exists(f.Source)))
             throw new FileNotFoundException("A staged file is missing; run the dry run again.", file.Source);
         if (plan.Files.Count == 0) throw new InvalidOperationException("Nothing to write.");
+        // The old samples as they are now: one that was changed or came into use since the dry run stays.
+        var ledger = ExportLedger.Of(plan.Options.WorkFolder, mapset);
+        var old = OldSamples(mapset, plan.Options.WorkFolder, [.. plan.Files.Where(f => f.Kind != "old sample")]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        plan = plan with { Files = [.. plan.Files.Where(f => f.Kind != "old sample" || old.Contains(f.Name))] };
 
-        string backup = Path.Combine(plan.Options.WorkFolder, "backups", DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
+        string backup = NewBackupFolder(plan.Options.WorkFolder);
         string saved = Path.Combine(backup, "files");
         Directory.CreateDirectory(saved);
-        var manifest = new BackupManifest(mapset, DateTime.Now, [], [], [], Complete: false, Restored: false);
+        var manifest = new BackupManifest(mapset, DateTime.Now, [], [], [], Complete: false, Restored: false, Ours: []);
 
         foreach (var file in plan.Files)
         {
             string target = Path.Combine(mapset, file.Name);
             bool exists = File.Exists(target);
-            if (exists) File.Copy(target, Path.Combine(saved, file.Name), overwrite: true);
+            if (exists)
+            {
+                File.Copy(target, Path.Combine(saved, file.Name), overwrite: true);
+                if (ledger.Known.TryGetValue(file.Name, out string? wrote) && ExportLedger.HashOf(Path.Combine(saved, file.Name)) == wrote) manifest.Ours!.Add(file.Name);
+            }
             if (file.Action == "remove") { if (exists) manifest.Removed.Add(file.Name); }
             else if (exists) manifest.Replaced.Add(file.Name);
             else manifest.Created.Add(file.Name);
+            if (file.Action == "remove") { ledger.Known.Remove(file.Name); ledger.Made.Remove(file.Name); }
+            else
+            {
+                if (ExportLedger.HashOf(file.Source!) is { } hash) ledger.Known[file.Name] = hash; else ledger.Known.Remove(file.Name);
+                if (!exists) ledger.Made.Add(file.Name);
+            }
         }
+        // What went from the mapset by another hand is not the app's any more.
+        ledger.Made.RemoveWhere(n => !manifest.Created.Contains(n) && !File.Exists(Path.Combine(mapset, n)));
+        manifest = manifest with { Known = ledger.Known, Made = [.. ledger.Made.Order(StringComparer.OrdinalIgnoreCase)] };
         SaveManifest(backup, manifest);
 
         foreach (var file in plan.Files)
@@ -466,6 +512,39 @@ public static class MapsetApply
         return new WriteResult(backup, manifest.Created.Count, manifest.Replaced.Count, manifest.Removed.Count);
     }
 
+    /// <summary>
+    /// After a write that went through: empties the staging folder and deletes the backups between the mapset's first one and its
+    /// last two (see <see cref="ExportLedger.Prune"/>). Never fails: what cannot be deleted stays. Returns how many backups went.
+    /// </summary>
+    /// <param name="workFolder">The project's osu folder.</param>
+    /// <param name="mapset">The mapset that was written.</param>
+    /// <param name="inUse">Files the project plays: a backup that holds one stays.</param>
+    public static (int Backups, long Bytes) CleanUp(string workFolder, string mapset, IReadOnlyCollection<string> inUse)
+    {
+        long bytes = 0;
+        try
+        {
+            string staging = Path.Combine(workFolder, "staging");
+            if (Directory.Exists(staging))
+            {
+                bytes = new DirectoryInfo(staging).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+                Directory.Delete(staging, recursive: true);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { bytes = 0; /* the next dry run clears it */ }
+        try { var (count, size) = ExportLedger.Prune(workFolder, mapset, inUse); return (count, bytes + size); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (0, bytes); }
+    }
+
+    /// <summary>A folder of its own for each write, also for two in one second.</summary>
+    private static string NewBackupFolder(string workFolder)
+    {
+        string name = Path.Combine(workFolder, "backups", DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture));
+        string folder = name;
+        for (int n = 2; Directory.Exists(folder); n++) folder = $"{name}-{n}";
+        return folder;
+    }
+
     /// <summary>Puts the mapset back as it was before the write that made <paramref name="backupFolder"/>.</summary>
     public static BackupManifest Restore(string backupFolder)
     {
@@ -480,16 +559,28 @@ public static class MapsetApply
         return restored;
     }
 
-    /// <summary>The backups of a project, newest first.</summary>
-    public static IReadOnlyList<(string Folder, BackupManifest Manifest)> Backups(string workFolder)
+    /// <summary>The backups of a project, newest first (one whose list cannot be read is left out).</summary>
+    public static IReadOnlyList<(string Folder, BackupManifest Manifest)> Backups(string workFolder) => Backups(workFolder, out _);
+
+    /// <param name="workFolder">The project's osu folder.</param>
+    /// <param name="readable">False when a backup has no list, or one that cannot be read.</param>
+    internal static IReadOnlyList<(string Folder, BackupManifest Manifest)> Backups(string workFolder, out bool readable)
     {
+        readable = true;
         string root = Path.Combine(workFolder, "backups");
         if (!Directory.Exists(root)) return [];
-        return Directory.EnumerateDirectories(root)
-            .Where(d => File.Exists(Path.Combine(d, "manifest.json")))
-            .Select(d => (d, ReadManifest(d)))
-            .OrderByDescending(b => b.Item2.Time)
-            .ToList();
+        var found = new List<(string Folder, BackupManifest Manifest)>();
+        foreach (string folder in Directory.EnumerateDirectories(root).Where(d => !ExportLedger.IsLeftover(d)))
+        {
+            try
+            {
+                var manifest = ReadManifest(folder);
+                if (manifest is { MapsetFolder.Length: > 0, Created: not null, Replaced: not null, Removed: not null }) { found.Add((folder, manifest)); continue; }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { }
+            readable = false;
+        }
+        return [.. found.OrderByDescending(b => b.Manifest.Time)];
     }
 
     private static BackupManifest ReadManifest(string folder) =>

@@ -78,6 +78,11 @@ public static class OsuEndpoints
     public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins,
                                                                   IProgress<double>? progress = null, CancellationToken cancel = default, ExportMutes? mutes = null)
     {
+        lock (Rendered) return DryRunNow(p, plugins, progress, cancel, mutes);
+    }
+
+    private static (ApplyPlan Plan, List<OsuLayer> Layers) DryRunNow(ProjectSession p, PluginService plugins, IProgress<double>? progress, CancellationToken cancel, ExportMutes? mutes)
+    {
         cancel.ThrowIfCancellationRequested();
         lock (Gate) LastPlans.Remove(p.OutDir);          // its staged files are about to go
         var settings = Load(p);
@@ -126,6 +131,41 @@ public static class OsuEndpoints
         if (plan is null) throw new InvalidOperationException("Run a dry run first; only what it showed is written.");
         return KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan));
     }
+
+    /// <summary>What went after a write: old backups and rendered sounds, and the space they and the staged copies took.</summary>
+    public sealed record Cleaned(int Backups, int Sounds, long Bytes);
+
+    /// <summary>One at a time for a project: a dry run, or the clean-up of the sounds it reads.</summary>
+    private static readonly Lock Rendered = new();
+
+    /// <summary>
+    /// After a write that went through: the staged copies, the backups that are not needed (<see cref="MapsetApply.CleanUp"/>) and
+    /// the rendered sounds the project does not use any more. Off the UI thread: it names every sound of the project.
+    /// </summary>
+    public static Cleaned CleanUp(ProjectSession p, string mapset)
+    {
+        lock (Rendered)
+        {
+            bool waiting;
+            lock (Gate) waiting = LastPlans.ContainsKey(p.OutDir);
+            if (waiting) return new(0, 0, 0);               // a new dry run's files are staged
+            var (backups, bytes) = MapsetApply.CleanUp(WorkFolder(p), mapset, p.SamplePaths());
+            // A plug-in that is not here now could not make its sounds again: all of them stay.
+            if (ChainEndpoints.Read(p).Lanes.Values.Any(c => c.Missing.Any())) return new(backups, 0, bytes);
+            try
+            {
+                var now = DateTime.UtcNow;
+                var (sounds, size) = RenderCache.RemoveUnused(Path.Combine(WorkFolder(p), SampleBouncer.Folder), SoundsOf(p), now);
+                return new(backups, sounds, bytes + size);
+            }
+            // A sound that cannot be named: all of them stay.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return new(backups, 0, bytes); }
+        }
+    }
+
+    /// <summary>The names of every rendered sound the project's hits and notes come from, tracks that are switched off included. Renders nothing.</summary>
+    internal static HashSet<string> SoundsOf(ProjectSession p) =>
+        RenderCache.AskedBy(() => Layers(p, Load(p), render: false, kept: null, everything: true));
 
     /// <summary>The project's export settings (saved; a saved dry run no longer matches and is dropped).</summary>
     public static void SetSettings(ProjectSession p, OsuSettings settings)
@@ -236,7 +276,7 @@ public static class OsuEndpoints
     /// </summary>
     internal static List<OsuLayer> Layers(ProjectSession p, OsuSettings settings, bool render = true,
                                                                   PluginService? plugins = null, List<ApplyWarning>? notes = null, Action? step = null, ExportMutes? mutes = null,
-                                                                  Action<int>? moreSteps = null, IReadOnlyDictionary<string, string>? kept = null)
+                                                                  Action<int>? moreSteps = null, IReadOnlyDictionary<string, string>? kept = null, bool everything = false)
     {
         notes ??= [];
         var sounds = new SoundNamer(p, plugins, notes) { Kept = kept };
@@ -259,7 +299,7 @@ public static class OsuEndpoints
             all.AddRange(Placed(p, sounds, sums, lane.Key, lane.Key, slot, Priority(lane.Key), groups,
                 (namer, first) => DrumSounds(p, namer, lane.Key, lane, render, plugins, notes, first ? step : null)));
         }
-        all.AddRange(MidiPlaced(p, settings, sounds, render, plugins, notes, Priority, step, mutes, sums));
+        all.AddRange(MidiPlaced(p, settings, sounds, render, plugins, notes, Priority, step, mutes, sums, everything));
         moreSteps?.Invoke(sums.Steps(all));
         return ToLayers(sums.Combine(all, step));
     }
@@ -372,7 +412,7 @@ public static class OsuEndpoints
         ToLayers(MidiPlaced(p, settings, sounds, render, plugins, notes, _ => priority, step, mutes, null));
 
     private static List<LanePlaced> MidiPlaced(ProjectSession p, OsuSettings settings, SoundNamer sounds, bool render,
-                                               PluginService? plugins, List<ApplyWarning> notes, Func<string, int> priority, Action? step, ExportMutes? mutes, BusSums? sums)
+                                               PluginService? plugins, List<ApplyWarning> notes, Func<string, int> priority, Action? step, ExportMutes? mutes, BusSums? sums, bool everything = false)
     {
         var all = new List<LanePlaced>();
         var groups = TrackGroups.Load(p);
@@ -381,7 +421,7 @@ public static class OsuEndpoints
             var chain = sounds.Chains.Of(track.Lane);
             var played = MidiTracks.Played(track);
             if (played.Count == 0) continue;
-            if (track.Muted || mutes?.Muted.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) == true)
+            if (track.Muted && !everything || mutes?.Muted.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) == true)
             {
                 notes.Add(new("lane-muted", $"{track.Name} is switched off, so its {played.Count} notes are not exported."));
                 continue;

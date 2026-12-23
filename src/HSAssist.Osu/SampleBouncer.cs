@@ -40,7 +40,7 @@ public static class SampleBouncer
             trim.GainDb.ToString("R", CultureInfo.InvariantCulture)) + (Math.Abs(pan) < 1e-9 ? "" : "|power") + (chainKey is null ? "" : "|" + chainKey);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         string label = string.Concat(Path.GetFileNameWithoutExtension(source).Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(24));
-        return Path.Combine(cacheFolder, $"{label}-p{pan.ToString("0.##", CultureInfo.InvariantCulture)}-t{pitch.ToString("0.##", CultureInfo.InvariantCulture)}{(chainKey is null ? "" : "-fx")}-{hash}.wav");
+        return RenderCache.Ask(Path.Combine(cacheFolder, $"{label}-p{pan.ToString("0.##", CultureInfo.InvariantCulture)}-t{pitch.ToString("0.##", CultureInfo.InvariantCulture)}{(chainKey is null ? "" : "-fx")}-{hash}.wav"));
     }
 
     /// <summary>Renders the sound if its file is not in the cache yet, and returns the file.</summary>

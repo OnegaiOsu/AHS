@@ -27,7 +27,7 @@ public sealed class NoteCut
     {
         int ms = (int)(Math.Max(1, Math.Round(seconds * 1000 / RasterMs)) * RasterMs);
         if (_known.TryGetValue((file, ms), out string? known)) return known;
-        string path = Path.Combine(Path.GetDirectoryName(file)!, $"{Path.GetFileNameWithoutExtension(file)}-cut{ms}.wav");
+        string path = RenderCache.Ask(Path.Combine(Path.GetDirectoryName(file)!, $"{Path.GetFileNameWithoutExtension(file)}-cut{ms}.wav"));
         if (File.Exists(path)) return _known[(file, ms)] = path;
         if (!File.Exists(file)) return path;                   // only named so far
         var audio = AudioFile.Read(file);

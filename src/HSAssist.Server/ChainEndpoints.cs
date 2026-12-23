@@ -191,7 +191,7 @@ public static class ChainEndpoints
         string alias = path + ".same";
         if (!File.Exists(alias)) return null;
         string target = File.ReadAllText(alias).Trim();
-        return File.Exists(target) ? target : null;
+        return File.Exists(target) ? RenderCache.Ask(target) : null;
     }
 
     /// <summary>Once a note is rendered: an earlier render of the same note (same family) that sounds the same takes its place.</summary>
@@ -255,7 +255,7 @@ public static class ChainEndpoints
         }
         string variant = time is null ? "" : "-" + Hash(MotionKey(bpm, 0, 4, ramps) +
             (parameters is null ? "" : "|s" + string.Join(';', parameters.OrderBy(kv => kv.Key).Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))), 8);
-        string path = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{name}-n{chain.Note}-{key}{variant}.wav");
+        string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{name}-n{chain.Note}-{key}{variant}.wav"));
         if (SameAs(path) is { } same) return same;
         if (!render || File.Exists(path)) return path;
         if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play this lane's instrument.");
@@ -300,7 +300,7 @@ public static class ChainEndpoints
         string motion = Hash(MotionKey(bpm, phase, perBar, ramps), 8);
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
         string family = $"{name}-n{pitch}-v{(int)Math.Round(velocity * 100)}-{key}";
-        string path = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{family}-{motion}.wav");
+        string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{family}-{motion}.wav"));
         if (SameAs(path) is { } same) return same;
         if (!render || File.Exists(path)) return path;
         if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play this track's instrument.");

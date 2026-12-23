@@ -100,13 +100,41 @@ public sealed class KeptSamplesTests : IDisposable
 
     private ApplyPlan DryRun(ProjectSession p) => OsuEndpoints.DryRun(p, _plugins).Plan;
 
-    private int _writes;
     private ApplyPlan Export(ProjectSession p)
     {
-        if (_writes++ > 0) Thread.Sleep(1050);       // a backup's folder is named by the second
         var plan = DryRun(p);
         OsuEndpoints.Write(p);
         return plan;
+    }
+
+    [Fact]
+    public void After_a_write_the_sounds_the_project_no_longer_uses_go_and_the_next_dry_run_still_has_its_own()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        Pan(0.5);
+        Export(p);
+        string bounce = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder);
+        var first = Directory.GetFiles(bounce, "*.wav");
+        Assert.NotEmpty(first);
+        Assert.Equal(0, OsuEndpoints.CleanUp(p, Mapset).Sounds);          // all of them are what it plays
+        Assert.False(Directory.Exists(Path.Combine(OsuEndpoints.WorkFolder(p), "staging")));
+        Pan(-0.5);
+        Export(p);
+        foreach (string f in Directory.GetFiles(bounce, "*.wav")) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-1));
+        var now = Directory.GetFiles(bounce, "*.wav").Except(first).ToList();
+        Assert.Equal(first.Length, OsuEndpoints.CleanUp(p, Mapset).Sounds);
+        Assert.Equal(now.Order(), Directory.GetFiles(bounce, "*.wav").Order());
+        // A new dry run waits to be written: its files stay staged.
+        DryRun(p);
+        Assert.Equal(new OsuEndpoints.Cleaned(0, 0, 0), OsuEndpoints.CleanUp(p, Mapset));
+        Assert.True(Directory.Exists(Path.Combine(OsuEndpoints.WorkFolder(p), "staging")));
+        OsuEndpoints.Write(p);
+
+        void Pan(double at) => AutomationEndpoints.Change(p, f =>
+        {
+            f.Lanes["kick"] = new() { [HSAssist.Core.Automation.AutomationParameter.Pan] = new([new(0, at)], 0) };
+            return true;
+        });
     }
 
     private static byte[] Bytes(AudioBuffer audio, string folder)

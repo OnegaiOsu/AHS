@@ -147,7 +147,7 @@ internal sealed class BusSums
         foreach (string owner in parts.Select(x => x.Group).OfType<string>().Distinct().Append(MainTrack.Id)) text.Append('|').Append(_own.ChainKeyAt(owner, time, _own.Automates(owner) ? parts.Max(x => x.OffsetMs / 1000 + _own.Length(x.Sound.OwnFile!)) : 0).Key);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..16].ToLowerInvariant();
         string label = string.Concat((bus == MainTrack.Id ? "main" : _groups.First(g => g.Key == bus).Name).Where(char.IsLetterOrDigit).Take(16));
-        return Path.Combine(_sounds.Folder, $"sum-{label}-{hash}.wav");
+        return RenderCache.Ask(Path.Combine(_sounds.Folder, $"sum-{label}-{hash}.wav"));
     }
 
     /// <summary>

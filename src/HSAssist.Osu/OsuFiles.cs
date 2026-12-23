@@ -77,29 +77,32 @@ public static class OsuFiles
     public static HashSet<int> CustomIndices(string mapsetFolder)
     {
         var used = new HashSet<int>();
+        foreach (string path in Directory.EnumerateFiles(mapsetFolder, "*.osu")) AddCustomIndices(File.ReadLines(path), used);
+        return used;
+    }
+
+    /// <summary>The custom sample numbers the lines of one .osu file ask for.</summary>
+    internal static void AddCustomIndices(IEnumerable<string> lines, HashSet<int> used)
+    {
         void Add(string[] parts, int at)
         {
             if (parts.Length > at && int.TryParse(parts[at], System.Globalization.CultureInfo.InvariantCulture, out int index) && index > 0) used.Add(index);
         }
-        foreach (string path in Directory.EnumerateFiles(mapsetFolder, "*.osu"))
+        string section = "";
+        foreach (string raw in lines)
         {
-            string section = "";
-            foreach (string raw in File.ReadLines(path))
+            string line = raw.Trim();
+            if (line.StartsWith('[')) { section = line; continue; }
+            if (line.Length == 0) continue;
+            if (section == "[TimingPoints]") Add(line.Split(','), 4);
+            else if (section == "[HitObjects]")
             {
-                string line = raw.Trim();
-                if (line.StartsWith('[')) { section = line; continue; }
-                if (line.Length == 0) continue;
-                if (section == "[TimingPoints]") Add(line.Split(','), 4);
-                else if (section == "[HitObjects]")
-                {
-                    string[] fields = line.Split(',');
-                    // set:additions:number:volume:file, after the end time in a mania hold (type 128).
-                    bool hold = fields.Length > 3 && int.TryParse(fields[3], out int type) && (type & 128) != 0;
-                    if (fields.Length > 5) Add(fields[^1].Split(':'), hold ? 3 : 2);
-                }
+                string[] fields = line.Split(',');
+                // set:additions:number:volume:file, after the end time in a mania hold (type 128).
+                bool hold = fields.Length > 3 && int.TryParse(fields[3], out int type) && (type & 128) != 0;
+                if (fields.Length > 5) Add(fields[^1].Split(':'), hold ? 3 : 2);
             }
         }
-        return used;
     }
 
     /// <summary>
