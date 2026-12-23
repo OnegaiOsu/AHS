@@ -365,6 +365,9 @@ public sealed class DeviceView : ScrollViewer
     /// <summary>How wide the view has room to be: beside the browser, under the timeline.</summary>
     private readonly Func<double> _room;
 
+    /// <summary>Looks and works as the scroll viewer it is: without this a long chain had no scroll bar.</summary>
+    protected override Type StyleKeyOverride => typeof(ScrollViewer);
+
     public DeviceView(Studio studio, string lane, Action refresh, Func<TimelinePanel> timeline)
     {
         _room = () => timeline().Bounds.Width;
@@ -383,7 +386,7 @@ public sealed class DeviceView : ScrollViewer
         else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "Instrument", Midi.MidiStore.TrackOf(lane) is null ? "box · pitch" : "none"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
         if (chain.Devices.Count == 0)
-            row.Children.Add(new TextBlock { Text = "Drop devices here", Foreground = Look.MutedBrush, Width = 160, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = "Double-click a plug-in in the browser to add it", Foreground = Look.MutedBrush, Width = 170, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(Fixed("Pan", ""));
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id && !lane.StartsWith("group:", StringComparison.Ordinal))
