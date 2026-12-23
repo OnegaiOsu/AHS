@@ -452,7 +452,9 @@ public sealed class BrowserPanel : DockPanel
     {
         // A sample being tried that is not in the list any more (it was filled again) is still the one meant.
         var e = (_samples.SelectedItem as BrowserRow)?.Sample ?? (_studio.Trial is { } t ? new SampleEntry(t.Path, Path.GetFileNameWithoutExtension(t.Path), Path.GetDirectoryName(t.Path) ?? "", []) : null);
-        if (e is null || _lane() is not { } lane || _studio.Project is not { } p) return;
+        if (e is null || _studio.Project is not { } p) return;
+        if (p.Lanes.Count == 0) { _studio.Say("Add a lane first (Ctrl+T).", info: true); return; }
+        if (_lane() is not { } lane) return;
         if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Samples go on drum lanes.", info: true); return; }
         var current = p.LaneSamples(lane).Files;
         p.SetLaneSamples(lane, addLayer ? [.. current.Where(f => !string.Equals(f, e.Path, StringComparison.OrdinalIgnoreCase)), e.Path] : [e.Path]);

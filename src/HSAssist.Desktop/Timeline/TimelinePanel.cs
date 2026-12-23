@@ -87,8 +87,12 @@ public sealed class TimelinePanel : Grid, IDisposable
         SetRow(_ruler, 1);
         Children.Add(_ruler);
 
-        var rows = new Grid { ColumnDefinitions = new ColumnDefinitions($"{HeadWidth},*") };
+        var rows = new Grid { ColumnDefinitions = new ColumnDefinitions($"{HeadWidth},*"), RowDefinitions = new RowDefinitions("Auto,*") };
         rows.Children.Add(_heads);
+        // An empty project says how to start, in the middle of the room its tracks will have.
+        SetRow(_start, 1);
+        SetColumnSpan(_start, 2);
+        rows.Children.Add(_start);
         SetColumn(_tracks, 1);
         rows.Children.Add(_tracks);
         SetColumnSpan(_dropLine, 2);
@@ -142,6 +146,12 @@ public sealed class TimelinePanel : Grid, IDisposable
         Knobs = new KnobMoves(studio, this);
         Rebuild();
     }
+
+    private readonly TextBlock _start = new()
+    {
+        Text = "Press Ctrl+T to add your first lane", FontSize = 14, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, IsVisible = false,
+        Margin = new Thickness(16, 24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+    };
 
     /// <summary>What the knobs of the open plug-in windows do.</summary>
     public KnobMoves Knobs { get; }
@@ -257,9 +267,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         // Main (as in Live): pinned under the tracks, always in view; its fader, devices and automation ride on every lane.
         var (mainHead, mainTrack) = WithAutomation(MainTrack.Id, MainHead, new Border { Background = Look.SurfaceBrush });
         AddRow(MainTrack.Id, mainHead, mainTrack, 52, pinned: true);
-        if (p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0)
-            AddRow(null, new Border { Background = Look.RaisedBrush, Child = new TextBlock { Text = "No lanes (Ctrl+T)", Foreground = Look.MutedBrush, Margin = new Thickness(10), TextWrapping = TextWrapping.Wrap } },
-                   new Border { Background = Look.BgBrush }, LaneHeight);
+        _start.IsVisible = p.Lanes.Count == 0 && _studio.Midi.Tracks.Count == 0;
         if (tracksChanged) OnEditingChanged();      // what is silent now, to the engine and the export
     }
 
