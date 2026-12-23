@@ -78,7 +78,7 @@ public sealed class MainWindow : Window
         };
         studio.Opened += job =>
         {
-            if (job.Error is { } error) { _status.Say($"Could not open the project: {error}"); ShowOpenScreen(); return; }
+            if (job.Error is { } error) { ShowOpenScreen(); _status.Say($"Could not open the project: {error}"); return; }
             _cursor = 0;
             _studio.RestAt(0);
             ShowProject();
@@ -392,6 +392,7 @@ public sealed class MainWindow : Window
     private void ShowOpenScreen()
     {
         if (_studio.PlayingOrStarting) _studio.Stop();
+        _status.Say("");      // what was said was about the project
         Show(new OpenScreen(_studio, OpenFolder, Import, () =>
         {
             // The open project was renamed or deleted, so it was closed.

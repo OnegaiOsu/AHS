@@ -53,6 +53,13 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     public bool IsSelected(string track) => _picked.Contains(track) || string.Equals(_selectedLane, track, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>After an undo or redo: tracks that are gone are no longer selected.</summary>
+    public void KeepSelected(Func<string, bool> exists)
+    {
+        _picked.RemoveWhere(t => !exists(t));
+        if (_selectedLane is { } lane && !exists(lane)) SelectedLane = _picked.FirstOrDefault();
+    }
+
     /// <summary>Ctrl+click on a head: the track joins the selection, or leaves it.</summary>
     public void PickAlso(string track)
     {

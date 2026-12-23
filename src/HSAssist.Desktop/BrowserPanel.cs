@@ -151,6 +151,7 @@ public sealed class BrowserPanel : DockPanel
             _detail.Text = "";
             Light();
             if (showPlugins) LoadPlugins();
+            UpdateHintOnly();
         };
         void Go(Where to)
         {
@@ -201,6 +202,7 @@ public sealed class BrowserPanel : DockPanel
         var layer = new MenuItem { Header = "Add as a layer (e.g. a sub under a click)" };
         layer.Click += (_, _) => UseSelected(addLayer: true);
         _samples.ContextMenu = new ContextMenu { ItemsSource = new[] { use, layer } };
+        _samples.ContextMenu.Opening += (_, _) => use.IsEnabled = layer.IsEnabled = TakesSamples(_lane());
         _search.TextChanged += (_, _) =>
         {
             _searchDelay?.Stop();
@@ -324,7 +326,7 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>A track as its head names it (a MIDI track's and a group's id say nothing).</summary>
     public void UpdateHint()
     {
-        _hint.Text = _lane() is { } lane ? $"Double-click: use on {_studio.NameOf(lane)}" : "";
+        UpdateHintOnly();
         if (string.IsNullOrWhiteSpace(_search.Text) && _samplePlace == Where.Closest) Search();      // another lane: its closest sounds
     }
 
@@ -415,7 +417,14 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>The list has folders: samples sit under the names, past the arrows.</summary>
     private bool _folders;
 
-    private void UpdateHintOnly() => _hint.Text = _lane() is { } lane ? $"Double-click: use on {_studio.NameOf(lane)}" : "";
+    /// <summary>What a double-click does with the selected track: a plug-in goes on any, a sample only on a drum lane.</summary>
+    internal void UpdateHintOnly()
+    {
+        string? lane = _lane();
+        _hint.Text = lane is null ? "" : _place == Where.Plugins || TakesSamples(lane) ? $"Double-click: use on {_studio.NameOf(lane)}" : "Click: hear it. Samples go on drum lanes.";
+    }
+
+    private bool TakesSamples(string? lane) => lane is not null && _studio.Project?.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase) == true;
 
     /// <summary>
     /// A highlighted sample: while the song plays, heard in place of the selected lane's own (in the

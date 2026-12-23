@@ -176,8 +176,14 @@ public sealed class ProjectView : Grid, IDisposable
     /// <summary>After an edit, undo or redo.</summary>
     public void Refresh()
     {
+        if (_studio.Project is { } p)
+        {
+            var there = p.Instruments.Concat(_studio.Midi.Tracks.Select(t => t.Lane)).Concat(HSAssist.Server.TrackGroups.Load(p).Select(g => g.Key)).Append(HSAssist.Server.Playback.MainTrack.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Timeline.Editing.KeepSelected(there.Contains);
+        }
         Timeline.Rebuild();
         Detail.Refresh();
+        Browser.UpdateHintOnly();
     }
 
     /// <summary>Keys for the views around the arrangement: Q uses the browser's sample, Tab switches the detail view.</summary>
