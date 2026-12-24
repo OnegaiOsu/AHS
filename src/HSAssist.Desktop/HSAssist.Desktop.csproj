@@ -8,8 +8,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>HSAssist</AssemblyName>
     <RootNamespace>HSAssist.Desktop</RootNamespace>
-    <!-- The release: Setup is named after it and the updater compares it with the tags on GitHub (v0.1.0-alpha.3). -->
-    <Version>0.1.0-alpha.3</Version>
+    <!-- The release: Setup is named after it and the updater compares it with the tags on GitHub (v0.2.0-alpha). -->
+    <Version>0.2.0-alpha</Version>
   </PropertyGroup>
 
   <ItemGroup>
