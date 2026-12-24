@@ -18,6 +18,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         long Now { get; }
         /// <summary>The plug-in is in the middle of something (a button is down, a menu or a dialog is open): it is asked for nothing.</summary>
         bool Busy { get; }
+        /// <summary>That is a button: a knob is being turned.</summary>
+        bool Pressed { get; }
         /// <summary>Curves turn some of its knobs: its settings change with nothing done in the window.</summary>
         bool Automated { get; }
         /// <summary>Whether what was changed has reached its processor, and so its settings. Asked again until it has, or with <paramref name="wait"/> once.</summary>
@@ -36,6 +38,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     internal const int Quiet = 2000;
     /// <summary>And this long after the first when it goes on and on, in a pause of the hand's, ms.</summary>
     internal const int AtMost = 10_000, Pause = 500;
+    /// <summary>One knob after the other without such a pause: this long after the first, as soon as no button is down, ms.</summary>
+    internal const int Longest = 15_000;
     /// <summary>A plug-in that takes long to hand them over is asked less often: after so many times what it took, up to <see cref="MostQuiet"/>.</summary>
     internal const int Patience = 10, MostQuiet = 30_000;
     /// <summary>What it has after its window opened or settings were loaded is read this long after that, ms.</summary>
@@ -108,14 +112,17 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         long now = plugin.Now;
         if (plugin.Busy)
         {
-            // The time a button is down is not counted: a long turn ends first, however long.
-            if (_done) { _since += now - _at; _at = _handAt = now; }
+            // The time in a menu or a dialog is not counted: what is picked there may take a while to load.
+            if (_done) { if (!plugin.Pressed) _since += now - _at; _at = _handAt = now; }
             return;
         }
         Hear();
         if (_known is null) { if (!AtEnd && now - _at >= Fresh && plugin.Settled(wait: false)) Begin(); return; }
         if (!_done || AtEnd) return;
-        if ((_left || now - _at >= _wait || now - _since >= Math.Max(AtMost, _wait) && now - _handAt >= Pause) && plugin.Settled(wait: false)) Look();
+        long over = now - _since - Math.Max(AtMost, _wait);
+        // Between two turns there may be time for one look only: what was turned is waited for then.
+        bool endless = over >= Longest - AtMost;
+        if ((_left || now - _at >= _wait || over >= 0 && now - _handAt >= Pause || endless) && plugin.Settled(wait: endless)) Look();
     }
 
     /// <summary>At once, if anything was done since the last time.</summary>

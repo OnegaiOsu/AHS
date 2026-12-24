@@ -22,7 +22,8 @@ public sealed class SettingsWatchTests
         public string Heard = "";
 
         public long Now { get; set; } = 1000;
-        public bool Busy { get; set; }
+        public bool Busy { get => field || Pressed; set; }
+        public bool Pressed { get; set; }
         public bool Automated { get; set; }
         public bool Settled(bool wait) => wait || SettlesIn-- <= 0;
         public string Read()
@@ -290,16 +291,52 @@ public sealed class SettingsWatchTests
         for (int i = 0; i < 10; i++) { Click(() => _plugin.Values[1]++); Wait(1000); }
         Assert.Equal(State(10, 30, 30, 40), Assert.Single(_plugin.Told).State);
         // One long turn is not: it is told when the hand has let go.
-        _watch.Done(before: true);
-        _watch.Turned();
-        _plugin.Busy = true;
-        for (int i = 0; i < 30; i++) { _plugin.Values[0]++; Wait(1000); }
-        _plugin.Busy = false;
-        Wait(1900);
+        Turn(() => _plugin.Values[0]++, seconds: 30);
         Assert.Single(_plugin.Told);
-        Wait(200);
+        Wait(100);
         Assert.Equal(State(40, 30, 30, 40), _plugin.Told[^1].State);
         Assert.Equal(2, _plugin.Told.Count);
+    }
+
+    /// <summary>A knob is held and turned.</summary>
+    private void Turn(Action does, int seconds = 1)
+    {
+        _watch.Done(before: true);
+        _watch.Turned();
+        _plugin.Pressed = true;
+        for (int i = 0; i < seconds; i++) { does(); Wait(1000); }
+        _plugin.Pressed = false;
+    }
+
+    [Fact]
+    public void One_knob_after_the_other_without_a_pause_is_saved_every_15_seconds()
+    {
+        Wait(1000);
+        // The hand is off for a tenth of a second each time, and playback needs that long to take the last value.
+        for (int i = 0; i < 100; i++)
+        {
+            Turn(() => _plugin.Values[1]++);
+            _plugin.SettlesIn = 1;
+            Wait(100);
+        }
+        int[] told = [20, .. _plugin.Told.Select(t => (int)Convert.FromBase64String(t.State)[13])];
+        Assert.InRange(told.Length, 7, 9);
+        Assert.All(told.Zip(told.Skip(1)), next => Assert.InRange(next.Second - next.First, 12, 15));
+    }
+
+    [Fact]
+    public void What_was_picked_in_a_menu_has_its_time_to_load()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        _plugin.Busy = true;                    // a menu is open for long
+        Wait(60_000);
+        _plugin.Busy = false;
+        Wait(1500);
+        _plugin.Values[1] = 99;                 // what was picked is in
+        Assert.Empty(_plugin.Told);
+        Wait(600);
+        Assert.Equal(State(11, 99, 30, 40), Assert.Single(_plugin.Told).State);
     }
 
     [Fact]

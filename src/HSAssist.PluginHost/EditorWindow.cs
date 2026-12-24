@@ -297,6 +297,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
 
     public long Now => Environment.TickCount64;
     public bool Busy => _inside || WindowInput.Pressed || WindowInput.InMenu;
+    public bool Pressed => WindowInput.Pressed && !_inside && !WindowInput.InMenu;
     public bool Automated => Shared && Playback?.CurvesOf(_lane, _device).Count > 0;
 
     /// <summary>Edits reach the processor with a process call: a live instance's is playback's to make, another one gets a few short blocks of silence here.</summary>
