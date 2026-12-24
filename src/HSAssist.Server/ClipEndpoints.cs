@@ -19,13 +19,10 @@ public static class ClipEndpoints
 
     public static Dictionary<string, SampleTrim> Load(ProjectSession p) => new(Files.Get(PathOf(p)), StringComparer.OrdinalIgnoreCase);
 
-    private static Dictionary<string, SampleTrim> Read(string path)
-    {
-        Dictionary<string, SampleTrim>? saved = null;
-        try { if (File.Exists(path)) saved = JsonSerializer.Deserialize<Dictionary<string, SampleTrim>>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json); }
-        catch (JsonException) { /* damaged: no boxes, rather than a project that does not play */ }
-        return new Dictionary<string, SampleTrim>(saved ?? [], StringComparer.OrdinalIgnoreCase);
-    }
+    private static Dictionary<string, SampleTrim> Read(string path) => new(HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? [], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The file's boxes, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
+    internal static Dictionary<string, SampleTrim>? Parse(string path) => HSAssist.Core.IO.DamagedFile.Parse<Dictionary<string, SampleTrim>>(path, Json);
 
     /// <summary>A lane's sample box (start and end in ms, 0 = the sample's end; gain in dB); a neutral box is removed.</summary>
     public static Dictionary<string, SampleTrim> Save(ProjectSession p, string lane, SampleTrim trim)

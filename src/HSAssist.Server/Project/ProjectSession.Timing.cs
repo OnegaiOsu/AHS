@@ -64,12 +64,13 @@ public sealed partial class ProjectSession
     public IReadOnlyList<OsuTimingCandidate> OsuTimingCandidates() =>
         Refine.SourcePath is { } source && File.Exists(source) ? OsuTimingSource.Find(source) : [];
 
-    private TimingMap? LoadTiming()
-    {
-        if (!File.Exists(TimingPath)) return null;
-        try { return JsonSerializer.Deserialize<TimingMap>(File.ReadAllText(TimingPath), TimingJson); }
-        catch (JsonException) { return null; }
-    }
+    private TimingMap? LoadTiming() => HSAssist.Core.IO.DamagedFile.Read(TimingPath, ParseTiming);
+
+    /// <summary>The file's timing, null without one; a damaged file throws a <see cref="JsonException"/>, as does one without a red line.</summary>
+    internal static TimingMap? ParseTiming(string path) =>
+        HSAssist.Core.IO.DamagedFile.Parse<TimingMap>(path, TimingJson) is { } timing
+            ? timing.RedLines is { Count: > 0 } ? timing : throw new JsonException("The timing has no red line.")
+            : null;
 
     private void SaveTiming() => HSAssist.Core.IO.AtomicFile.WriteAllText(TimingPath, JsonSerializer.Serialize(Timing, TimingJson));
 

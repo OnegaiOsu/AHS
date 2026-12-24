@@ -14,10 +14,12 @@ namespace HSAssist.Server;
 public static class ChainEndpoints
 {
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, ChainFile.DefaultName);
-    public static ChainFile Load(ProjectSession p) => ChainFile.Load(PathOf(p));
+    public static ChainFile Load(ProjectSession p) => Load(PathOf(p));
+    /// <summary>A file's chains, to change. A damaged file has none, and a copy of it is kept (<see cref="HSAssist.Core.IO.DamagedFile"/>).</summary>
+    private static ChainFile Load(string path) => HSAssist.Core.IO.DamagedFile.Read(path, ChainFile.Load) ?? ChainFile.Empty();
 
     // chains.json is megabytes of plug-in states: read again only when it changed.
-    private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(ChainFile.Load, version: ChainFile.Saves);
+    private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(Load, version: ChainFile.Saves);
 
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
     public static ChainFile Read(ProjectSession p) => Files.Get(PathOf(p));
@@ -120,7 +122,7 @@ public static class ChainEndpoints
         lock (Gate)
         {
             string path = Path.Combine(outDir, ChainFile.DefaultName);
-            var chains = ChainFile.Load(path);
+            var chains = Load(path);
             bool changed = false;
             foreach (var kept in all)
             {
@@ -130,7 +132,8 @@ public static class ChainEndpoints
                 chains.Lanes[kept.Lane] = ReferenceEquals(device, chain.Instrument) ? chain with { Instrument = next } : chain with { Devices = [.. chain.Devices.Select(d => ReferenceEquals(d, device) ? next : d)] };
                 changed = true;
             }
-            if (changed) chains.Save(path);
+            // Written while knobs are turned, so often, and off the app's own thread: it waits for the disk.
+            if (changed) chains.Save(path, toDisk: true);
         }
     }
 

@@ -68,15 +68,10 @@ public static class MidiTracks
 
     public static MidiFileModel Load(ProjectSession p) => new([.. LoadFile(PathOf(p)).Tracks.Select(t => Upgrade(t, p.Grid))]);
 
-    private static MidiFileModel LoadFile(string path)
-    {
-        try
-        {
-            var model = File.Exists(path) ? JsonSerializer.Deserialize<MidiFileModel>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new([]) : new([]);
-            return new(model.Tracks ?? []);
-        }
-        catch (JsonException) { return new([]); }
-    }
+    private static MidiFileModel LoadFile(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? new([]);
+
+    /// <summary>The file's tracks as they are saved; a damaged file throws a <see cref="JsonException"/>.</summary>
+    internal static MidiFileModel Parse(string path) => new(HSAssist.Core.IO.DamagedFile.Parse<MidiFileModel>(path, Json)?.Tracks ?? []);
 
     /// <summary>A track from before clips: its notes become one clip over the whole bars they span.</summary>
     public static MidiTrack Upgrade(MidiTrack t, HSAssist.Core.Beats.BeatGrid? grid)

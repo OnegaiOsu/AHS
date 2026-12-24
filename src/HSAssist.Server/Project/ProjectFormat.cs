@@ -71,6 +71,46 @@ public static class ProjectFormat
         return files;
     }
 
+    /// <summary>A project's files besides refine.json: what each one holds, as a message says it, and its reader (which throws when it is damaged).</summary>
+    private static readonly (string File, string Holds, Action<string> Read)[] Parts =
+    [
+        (HSAssist.Plugins.ChainFile.DefaultName, "plug-ins", path => HSAssist.Plugins.ChainFile.Load(path)),
+        (MidiTracks.FileName, "MIDI tracks", path => MidiTracks.Parse(path)),
+        (HSAssist.Core.Automation.AutomationFile.DefaultName, "automation", path => HSAssist.Core.Automation.AutomationFile.Parse(path)),
+        (TrackGroups.FileName, "groups", path => TrackGroups.Parse(path)),
+        (TrackOrder.FileName, "track order", path => TrackOrder.Parse(path)),
+        (ClipEndpoints.FileName, "sample start, end and gain", path => ClipEndpoints.Parse(path)),
+        (ProjectSession.TimingName, "timing", path => ProjectSession.ParseTiming(path)),
+    ];
+
+    /// <summary>
+    /// The project's files that are damaged. It opens as if they were not there, and a copy of each is kept beside it now, before
+    /// anything is written.
+    /// </summary>
+    public static List<DamagedPart> DamagedParts(string projectFolder)
+    {
+        var damaged = new List<DamagedPart>();
+        foreach (var (name, holds, read) in Parts)
+        {
+            string path = Path.Combine(projectFolder, name);
+            try { read(path); }
+            catch (JsonException) { damaged.Add(new(name, holds, HSAssist.Core.IO.DamagedFile.Keep(path))); }
+        }
+        return damaged;
+    }
+
+    /// <summary>The message about damaged files: what the project opened without, and where they are now.</summary>
+    public static (string Title, string Text) About(IReadOnlyList<DamagedPart> damaged)
+    {
+        static string Listed(IEnumerable<string> all) => all.ToList() is { Count: > 1 } list ? $"{string.Join(", ", list[..^1])} and {list[^1]}" : all.First();
+        string text = $"It opened without its {Listed(damaged.Select(d => d.Holds))}.";
+        var kept = damaged.Where(d => d.Copy is not null).Select(d => Path.GetFileName(d.Copy)!).ToList();
+        var not = damaged.Where(d => d.Copy is null).Select(d => d.File).ToList();
+        if (kept.Count > 0) text += $" The damaged file{(kept.Count == 1 ? " is" : "s are")} kept in its folder as {Listed(kept)}.";
+        if (not.Count > 0) text += $" {Listed(not)} could not be copied: copy {(not.Count == 1 ? "it" : "them")} yourself before you change anything.";
+        return ("Part of this project is damaged", text);
+    }
+
     /// <summary>
     /// What a project refers to that is not on this computer: its sample files and its VST3 plug-ins.
     /// The project still opens (those lanes are silent, those devices skipped); these are the lines to tell the user.
@@ -87,7 +127,7 @@ public static class ProjectFormat
         if (File.Exists(chains))
         {
             try { using var doc = JsonDocument.Parse(File.ReadAllText(chains)); CollectPlugins(doc.RootElement, plugins); }
-            catch (JsonException) { /* a damaged chains file is reported when the chains load */ }
+            catch (JsonException) { /* see DamagedParts */ }
         }
         var missingPlugins = plugins.Where(p => !File.Exists(p) && !Directory.Exists(p)).ToList();
         if (missingPlugins.Count > 0)
@@ -114,3 +154,9 @@ public static class ProjectFormat
         }
     }
 }
+
+/// <summary>A file of a project that cannot be read any more.</summary>
+/// <param name="File">Its name.</param>
+/// <param name="Holds">What is in it ("plug-ins").</param>
+/// <param name="Copy">The copy kept of it; null when none could be made.</param>
+public sealed record DamagedPart(string File, string Holds, string? Copy);

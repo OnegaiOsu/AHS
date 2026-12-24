@@ -83,6 +83,11 @@ public sealed class MainWindow : Window
             _studio.RestAt(0);
             ShowProject();
             CountBudget();
+            if (_studio.Project is { Damaged: { Count: > 0 } damaged } p)
+            {
+                var (title, text) = ProjectFormat.About(damaged);
+                _ = Notice.Show(this, title, text, damaged.Select(d => d.Copy).FirstOrDefault(c => c is not null) ?? p.OutDir);
+            }
         };
         // An edit redraws (the tracks read the project as they draw); undo and redo rebuild, as lanes may come and go.
         studio.ProjectChanged += () => { if (_content.Content is ProjectView view) view.Timeline.Redraw(); _transport.Refresh(); CountBudget(); };

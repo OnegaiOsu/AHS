@@ -57,7 +57,12 @@ internal class Hand
     /// <summary>Presses closer together than a double-click are one: the next is a first press again.</summary>
     public static void Apart() => Ui.Pump(550);
 
-    public void Press(Key key, RawInputModifiers keys = 0) { Window.KeyPress(key, keys, PhysicalKey.None, null); Window.KeyRelease(key, keys, PhysicalKey.None, null); Ui.Pump(); }
+    public void Press(Key key, RawInputModifiers keys = 0)
+    {
+        Window.KeyPress(key, keys, PhysicalKey.None, null);
+        if (Window.IsVisible) Window.KeyRelease(key, keys, PhysicalKey.None, null);       // a dialog's Enter closes it
+        Ui.Pump();
+    }
 
     /// <summary>Text typed into whatever has the keyboard.</summary>
     public void Type(string text) { Window.KeyTextInput(text); Ui.Pump(); }

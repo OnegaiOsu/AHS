@@ -278,9 +278,13 @@ public sealed class Studio : IDisposable
         Midi.Load();
         History.Reset();
         Opened?.Invoke(job);
-        MainBusNotice();
-        if (job.Error is null && Project is { } opened) foreach (string note in opened.OpenNotes) Say(note);
-        if (job.RanOnCpu) Say(CpuNotice(job));
+        // One line of the bar holds one message: what there is to know goes into it together.
+        var notes = new List<string>();
+        if (job.Error is null && Project is { } opened) notes.AddRange(opened.OpenNotes);
+        if (job.RanOnCpu) notes.Add(CpuNotice(job));
+        bool attention = notes.Count > 0;
+        if (MainBusNotice() is { } bus) notes.Add(bus);
+        if (notes.Count > 0) Say(string.Join(" ", notes), info: !attention);
     }
 
     /// <summary>What the status bar says after a song was separated on the CPU.</summary>
@@ -294,19 +298,19 @@ public sealed class Studio : IDisposable
     /// Main's devices used to run once per lane; now they run once on everything summed. A project that has some
     /// is told once (a limiter or compressor on Main sounds different now), then a marker in its folder keeps quiet.
     /// </summary>
-    private void MainBusNotice()
+    private string? MainBusNotice()
     {
-        if (Project is not { } p) return;
+        if (Project is not { } p) return null;
         try
         {
             string marker = Path.Combine(p.OutDir, "main-bus.noted");
-            if (File.Exists(marker)) return;
+            if (File.Exists(marker)) return null;
             // Every project is marked at its first open in this version, so only one that already had Main devices is told.
             File.WriteAllText(marker, "Main's devices run once on everything summed (as in a DAW), not once per lane.");
-            if (HSAssist.Server.Chains.Read(p).Of(MainTrack.Id).Devices.Count == 0) return;
-            Say("Main's devices now run once on the whole mix, so a limiter or compressor there sounds different. The export still applies them to each sound.", info: true);
+            if (HSAssist.Server.Chains.Read(p).Of(MainTrack.Id).Devices.Count == 0) return null;
+            return "Main's devices now run once on the whole mix, so a limiter or compressor there sounds different. The export still applies them to each sound.";
         }
-        catch (IOException) { /* noted next time */ }
+        catch (IOException) { return null; /* noted next time */ }
     }
 
     // ---- Playback --------------------------------------------------------------------------

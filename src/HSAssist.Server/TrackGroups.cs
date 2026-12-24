@@ -24,23 +24,21 @@ public static class TrackGroups
 
     public static List<TrackGroup> Load(ProjectSession p) => [.. Files.Get(PathOf(p))];
 
-    private static List<TrackGroup> Read(string path)
-    {
-        try
-        {
-            return File.Exists(path) ? JsonSerializer.Deserialize<List<TrackGroup>>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? [] : [];
-        }
-        catch (JsonException) { return []; }
-    }
+    private static List<TrackGroup> Read(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? [];
+
+    /// <summary>The file's groups, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
+    internal static List<TrackGroup>? Parse(string path) => HSAssist.Core.IO.DamagedFile.Parse<List<TrackGroup>>(path, Json);
 
     public static void Save(ProjectSession p, List<TrackGroup> groups)
     {
+        var before = Load(p);
         HSAssist.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(groups.Where(g => g.Members.Count > 0).ToList(), Json));
-        // The devices of a group that is gone go with it (a later group of the same id starts empty).
+        // The devices of a group that is gone go with it (a later group of the same id starts empty). Not those of groups that only
+        // their damaged file knows: made again, they have them back.
         lock (ChainEndpoints.Gate)
         {
             var chains = ChainEndpoints.Load(p);
-            var gone = chains.Lanes.Keys.Where(k => k.StartsWith("group:", StringComparison.Ordinal) && !groups.Any(g => g.Members.Count > 0 && g.Key == k)).ToList();
+            var gone = before.Select(g => g.Key).Where(k => chains.Lanes.ContainsKey(k) && !groups.Any(g => g.Members.Count > 0 && g.Key == k)).ToList();
             if (gone.Count == 0) return;
             foreach (string k in gone) chains.Lanes.Remove(k);
             chains.Save(ChainEndpoints.PathOf(p));

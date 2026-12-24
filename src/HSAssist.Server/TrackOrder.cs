@@ -15,11 +15,10 @@ public static class TrackOrder
 
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
 
-    private static IReadOnlyList<string> Read(string path)
-    {
-        try { return File.Exists(path) ? JsonSerializer.Deserialize<List<string>>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? [] : []; }
-        catch (JsonException) { return []; }
-    }
+    private static IReadOnlyList<string> Read(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? [];
+
+    /// <summary>The file's order, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
+    internal static List<string>? Parse(string path) => HSAssist.Core.IO.DamagedFile.Parse<List<string>>(path, Json);
 
     public static bool IsMidi(string track) => track.StartsWith("midi:", StringComparison.Ordinal);
 

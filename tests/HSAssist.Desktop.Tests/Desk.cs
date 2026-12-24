@@ -39,6 +39,14 @@ internal sealed class Desk : Hand, IDisposable
         Ui.Pump(50);
     }
 
+    /// <summary>The project's folder opened again, as after a restart: what its files say now.</summary>
+    public void Reopen()
+    {
+        Studio.State.Session = Session(Folder, null);
+        Studio.Show(new OpenJob(Project.AudioPath) { Finished = true });
+        Ui.Pump(50);
+    }
+
     public Studio Studio { get; }
     public new MainWindow Window => (MainWindow)base.Window;
     public string Folder { get; }

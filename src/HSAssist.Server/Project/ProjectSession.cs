@@ -20,6 +20,7 @@ public sealed partial class ProjectSession
     private readonly StemCache _cache;
     private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine, StemCache cache, string hash)
     {
+        Damaged = ProjectFormat.DamagedParts(outDir);      // before anything is written
         _cache = cache;
         Hash = hash;
         AudioPath = audioPath;
@@ -66,6 +67,8 @@ public sealed partial class ProjectSession
     public string AudioPath { get; }
     /// <summary>What the project refers to that this computer does not have (samples, plug-ins), for the message after opening.</summary>
     public IReadOnlyList<string> OpenNotes { get; private set; } = [];
+    /// <summary>The files it was opened without, as they were damaged (<see cref="ProjectFormat.About"/>).</summary>
+    public IReadOnlyList<DamagedPart> Damaged { get; }
     /// <summary>The song's folder in the shared stem cache (its stems, and the waveform peaks made from them).</summary>
     public string StemFolder => _cache.Folder(Hash);
     /// <summary>A stem's file in the shared cache and the factor that restores its level ("drums", "kit_snare"); null when it is not cached.</summary>
@@ -78,7 +81,8 @@ public sealed partial class ProjectSession
     public BeatGrid DetectedGrid { get; }
     /// <summary>The project's timing in osu!'s terms, or null while it follows the detected beats.</summary>
     public TimingMap? Timing { get; private set; }
-    public string TimingPath => Path.Combine(OutDir, "timing.json");
+    internal const string TimingName = "timing.json";
+    public string TimingPath => Path.Combine(OutDir, TimingName);
     private readonly Func<AudioBuffer> _drums;
     /// <summary>The drum stem, decoded when read (see <see cref="LazyStems"/>).</summary>
     public AudioBuffer Drums => _drums();

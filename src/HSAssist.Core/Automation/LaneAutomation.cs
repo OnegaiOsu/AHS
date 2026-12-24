@@ -123,10 +123,13 @@ public sealed class AutomationFile
         Overridden = new(Overridden, StringComparer.OrdinalIgnoreCase),
     };
 
-    public static AutomationFile Load(string path)
+    /// <summary>The file, to change; none, or a damaged one (<see cref="HSAssist.Core.IO.DamagedFile"/>), is an empty one.</summary>
+    public static AutomationFile Load(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? new AutomationFile();
+
+    /// <summary>The same, but a damaged file throws a <see cref="JsonException"/>.</summary>
+    public static AutomationFile Parse(string path)
     {
-        if (!File.Exists(path)) return new AutomationFile();
-        var file = JsonSerializer.Deserialize<AutomationFile>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new AutomationFile();
+        if (HSAssist.Core.IO.DamagedFile.Parse<AutomationFile>(path, Json) is not { } file) return new AutomationFile();
         file.Lanes = new Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>>(file.Lanes, StringComparer.OrdinalIgnoreCase);
         file.Devices = new Dictionary<string, Dictionary<string, DeviceCurve>>(file.Devices ?? [], StringComparer.OrdinalIgnoreCase);
         file.Pans = new Dictionary<string, double>(file.Pans ?? [], StringComparer.OrdinalIgnoreCase);

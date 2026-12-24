@@ -142,6 +142,35 @@ public static class Confirm
     }
 }
 
+/// <summary>Something to know that must not go by in the status bar, with a file it can show in its folder. Enter and Esc close it.</summary>
+public static class Notice
+{
+    public static async Task Show(Window owner, string title, string text, string reveal)
+    {
+        var dialog = new Window
+        {
+            Title = "AHS", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, Background = Look.SurfaceBrush,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+        };
+        var show = new Button { Content = "Show in folder" };
+        var ok = new Button { Content = "OK", Classes = { "primary" } };
+        show.Click += (_, _) => Shell.Reveal(reveal);
+        ok.Click += (_, _) => dialog.Close();
+        DialogKeys.Attach(dialog, enter: ok);
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(18), Spacing = 10, Width = 400,
+            Children =
+            {
+                new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = text, FontSize = 12, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { show, ok } },
+            },
+        };
+        await dialog.Scaled(owner).ShowDialog(owner);
+    }
+}
+
 /// <summary>Ctrl+T: the new lane's sound type, with how many lanes of each the project has; or any other sound by name.</summary>
 public static class NewLaneDialog
 {

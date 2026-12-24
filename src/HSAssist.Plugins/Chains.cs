@@ -91,21 +91,12 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
 
     public static ChainFile Empty() => new(new Dictionary<string, LaneChain>(StringComparer.OrdinalIgnoreCase));
 
+    /// <summary>The file's chains, none without a file. A damaged one throws a <see cref="JsonException"/>.</summary>
     public static ChainFile Load(string path)
     {
-        try
-        {
-            if (!File.Exists(path)) return Empty();
-            var file = JsonSerializer.Deserialize<ChainFile>(ReadText(path), Json);
-            return new ChainFile(new Dictionary<string, LaneChain>(file?.Lanes ?? [], StringComparer.OrdinalIgnoreCase));
-        }
-        catch (JsonException)
-        {
-            // Damaged: kept aside before the next edit writes over it.
-            try { File.Copy(path, path + ".damaged", overwrite: false); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* kept already, or not possible */ }
-            return Empty();
-        }
+        if (!File.Exists(path)) return Empty();
+        var file = JsonSerializer.Deserialize<ChainFile>(ReadText(path), Json) ?? throw new JsonException("The file holds nothing.");
+        return new ChainFile(new Dictionary<string, LaneChain>(file.Lanes ?? [], StringComparer.OrdinalIgnoreCase));
     }
 
     /// <summary>The file's text, waited for when it is being replaced this very moment.</summary>
@@ -123,13 +114,19 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     /// <summary>How many times this program has written the file: a change is noticed even when its time and size did not move.</summary>
     public static long Saves(string path) => Written.GetValueOrDefault(Path.GetFullPath(path));
 
-    public void Save(string path)
+    /// <param name="path">The file.</param>
+    /// <param name="toDisk">Waits until the disk has it (up to a tenth of a second on a hard disk): a power cut right after a save can leave a file of nothing else.</param>
+    public void Save(string path, bool toDisk = false)
     {
         // Whole or not at all, through a temporary file of its own (this project stands alone, so not HSAssist.Core's AtomicFile).
         string temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            File.WriteAllText(temp, JsonSerializer.Serialize(this, Json));
+            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, this, Json);
+                file.Flush(flushToDisk: toDisk);
+            }
             // Windows does not replace a file while it is open, not even for reading: many short looks for a free moment.
             lock (SaveTurn)
             {

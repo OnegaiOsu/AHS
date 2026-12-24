@@ -313,9 +313,8 @@ public static class TimingUpdate
                 throw new InvalidDataException($"{Path.GetFileName(file)} was not copied whole");
         }
         ProjectFormat.RequireReadable(RefineFile.Load(Path.Combine(backup, RefineFile.DefaultName)));
-        AutomationFile.Load(Path.Combine(backup, AutomationFile.DefaultName));
-        // A damaged midi.json reads as no tracks at all: writing that back would lose them.
-        string midi = Path.Combine(backup, MidiTracks.FileName);
-        if (File.Exists(midi)) using (JsonDocument.Parse(File.ReadAllText(midi))) { }
+        AutomationFile.Parse(Path.Combine(backup, AutomationFile.DefaultName));
+        // A damaged one reads as empty in the app: writing that back would lose what is in it.
+        MidiTracks.Parse(Path.Combine(backup, MidiTracks.FileName));
     }
 }
