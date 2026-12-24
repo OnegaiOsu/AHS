@@ -22,7 +22,10 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         public LoadedPlugin? Loaded;
         public required LiveChainDevice Device;
         public required string Plugin;       // path|classId
+        /// <summary>The settings it has, as the app has them too.</summary>
         public required string AppliedState;
+        /// <summary>When it had those without being given them (<see cref="Adopt"/>; 0: it was).</summary>
+        public long Adopted;
         /// <summary>Parameters the last arrangement's automation set on this instance.</summary>
         public HashSet<uint> Automated = [];
         /// <summary>The state a plug-in made without a saved one started with (null: it was made with one), to go back to.</summary>
@@ -137,12 +140,35 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// <summary>For tests: instances waiting to be freed.</summary>
     internal int Retiring => _retiring.Count + _staleUntilSwap.Count;
 
-    /// <summary>Marks a live instance's state as current (its window changed it), so a reload does not overwrite it.</summary>
-    public void Adopt(string lane, string device, string state)
+    /// <summary>
+    /// A live instance has other settings, changed on it (in its window, or a value the app set): they are its own from here on, and an
+    /// arrangement made before the app had them does not put it back. Returns when (<see cref="DeviceSettings.At"/>).
+    /// </summary>
+    public long Adopt(string lane, string device, string state)
     {
-        // The same settings written another way: the app keeps the state it has, and sending that again must not load it again.
-        if (_instances.TryGetValue(Key(lane, device), out var one) && !PluginState.Same(one.AppliedState, state)) one.AppliedState = state;
+        if (!_instances.TryGetValue(Key(lane, device), out var one)) return 0;
+        one.AppliedState = state;
+        // The computer's own clock: it goes on when this process does not.
+        return one.Adopted = Stopwatch.GetTimestamp();
     }
+
+    /// <summary>The settings a live instance has, as the app has them (null: there is none).</summary>
+    public string? StateOf(string lane, string device) => _instances.TryGetValue(Key(lane, device), out var one) ? one.AppliedState : null;
+
+    /// <summary>What the last arrangement had of those told to the app.</summary>
+    private long _known;
+
+    /// <summary>What an arrangement brings a plug-in in use: nothing new, the settings it has written another way, or others.</summary>
+    internal enum Brought { Nothing, SameSettings, Others }
+
+    /// <param name="has">Its settings, and <paramref name="adopted"/> since when it has them by itself (0: it was given them).</param>
+    /// <param name="given">The arrangement's, made when the app had what was told until <paramref name="known"/>.</param>
+    internal static Brought What(string has, long adopted, string given, long known) =>
+        // Those changed on it later than that stay: the next arrangement has them.
+        has == given || adopted > known ? Brought.Nothing : PluginState.Same(has, given) ? Brought.SameSettings : Brought.Others;
+
+    /// <summary>A live plug-in was given saved settings (an undo, another arrangement).</summary>
+    public Action<Vst3Plugin, string>? Given { get; set; }
 
     /// <summary>The playhead was put somewhere while nothing plays (from the pipe thread).</summary>
     public object? RestAt(double seconds) { _mixer?.RestAt(seconds); return null; }
@@ -166,6 +192,22 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         // The callback that took them ends, and as many more as a plug-in may need to have them in its state.
         long epoch = mixer.Epoch;
         while (mixer.Epoch < epoch + HostOptions.TakeBlocks && waited.ElapsedMilliseconds < 200) Thread.Sleep(1);
+    }
+
+    /// <summary>The same without waiting: what this returns is asked until it says so.</summary>
+    public Func<bool> Settling(Vst3Plugin plugin)
+    {
+        var waited = Stopwatch.StartNew();
+        (LiveMixer Mixer, long Epoch)? taken = null;
+        return () =>
+        {
+            if (_mixer is not { } mixer || waited.ElapsedMilliseconds > 1000) return true;
+            if (_output is null) { Settle(plugin); return true; }
+            if (plugin.HasQueuedValues) return false;
+            if (taken is { } from && from.Mixer == mixer) return mixer.Epoch >= from.Epoch + HostOptions.TakeBlocks;
+            taken = (mixer, mixer.Epoch);
+            return false;
+        };
     }
 
     private static string Key(string lane, string device) => $"{lane}/{device}";
@@ -530,6 +572,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             return data;
         }
         int rate = mixer.Rate;
+        _known = a.Settings;
         _reloaded.Clear();
         var laneHits = new LaneHits(a, rate, unchanged, _hits);
         var automated = Automated(a);
@@ -712,13 +755,15 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (_instances.TryGetValue(key, out var known) && known.Plugin == plugin && known.Loaded is { } held
             && (d.State.Length > 0 || known.AppliedState.Length == 0 || known.Initial is not null))
         {
-            if (known.AppliedState != d.State)
+            var brought = What(known.AppliedState, known.Adopted, d.State, _known);
+            if (brought == Brought.Others)
             {
                 // Back to no saved state (an undo): the one it started with. One that never had that is made anew, below.
                 held.LoadState(d.State.Length > 0 ? d.State : known.Initial!);
                 _reloaded.Add(held.Plugin);
-                known.AppliedState = d.State;
+                Given?.Invoke(held.Plugin, d.State);
             }
+            if (brought != Brought.Nothing) (known.AppliedState, known.Adopted) = (d.State, 0);
             if (known.Device.Bypass == d.Bypass) return known.Device;
             // Bypass is the lane's choice: a new wrapper around the same instance.
             // The clock is shared, not copied: the audio thread keeps moving it until the new arrangement is in.

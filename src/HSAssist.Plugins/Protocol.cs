@@ -11,7 +11,7 @@ namespace HSAssist.Plugins;
 public static class Protocol
 {
     /// <summary>Both sides must agree on this; the app checks it with hello.</summary>
-    public const int Version = 5;     // 4: knobsSet; 5: cancelRender names its render
+    public const int Version = 6;     // 4: knobsSet; 5: cancelRender names its render; 6: settingsChanged, keepSettings
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -75,13 +75,23 @@ public static class Ops
     public const string LiveBounce = "liveBounce";
     public const string LiveRender = "liveRender";
     public const string OpenEditor = "openEditor";
-    public const string EditorState = "editorState";
+    /// <summary>What was changed in open windows and is not told yet is told now (<see cref="KeepSettingsArgs"/>): its <see cref="SettingsChanged"/> events come before the answer.</summary>
+    public const string KeepSettings = "keepSettings";
     public const string CloseEditor = "closeEditor";
     public const string SavePreset = "savePreset";
     public const string DeviceParameters = "deviceParameters";
     public const string SetDeviceParameters = "setDeviceParameters";
     public const string LoadPreset = "loadPreset";
-    /// <summary>Event: an editor window closed; carries "key" and "state" (base64).</summary>
+    /// <summary>
+    /// Event: a plug-in in use has other settings now (a <see cref="DeviceSettings"/>). A moment after something was changed in its
+    /// window, when another window comes to the front, before the window closes, and as the app sets a value.
+    /// </summary>
+    public const string SettingsChanged = "settingsChanged";
+    /// <summary>Event: something was done in an editor window, or what it changed is told (an <see cref="Plugins.EditorTouched"/>).</summary>
+    public const string EditorTouched = "editorTouched";
+    /// <summary>Event: an editor window was moved (a <see cref="EditorPlace"/>).</summary>
+    public const string EditorMoved = "editorMoved";
+    /// <summary>Event: an editor window closed (an <see cref="EditorKey"/>). What was changed in it was told before.</summary>
     public const string EditorClosed = "editorClosed";
     /// <summary>Event: a knob turned in a live plug-in's own window (a <see cref="KnobMove"/>).</summary>
     public const string KnobMoved = "knobMoved";
@@ -133,27 +143,47 @@ public sealed record RenderResult(int Frames, int SampleRate, int Channels, int 
 /// a window owned by <see cref="Owner"/> (the app's main window handle, 0 for none). When live playback
 /// holds an instance of that lane device (<see cref="Lane"/>, <see cref="Device"/>), the window edits it.
 /// </summary>
+/// <param name="Back">It was open before the plug-ins had to be loaded again: it comes back at its place, without taking the keyboard (null: it is opened by hand).</param>
+/// <param name="KeepAtEnd">Its settings are asked for only when they are surely needed (<see cref="KeepSettingsArgs"/>): it went down while it handed them over.</param>
 public sealed record OpenEditorArgs(string Key, string Path, string ClassId, string State, string Title, long Owner,
-                                   string? Lane = null, string? Device = null);
+                                   string? Lane = null, string? Device = null, EditorPlace? Back = null, bool KeepAtEnd = false);
 
 public sealed record EditorKey(string Key);
 
-public sealed record EditorInfo(string Key, int Width, int Height, bool Reused);
+/// <summary>Where a window is on the screen (its top left corner).</summary>
+public sealed record EditorPlace(string Key, int X, int Y);
+
+/// <param name="On">Something was done in the window, and what it changed, if anything, is to come. False: it came (<see cref="Ops.SettingsChanged"/>), or it was nothing.</param>
+public sealed record EditorTouched(string Key, bool On);
+
+/// <param name="Surely">They are needed (an export, the window closes): also from a plug-in that is asked only then.</param>
+public sealed record KeepSettingsArgs(bool Surely = true);
+
+/// <summary>A plug-in's settings as they are now; they are the device's from here on.</summary>
+/// <param name="Key">The device, as its window is called (<see cref="OpenEditorArgs.Key"/>).</param>
+/// <param name="ClassId">The plug-in: the device may have been given another one meanwhile.</param>
+/// <param name="State">As <see cref="StateBlob.State"/>; null: the plug-in does not hand them over, the ones before stay.</param>
+/// <param name="ByApp">The app set a value; false: they were changed in the plug-in's window.</param>
+/// <param name="At">When playback's plug-in had them, for <see cref="LiveArrangement.Settings"/> (0: playback has none).</param>
+public sealed record DeviceSettings(string Key, string ClassId, string? State, bool ByApp = false, long At = 0);
+
+/// <param name="X">Its left edge on the screen, and <paramref name="Y"/> its top.</param>
+public sealed record EditorInfo(string Key, int Width, int Height, bool Reused, int X = 0, int Y = 0);
 
 
 /// <summary>A plug-in with a state, and a .vstpreset file to write it to or read a state from.</summary>
 public sealed record PresetArgs(string Path, string ClassId, string State, string File);
 
 /// <summary>
-/// A chain device's parameters: from its open window's live instance when <see cref="Key"/> names an
-/// open one, else from a short-lived instance at <see cref="State"/>. <see cref="Values"/> (parameter
-/// id to normalised value) are set first when given.
+/// A chain device's parameters: from the instance its window (<see cref="Key"/>) or playback has, else from a
+/// short-lived one at <see cref="State"/>. <see cref="Values"/> (parameter id to normalised value) are set first when given.
 /// </summary>
-public sealed record DeviceParametersArgs(string Path, string ClassId, string State, string? Key, Dictionary<uint, double>? Values = null,
+public sealed record DeviceParametersArgs(string Path, string ClassId, string State, string Key, Dictionary<uint, double>? Values = null,
                                          string? Lane = null, string? Device = null);
 
-/// <summary>The device's parameters, its state after any change, and what it reports about itself.</summary>
-public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, string State, int LatencySamples, int TailSamples,
+/// <summary>The device's parameters and what it reports about itself.</summary>
+/// <param name="State">Its settings after values were set on a short-lived instance; else null (a <see cref="Ops.SettingsChanged"/> event tells them).</param>
+public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, string? State, int LatencySamples, int TailSamples,
                                             int Inputs, int Outputs, bool Live);
 
 /// <summary>
@@ -249,9 +279,13 @@ public sealed record LiveTrack(string Name, string Path);
 /// <see cref="KeepGroups"/>) leaves out what did not change since <see cref="BaseRevision"/>: the named lanes come as bare
 /// ids without devices or hits, and the host takes them from the arrangement it holds.
 /// </summary>
+/// <param name="Settings">
+/// The latest <see cref="DeviceSettings.At"/> that is in it. A plug-in whose settings were told after that keeps them: the ones here are
+/// from before, and the next arrangement has them.
+/// </param>
 public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<LiveLane> Lanes, List<LiveHit> Hits,
                                      List<double> Beats, int BeatsPerBar, double SongSeconds, List<LiveGroup>? Groups = null, LiveGroup? Main = null,
-                                     List<string>? KeepLanes = null, bool KeepGroups = false, int BaseRevision = 0);
+                                     List<string>? KeepLanes = null, bool KeepGroups = false, int BaseRevision = 0, long Settings = 0);
 
 /// <summary>What the host answers to a loaded arrangement: which revision it now holds (a patch names the one it builds on).</summary>
 public sealed record LiveLoadResult(int Revision = 0);

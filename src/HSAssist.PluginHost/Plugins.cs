@@ -15,8 +15,8 @@ internal sealed class Plugins : IDisposable
     public Plugins(Control ui)
     {
         Ui = ui;
-        Live = new(ui);
-        Live.Releasing = CloseWindowsOf;
+        Live = new(ui) { Releasing = CloseWindowsOf };
+        Live.Given = (plugin, state) => { foreach (var editor in _editors.Values) if (ReferenceEquals(editor.Plugin, plugin)) editor.Settings?.Loaded(state); };
     }
 
     public Control Ui { get; }
@@ -33,14 +33,14 @@ internal sealed class Plugins : IDisposable
 
     /// <summary>
     /// A live instance is about to be disposed: a window showing it closes first, its view detached while the
-    /// plug-in still exists. When the device itself is gone or now holds another plug-in, the window's state
-    /// is not reported (it would overwrite the device's).
+    /// plug-in still exists. When the device itself is gone or now holds another plug-in, the window's last settings
+    /// are not told (they would overwrite the device's).
     /// </summary>
     private void CloseWindowsOf(Vst3Plugin plugin, bool keepState)
     {
         foreach (var editor in _editors.Values.Where(e => e.Shared && ReferenceEquals(e.Plugin, plugin)).ToList())
         {
-            if (!keepState) editor.ReportState = false;
+            if (!keepState) editor.Settings = null;
             editor.Close();
         }
     }
@@ -110,7 +110,7 @@ internal sealed class Plugins : IDisposable
         Ops.LiveBounce => Bounce(Parse<LiveBounceArgs>(args)),
         Ops.LiveRender => LiveRender(Parse<LiveRenderArgs>(args)),
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
-        Ops.EditorState => new StateBlob(0, Editor(Parse<EditorKey>(args).Key).StateNow()),
+        Ops.KeepSettings => KeepSettings(Parse<KeepSettingsArgs>(args)),
         Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),
         Ops.SavePreset => Preset(Parse<PresetArgs>(args), save: true),
         Ops.DeviceParameters or Ops.SetDeviceParameters => DeviceParameters(Parse<DeviceParametersArgs>(args)),
@@ -212,26 +212,47 @@ internal sealed class Plugins : IDisposable
         return null;
     }
 
-    private EditorWindow Editor(string key) =>
-        _editors.TryGetValue(key, out var editor) ? editor : throw new InvalidOperationException("That plug-in's window is not open.");
+    /// <summary>What was changed in the open windows and is not told yet is told.</summary>
+    private object? KeepSettings(KeepSettingsArgs args)
+    {
+        foreach (var editor in _editors.Values.ToList()) editor.Settings?.Now(args.Surely);
+        return null;
+    }
+
+    /// <summary>A device in use has other settings (null: its plug-in does not hand them over). They are playback's from here on, and the app saves them.</summary>
+    /// <param name="live">It is playback's own instance.</param>
+    private void Tell(string key, string classId, string? lane, string? device, bool live, string? state, bool byApp = false) =>
+        Send(Protocol.Event(Ops.SettingsChanged, new DeviceSettings(key, classId, state, byApp, live && state is not null ? Live.Adopt(lane!, device!, state) : 0)));
 
     /// <summary>Opens a device's editor, or brings the open one to the front.</summary>
     private EditorInfo OpenEditor(OpenEditorArgs args)
     {
         if (_editors.TryGetValue(args.Key, out var open))
         {
-            if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
-            open.Activate();
-            var (w0, h0) = open.ViewSize;
-            return new(args.Key, w0, h0, true);
+            if (args.Back is null)
+            {
+                if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
+                open.Activate();
+            }
+            return Info(open, already: true);
         }
         var live = args.Lane is { } lane && args.Device is { } device ? Live.InstanceOf(lane, device) : null;
-        var editor = new EditorWindow(args, live);
-        editor.ClosedWithState += (window, state) =>
+        var editor = new EditorWindow(args, live) { Playback = live is null ? null : Live };
+        editor.Changed += (window, state, byApp) => Tell(window.Key, args.ClassId, args.Lane, args.Device, window.Shared, state, byApp);
+        editor.Refuses += (window, why) =>
         {
+            HostLog.Line($"'{window.Text}' does not hand over its settings: {why}");
+            Tell(window.Key, args.ClassId, args.Lane, args.Device, window.Shared, null);
+        };
+        editor.HandOn += (window, on) => Send(Protocol.Event(Ops.EditorTouched, new EditorTouched(window.Key, on)));
+        editor.Placed += window => Send(Protocol.Event(Ops.EditorMoved, new EditorPlace(window.Key, window.Left, window.Top)));
+        // It has other settings than before, by itself or because of what was done in the window a while ago (from any thread).
+        void Restart(Vst3Plugin plugin, int flags) => editor.Settings?.Says(values: false);
+        editor.Leaving += window =>
+        {
+            window.Plugin.RestartRequested -= Restart;
             _editors.Remove(window.Key);
-            if (window.Shared && window.ReportState && args.Lane is { } l && args.Device is { } d) Live.Adopt(l, d, state);
-            Send(Protocol.Event(Ops.EditorClosed, new { key = window.Key, state }));
+            Send(Protocol.Event(Ops.EditorClosed, new EditorKey(window.Key)));
         };
         if (!editor.Open())
         {
@@ -239,10 +260,26 @@ internal sealed class Plugins : IDisposable
             throw new InvalidOperationException($"{args.Title} has no editor window.");
         }
         _editors[args.Key] = editor;
-        if (live is not null) editor.Settle = () => Live.Settle(live.Plugin, wait: true);
-        if (live is not null) editor.Knobs = new Live.EditorKnobs(Live, live, args.Lane!, args.Device!, move => Send(Protocol.Event(Ops.KnobMoved, move)), set => Send(Protocol.Event(Ops.KnobsSet, set)));
-        var (w, h) = editor.ViewSize;
-        return new(args.Key, w, h, false);
+        var settings = editor.Settings = new SettingsWatch(editor, live is null ? args.State : Live.StateOf(args.Lane!, args.Device!) ?? args.State) { AtEnd = args.KeepAtEnd };
+        editor.Plugin.RestartRequested += Restart;
+        if (live is null) editor.Plugin.ControlMoved += (_, _) => settings.Says(values: true);
+        else
+            editor.Knobs = new Live.EditorKnobs(Live, live, args.Lane!, args.Device!, move =>
+            {
+                if (move.Points.Count > 0) { if (move.ByHand) settings.Turned(); else settings.Says(values: true); }
+                Send(Protocol.Event(Ops.KnobMoved, move));
+            }, set =>
+            {
+                settings.Says(values: true);
+                Send(Protocol.Event(Ops.KnobsSet, set));
+            });
+        return Info(editor, already: false);
+    }
+
+    private static EditorInfo Info(EditorWindow editor, bool already)
+    {
+        var ((w, h), at) = (editor.ViewSize, editor.Location);
+        return new(editor.Key, w, h, already, at.X, at.Y);
     }
 
     /// <summary>
@@ -251,16 +288,19 @@ internal sealed class Plugins : IDisposable
     /// </summary>
     private DeviceParametersResult DeviceParameters(DeviceParametersArgs args)
     {
-        if (args.Key is { } key && _editors.TryGetValue(key, out var editor))
-            return Parameters(editor.Loaded, args, live: true, editor.StateNow);
-        // The live engine's instance: a change is heard at once (and kept as the device's state).
+        if (_editors.TryGetValue(args.Key, out var editor))
+            return Parameters(editor.Loaded, args, live: true, () => { editor.Settings?.Set(); return null; });
+        // The live engine's instance: a change is heard at once.
         if (args.Lane is { } lane && args.Device is { } device && Live.InstanceOf(lane, device) is { } instance)
-        {
-            // The state is read once the change is in the processor: read at once, it could still be the one before.
-            var result = Parameters(instance, args, live: true, () => { Live.Settle(instance.Plugin, wait: true); return instance.SaveState(); });
-            Live.Adopt(lane, device, result.State);
-            return result;
-        }
+            return Parameters(instance, args, live: true, () =>
+            {
+                // The state is read once the change is in the processor: read at once, it could still be the one before.
+                Live.Settle(instance.Plugin, wait: true);
+                string state = instance.SaveState();
+                bool given = !PluginState.IsEmpty(state) || PluginState.IsEmpty(args.State) && !PluginState.IsEmpty(state, whole: true);
+                Tell(args.Key, args.ClassId, lane, device, live: true, given ? state : null, byApp: true);
+                return null;
+            });
         using var loaded = new LoadedPlugin(args.Path, args.ClassId, 44100, 512, HostOptions.Offline);
         FreshValues.Note(loaded.Plugin, args.Path, args.ClassId);
         if (args.State.Length > 0) loaded.LoadState(args.State);
@@ -271,7 +311,8 @@ internal sealed class Plugins : IDisposable
         });
     }
 
-    private static DeviceParametersResult Parameters(LoadedPlugin loaded, DeviceParametersArgs args, bool live, Func<string> state)
+    /// <param name="set">After values were set: their part in the settings (which it returns, or tells the app).</param>
+    private static DeviceParametersResult Parameters(LoadedPlugin loaded, DeviceParametersArgs args, bool live, Func<string?> set)
     {
         using var reading = Trail.Record.In(HostStep.Values, loaded.Number);
         var plugin = loaded.Plugin;
@@ -279,7 +320,7 @@ internal sealed class Plugins : IDisposable
             if (plugin.Parameters.TryGetById(id, out var p) && p is not null) p.NormalizedValue = Math.Clamp(value, 0, 1);
         var list = Visible(plugin).Select(p => new ParameterInfo(p.Id, p.Title ?? "", p.Units ?? "", p.StepCount, FreshValues.Of(args.Path, args.ClassId, p.Id, p.DefaultNormalizedValue),
                                                                  p.NormalizedValue, p.CanAutomate, p.DisplayValue ?? "")).ToList();
-        return new(list, state(), (int)plugin.LatencySamples, (int)Math.Min(int.MaxValue, plugin.TailSamples),
+        return new(list, args.Values is { Count: > 0 } ? set() : null, (int)plugin.LatencySamples, (int)Math.Min(int.MaxValue, plugin.TailSamples),
                    plugin.InputChannelCount, plugin.OutputChannelCount, live);
     }
 

@@ -128,9 +128,10 @@ public sealed class ExportRoomTests : IDisposable
         var p = Open();
         _engine.Prepare(p);
         await Chains.OpenEditor(p, _plugins, _engine, "hat", "h1");
+        await _plugins.Host.CallAsync("turn", new { key = PluginService.EditorKey(p.OutDir, "hat", "h1"), state = "VFVSTkVE", asked = "tell" }, TimeSpan.FromSeconds(10));
         using (_engine.MakeRoom(p, () => true))
         {
-            await _plugins.SyncOpenEditors(p.OutDir);           // as the dry run does first
+            _plugins.KeepSettings();                            // as the dry run does first
             Render(p);
             Assert.Equal("load hat/h1=VFVSTkVE|no song", Loads()[^1]);
         }

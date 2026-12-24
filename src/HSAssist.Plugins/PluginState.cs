@@ -20,7 +20,47 @@ public static class PluginState
             var (one, two) = (Parts(Convert.FromBase64String(a)), Parts(Convert.FromBase64String(b)));
             return Same(one.Processor, two.Processor) && Same(one.Controller, two.Controller);
         }
-        catch (Exception e) when (e is InvalidDataException or FormatException or ArgumentException or IndexOutOfRangeException or OverflowException) { return false; }
+        catch (Exception e) when (NotRead(e)) { return false; }
+    }
+
+    private static bool NotRead(Exception e) => e is InvalidDataException or FormatException or ArgumentException or IndexOutOfRangeException or OverflowException;
+
+    /// <summary>More places than this say nothing about them.</summary>
+    internal const int MostPlaces = 256;
+
+    /// <summary>
+    /// Where two states differ: the names of the values in Serum 2's, the bytes in any other's (none: the same settings). Null when they
+    /// differ in more than values, or in too many places to say where (a state packed or locked anew each time).
+    /// </summary>
+    public static IReadOnlySet<string>? Places(string a, string b)
+    {
+        var places = new HashSet<string>(StringComparer.Ordinal);
+        if (a == b) return places;
+        if (a.Length == 0 || b.Length == 0) return null;
+        byte[] all, other;
+        try { (all, other) = (Convert.FromBase64String(a), Convert.FromBase64String(b)); }
+        catch (FormatException) { return null; }
+        try
+        {
+            var (one, two) = (Parts(all), Parts(other));
+            return Same(one.Processor, two.Processor, places) && Same(one.Controller, two.Controller, places) ? places : null;
+        }
+        catch (Exception e) when (NotRead(e)) { places.Clear(); }
+        if (all.Length != other.Length) return null;
+        for (int i = 0; i < all.Length; i++)
+            if (all[i] != other[i] && places.Add($"byte {i}") && places.Count > MostPlaces) return null;
+        return places;
+    }
+
+    /// <summary>No settings: none were ever saved, or the plug-in did not hand its processor's over (then that half has nothing in it).</summary>
+    /// <param name="whole">Only if there is nothing in the controller's half either.</param>
+    public static bool IsEmpty(string state, bool whole = false)
+    {
+        if (state.Length == 0) return true;
+        Span<byte> head = stackalloc byte[18];
+        int length = Math.Min(state.Length, 24);
+        return Convert.TryFromBase64Chars(state.AsSpan(0, length), head, out int read) && read >= 12 && head.StartsWith("V3ST"u8)
+            && BinaryPrimitives.ReadInt32LittleEndian(head[8..]) == 0 && (!whole || read < 16 || BinaryPrimitives.ReadInt32LittleEndian(head[12..]) == 0);
     }
 
     private static InvalidDataException Unknown() => new("Not a state that can be compared.");
@@ -40,12 +80,13 @@ public static class PluginState
         return value >= 0 && value <= data.Length * 1000L ? value : throw Unknown();
     }
 
-    private static bool Same(byte[] a, byte[] b)
+    /// <param name="places">Takes the names of the values that differ (then they do not end it).</param>
+    private static bool Same(byte[] a, byte[] b, HashSet<string>? places = null)
     {
         if (a.AsSpan().SequenceEqual(b)) return true;
         var (one, two) = (Serum(a), Serum(b));
         if (one.Head != two.Head) return false;
-        var pair = new Pair(one.Settings, two.Settings);
+        var pair = new Pair(one.Settings, two.Settings, places);
         return pair.SameValue("", 0) && pair.AtEnd;
     }
 
@@ -64,9 +105,11 @@ public static class PluginState
     }
 
     /// <summary>Two CBOR values read side by side.</summary>
-    private sealed class Pair(byte[] a, byte[] b)
+    private sealed class Pair(byte[] a, byte[] b, HashSet<string>? places)
     {
         private int _a, _b;
+        /// <summary>The names and numbers of what the value read now is in.</summary>
+        private readonly Stack<object> _in = new();
         public bool AtEnd => _a == a.Length && _b == b.Length;
 
         /// <param name="name">The name the values stand under.</param>
@@ -76,32 +119,57 @@ public static class PluginState
             var (one, two) = (Next(a, ref _a), Next(b, ref _b));
             if (one.Number is { } x && two.Number is { } y)
                 // Where the chorus's LFO stood as the state was saved: it goes on by itself, no knob sets it.
-                return name == "lfophasor" || Close(x, y);
-            if (one.Kind != two.Kind || one.Length != two.Length) return false;
+                return name == "lfophasor" || Close(x, y) || Noted();
+            if (one.Kind != two.Kind) return false;
             switch (one.Kind)
             {
                 case 2 or 3:
-                    bool same = a.AsSpan(_a, one.Length).SequenceEqual(b.AsSpan(_b, one.Length));
+                    bool same = Text(a, _a, one.Length).SequenceEqual(Text(b, _b, two.Length));
                     _a += one.Length;
-                    _b += one.Length;
-                    return same;
+                    _b += two.Length;
+                    return same || Noted();
                 case 4:
-                    for (int i = 0; i < one.Length; i++) if (!SameValue(name, depth + 1)) return false;
+                    if (one.Length != two.Length) return false;
+                    for (int i = 0; i < one.Length; i++) if (!Within(i, name, depth)) return false;
                     return true;
                 case 5:
+                    if (one.Length != two.Length) return false;
                     for (int i = 0; i < one.Length; i++)
                     {
                         // The names come in the same order from the same version; in another one it counts as changed.
-                        int from = _a;
-                        if (a[from] >> 5 != 3 || !SameValue("", depth + 1)) return false;
-                        var key = Next(a, ref from);
-                        if (!SameValue(System.Text.Encoding.UTF8.GetString(a, from, key.Length), depth + 1)) return false;
+                        var (key, other) = (Next(a, ref _a), Next(b, ref _b));
+                        if (key.Kind != 3 || other.Kind != 3) return false;
+                        var text = Text(a, _a, key.Length);
+                        if (!text.SequenceEqual(Text(b, _b, other.Length))) return false;
+                        _a += key.Length;
+                        _b += other.Length;
+                        string called = System.Text.Encoding.UTF8.GetString(text);
+                        if (!Within(called, called, depth)) return false;
                     }
                     return true;
-                case 7: return true;            // true, false or null: which one is its length here
+                case 7: return one.Length == two.Length || Noted();            // true, false or null: which one is its length here
                 default: throw Unknown();
             }
         }
+
+        private bool Within(object at, string name, int depth)
+        {
+            if (places is null) return SameValue(name, depth + 1);
+            _in.Push(at);
+            bool same = SameValue(name, depth + 1);
+            _in.Pop();
+            return same;
+        }
+
+        /// <summary>The value read last differs: its place is noted, or that ends it.</summary>
+        private bool Noted()
+        {
+            if (places is null) return false;
+            places.Add(string.Join('/', _in.Reverse()));
+            return places.Count <= MostPlaces;
+        }
+
+        private static ReadOnlySpan<byte> Text(byte[] data, int at, int length) => data.AsSpan(at, length);
 
         /// <summary>
         /// Equal but for the last digits, which only a calculation done twice can change: a knob's smallest step is a hundred

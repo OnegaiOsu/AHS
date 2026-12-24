@@ -7,6 +7,7 @@ using HSAssist.Core.Platform;
 using HSAssist.Core.Refinement;
 using HSAssist.Core.Separation;
 using HSAssist.Desktop.Timeline;
+using HSAssist.Plugins;
 using HSAssist.Server;
 
 namespace HSAssist.Desktop.Tests;
@@ -78,6 +79,38 @@ internal sealed class Desk : Hand, IDisposable
         };
         return ProjectSession.FromResult(file, folder, result, refine, new StemCache(Path.Combine(folder, "stems")));
     }
+
+    // ---- Plug-ins (the stand-in's: there is none) ----------------------------------------------------
+
+    /// <summary>Puts an effect on a lane, as its device "d1".</summary>
+    public void AddEffect(string lane, string name, string state = "")
+    {
+        string file = Path.Combine(Folder, name + ".vst3");
+        File.WriteAllText(file, "");
+        var chains = Chains.Load(Project);
+        chains.Lanes[lane] = new LaneChain([new ChainDevice("d1", file, "c", name, "", state)]);
+        chains.Save(ChainEndpoints.PathOf(Project));
+        Studio.Changed();
+    }
+
+    public void OpenWindow(string lane) => Done(Task.Run(() => Chains.OpenEditor(Project, Studio.Plugins, Studio.Engine, lane, "d1")), "the plug-in's window");
+
+    /// <summary>A hand in a plug-in's window: it has these settings now (null: it does not hand them over).</summary>
+    /// <param name="asked">They are told only when it is asked for them, and how (the stand-in host's Turn).</param>
+    public void Turn(string lane, string? state, string? asked = null, int[]? at = null) =>
+        Done(Studio.Plugins.Host.CallAsync("turn", new { key = PluginService.EditorKey(Folder, lane, "d1"), state, asked, at }, TimeSpan.FromSeconds(10)), "the turned knob");
+
+    public static void Done(Task work, string what)
+    {
+        Ui.Until(() => work.IsCompleted, what, 30);
+        work.GetAwaiter().GetResult();
+    }
+
+    /// <summary>A lane's effect's settings as the project's file has them.</summary>
+    public string Saved(string lane) => ChainFile.Load(Path.Combine(Folder, ChainFile.DefaultName)).Of(lane).Devices[0].State;
+
+    /// <summary>What the stand-in wrote down.</summary>
+    public List<string> HostLog() => File.Exists(Path.Combine(Folder, "standin.log")) ? [.. File.ReadAllLines(Path.Combine(Folder, "standin.log"))] : [];
 
     /// <summary>A track's head and its track, by its key.</summary>
     public (Control Head, Border Track) Row(string key) => Timeline.RowOf(key) ?? throw new KeyNotFoundException(key);

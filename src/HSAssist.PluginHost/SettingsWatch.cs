@@ -1,0 +1,235 @@
+using HSAssist.Plugins;
+
+namespace HSAssist.PluginHost;
+
+/// <summary>
+/// When the settings of a plug-in with an open window are told to the app, which saves them: a moment after the last thing done in the
+/// window, so a crash costs the last seconds and no more, and at once when another window comes to the front, the window closes or the
+/// app asks. A window that is only looked at changes nothing, whatever its plug-in hands over: automation moves the knobs, and some
+/// plug-ins write the same settings another way each time. On the host's UI thread, but for <see cref="Says"/>.
+/// </summary>
+/// <param name="stored">What the app has.</param>
+internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
+{
+    /// <summary>What it needs of the plug-in and its window.</summary>
+    internal interface IPlugin
+    {
+        /// <summary>A running clock, ms.</summary>
+        long Now { get; }
+        /// <summary>The plug-in is in the middle of something (a button is down, a menu or a dialog is open): it is asked for nothing.</summary>
+        bool Busy { get; }
+        /// <summary>Curves turn some of its knobs: its settings change with nothing done in the window.</summary>
+        bool Automated { get; }
+        /// <summary>Whether what was changed has reached its processor, and so its settings. Asked again until it has, or with <paramref name="wait"/> once.</summary>
+        bool Settled(bool wait);
+        /// <summary>Its settings now. Throws when it does not hand them over.</summary>
+        string Read();
+        /// <summary>Something was done in the window; false: what it changed was told, or it was nothing.</summary>
+        void Touched(bool on);
+        /// <summary>It has other settings.</summary>
+        void Tell(string state, bool byApp);
+        /// <summary>It does not hand them over (told once until it does).</summary>
+        void Refused(string why);
+    }
+
+    /// <summary>They are asked for this long after the last thing done, ms.</summary>
+    internal const int Quiet = 2000;
+    /// <summary>And this long after the first when it goes on and on, in a pause of the hand's, ms.</summary>
+    internal const int AtMost = 10_000, Pause = 500;
+    /// <summary>A plug-in that takes long to hand them over is asked less often: after so many times what it took, up to <see cref="MostQuiet"/>.</summary>
+    internal const int Patience = 10, MostQuiet = 30_000;
+    /// <summary>What it has after its window opened or settings were loaded is read this long after that, ms.</summary>
+    internal const int Fresh = 300;
+    /// <summary>What a plug-in says without a hand on it belongs to what was done up to this long before (a preset that takes a while to load), ms.</summary>
+    internal const int Later = 60_000;
+
+    /// <summary>Its settings are asked for only as the window closes, before an export and the like (<see cref="Now"/>).</summary>
+    public bool AtEnd { get; init; }
+
+    /// <summary>What it hands over while it has what the app has (null: not read yet).</summary>
+    private string? _known;
+    /// <summary>What that was before it was read again, with nothing done in between.</summary>
+    private string? _earlier;
+    /// <summary>The same for the settings it had at first: back at them, the project has what it had.</summary>
+    private (string Known, string Stored)? _first;
+    /// <summary>The places in its settings that change by themselves.</summary>
+    private readonly HashSet<string> _moving = new(StringComparer.Ordinal);
+    /// <summary>Not looked at yet: something was done, and it said that values are others now.</summary>
+    private bool _done, _turned;
+    private bool _left, _refused, _asking, _meanwhile;
+    private long _at = plugin.Now, _since, _handAt = long.MinValue / 2;
+    private int _wait = Quiet;
+    private volatile bool _says, _saysValues;
+
+    /// <summary>Something is done in the window (a click, a key, the wheel).</summary>
+    /// <param name="before">The plug-in does not know of it yet.</param>
+    public void Done(bool before)
+    {
+        // What it has before this reaches it: the first time, and where curves have turned its knobs since.
+        if (before && !AtEnd && !_asking && (_known is null || !_done && plugin.Automated)) Begin();
+        Mark();
+        _handAt = _at;
+    }
+
+    /// <summary>A hand turned a knob: the plug-in says so itself.</summary>
+    public void Turned()
+    {
+        // Right after settings were loaded into it, it only says what they are.
+        if (_known is null) return;
+        Mark();
+        _turned = true;
+        _handAt = _at;
+    }
+
+    /// <summary>It says that something changed, and no hand turned it (from any thread).</summary>
+    /// <param name="values">Knobs have other values: a preset, or a plug-in that does not say when a hand is on one.</param>
+    public void Says(bool values)
+    {
+        if (values) _saysValues = true;
+        _says = true;
+    }
+
+    /// <summary>Another window comes to the front.</summary>
+    public void Left() => _left = _done;
+
+    /// <summary>The app loaded these settings into it (an undo).</summary>
+    public void Loaded(string state)
+    {
+        (stored, _known, _earlier) = (state, null, null);
+        (_turned, _meanwhile, _left, _says, _saysValues) = (false, false, false, false, false);
+        _at = plugin.Now;
+        Touched(false);
+    }
+
+    /// <summary>Several times a second.</summary>
+    public void Tick()
+    {
+        if (_asking) return;
+        long now = plugin.Now;
+        if (plugin.Busy)
+        {
+            // The time a button is down is not counted: a long turn ends first, however long.
+            if (_done) { _since += now - _at; _at = _handAt = now; }
+            return;
+        }
+        Hear();
+        if (_known is null) { if (!AtEnd && now - _at >= Fresh && plugin.Settled(wait: false)) Begin(); return; }
+        if (!_done || AtEnd) return;
+        if ((_left || now - _at >= _wait || now - _since >= Math.Max(AtMost, _wait) && now - _handAt >= Pause) && plugin.Settled(wait: false)) Look();
+    }
+
+    /// <summary>At once, if anything was done since the last time.</summary>
+    /// <param name="surely">The app needs them (the window closes, an export): also from one that is asked only then.</param>
+    public void Now(bool surely = true)
+    {
+        // In the middle of handing them over: they are told when it has.
+        if (_asking || AtEnd && !surely) return;
+        Hear();
+        if (!_done) return;
+        plugin.Settled(wait: true);
+        Look();
+    }
+
+    /// <summary>The app set a value on it: its settings are told, with whatever was done in the window.</summary>
+    public void Set()
+    {
+        plugin.Settled(wait: true);
+        if (Ask(surely: true) is not { } now) { Mark(); _turned = true; return; }
+        Tell(now, byApp: true);
+    }
+
+    private void Mark()
+    {
+        _known ??= stored;
+        _at = plugin.Now;
+        if (!_done) _since = _at;
+        // It lets messages in while it hands its settings over: whether this is in them, nobody knows.
+        _meanwhile |= _asking;
+        Touched(true);
+    }
+
+    private void Touched(bool on)
+    {
+        if (_done == on) return;
+        _done = on;
+        plugin.Touched(on);
+    }
+
+    private void Hear()
+    {
+        if (!_says) return;
+        _says = false;
+        bool values = _saysValues;
+        _saysValues = false;
+        if (_known is null || plugin.Now - _handAt > Later) return;
+        Mark();
+        _turned |= values;
+    }
+
+    private void Begin()
+    {
+        if (Ask(surely: false) is not { } now) { _known ??= stored; return; }
+        (_earlier, _known) = (_known, now);
+        _first ??= (now, stored);
+    }
+
+    private void Look()
+    {
+        _left = false;
+        if (Ask(_turned) is not { } now) { Again(); return; }
+        if (!_turned && !PluginState.Same(_known!, now))
+        {
+            // It said nothing of a value. What is another in two answers one after the other, or was with nothing done, changes by itself.
+            if (Ask(surely: false) is not { } next) { Again(); return; }
+            Learn(now, next);
+            if (_earlier is { } earlier) Learn(earlier, _known!);
+            now = next;
+            if (PluginState.Places(_known!, now) is { } places && places.IsSubsetOf(_moving)) { Settle(now); return; }
+        }
+        if (PluginState.Same(_known!, now) || PluginState.Same(stored, now)) Settle(now); else Tell(now, byApp: false);
+    }
+
+    private void Learn(string one, string two) { if (PluginState.Places(one, two) is { } places) _moving.UnionWith(places); }
+
+    /// <summary>It did not hand them over: asked again after a while, and in any case at the end.</summary>
+    private void Again()
+    {
+        _at = _since = plugin.Now;
+        _wait = MostQuiet;
+    }
+
+    /// <summary>The app has what the plug-in has.</summary>
+    private void Settle(string now)
+    {
+        bool more = _meanwhile;
+        (_known, _earlier) = (now, null);
+        (_turned, _meanwhile, _left) = (more, false, false);
+        _since = _at;
+        Touched(more);
+    }
+
+    private void Tell(string now, bool byApp)
+    {
+        stored = _first is { } first && PluginState.Same(first.Known, now) ? first.Stored : now;
+        plugin.Tell(stored, byApp);
+        Settle(now);
+    }
+
+    /// <summary>Its settings, or null: it does not hand them over.</summary>
+    /// <param name="surely">Something was changed, so there must be some.</param>
+    private string? Ask(bool surely)
+    {
+        string now = "", why = "";
+        long began = plugin.Now;
+        _asking = true;
+        try { now = plugin.Read(); }
+        catch (Exception e) when (e is not OutOfMemoryException) { why = e.Message; }
+        finally { _asking = false; }
+        _wait = (int)Math.Clamp((plugin.Now - began) * Patience, Quiet, MostQuiet);
+        // Without the processor's half: for some there never is one.
+        bool given = why.Length == 0 && (!PluginState.IsEmpty(now) || PluginState.IsEmpty(_known ?? stored) && !(surely && PluginState.IsEmpty(now, whole: true)));
+        if (!given && !_refused) plugin.Refused(why);
+        _refused = !given;
+        return given ? now : null;
+    }
+}

@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using HSAssist.Plugins;
 using HSAssist.Server;
 
 namespace HSAssist.Desktop;
@@ -8,7 +9,8 @@ namespace HSAssist.Desktop;
 /// pans (refine.json), automation, devices and their settings (chains.json), sample trims
 /// (clips.json), groups, MIDI tracks and notes, timing. It watches the project's files
 /// rather than each edit, so an edit made anywhere is a step; an edit is one step once the files
-/// have stayed still for a moment (a drag is one step, not one per move).
+/// have stayed still for a moment (a drag is one step, not one per move). What is changed in a
+/// plug-in's own window comes to it by itself (<see cref="Keep"/>).
 /// </summary>
 public sealed class ProjectHistory
 {
@@ -80,7 +82,13 @@ public sealed class ProjectHistory
     public ProjectHistory(Studio studio)
     {
         _studio = studio;
-        _timer.Tick += (_, _) => { lock (_gate) Watch(); };
+        _timer.Tick += (_, _) =>
+        {
+            // Held while the settings of a plug-in are saved, on another thread: the next look comes soon enough.
+            if (!Monitor.TryEnter(_gate)) return;
+            try { Watch(); }
+            finally { Monitor.Exit(_gate); }
+        };
         _timer.Start();
     }
 
@@ -143,6 +151,74 @@ public sealed class ProjectHistory
         if (_pending) Settle_();
     }
 
+    // ---- Settings changed in a plug-in's window ---------------------------------------------------
+
+    /// <summary>A step that is one half of what a hand on a plug-in's knob did: the device's settings, or an edit made along with it. What the files were after it.</summary>
+    private sealed record Half(string Lane, string Device, State After, DateTime At);
+    private Half? _kept, _along;
+    /// <summary>The settings come at most so long after the edit (a slow plug-in is asked late), or so shortly before it.</summary>
+    private static readonly TimeSpan After = TimeSpan.FromSeconds(35), Before = TimeSpan.FromSeconds(1);
+
+    /// <summary>It is the last step, of this device, and not long ago.</summary>
+    private bool Fits(Half? half, string lane, string device, TimeSpan within) =>
+        half is not null && half.Lane == lane && half.Device == device && ReferenceEquals(half.After, _settled) && DateTime.UtcNow - half.At < within;
+
+    /// <summary>
+    /// Saves settings that plug-ins handed over (on the thread that does that). Each change made in a plug-in's window is a step of its
+    /// own, also in the middle of another edit. A value set in the app is an edit like any other: the watch takes it in.
+    /// </summary>
+    internal void Keep(string folder, IReadOnlyList<KeptSettings> all)
+    {
+        lock (_gate)
+        {
+            if (folder != _folder || folder != _studio.Project?.OutDir) { ChainEndpoints.SetStates(folder, all); return; }
+            foreach (var kept in all)
+                if (kept.ByApp) ChainEndpoints.SetStates(folder, [kept]); else KeepStep(folder, kept);
+        }
+    }
+
+    private void KeepStep(string folder, KeptSettings kept)
+    {
+        const string file = ChainFile.DefaultName;
+        Watch();
+        // The devices were edited a moment ago: that is a step before this one.
+        if (_pending && _stamps[file] != _settledStamps[file]) Settle_();
+        ChainEndpoints.SetStates(folder, [kept]);
+        var stamp = StampOf(folder, file);
+        // Those it has already. Or a file that cannot be read now: the watch takes it in later.
+        if (_settled is null || stamp == _stamps[file] || Read(folder, _settled, [file]) is not { } now) return;
+        _stamps = new(_stamps) { [file] = stamp };
+        _settledStamps = new(_settledStamps) { [file] = stamp };
+        if (!Fits(_along, kept.Lane, kept.Device, After)) { AddStep(now); _kept = new(kept.Lane, kept.Device, now, DateTime.UtcNow); }
+        else { _redo.Clear(); _settled = now; }
+        _along = null;
+    }
+
+    /// <summary>
+    /// An edit made because a knob is turned in a device's window (its curve recorded, or overridden): one step together with the
+    /// device's settings, which are saved a moment after it, or were just before.
+    /// </summary>
+    public void WithSettings(string lane, string device, Action edit)
+    {
+        Commit();
+        edit();
+        lock (_gate)
+        {
+            var before = _settled;
+            bool joins = Fits(_kept, lane, device, Before);
+            CommitNow();
+            if (_settled is null || ReferenceEquals(_settled, before)) return;           // nothing was edited
+            if (joins) _undo.RemoveAt(_undo.Count - 1);
+            _along = joins ? null : new(lane, device, _settled, DateTime.UtcNow);
+        }
+    }
+
+    /// <summary>The knob that edit was for is let go of only now: its settings come after this.</summary>
+    public void LetGo(string lane, string device)
+    {
+        lock (_gate) if (Fits(_along, lane, device, TimeSpan.MaxValue)) _along = _along! with { At = DateTime.UtcNow };
+    }
+
     /// <summary>Undos and redos made so far: a track that comes back with one is the one that was deleted, not a new one.</summary>
     public int Steps { get; private set; }
 
@@ -196,7 +272,12 @@ public sealed class ProjectHistory
         _pending = false;
         _settledStamps = stamps;
         if (Files.All(n => now.Texts.GetValueOrDefault(n) is { } text ? text.Same(_settled.Texts.GetValueOrDefault(n)) : _settled.Texts.GetValueOrDefault(n) is null)) return;   // written, not changed
-        _undo.Add(_settled);
+        AddStep(now);
+    }
+
+    private void AddStep(State now)
+    {
+        _undo.Add(_settled!);
         if (_undo.Count > Max) _undo.RemoveAt(0);
         _redo.Clear();
         _settled = now;
@@ -232,13 +313,15 @@ public sealed class ProjectHistory
         }
     }
 
-    private static Dictionary<string, (DateTime, long, long)> Stamps(string folder) =>
-        Files.ToDictionary(n => n, n =>
-        {
-            string path = Path.Combine(folder, n);
-            var info = new FileInfo(path);
-            return info.Exists ? (info.LastWriteTimeUtc, info.Length, HSAssist.Core.IO.AtomicFile.Version(path)) : (DateTime.MinValue, -1L, 0L);
-        });
+    private static Dictionary<string, (DateTime, long, long)> Stamps(string folder) => Files.ToDictionary(n => n, n => StampOf(folder, n));
+
+    /// <summary>A file's time, its size and how many times this program wrote it (chains.json is counted for itself).</summary>
+    private static (DateTime, long, long) StampOf(string folder, string name)
+    {
+        string path = Path.Combine(folder, name);
+        var info = new FileInfo(path);
+        return info.Exists ? (info.LastWriteTimeUtc, info.Length, HSAssist.Core.IO.AtomicFile.Version(path) + ChainFile.Saves(path)) : (DateTime.MinValue, -1L, 0L);
+    }
 
     private static bool Same(Dictionary<string, (DateTime, long, long)> a, Dictionary<string, (DateTime, long, long)> b) =>
         a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value);

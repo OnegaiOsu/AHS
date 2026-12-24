@@ -925,6 +925,7 @@ public sealed class StatusBar : Border
         _revealPath = reveal;
         _reveal.IsVisible = reveal is not null;
         _message.Text = text;
+        ToolTip.SetTip(_message, text);         // it is cut off where the bar ends
         _message.Foreground = info ? Look.MutedBrush : Look.ErrorBrush;
         _infoUntil = info ? DateTime.UtcNow.AddSeconds(8) : DateTime.MaxValue;
     }
@@ -937,7 +938,7 @@ public sealed class StatusBar : Border
         string? before = _engineError;
         _engineError = s.Error;
         if (s.Error is { } error && error != before) Say(error);
-        else if (_infoUntil < DateTime.UtcNow && _message.Foreground == Look.MutedBrush && _revealPath is null) _message.Text = "";
+        else if (_infoUntil < DateTime.UtcNow && _message.Foreground == Look.MutedBrush && _revealPath is null) { _message.Text = ""; ToolTip.SetTip(_message, null); }
     }
 }
 

@@ -613,6 +613,7 @@ public sealed class NativeEngine : IDisposable
     public void Freeze(ProjectSession p, string trackId, CancellationToken cancel = default)
     {
         cancel.ThrowIfCancellationRequested();
+        _plugins.KeepSettings();            // as open plug-in windows have them now
         int rate = SaneRate(AppSettings.Load().EngineRate);
         var tracks = MidiTracks.Load(p).Tracks;
         var track = tracks.FirstOrDefault(t => t.Id == trackId) ?? throw new InvalidOperationException("No such MIDI track.");
@@ -771,8 +772,12 @@ public sealed class NativeEngine : IDisposable
         };
     }
 
-    private ArrangementBuilder Builder(ProjectSession p, MixState mix, int rate, bool dragging = false, CancellationToken cancel = default) =>
-        new(p, mix, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Dragging = dragging, Cancel = cancel };
+    private ArrangementBuilder Builder(ProjectSession p, MixState mix, int rate, bool dragging = false, CancellationToken cancel = default)
+    {
+        // Before the chains are read: what is saved from here on is in the next arrangement, not surely in this one.
+        long settings = _plugins.Settings.Taken;
+        return new(p, mix, rate, ChainEndpoints.Read(p), AutomationOf(p)) { Dragging = dragging, Cancel = cancel, Settings = settings };
+    }
 
     // ---- Notes of drum lanes' instruments that playback needs as files -------------------
 
@@ -843,6 +848,7 @@ public sealed class NativeEngine : IDisposable
     public void RenderSong(ProjectSession p, MixState mix, string wav, CancellationToken cancel = default)
     {
         cancel.ThrowIfCancellationRequested();
+        _plugins.KeepSettings();            // as open plug-in windows have them now
         int rate = SaneRate(AppSettings.Load().EngineRate);
         double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
         var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false }, limit: false);

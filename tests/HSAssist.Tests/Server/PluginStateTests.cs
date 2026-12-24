@@ -134,6 +134,45 @@ public sealed class PluginStateTests : IDisposable
         Assert.True(PluginState.Same("QUJD", "QUJD"));
     }
 
+    // ---- Where they differ -------------------------------------------------------------------------
+
+    [Fact]
+    public void The_places_two_states_differ_in_are_named()
+    {
+        string[] Of(Patch a, Patch b) => [.. PluginState.Places(a.State, b.State)!.Order()];
+        Assert.Empty(Of(Saved, Opened));
+        Assert.Equal(["FXRack0/1/kParamVolume"], Of(Saved, Opened with { Volume = 0.6 }));
+        Assert.Equal(["FXRack0/0/FXChorus/on", "LFO0/points/2", "presetName", "table"], Of(Saved, Opened with { On = false, ShapeY = 0.3, Preset = "Organ", Table = [1, 2, 3, 4] }));
+        Assert.Null(PluginState.Places(Saved.State, (Opened with { Cut = "1" }).State));               // another kind of value
+        Assert.Null(PluginState.Places(Saved.State, (Opened with { Cut = new object?[] { 1 } }).State));
+    }
+
+    [Fact]
+    public void In_any_other_state_they_are_bytes()
+    {
+        Assert.Empty(PluginState.Places("QUJD", "QUJD")!);
+        Assert.Equal(["byte 2"], PluginState.Places("QUJD", "QUJE")!);
+        Assert.Null(PluginState.Places("QUJD", "QUJDRA=="));               // longer
+        Assert.Null(PluginState.Places("", "QUJD"));
+        Assert.Null(PluginState.Places("not base64!", "QUJD"));
+        Assert.Null(PluginState.Places(Convert.ToBase64String(new byte[1000]), Convert.ToBase64String(Enumerable.Repeat((byte)1, 1000).ToArray())));      // everywhere
+        // Another plug-in's, in the same bundle.
+        Assert.NotEmpty(PluginState.Places((Saved with { Product = "Other" }).State, (Saved with { Product = "Other", Phasor = 0.8 }).State)!);
+    }
+
+    [Fact]
+    public void A_state_without_the_processors_half_is_empty()
+    {
+        static string Bundle(byte[] processor, byte[] controller) =>
+            Convert.ToBase64String([.. "V3ST"u8, .. BitConverter.GetBytes(1), .. BitConverter.GetBytes(processor.Length), .. processor, .. BitConverter.GetBytes(controller.Length), .. controller]);
+        Assert.True(PluginState.IsEmpty(""));
+        Assert.True(PluginState.IsEmpty(Bundle([], [])));
+        Assert.True(PluginState.IsEmpty(Bundle([], [1, 2, 3])));
+        Assert.False(PluginState.IsEmpty(Bundle([1], [])));
+        Assert.False(PluginState.IsEmpty(Saved.State));
+        Assert.False(PluginState.IsEmpty("QUJD"));
+    }
+
     // ---- In a project ------------------------------------------------------------------------------
 
     private void Project(params string[] lanes)

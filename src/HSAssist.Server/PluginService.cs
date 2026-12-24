@@ -8,7 +8,7 @@ namespace HSAssist.Server;
 /// <summary>
 /// The app's plug-ins: the scan cache, a scan running in the background, the host process the
 /// plug-ins run in (started on first use, restarted after a crash), and the editor windows open in
-/// it. When an editor closes, its plug-in's state becomes the device's state in the project.
+/// it. What is changed in them becomes the devices' state in the project (<see cref="SettingsKeeper"/>).
 /// </summary>
 public sealed class PluginService : IDisposable
 {
@@ -18,9 +18,20 @@ public sealed class PluginService : IDisposable
     private readonly CancellationTokenSource _closing = new();
     private ScanProgress? _progress;
     private string? _scanError;
-    /// <summary>Open editors by key: which project, lane and device each one edits.</summary>
-    private readonly ConcurrentDictionary<string, (string OutDir, string Lane, string Device)> _editors = new();
+    /// <summary>A plug-in's window: which project, lane and device it edits, and where it is.</summary>
+    public sealed record Window(string OutDir, string Lane, string Device, EditorPlace Place, DateTime Opened);
 
+    /// <summary>The open ones, by key.</summary>
+    private readonly ConcurrentDictionary<string, Window> _editors = new();
+    /// <summary>The ones where something was done that is not told yet.</summary>
+    private readonly ConcurrentDictionary<string, bool> _touched = new();
+    /// <summary>Those that were open as the host went down, and when that was.</summary>
+    private readonly Dictionary<string, (Window Window, DateTime At)> _lost = [];
+    /// <summary>Plug-ins asked for their settings only when it cannot be helped.</summary>
+    private readonly ConcurrentDictionary<string, bool> _askedAtEnd = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Saves what is changed in the windows.</summary>
+    public SettingsKeeper Settings { get; } = new();
 
     public string CachePath { get; } = PluginScanner.DefaultCachePath;
     public string? HostExe { get; init; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
@@ -37,7 +48,7 @@ public sealed class PluginService : IDisposable
                 if (_host is not null) return _host;
                 _host = new PluginHostClient(HostExe ?? throw new InvalidOperationException(NoHost), PluginCrashes.Folder);
                 _host.HostEvent += OnHostEvent;
-                _host.HostStopped += _editors.Clear;
+                _host.HostStopped += Stopped;
                 _host.HostCrashed += crash => Crashed?.Invoke(crash);
                 return _host;
             }
@@ -49,7 +60,40 @@ public sealed class PluginService : IDisposable
 
     public static string EditorKey(string outDir, string lane, string device) => $"{outDir}|{lane}|{device}";
 
-    public void EditorOpened(string key, string outDir, string lane, string device) => _editors[key] = (outDir, lane, device);
+    /// <summary>What a key is made of (no folder has a | in its name).</summary>
+    internal static (string OutDir, string Lane, string Device) PartsOf(string key)
+    {
+        int first = key.IndexOf('|'), last = key.LastIndexOf('|');
+        return first < last ? (key[..first], key[(first + 1)..last], key[(last + 1)..]) : throw new ArgumentException($"No device is called {key}.");
+    }
+
+    public void EditorOpened(string key, EditorPlace place)
+    {
+        var (folder, lane, device) = PartsOf(key);
+        _editors[key] = new(folder, lane, device, place, DateTime.UtcNow);
+    }
+
+    private void Stopped()
+    {
+        lock (_lost) foreach (var (key, window) in _editors) _lost[key] = (window, DateTime.UtcNow);
+        _editors.Clear();
+        _touched.Clear();
+    }
+
+    /// <summary>The windows that were open as the host went down, a moment ago; once.</summary>
+    public List<Window> TakeLost()
+    {
+        lock (_lost)
+        {
+            var lost = _lost.Values.Where(l => DateTime.UtcNow - l.At < TimeSpan.FromMinutes(1)).Select(l => l.Window).OrderBy(w => w.Opened).ToList();
+            _lost.Clear();
+            return lost;
+        }
+    }
+
+    /// <summary>A plug-in (its file) went down as it handed over its settings: it is asked for them only as its window closes and before an export, until the app is started again.</summary>
+    public void AskAtEnd(string path) => _askedAtEnd[path] = true;
+    internal bool AskedAtEnd(string path) => _askedAtEnd.ContainsKey(path);
 
     public bool IsOpen(string key) => _editors.ContainsKey(key);
 
@@ -100,6 +144,9 @@ public sealed class PluginService : IDisposable
     /// <summary>A plug-in window of this project is open.</summary>
     public bool HasWindows(string outDir) => !_editors.IsEmpty && _editors.Values.Any(e => e.OutDir == outDir);
 
+    /// <summary>Something was done in a plug-in window of this project a moment ago, and what it changed is not known yet.</summary>
+    public bool JustTouched(string outDir) => !_touched.IsEmpty && _touched.Keys.Any(k => PartsOf(k).OutDir == outDir);
+
     /// <summary>A knob turned in an open plug-in window: the project it belongs to, and what it did (from the host's reading thread, in order).</summary>
     public event Action<string, KnobMove>? KnobMoved;
     /// <summary>Several set at once there (a preset, an equaliser's band added): none of them was turned.</summary>
@@ -119,25 +166,56 @@ public sealed class PluginService : IDisposable
                 KnobsSet?.Invoke(of, set);
             return;
         }
-        if (name != Ops.EditorClosed) return;
-        string key = (string?)message["key"] ?? "";
-        string state = (string?)message["state"] ?? "";
-        if (_editors.TryRemove(key, out var editor) && state.Length > 0)
-            ChainEndpoints.SetState(editor.OutDir, editor.Lane, editor.Device, state);
+        if (name == Ops.SettingsChanged)
+        {
+            if (message.Deserialize<DeviceSettings>(Protocol.Json) is { } told) Settings.Take(told);
+        }
+        else if (name == Ops.EditorTouched)
+        {
+            if (message.Deserialize<EditorTouched>(Protocol.Json) is not { } touched) return;
+            if (touched.On) _touched[touched.Key] = true; else _touched.TryRemove(touched.Key, out _);
+        }
+        else if (name == Ops.EditorMoved)
+        {
+            if (message.Deserialize<EditorPlace>(Protocol.Json) is { } place && _editors.TryGetValue(place.Key, out var moved)) _editors.TryUpdate(place.Key, moved with { Place = place }, moved);
+        }
+        else if (name == Ops.EditorClosed && message.Deserialize<EditorKey>(Protocol.Json) is { } closed)
+        {
+            _editors.TryRemove(closed.Key, out _);
+            _touched.TryRemove(closed.Key, out _);
+        }
     }
 
-    /// <summary>Copies the state of every editor open on this project into its device (before an export).</summary>
-    public async Task SyncOpenEditors(string outDir)
+    /// <summary>
+    /// What was changed in the open plug-in windows is in their projects when this returns (before an export). Throws when the
+    /// plug-ins do not answer or the project cannot be written.
+    /// </summary>
+    public void KeepSettings()
     {
-        foreach (var (key, editor) in _editors.Where(e => e.Value.OutDir == outDir).ToList())
-        {
+        if (!_editors.IsEmpty) Host.CallAsync(Ops.KeepSettings, new KeepSettingsArgs(), TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+        if (!Settings.Flush(TimeSpan.FromSeconds(10))) throw new IOException("The plug-ins' settings could not be saved: another program holds the project's files, or the disk is full.");
+    }
+
+    /// <summary>The same for as long as there is time. False: it was not enough, or the plug-ins do not answer.</summary>
+    /// <param name="surely">Also from the plug-ins that went down as they handed their settings over.</param>
+    public bool TryKeepSettings(TimeSpan wait, bool surely = true) => Tell(_editors.IsEmpty ? [] : [(Ops.KeepSettings, new KeepSettingsArgs(surely))], wait);
+
+    /// <summary>Closes the windows of every project but this one, for as long as there is time: what was changed in them is in those projects then.</summary>
+    public bool CloseOthers(string outDir, TimeSpan wait) => Tell([.. _editors.Where(e => e.Value.OutDir != outDir).Select(e => (Ops.CloseEditor, (object)new EditorKey(e.Key)))], wait);
+
+    private bool Tell(IReadOnlyList<(string Op, object Args)> calls, TimeSpan wait)
+    {
+        long until = Environment.TickCount64 + (long)wait.TotalMilliseconds;
+        bool all = true;
+        if (calls.Count > 0)
             try
             {
-                var state = await Host.CallAsync<StateBlob>(Ops.EditorState, new EditorKey(key), TimeSpan.FromSeconds(10));
-                ChainEndpoints.SetState(editor.OutDir, editor.Lane, editor.Device, state.State);
+                using var enough = new CancellationTokenSource(wait);
+                // None is started for this: it would know nothing of the windows.
+                if (all = Host.Running) foreach (var (op, args) in calls) Host.CallAsync(op, args, TimeSpan.FromSeconds(10), enough.Token).GetAwaiter().GetResult();
             }
-            catch (PluginHostException) { _editors.TryRemove(key, out _); }
-        }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or OperationCanceledException or ObjectDisposedException) { all = false; }
+        return Settings.Flush(TimeSpan.FromMilliseconds(Math.Max(0, until - Environment.TickCount64))) && all;
     }
 
     public bool Scanning => _scan is { IsCompleted: false };

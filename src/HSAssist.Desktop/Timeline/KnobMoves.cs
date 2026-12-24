@@ -20,6 +20,8 @@ public sealed class KnobMoves : IDisposable
         public required AutomationTake Take;
         /// <summary>Whether the track shows its automation: else nothing is recorded.</summary>
         public bool Shown;
+        /// <summary>The hand took the knob from its curve.</summary>
+        public bool Overrides;
     }
 
     private readonly Studio _studio;
@@ -76,6 +78,7 @@ public sealed class KnobMoves : IDisposable
         }
         if (!move.Ended) return;
         _turns.Remove(at);
+        if (turn.Overrides) _studio.History.LetGo(move.Lane, move.Device);
         if (turn.Shown && !turn.Take.Empty) Record(p, move, key, turn);
     }
 
@@ -90,14 +93,14 @@ public sealed class KnobMoves : IDisposable
         string overrideKey = AutomationFile.DeviceKeyOf(move.Lane, key), label = $"{device.Name}: {move.Title}";
         bool plays = curve is not null && !file.Overridden.Contains(overrideKey), shown = _timeline.ShowsAutomation(move.Lane);
         if (shown && !move.Automatable) { _studio.Say($"{label} cannot be automated: the plug-in does not allow it.", info: true); return; }
-        _turns[(move.Lane, key)] = new Turn { Label = label, Curve = curve, Take = new(move.From, move.Steps), Shown = shown };
+        _turns[(move.Lane, key)] = new Turn { Label = label, Curve = curve, Take = new(move.From, move.Steps), Shown = shown, Overrides = !shown && plays && move.ByHand };
         if (shown)
         {
             if (plays && move.Points.All(x => x.Time is null)) _studio.Say($"{label} goes back to its curve when the song plays or the playhead moves. Turn it while playing to record.", info: true);
         }
         else if (plays && move.ByHand)
         {
-            AutomationEndpoints.SetOverride(p, overrideKey, true);
+            _studio.History.WithSettings(move.Lane, move.Device, () => AutomationEndpoints.SetOverride(p, overrideKey, true));
             _studio.Changed();
             _studio.Say($"{label}: automation overridden.", info: true);
         }
@@ -105,7 +108,7 @@ public sealed class KnobMoves : IDisposable
 
     private void Record(ProjectSession p, KnobMove move, string key, Turn turn)
     {
-        AutomationEndpoints.Change(p, file =>
+        _studio.History.WithSettings(move.Lane, move.Device, () => AutomationEndpoints.Change(p, file =>
         {
             // The curve as it is now: it may have been edited meanwhile.
             var old = file.Devices.GetValueOrDefault(move.Lane)?.GetValueOrDefault(key);
@@ -113,7 +116,7 @@ public sealed class KnobMoves : IDisposable
             file.SetDevice(move.Lane, key, new DeviceCurve(turn.Take.Into(old?.Points ?? []), step, old?.Label ?? turn.Label, old?.Default ?? move.From));
             file.SetOverride(AutomationFile.DeviceKeyOf(move.Lane, key), false);
             return true;
-        });
+        }));
         _timeline.KnobRecorded(move.Lane, key);
         _studio.Changed();
         _studio.Say($"Recorded {turn.Label}.", info: true);

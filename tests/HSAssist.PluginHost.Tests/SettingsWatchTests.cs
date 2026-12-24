@@ -1,0 +1,458 @@
+using System.Text;
+using HSAssist.PluginHost.Live;
+
+namespace HSAssist.PluginHost.Tests;
+
+/// <summary>What is changed in a plug-in's window is told to the app a moment later, and what nobody changed never is.</summary>
+public sealed class SettingsWatchTests
+{
+    /// <summary>A plug-in with a few numbers as its settings, on a clock of its own.</summary>
+    private sealed class Plugin : SettingsWatch.IPlugin
+    {
+        public byte[] Values = [10, 20, 30, 40];
+        /// <summary>What it does to its settings each time it is asked for them.</summary>
+        public Action? OnRead;
+        public int Reads, TakesMs, SettlesIn;
+        public bool Hands = true;
+        /// <summary>What it keeps in its controller's half, if anything.</summary>
+        public byte[] Controller = [];
+        public readonly List<(string State, bool ByApp)> Told = [];
+        public readonly List<string> Refusals = [];
+        /// <summary>What the app hears, in short: + something was done, ! new settings, - all is told.</summary>
+        public string Heard = "";
+
+        public long Now { get; set; } = 1000;
+        public bool Busy { get; set; }
+        public bool Automated { get; set; }
+        public bool Settled(bool wait) => wait || SettlesIn-- <= 0;
+        public string Read()
+        {
+            Reads++;
+            Now += TakesMs;
+            OnRead?.Invoke();
+            return Bundle(Hands ? Values : [], Controller);
+        }
+        public void Touched(bool on) => Heard += on ? '+' : '-';
+        public void Tell(string state, bool byApp) { Told.Add((state, byApp)); Heard += '!'; }
+        public void Refused(string why) => Refusals.Add(why);
+    }
+
+    /// <summary>Settings as the host saves them: the processor's half, and the controller's.</summary>
+    private static string Bundle(byte[] processor, byte[] controller) =>
+        Convert.ToBase64String([.. "V3ST"u8, .. BitConverter.GetBytes(1), .. BitConverter.GetBytes(processor.Length), .. processor, .. BitConverter.GetBytes(controller.Length), .. controller]);
+    private static string State(params byte[] values) => Bundle(values, []);
+
+    private readonly Plugin _plugin = new();
+    private SettingsWatch _watch;
+    public SettingsWatchTests() => _watch = new(_plugin, State(10, 20, 30, 40));
+
+    /// <summary>Time goes by, a look every 100 ms.</summary>
+    private void Wait(int ms)
+    {
+        for (int i = 0; i < ms / 100; i++) { _plugin.Now += 100; _watch.Tick(); }
+    }
+
+    private void Click(Action? does = null) { _watch.Done(before: true); does?.Invoke(); }
+
+    [Fact]
+    public void A_window_that_is_only_looked_at_changes_nothing()
+    {
+        _plugin.OnRead = () => { _plugin.Values[0]++; _plugin.Values[2] ^= 0x55; };      // automation moves it, or it writes its settings another way each time
+        Wait(10_000);
+        _plugin.Values[1] = 99;
+        Wait(10_000);
+        _watch.Left();
+        Wait(1000);
+        Assert.Equal(1, _plugin.Reads);         // what it had at first; it is not asked for more
+        _watch.Now();
+        Assert.Empty(_plugin.Told);
+        Assert.Equal(1, _plugin.Reads);
+    }
+
+    [Fact]
+    public void A_change_is_told_once_a_moment_after_the_last_thing_done()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[1] = 21);
+        Wait(1500);
+        Click(() => _plugin.Values[1] = 22);
+        Wait(1900);
+        Assert.Empty(_plugin.Told);
+        Wait(200);
+        Assert.Equal([(State(10, 22, 30, 40), false)], _plugin.Told);
+        Wait(20_000);
+        _watch.Now();
+        Assert.Single(_plugin.Told);
+        Click(() => _plugin.Values[1] = 23);
+        Wait(2100);
+        Assert.Equal(State(10, 23, 30, 40), _plugin.Told[^1].State);
+        Assert.Equal(2, _plugin.Told.Count);
+        Assert.Equal("+!-+!-", _plugin.Heard);
+    }
+
+    [Fact]
+    public void A_click_that_changes_nothing_is_no_change()
+    {
+        Wait(1000);
+        Click();
+        Wait(3000);
+        Assert.Equal(2, _plugin.Reads);
+        // Nor is one in a plug-in with a number that moves by itself.
+        _plugin.OnRead = () => _plugin.Values[3] += 7;
+        for (int i = 0; i < 5; i++) { Click(); Wait(3000); }
+        Click();
+        _watch.Now();
+        Assert.Empty(_plugin.Told);
+        Assert.Equal("+-+-+-+-+-+-+-", _plugin.Heard);
+        // Something else in it is one.
+        Click(() => _plugin.Values[0] = 11);
+        Wait(3000);
+        Assert.Equal(11, Convert.FromBase64String(Assert.Single(_plugin.Told).State)[12]);
+    }
+
+    [Fact]
+    public void A_knob_turned_by_hand_counts_also_where_automation_moves_it()
+    {
+        Wait(1000);
+        _plugin.OnRead = () => _plugin.Values[3]++;
+        Click(); Wait(3000);
+        Assert.Empty(_plugin.Told);
+        _plugin.OnRead = null;
+        _watch.Done(before: true);
+        _watch.Turned();
+        _plugin.Values[3] = 200;
+        Wait(3000);
+        Assert.Equal([(State(10, 20, 30, 200), false)], _plugin.Told);
+    }
+
+    [Fact]
+    public void It_is_told_at_once_when_another_window_comes_to_the_front()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        _watch.Left();
+        _plugin.Busy = true;                    // the button is still down
+        Wait(500);
+        Assert.Empty(_plugin.Told);
+        _plugin.Busy = false;
+        _plugin.SettlesIn = 2;                  // playback has not taken the last value yet
+        Wait(200);
+        Assert.Empty(_plugin.Told);
+        Wait(100);
+        Assert.Single(_plugin.Told);
+        _watch.Left();
+        Wait(5000);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void Nothing_is_asked_in_the_middle_of_something()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        _plugin.Busy = true;                    // a menu stays open
+        Wait(30_000);
+        Assert.Equal(1, _plugin.Reads);
+        _plugin.Busy = false;
+        Wait(1900);
+        Assert.Empty(_plugin.Told);
+        Wait(200);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void Settings_loaded_by_the_app_are_what_a_change_is_measured_against()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        Wait(2100);
+        Assert.Single(_plugin.Told);
+        // An undo: the plug-in takes them, and says what its knobs are now.
+        _plugin.Values = [10, 20, 30, 40];
+        _watch.Loaded(State(10, 20, 30, 40));
+        _watch.Turned();
+        _watch.Says(values: true);
+        Wait(10_000);
+        _watch.Now();
+        Assert.Single(_plugin.Told);
+        Click(() => _plugin.Values[0] = 12);
+        Wait(2100);
+        Assert.Equal(State(12, 20, 30, 40), _plugin.Told[^1].State);
+    }
+
+    [Fact]
+    public void A_plugin_that_writes_its_settings_another_way_is_not_changed_and_goes_back_to_what_the_project_had()
+    {
+        _watch = new(_plugin, State(1, 2, 3));            // an older version of it saved these
+        Wait(1000);
+        Click(); Wait(3000);
+        Assert.Empty(_plugin.Told);
+        Click(() => _plugin.Values[0] = 11);
+        Wait(3000);
+        Assert.Equal(State(11, 20, 30, 40), _plugin.Told[^1].State);
+        Click(() => _plugin.Values[0] = 10);
+        Wait(3000);
+        Assert.Equal(State(1, 2, 3), _plugin.Told[^1].State);
+    }
+
+    [Fact]
+    public void One_that_keeps_its_settings_to_itself_is_told_once_and_asked_again_later()
+    {
+        Wait(1000);
+        _plugin.Hands = false;
+        Click(() => _plugin.Values[0] = 11);
+        Wait(3000);
+        Assert.Equal((0, 1), (_plugin.Told.Count, _plugin.Refusals.Count));
+        int reads = _plugin.Reads;
+        Wait(20_000);
+        Assert.Equal(reads, _plugin.Reads);
+        Wait(20_000);
+        Assert.Equal(reads + 1, _plugin.Reads);
+        _plugin.OnRead = () => throw new InvalidOperationException("no");
+        _watch.Now();
+        Assert.Equal((0, 1), (_plugin.Told.Count, _plugin.Refusals.Count));
+        (_plugin.OnRead, _plugin.Hands) = (null, true);
+        _watch.Now();
+        Assert.Equal([(State(11, 20, 30, 40), false)], _plugin.Told);
+        // And from the start.
+        _plugin.OnRead = () => throw new InvalidOperationException("no");
+        _watch = new(_plugin, State(11, 20, 30, 40));
+        Wait(1000);
+        Click(); Wait(3000);
+        Assert.Equal(["", "no"], _plugin.Refusals);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void A_plugin_without_any_settings_is_no_refusal_until_something_is_turned()
+    {
+        _plugin.Values = [];
+        _watch = new(_plugin, "");
+        Wait(1000);
+        Click(); Wait(3000);
+        Assert.Empty(_plugin.Refusals);
+        _watch.Turned();
+        Wait(3000);
+        Assert.Single(_plugin.Refusals);
+        Assert.Empty(_plugin.Told);
+    }
+
+    [Fact]
+    public void One_that_keeps_everything_in_its_controllers_half_hands_it_over()
+    {
+        (_plugin.Values, _plugin.Controller) = ([], [1, 2]);
+        _watch = new(_plugin, Bundle([], [1, 2]));
+        Wait(1000);
+        Click(() => _plugin.Controller = [1, 3]);
+        _watch.Turned();
+        Wait(2100);
+        Assert.Equal([(Bundle([], [1, 3]), false)], _plugin.Told);
+        Assert.Empty(_plugin.Refusals);
+    }
+
+    [Fact]
+    public void A_change_that_ends_where_the_project_is_is_none()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        Wait(500);
+        Click(() => _plugin.Values[0] = 10);
+        _watch.Turned();
+        Wait(3000);
+        Assert.Empty(_plugin.Told);
+    }
+
+    [Fact]
+    public void A_preset_that_takes_long_to_load_is_told_when_it_is_there()
+    {
+        Wait(1000);
+        Click();
+        Wait(10_000);
+        Assert.Empty(_plugin.Told);
+        _plugin.Values = [1, 2, 3, 4, 5];
+        _watch.Says(values: false);
+        Wait(2100);
+        Assert.Equal(State(1, 2, 3, 4, 5), Assert.Single(_plugin.Told).State);
+        // Long after the last thing done it speaks for itself.
+        Wait(SettingsWatch.Later);
+        int reads = _plugin.Reads;
+        _plugin.Values = [9];
+        _watch.Says(values: true);
+        Wait(5000);
+        Assert.Equal((1, reads), (_plugin.Told.Count, _plugin.Reads));
+    }
+
+    [Fact]
+    public void Work_without_a_pause_is_saved_all_the_same()
+    {
+        Wait(1000);
+        // A click every second: never two seconds of quiet.
+        for (int i = 0; i < 10; i++) { Click(() => _plugin.Values[1]++); Wait(1000); }
+        Assert.Equal(State(10, 30, 30, 40), Assert.Single(_plugin.Told).State);
+        // One long turn is not: it is told when the hand has let go.
+        _watch.Done(before: true);
+        _watch.Turned();
+        _plugin.Busy = true;
+        for (int i = 0; i < 30; i++) { _plugin.Values[0]++; Wait(1000); }
+        _plugin.Busy = false;
+        Wait(1900);
+        Assert.Single(_plugin.Told);
+        Wait(200);
+        Assert.Equal(State(40, 30, 30, 40), _plugin.Told[^1].State);
+        Assert.Equal(2, _plugin.Told.Count);
+    }
+
+    [Fact]
+    public void One_that_never_stops_reporting_values_is_saved_all_the_same()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[1] = 21);
+        for (int i = 0; i < 120; i++) { _watch.Says(values: true); Wait(100); }
+        Assert.Equal(State(10, 21, 30, 40), Assert.Single(_plugin.Told).State);
+    }
+
+    [Fact]
+    public void What_automation_turns_is_no_change_and_what_is_done_beside_it_is_one()
+    {
+        _plugin.Automated = true;
+        Wait(1000);
+        for (int i = 0; i < 4; i++)
+        {
+            _plugin.Values[3] += 9;             // the song played on
+            Wait(3000);
+            Click();
+            Wait(3000);
+        }
+        Assert.Empty(_plugin.Told);
+        _plugin.Values[3] += 9;
+        Click(() => _plugin.Values[0] = 11);
+        Wait(3000);
+        Assert.Equal((State(11, 20, 30, _plugin.Values[3]), false), Assert.Single(_plugin.Told));
+        // The automated knob itself, by hand.
+        Click(() => _plugin.Values[3] = 1);
+        _watch.Turned();
+        Wait(3000);
+        Assert.Equal(State(11, 20, 30, 1), _plugin.Told[^1].State);
+        // And a preset, of which the plug-in says only that its values are others.
+        Click(() => _plugin.Values[3] = 2);
+        _watch.Says(values: true);
+        Wait(3000);
+        Assert.Equal(State(11, 20, 30, 2), _plugin.Told[^1].State);
+    }
+
+    [Fact]
+    public void One_that_lets_messages_in_while_it_is_asked_is_not_asked_again_meanwhile()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        bool once = false;
+        _plugin.OnRead = () =>
+        {
+            int reads = _plugin.Reads;
+            _watch.Tick();
+            _watch.Now();
+            if (!once) Click();
+            once = true;
+            Assert.Equal(reads, _plugin.Reads);
+        };
+        Wait(2100);
+        Assert.Equal([(State(11, 20, 30, 40), false)], _plugin.Told);
+        // That click came too late for the answer: it is looked at too.
+        int asked = _plugin.Reads;
+        _plugin.Values[0] = 12;
+        Wait(2100);
+        Assert.Equal(asked + 1, _plugin.Reads);
+        Assert.Equal(State(12, 20, 30, 40), _plugin.Told[^1].State);
+        Wait(10_000);
+        Assert.Equal((asked + 1, 2), (_plugin.Reads, _plugin.Told.Count));
+    }
+
+    [Fact]
+    public void One_that_takes_long_to_hand_them_over_is_asked_less_often()
+    {
+        _plugin.TakesMs = 800;
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        Wait(7900);
+        Assert.Empty(_plugin.Told);
+        Wait(200);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void One_that_went_down_as_it_was_asked_is_asked_only_at_the_end()
+    {
+        _watch = new(_plugin, State(10, 20, 30, 40)) { AtEnd = true };
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        _watch.Left();
+        Wait(60_000);
+        _watch.Now(surely: false);              // an undo
+        Assert.Empty(_plugin.Told);
+        Assert.Equal(0, _plugin.Reads);
+        _watch.Now();
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void A_value_the_app_sets_is_told_with_what_was_done_in_the_window()
+    {
+        Wait(1000);
+        Click(() => _plugin.Values[0] = 11);
+        _plugin.Values[3] = 41;
+        _watch.Set();
+        Assert.Equal([(State(11, 20, 30, 41), true)], _plugin.Told);
+        Wait(10_000);
+        _watch.Now();
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void The_first_click_is_measured_too()
+    {
+        Click(() => _plugin.Values[0] = 11);            // before it was ever read
+        Wait(2100);
+        Assert.Single(_plugin.Told);
+        // One that was seen only afterwards counts as a change of what the project has.
+        _watch = new(_plugin, State(10, 20, 30, 40));
+        _watch.Done(before: false);
+        _watch.Now();
+        Assert.Equal(2, _plugin.Told.Count);
+    }
+
+    [Fact]
+    public void One_that_locks_its_settings_anew_each_time_is_told_only_after_something_was_done()
+    {
+        var random = new Random(1);
+        _plugin.Values = new byte[4000];
+        _plugin.OnRead = () => random.NextBytes(_plugin.Values);
+        Wait(60_000);
+        _watch.Now();
+        Assert.Empty(_plugin.Told);
+        Click();
+        Wait(3000);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void An_arrangement_made_before_the_app_had_the_new_settings_does_not_put_the_plugin_back()
+    {
+        const long told = 500;
+        Assert.Equal(LiveEngine.Brought.Nothing, LiveEngine.What("new", told, "old", told - 1));
+        Assert.Equal(LiveEngine.Brought.Nothing, LiveEngine.What("new", told, "new", told));
+        Assert.Equal(LiveEngine.Brought.Others, LiveEngine.What("new", told, "old", told));             // an undo
+        Assert.Equal(LiveEngine.Brought.Others, LiveEngine.What("old", 0, "new", 0));
+        Assert.Equal(LiveEngine.Brought.Nothing, LiveEngine.What("old", 0, "old", told));
+    }
+
+    [Theory]
+    [InlineData(0x0200, 0, false)]          // the mouse moves
+    [InlineData(0x0200, 1, true)]           // and drags
+    [InlineData(0x0201, 1, true)]
+    [InlineData(0x020A, 0, true)]           // the wheel
+    [InlineData(0x0100, 0x20, true)]
+    [InlineData(0x00A1, 2, false)]          // the title bar
+    [InlineData(0x000F, 0, false)]          // drawing
+    [InlineData(0x0113, 1, false)]          // a timer
+    public void What_counts_as_something_done(int message, int with, bool counts) => Assert.Equal(counts, WindowInput.IsInput(message, with));
+}

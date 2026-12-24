@@ -28,25 +28,74 @@ public sealed class Studio : IDisposable
         Midi = new Midi.MidiStore(this);
         Midi.Changed += SyncPlayback;       // a note edited while playing is heard at once
         History = new ProjectHistory(this);
+        Plugins.Settings.Write = History.Keep;
+        Plugins.Settings.Refused += (folder, lane, device) =>
+        {
+            if (Project is { } p && p.OutDir == folder) Say($"{DeviceName(p, lane, device)} does not hand over its settings: the ones saved last stay in the project.");
+        };
+        Plugins.Settings.Failed += why => Say(why is null ? "The plug-in settings are saved now." : $"The plug-in settings are not saved yet: {why}", info: why is null);
         Updates = new Updater(this);
         Plugins.Crashed += Crashed;
         _ = Task.Run(PollEngine);
     }
 
+    private readonly object _crashes = new();
+    /// <summary>When plug-in windows came back by themselves the last time.</summary>
+    private DateTime _reopened;
+    /// <summary>Another crash so soon after that may be one of the windows' doing: they stay closed.</summary>
+    private static readonly TimeSpan Soon = TimeSpan.FromMinutes(1);
+
     /// <summary>
     /// Plug-ins run in a process of their own; it went down, by itself or because it did not answer any more. Says which plug-in it
-    /// probably was, and then whether playback goes on. Not on the UI thread.
+    /// probably was, then whether playback goes on and which settings the open ones have now. Not on the UI thread.
     /// </summary>
     private void Crashed(HSAssist.Plugins.HostCrash crash)
     {
-        string? report = PluginCrashes.Write(crash, AboutPage.Version, NameOf);
-        string what = crash.Say(NameOf);
-        void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
-        if (!Engine.Playing && Engine.GaveUpAfter == 0) { Tell(""); return; }
-        Tell(" Loading the plug-ins again.");
-        Tell(Engine.AfterCrash() ? " Playback goes on."
-            : Engine.GaveUpAfter > 0 ? $" That was {Engine.GaveUpAfter} times in a row, so playback stopped: turn a plug-in off, then press Play." : "");
+        // One after the other: a window that comes back may be what takes the next one down.
+        lock (_crashes)
+        {
+            string? report = PluginCrashes.Write(crash, AboutPage.Version, NameOf);
+            string what = crash.Say(NameOf);
+            void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
+            if (crash.Record?.Ui is { Step: HSAssist.Plugins.HostStep.SettingsOut, Plugin: { } asked })
+            {
+                Plugins.AskAtEnd(asked.Path);
+                what += $" It happened as AHS saved the settings of {asked.Name}: from now on they are saved when its window closes.";
+            }
+            var windows = Project is { } p ? Plugins.TakeLost().Where(w => w.OutDir == p.OutDir).ToList() : [];
+            bool playing = Engine.Playing || Engine.GaveUpAfter > 0;
+            if (!playing && windows.Count == 0) { Tell(""); return; }
+            Tell(" Loading the plug-ins again.");
+            string then = !playing ? "" : Engine.AfterCrash() ? " Playback goes on."
+                : Engine.GaveUpAfter > 0 ? $" That was {Engine.GaveUpAfter} times in a row, so playback stopped: turn a plug-in off, then press Play." : "";
+            Tell(then + (Engine.GaveUpAfter > 0 ? "" : Reopen(windows)));
+        }
     }
+
+    /// <summary>
+    /// The plug-in windows that went down open again where they were, on plug-ins with the settings saved last. Says which those are,
+    /// and from when.
+    /// </summary>
+    private string Reopen(List<PluginService.Window> windows)
+    {
+        bool open = DateTime.UtcNow - _reopened >= Soon;
+        var restored = new List<string>();
+        foreach (var w in windows)
+        {
+            if (Project is not { } p || p.OutDir != w.OutDir) return "";
+            if (ChainEndpoints.Find(Chains.Read(p).Of(w.Lane), w.Device) is null) continue;
+            restored.Add($"{DeviceName(p, w.Lane, w.Device)} {(Plugins.Settings.SavedAt(w.Place.Key) is { } at ? $"from {at.ToLocalTime():HH:mm:ss}" : "as it was opened")}");
+            if (!open) continue;
+            _reopened = DateTime.UtcNow;
+            try { Chains.OpenEditor(p, Plugins, Engine, w.Lane, w.Device, w.Place).GetAwaiter().GetResult(); }
+            catch (HSAssist.Plugins.PluginHostCrashedException) { return ""; }           // that one is told next
+            catch (Exception e) when (e is HSAssist.Plugins.PluginHostException or InvalidOperationException or IOException) { /* it stays closed */ }
+        }
+        return restored.Count == 0 ? "" : $" Settings restored: {string.Join(", ", restored)}.{(open ? "" : " The windows stay closed this time.")}";
+    }
+
+    /// <summary>A plug-in and its track: "Serum 2 (Lead)".</summary>
+    private string DeviceName(ProjectSession p, string lane, string device) => $"{ChainEndpoints.Find(Chains.Read(p).Of(lane), device)?.Name ?? "A plug-in"} ({NameOf(lane)})";
 
     public AppState State { get; }
     public PluginService Plugins { get; }
@@ -174,7 +223,7 @@ public sealed class Studio : IDisposable
             if (Plugins.HasWindows(State.Session!.OutDir)) throw new InvalidOperationException($"\"{called}\" has plug-in windows open: close them first.");
             Trial = null;
             Engine.MarkStopped();
-            await Task.Run(Engine.Stop);
+            await Task.Run(() => { Engine.Stop(); Plugins.Settings.Flush(TimeSpan.FromSeconds(10)); });       // a window closed just now is saved before the project goes
             State.Close();
             Midi.Load();
             History.Reset();
@@ -206,11 +255,13 @@ public sealed class Studio : IDisposable
     }
 
     /// <summary>Waits for the job off the UI thread; then readies live playback in the background, so the first Play starts at once.</summary>
-    private OpenJob Watch(OpenJob job)
+    internal OpenJob Watch(OpenJob job)
     {
         _ = Task.Run(async () =>
         {
             while (!job.Finished) await Task.Delay(100);
+            // The plug-in windows of the project before close now, and what was changed in them is in that project.
+            if (job.Error is null && Project is { } now) Plugins.CloseOthers(now.OutDir, TimeSpan.FromSeconds(5));
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
@@ -499,7 +550,11 @@ public sealed class Studio : IDisposable
     }
 
     /// <summary>Save as: a copy of the project under a new name, which then opens.</summary>
-    public OpenJob SaveAs(string name) => Watch(ProjectFileEndpoints.SaveAs(State, name));
+    public OpenJob SaveAs(string name)
+    {
+        Plugins.TryKeepSettings(TimeSpan.FromSeconds(3));       // as the plug-in windows are now
+        return Watch(ProjectFileEndpoints.SaveAs(State, name));
+    }
 
     /// <summary>Writes drums.mid (the hits, the grid's tempo map) and the song aligned to it; returns the MIDI file.</summary>
     public string ExportMidi() => Project?.ExportMidi() ?? throw new InvalidOperationException("No project is open.");
@@ -592,8 +647,25 @@ public sealed class Studio : IDisposable
         Changed();
     }
 
-    public bool Undo() => History.Undo();
-    public bool Redo() => History.Redo();
+    public bool Undo() => TakeJustTurned() && History.Undo();
+    public bool Redo() => TakeJustTurned() && History.Redo();
+
+    private DateTime _notTaken;
+
+    /// <summary>
+    /// What was changed in a plug-in's window a moment ago and is not saved yet is the last edit: the one that goes back. False: the
+    /// plug-in does not hand it over in time, and an older edit is not undone in its place (but it is when Ctrl+Z is pressed again).
+    /// </summary>
+    private bool TakeJustTurned()
+    {
+        if (Project is not { } p) return true;
+        bool taken = Plugins.JustTouched(p.OutDir) ? Plugins.TryKeepSettings(TimeSpan.FromSeconds(1.5), surely: false) : Plugins.Settings.Flush(TimeSpan.FromSeconds(1.5));
+        if (taken || DateTime.UtcNow - _notTaken < TimeSpan.FromSeconds(10)) return true;
+        _notTaken = DateTime.UtcNow;
+        // It went down instead: that change went with it, and there is a message about it.
+        if (Plugins.JustTouched(p.OutDir)) Say("A plug-in is busy, so its last change cannot be undone yet. Press again to undo the edit before it.");
+        return false;
+    }
 
     /// <summary>After an edit of the open project.</summary>
     public void Changed()
@@ -615,19 +687,23 @@ public sealed class Studio : IDisposable
 
     public void Save()
     {
-        if (Project is null) return;
-        Project.Flush();
-        Say("Project saved.", info: true);
+        if (Project is not { } p) return;
+        p.Flush();
+        if (!Plugins.HasWindows(p.OutDir)) { Say("Project saved.", info: true); return; }
+        Background(() => { Plugins.KeepSettings(); Say("Project saved.", info: true); }, "Save");
     }
 
     /// <summary>
-    /// Closing: stop and let the engine and the plug-in host go, within 3 s. A host that does not
-    /// answer in time (a plug-in stuck, a load in progress) is stopped outright, so the sound never
-    /// outlives the window.
+    /// Closing: what was changed in plug-in windows is saved, within 3 s; then stop and let the engine
+    /// and the plug-in host go, within 3 s. A host that does not answer in time (a plug-in stuck, a
+    /// load in progress) is stopped outright, so the sound never outlives the window for long.
     /// </summary>
     public void Dispose()
     {
         _stop.Cancel();
+        App.Trace("settings");
+        try { if (!Plugins.TryKeepSettings(TimeSpan.FromSeconds(3))) App.Trace("the settings of the plug-in windows were not all saved in 3 s"); }
+        catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
         App.Trace("stop");
         var closing = Task.Run(() =>
         {

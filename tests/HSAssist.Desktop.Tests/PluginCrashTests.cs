@@ -13,15 +13,8 @@ public sealed class PluginCrashTests
     private static Desk Playing()
     {
         var desk = new Desk();
-        var chains = Chains.Load(desk.Project);
-        foreach (var (lane, name) in new[] { ("kick", "Saturn 2"), ("snare", "Pro-Q 3") })
-        {
-            string file = Path.Combine(desk.Folder, name + ".vst3");
-            File.WriteAllText(file, "");
-            chains.Lanes[lane] = new LaneChain([new ChainDevice("d1", file, "c", name, "", "")]);
-        }
-        chains.Save(ChainEndpoints.PathOf(desk.Project));
-        desk.Studio.Changed();
+        desk.AddEffect("kick", "Saturn 2");
+        desk.AddEffect("snare", "Pro-Q 3");
         desk.Studio.Play(0);
         Ui.Until(() => desk.Studio.Status?.Playing == true, "playback");
         return desk;
@@ -37,8 +30,13 @@ public sealed class PluginCrashTests
         return desk.Said[^1];
     }
 
-    /// <summary>What stands in the status bar.</summary>
-    private static string Shown(Desk desk) => desk.Seen<StatusBar>().Single().GetVisualDescendants().OfType<TextBlock>().First(t => t.TextTrimming == TextTrimming.CharacterEllipsis).Text ?? "";
+    /// <summary>What stands in the status bar; the whole of it is in its tip.</summary>
+    private static string Shown(Desk desk)
+    {
+        var text = desk.Seen<StatusBar>().Single().GetVisualDescendants().OfType<TextBlock>().First(t => t.TextTrimming == TextTrimming.CharacterEllipsis);
+        Assert.Equal(text.Text, ToolTip.GetTip(text));
+        return text.Text ?? "";
+    }
     private static bool CanShowReport(Desk desk) => desk.Seen<Button>().Any(b => b.Content is "Show in folder");
 
     [Fact]
@@ -46,13 +44,10 @@ public sealed class PluginCrashTests
     {
         foreach (string old in Directory.Exists(PluginCrashes.Folder) ? Directory.GetFiles(PluginCrashes.Folder, "*.txt") : []) File.Delete(old);
         using var desk = Playing();
-        var device = Chains.Read(desk.Project).Of("snare").Devices[0];
-        var opened = Task.Run(() => Chains.OpenEditor(desk.Project, desk.Studio.Plugins, desk.Studio.Engine, "snare", device.Id));
-        Ui.Until(() => opened.IsCompletedSuccessfully, "the plug-in's window");
+        desk.OpenWindow("snare");
         Assert.True(desk.Studio.Plugins.HasWindows(desk.Folder));
 
-        Assert.Equal("A plug-in crashed, most likely Pro-Q 3 (Snare). Playback goes on.", Crash(desk));
-        Assert.False(desk.Studio.Plugins.HasWindows(desk.Folder));
+        Assert.Equal("A plug-in crashed, most likely Pro-Q 3 (Snare). Playback goes on. Settings restored: Pro-Q 3 (Snare) as it was opened.", Crash(desk));
         Ui.Until(() => desk.Studio.Plugins.Host.Generation == 2 && desk.Studio.Status?.Playing == true, "playback again");
         Ui.Pump(600);
         Assert.Equal(desk.Said[^1], Shown(desk));
@@ -60,6 +55,90 @@ public sealed class PluginCrashTests
 
         string report = File.ReadAllText(Assert.Single(Directory.GetFiles(PluginCrashes.Folder, "*.txt")));
         foreach (string part in new[] { "Pro-Q 3 (Snare), since ", "Saturn 2 (Kick), ", "exit code 0x00000003" }) Assert.Contains(part, report);
+    });
+
+    [Fact]
+    public void The_windows_come_back_where_they_were_with_the_settings_saved_last() => Ui.Run(() =>
+    {
+        using var desk = Playing();
+        desk.OpenWindow("kick");
+        desk.OpenWindow("snare");
+        desk.Turn("snare", "UzE=", at: [-40, 50]);
+        DateTime? Saved() => desk.Studio.Plugins.Settings.SavedAt(PluginService.EditorKey(desk.Folder, "snare", "d1"));
+        Ui.Until(() => Saved() is not null, "the settings");
+        Assert.Equal("UzE=", desk.Saved("snare"));
+        string at = $"{Saved()!.Value.ToLocalTime():HH:mm:ss}";
+        desk.Turn("snare", "UzI=", asked: "tell");             // turned a moment ago: this is what a crash costs
+
+        Assert.EndsWith($" Playback goes on. Settings restored: Saturn 2 (Kick) as it was opened, Pro-Q 3 (Snare) from {at}.", Crash(desk));
+        Assert.Equal(["window kick/d1= back at 300,200", "window snare/d1=UzE= back at -40,50"], desk.HostLog().Where(l => l.Contains(" back at ")));
+        Assert.Equal([("kick", "d1"), ("snare", "d1")], desk.Studio.Plugins.Windows(desk.Folder).Order());
+        Assert.Equal("load kick/d1= snare/d1=UzE=|song", desk.HostLog().Last(l => l.StartsWith("load", StringComparison.Ordinal)));
+        Assert.Equal("UzE=", desk.Saved("snare"));
+
+        // It goes down again at once: it may be one of them, so they stay closed.
+        Assert.EndsWith(" The windows stay closed this time.", Crash(desk));
+        Assert.False(desk.Studio.Plugins.HasWindows(desk.Folder));
+        Ui.Until(() => desk.Studio.Status?.Playing == true, "playback again");
+    });
+
+    [Fact]
+    public void They_come_back_also_when_nothing_plays() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        desk.AddEffect("snare", "Pro-Q 3");
+        desk.OpenWindow("snare");
+        Assert.Equal("A plug-in crashed, most likely Pro-Q 3 (Snare). Settings restored: Pro-Q 3 (Snare) as it was opened.", Crash(desk));
+        Assert.True(desk.Studio.Plugins.HasWindows(desk.Folder));
+        Assert.False(desk.Studio.PlayingOrStarting);
+        // With none open there is nothing to load before the next Play.
+        Desk.Done(Task.Run(() => Chains.CloseEditor(desk.Project, desk.Studio.Plugins, "snare", "d1")), "the closed window");
+        int generation = desk.Studio.Plugins.Host.Generation, before = desk.Said.Count;
+        _ = desk.Studio.Plugins.Host.CallAsync(Ops.DebugCrash, null, TimeSpan.FromSeconds(10)).ContinueWith(t => t.Exception);
+        Ui.Until(() => desk.Said.Count > before, "the message about the crash");
+        Ui.Pump(500);
+        Assert.Equal((before + 1, generation), (desk.Said.Count, desk.Studio.Plugins.Host.Generation));
+        Assert.EndsWith("Pro-Q 3 (Snare).", desk.Said[^1]);
+    });
+
+    [Fact]
+    public void A_window_that_takes_the_plugins_down_as_it_comes_back_is_not_tried_again() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        desk.AddEffect("kick", "Saturn 2");
+        desk.AddEffect("snare", "Falls over");
+        desk.OpenWindow("kick");
+        desk.OpenWindow("snare");
+        int before = desk.Said.Count;
+        _ = desk.Studio.Plugins.Host.CallAsync(Ops.DebugCrash, null, TimeSpan.FromSeconds(10)).ContinueWith(t => t.Exception);
+        Ui.Until(() => desk.Said.Count(s => s.EndsWith("this time.", StringComparison.Ordinal)) == 1, "the end of it", 30);
+        Ui.Pump(1000);
+        // Loaded again after the first, and once more after the second, now without windows.
+        Assert.Equal(4, desk.Said.Skip(before).Count(s => s.Contains("crashed")));
+        Assert.False(desk.Studio.Plugins.HasWindows(desk.Folder));
+        Assert.Equal(1, desk.HostLog().Count(l => l.Contains(" back at ")));
+    });
+
+    [Fact]
+    public void A_plugin_that_goes_down_over_its_settings_is_asked_for_them_only_at_the_end() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        desk.AddEffect("snare", "Pro-Q 3", "UzA=");
+        desk.OpenWindow("snare");
+        desk.Turn("snare", "UzE=", asked: "crash");
+        Assert.False(desk.Studio.Undo());                       // that change went with the crash: the effect added before it stays
+        Ui.Until(() => desk.Said.Count(s => s.Contains("crashed")) == 2, "the messages about the crash");
+        Assert.DoesNotContain(desk.Said, s => s.Contains("busy"));
+        desk.Studio.History.Reset();
+        Assert.Contains("It happened as AHS saved the settings of Pro-Q 3: from now on they are saved when its window closes.", desk.Said[^1]);
+        Assert.EndsWith(" back at 300,200 asked at the end", desk.HostLog()[^1]);
+        // An undo does not ask it; the end of the window does.
+        desk.Turn("snare", "UzI=", asked: "tell");
+        desk.Studio.Undo();
+        Ui.Pump(300);
+        Assert.Equal("UzA=", desk.Saved("snare"));
+        Desk.Done(Task.Run(() => Chains.CloseEditor(desk.Project, desk.Studio.Plugins, "snare", "d1")), "the closed window");
+        Ui.Until(() => desk.Saved("snare") == "UzI=", "the settings");
     });
 
     [Fact]

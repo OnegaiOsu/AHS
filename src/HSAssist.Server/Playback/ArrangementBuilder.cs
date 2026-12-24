@@ -25,6 +25,8 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     public bool Dragging { get; init; }
     /// <summary>Stops the build between two files (decoding a song and its stems for the first time takes seconds).</summary>
     public CancellationToken Cancel { get; init; }
+    /// <summary>What the chains have of the settings plug-ins handed over (<see cref="LiveArrangement.Settings"/>).</summary>
+    public long Settings { get; init; }
 
     /// <summary>A note a drum lane's pitched hits play that is not rendered yet: its file, and the hit's time when automation makes it that hit's own.</summary>
     public sealed record MissingNote(string Lane, double? Time, string File);
@@ -69,7 +71,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         var buses = _groups.Where(g => lanes.Any(l => l.Group == g.Key))
             .Select(g => new LiveGroup(g.Key, [.. chains.Of(g.Key).Devices.Where(LaneChain.Installed).Select(Live)], Curves(g.Key, chains.Of(g.Key)))).ToList();
         return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses,
-                                   new LiveGroup(MainTrack.Id, Solo is null ? [.. _main.Devices.Where(LaneChain.Installed).Select(Live)] : [], Solo is null ? Curves(MainTrack.Id, _main) : null));
+                                   new LiveGroup(MainTrack.Id, Solo is null ? [.. _main.Devices.Where(LaneChain.Installed).Select(Live)] : [], Solo is null ? Curves(MainTrack.Id, _main) : null), Settings: Settings);
     }
 
     private static LiveDevice Live(ChainDevice d) => new(d.Id, d.Path, d.ClassId, d.State, d.Bypass);

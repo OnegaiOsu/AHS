@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +8,7 @@ using HSAssist.Plugins;
 // HSAssist.StandInHost --pipe <name>: answers as the plug-in host does and writes what it holds, one line per request, into
 // standin.log beside the first "plug-in" it is given (a file the test made). It keeps a record as the real one does. Note 1 fails, note 2 ends the process, note 3 takes long.
 // Every note's begin and end go into renders.log there, with the process. A plug-in called one-exit, one-fail, one-silent or one-hang
-// does that while another process renders with it.
+// does that while another process renders with it. What a hand does in a plug-in's window is the request "turn" (Turn).
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
 pipe.Connect(10_000);
@@ -22,7 +23,7 @@ int revision = 0;
 bool playing = false;
 string? log = null;
 var waiting = new List<string>();
-var editors = new Dictionary<string, string>();
+var windows = new Dictionary<string, Window>();
 
 void Log(string line, string? plugin = null)
 {
@@ -63,6 +64,21 @@ void Record()
     foreach (var (key, x) in now) if (!recorded.ContainsKey(key)) recorded[key] = record.Add(Path.GetFileNameWithoutExtension(x.Device.Path), x.Device.Path, x.Lane, x.Device.Id);
 }
 
+// The window's settings go to the app, as those of a plug-in in use do.
+void Tell(string key, string? state, bool byApp = false) =>
+    writer.WriteLine(Protocol.Event(Ops.SettingsChanged, new DeviceSettings(key, windows[key].Open.ClassId, state, byApp, state is null ? 0 : Stopwatch.GetTimestamp())));
+
+void TellLast(string key)
+{
+    var (open, state, asked) = windows[key];
+    if (asked is "slow") Thread.Sleep(20_000);
+    if (asked is "crash") { _ = record.Do(HostStep.SettingsOut, recorded[$"{open.Lane}/{open.Device}"]); Environment.Exit(5); }
+    if (asked is null) return;
+    windows[key] = windows[key] with { Asked = null };
+    Tell(key, state);
+    writer.WriteLine(Protocol.Event(Ops.EditorTouched, new EditorTouched(key, false)));
+}
+
 object? Do(string op, JsonNode? sent)
 {
     T Of<T>() => sent.Deserialize<T>(Protocol.Json)!;
@@ -74,6 +90,7 @@ object? Do(string op, JsonNode? sent)
         case Ops.LiveLoad:
             held = ArrangementDelta.Resolve(held, revision, Of<LiveArrangement>());
             Record();
+            if (held.Settings > 0) Log($"settings {held.Settings}");
             var holds = Holds().ToList();
             Log($"load {string.Join(' ', holds.Select(h => h.Text))}|{(held.Song is null ? "no song" : "song")}", holds.Select(h => h.Path).FirstOrDefault());
             return new LiveLoadResult(++revision);
@@ -84,11 +101,37 @@ object? Do(string op, JsonNode? sent)
         case Ops.LiveState: return new LiveState(true, playing, 0, 0, 0, 8000, 0, 0, "stand-in", null, false, []);
         case Ops.OpenEditor:
             var open = Of<OpenEditorArgs>();
-            editors[open.Key] = open.State;
+            if (open.Title.StartsWith("Falls", StringComparison.Ordinal) && open.Back is not null) Environment.Exit(4);
+            windows[open.Key] = new(open, open.State, null);
             if (recorded.TryGetValue($"{open.Lane}/{open.Device}", out int shown)) record.Window(shown, true);
-            return new EditorInfo(open.Key, 100, 100, false);
-        // A knob was turned in the window since it opened.
-        case Ops.EditorState: return new StateBlob(0, editors[Of<EditorKey>().Key] = "VFVSTkVE");
+            Log($"window {open.Lane}/{open.Device}={open.State}{(open.Back is { } b ? $" back at {b.X},{b.Y}" : "")}{(open.KeepAtEnd ? " asked at the end" : "")}", open.Path);
+            return new EditorInfo(open.Key, 100, 100, false, open.Back?.X ?? 300, open.Back?.Y ?? 200);
+        case "turn":
+            var turn = Of<Turn>();
+            if (turn.At is [var x, var y]) writer.WriteLine(Protocol.Event(Ops.EditorMoved, new EditorPlace(turn.Key, x, y)));
+            if (turn.State is null) { Tell(turn.Key, null); return null; }
+            windows[turn.Key] = windows[turn.Key] with { State = turn.State, Asked = turn.Asked };
+            if (turn.Asked is null) Tell(turn.Key, turn.State); else writer.WriteLine(Protocol.Event(Ops.EditorTouched, new EditorTouched(turn.Key, true)));
+            return null;
+        case Ops.KeepSettings:
+            bool surely = Of<KeepSettingsArgs>().Surely;
+            foreach (string key in windows.Keys.ToList()) if (surely || !windows[key].Open.KeepAtEnd) TellLast(key);
+            return null;
+        case Ops.CloseEditor:
+            string closing = Of<EditorKey>().Key;
+            if (!windows.TryGetValue(closing, out var closed)) return null;
+            TellLast(closing);
+            windows.Remove(closing);
+            if (recorded.TryGetValue($"{closed.Open.Lane}/{closed.Open.Device}", out int hidden)) record.Window(hidden, false);
+            writer.WriteLine(Protocol.Event(Ops.EditorClosed, new EditorKey(closing)));
+            Log($"closed {closed.Open.Lane}/{closed.Open.Device}");
+            return null;
+        // A value set in the app: the settings are the number then, told before the answer.
+        case Ops.SetDeviceParameters:
+            var set = Of<DeviceParametersArgs>();
+            string to = Convert.ToBase64String(BitConverter.GetBytes(set.Values!.Values.First()));
+            if (windows.ContainsKey(set.Key)) { windows[set.Key] = windows[set.Key] with { State = to }; Tell(set.Key, to, byApp: true); }
+            return new DeviceParametersResult([], windows.ContainsKey(set.Key) ? null : to, 0, 0, 2, 2, windows.ContainsKey(set.Key));
         case Ops.RenderNote:
             var note = Of<RenderNoteArgs>();
             Log($"render with {Holds().Count()} loaded", note.Instrument.Path);
@@ -146,3 +189,12 @@ while (reader.ReadLine() is { } line)
     try { writer.WriteLine(answer); }
     catch (IOException) { return; }          // the app went
 }
+
+/// <summary>An open window: how it was opened, the plug-in's settings, and what happens when it is asked for them (null: the app has them).</summary>
+record Window(OpenEditorArgs Open, string State, string? Asked);
+
+/// <summary>
+/// A hand on a plug-in's window: it has other settings (null: it does not hand them over), told now, or when they are asked for
+/// (<see cref="Asked"/>: "tell", "slow" takes 20 s, "crash" goes down over it). <see cref="At"/>: the window is put there.
+/// </summary>
+record Turn(string Key, string? State, string? Asked = null, int[]? At = null);

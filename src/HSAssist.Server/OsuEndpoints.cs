@@ -88,7 +88,7 @@ public static class OsuEndpoints
         cancel.ThrowIfCancellationRequested();
         lock (Gate) LastPlans.Remove(p.OutDir);          // its staged files are about to go
         var settings = Load(p);
-        plugins.SyncOpenEditors(p.OutDir).GetAwaiter().GetResult();     // what open plug-in windows show now
+        plugins.KeepSettings();     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
         var renderNotes = new List<ApplyWarning>();
         // Progress: the sounds rendered (most of the time), then the export on the copies.

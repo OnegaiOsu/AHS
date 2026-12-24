@@ -108,29 +108,29 @@ public static class ChainEndpoints
     public static ChainDevice? Find(LaneChain chain, string id) =>
         chain.Devices.FirstOrDefault(d => d.Id == id) ?? (chain.Instrument?.Id == id ? chain.Instrument : null);
 
+    /// <inheritdoc cref="SetStates"/>
+    public static void SetState(string outDir, string lane, string id, string state) => SetStates(outDir, [new(lane, id, null, state)]);
+
     /// <summary>
-    /// A device's state as its window has it now. One with the same settings (see <see cref="PluginState"/>) changes nothing:
-    /// the project is not edited, and its rendered sounds stay the ones of the state it has.
+    /// Devices' settings as their plug-ins have them now. The same settings (see <see cref="PluginState"/>) change nothing: the project
+    /// is not edited, and its rendered sounds stay the ones of the state it has. A device that is gone, or has another plug-in by now, is passed over.
     /// </summary>
-    public static void SetState(string outDir, string lane, string id, string state)
+    public static void SetStates(string outDir, IReadOnlyList<KeptSettings> all)
     {
         lock (Gate)
         {
             string path = Path.Combine(outDir, ChainFile.DefaultName);
             var chains = ChainFile.Load(path);
-            if (chains.Of(lane).Instrument is { } instrument && instrument.Id == id)
+            bool changed = false;
+            foreach (var kept in all)
             {
-                if (PluginState.Same(instrument.State, state)) return;
-                chains.Lanes[lane] = chains.Of(lane) with { Instrument = instrument with { State = state } };
-                chains.Save(path);
-                return;
+                var chain = chains.Of(kept.Lane);
+                if (Find(chain, kept.Device) is not { } device || kept.ClassId is { } plugin && device.ClassId != plugin || PluginState.Same(device.State, kept.State)) continue;
+                var next = device with { State = kept.State };
+                chains.Lanes[kept.Lane] = ReferenceEquals(device, chain.Instrument) ? chain with { Instrument = next } : chain with { Devices = [.. chain.Devices.Select(d => ReferenceEquals(d, device) ? next : d)] };
+                changed = true;
             }
-            var list = chains.Of(lane).Devices;
-            int at = list.FindIndex(d => d.Id == id);
-            if (at < 0 || PluginState.Same(list[at].State, state)) return;
-            list[at] = list[at] with { State = state };
-            chains.Lanes[lane] = chains.Of(lane) with { Devices = list };
-            chains.Save(path);
+            if (changed) chains.Save(path);
         }
     }
 
@@ -378,15 +378,17 @@ public static class Chains
         ChainEndpoints.Find(ChainEndpoints.Read(p).Of(lane), id) ?? throw new InvalidOperationException("No such device.");
 
     /// <summary>Opens the device's editor window (on the instance live playback plays, even before Play), or brings it to the front.</summary>
-    public static async Task OpenEditor(ProjectSession p, PluginService plugins, Playback.NativeEngine engine, string lane, string id)
+    /// <param name="back">It was open before the plug-ins went down, here on the screen: it comes back without taking the keyboard.</param>
+    public static async Task OpenEditor(ProjectSession p, PluginService plugins, Playback.NativeEngine engine, string lane, string id, EditorPlace? back = null)
     {
         try { engine.Prepare(p); }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException) { /* the window still opens */ }
         var device = Device(p, lane, id);
         string key = PluginService.EditorKey(p.OutDir, lane, id);
-        await plugins.Host.CallAsync<EditorInfo>(Ops.OpenEditor,
-            new OpenEditorArgs(key, device.Path, device.ClassId, device.State, $"{device.Name} · {TrackNames.Of(p, lane)}", plugins.Owner, lane, id), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-        plugins.EditorOpened(key, p.OutDir, lane, id);
+        var opened = await plugins.Host.CallAsync<EditorInfo>(Ops.OpenEditor,
+            new OpenEditorArgs(key, device.Path, device.ClassId, device.State, $"{device.Name} · {TrackNames.Of(p, lane)}", plugins.Owner, lane, id,
+                               back, plugins.AskedAtEnd(device.Path)), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        plugins.EditorOpened(key, new(key, opened.X, opened.Y));
     }
 
     public static Task CloseEditor(ProjectSession p, PluginService plugins, string lane, string id) =>
@@ -395,7 +397,7 @@ public static class Chains
     /// <summary>Hear: the lane's sample through the lane's chain as the open windows have it now (rendered in about 0.2 s), on the app's output. Returns render notes.</summary>
     public static async Task<List<string>> Audition(ProjectSession p, PluginService plugins, Playback.NativeEngine engine, string lane)
     {
-        await plugins.SyncOpenEditors(p.OutDir).ConfigureAwait(false);
+        await Task.Run(plugins.KeepSettings).ConfigureAwait(false);
         var chain = ChainEndpoints.Read(p).Of(lane);
         if (chain.Active.Count == 0) throw new InvalidOperationException("Every device here is off.");
         string input = ChainEndpoints.AuditionSample(p, plugins, lane);
@@ -455,8 +457,10 @@ public static class Chains
         if (!LaneChain.Installed(device)) throw new InvalidOperationException($"{device.Name} is not installed on this computer.");
         string key = PluginService.EditorKey(p.OutDir, lane, id);
         var result = await plugins.Host.CallAsync<DeviceParametersResult>(values is null ? Ops.DeviceParameters : Ops.SetDeviceParameters,
-            new DeviceParametersArgs(device.Path, device.ClassId, device.State, plugins.IsOpen(key) ? key : null, values, lane, id), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-        if (values is { Count: > 0 }) ChainEndpoints.SetState(p.OutDir, lane, id, result.State);
+            new DeviceParametersArgs(device.Path, device.ClassId, device.State, key, values, lane, id), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        // A plug-in in use tells its settings itself, before it answers.
+        if (result.State is { } state) ChainEndpoints.SetState(p.OutDir, lane, id, state);
+        else if (values is { Count: > 0 }) plugins.Settings.Flush(TimeSpan.FromSeconds(10));
         return result;
     }
 
@@ -526,7 +530,7 @@ public static class Chains
     /// <summary>Saves the device's state as a .vstpreset (in the project's presets folder unless a file is given); returns the file.</summary>
     public static async Task<string> SavePreset(ProjectSession p, PluginService plugins, string lane, string id, string? file)
     {
-        await plugins.SyncOpenEditors(p.OutDir).ConfigureAwait(false);
+        await Task.Run(plugins.KeepSettings).ConfigureAwait(false);
         var device = Device(p, lane, id);
         string name = string.Concat($"{TrackNames.Of(p, lane)} {device.Name}".Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         file ??= Path.Combine(p.OutDir, "presets", $"{name}.vstpreset");
@@ -538,8 +542,10 @@ public static class Chains
     public static async Task LoadPreset(ProjectSession p, PluginService plugins, string lane, string id, string? file)
     {
         if (file is null || !File.Exists(file)) throw new InvalidOperationException("No such preset file.");
-        var device = Device(p, lane, id);
         if (plugins.IsOpen(PluginService.EditorKey(p.OutDir, lane, id))) throw new InvalidOperationException("Close the plug-in's window first.");
+        // What its window told as it closed comes before the preset, not over it.
+        await Task.Run(() => plugins.Settings.Flush(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
+        var device = Device(p, lane, id);
         var state = await plugins.Host.CallAsync<StateBlob>(Ops.LoadPreset, new PresetArgs(device.Path, device.ClassId, device.State, file), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         ChainEndpoints.SetState(p.OutDir, lane, id, state.State);
     }

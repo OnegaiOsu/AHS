@@ -7,9 +7,9 @@ namespace HSAssist.PluginHost;
 /// <summary>
 /// A chain device's editor: a live instance of the plug-in with the device's state, its own view in
 /// a small window that floats over the app (owned by the app's main window, so it stays in front of
-/// it and minimises with it). Closing it reports the plug-in's state, which becomes the device's.
+/// it and minimises with it). What is changed in it becomes the device's settings (<see cref="SettingsWatch"/>).
 /// </summary>
-internal sealed class EditorWindow : Form
+internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
 {
     /// <summary>The window edits the live engine's instance (heard at once); it is not the window's to dispose.</summary>
     public bool Shared { get; }
@@ -19,29 +19,41 @@ internal sealed class EditorWindow : Form
     private bool _resizing;
 
     public string Key { get; }
+    private readonly string _lane, _device;
     public LoadedPlugin Loaded { get; }
     public Vst3Plugin Plugin => Loaded.Plugin;
     /// <summary>The plug-in's number in the record.</summary>
     public int Number => Loaded.Number;
-    /// <summary>False when the window closes because its live instance went with its device (the state is not the device's any more).</summary>
+    /// <summary>Tells its settings as they change. Null for a check, and when the window closes because its live instance went with its device: they are nobody's then.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public bool ReportState { get; set; } = true;
+    public SettingsWatch? Settings { get; set; }
     /// <summary>The automation of a live window's knobs (null: the window is not on a live instance).</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public IDisposable? Knobs { get; set; }
-    /// <summary>Brings the last edits into a live plug-in's processor before its state is read.</summary>
+    /// <summary>Playback, for a live instance: it is what brings the last edits into the plug-in's processor.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public Action? Settle { get; set; }
+    public Live.LiveEngine? Playback { get; set; }
     /// <summary>For the probe: Windows draws the window but shows it to nobody (cloaked), and it never comes to the front.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Hidden { get; init; }
-    protected override bool ShowWithoutActivation => Hidden;
-    /// <summary>Set when the window closes, with the state at that moment ("" when <see cref="ReportState"/> is false).</summary>
-    public event Action<EditorWindow, string>? ClosedWithState;
+    /// <summary>It was open before: it comes back at its place and leaves the keyboard where it is.</summary>
+    private readonly EditorPlace? _back;
+    protected override bool ShowWithoutActivation => Hidden || _back is not null;
+    /// <summary>It has other settings (byApp: the app set a value).</summary>
+    public event Action<EditorWindow, string, bool>? Changed;
+    /// <summary>It does not hand its settings over (why, if it said).</summary>
+    public event Action<EditorWindow, string>? Refuses;
+    /// <summary>Something was done in it, or what that changed is told.</summary>
+    public event Action<EditorWindow, bool>? HandOn;
+    /// <summary>It is about to close; its settings were told.</summary>
+    public event Action<EditorWindow>? Leaving;
+    /// <summary>It was put somewhere else on the screen.</summary>
+    public event Action<EditorWindow>? Placed;
 
     public EditorWindow(OpenEditorArgs args, LoadedPlugin? live = null)
     {
         Key = args.Key;
+        (_lane, _device) = (args.Lane ?? "", args.Device ?? "");
         _owner = args.Owner;
         if (live is not null)
         {
@@ -51,7 +63,7 @@ internal sealed class EditorWindow : Form
         }
         else
         {
-            Loaded = new LoadedPlugin(args.Path, args.ClassId, 44100, 512, HostOptions.Offline, args.Lane ?? "", args.Device ?? "");
+            Loaded = new LoadedPlugin(args.Path, args.ClassId, 44100, 512, HostOptions.Offline, _lane, _device);
             try
             {
                 FreshValues.Note(Plugin, args.Path, args.ClassId);
@@ -66,7 +78,9 @@ internal sealed class EditorWindow : Form
         Text = args.Title;
         ShowInTaskbar = false;
         MaximizeBox = false;
-        StartPosition = FormStartPosition.CenterScreen;
+        _back = args.Back;
+        StartPosition = _back is null ? FormStartPosition.CenterScreen : FormStartPosition.Manual;
+        if (_back is not null) Location = new Point(_back.X, _back.Y);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         Controls.Add(_host);
     }
@@ -101,8 +115,12 @@ internal sealed class EditorWindow : Form
         FitToView();
         HostLog.Line($"editor '{Text}': after attach getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}");
         Show();
-        // Under every other window as well, so it takes no click.
-        if (Hidden) SetWindowPos(Handle, 1, 0, 0, 0, 0, 0x0013); else Activate();
+        // Under every other window as well, so it takes no click. One that comes back by itself does not cover the program worked in meanwhile.
+        if (Hidden) SetWindowPos(Handle, 1, 0, 0, 0, 0, 0x0013);
+        else if (_back is null) Activate();
+        else if (!InFront) SetWindowPos(Handle, (IntPtr)_owner, 0, 0, 0, 0, 0x0013);
+        WindowInput.Add(this);
+        SetTimer(Handle, Watching, 100, 0);
         // Some plug-ins settle their size a moment after they are shown: once more when the window has run.
         BeginInvoke(() =>
         {
@@ -254,27 +272,99 @@ internal sealed class EditorWindow : Form
         BeginInvoke(() => { if (!IsDisposed) FitToView(); });
     }
 
-    /// <summary>
-    /// The plug-in's state now. Edits reach the processor with a process call, so a few short blocks
-    /// of silence go through first and the state has them.
-    /// </summary>
+    // ---- Its settings -------------------------------------------------------------------------------
+
+    private Func<bool>? _settling;
+    private long _asked;
+    private bool _inside, _watching;
+
+    /// <summary>What the plug-in's own window is in (0: none yet).</summary>
+    public nint Area => _host.IsHandleCreated ? _host.Handle : 0;
+
+    public long Now => Environment.TickCount64;
+    public bool Busy => _inside || WindowInput.Pressed || WindowInput.InMenu;
+    public bool Automated => Shared && Playback?.CurvesOf(_lane, _device).Count > 0;
+
+    /// <summary>Edits reach the processor with a process call: a live instance's is playback's to make, another one gets a few short blocks of silence here.</summary>
+    public bool Settled(bool wait)
+    {
+        if (!Shared) HostOptions.TakeValues(Loaded);
+        else if (wait) Playback?.Settle(Plugin, wait: true);
+        else if (Playback is not null)
+        {
+            // Asked a while ago and not again since: that was for what was changed then.
+            if (_settling is null || Now - _asked > 500) _settling = Playback.Settling(Plugin);
+            _asked = Now;
+            if (!_settling()) return false;
+        }
+        _settling = null;
+        return true;
+    }
+
+    public string Read() => Loaded.SaveState();
+    public void Touched(bool on) => HandOn?.Invoke(this, on);
+    public void Tell(string state, bool byApp) => Changed?.Invoke(this, state, byApp);
+    public void Refused(string why) => Refuses?.Invoke(this, why);
+
+    /// <summary>The plug-in's state now, with the last edits.</summary>
     public string StateNow()
     {
-        // A live instance is the live engine's to run.
-        if (Shared) Settle?.Invoke(); else HostOptions.TakeValues(Loaded);
-        return Loaded.SaveState();
+        Settled(wait: true);
+        return Read();
+    }
+
+    private const int Watching = 1;
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0113 && m.WParam == Watching) Watch(m);          // WM_TIMER
+        else base.WndProc(ref m);
+    }
+
+    private void Watch(in Message timer)
+    {
+        // Again before it is through: the plug-in lets messages in while it hands its settings over.
+        if (_watching || Settings is not { } settings) return;
+        _watching = true;
+        try
+        {
+            _inside = !WindowInput.Ours(timer.HWnd, timer.Msg);
+            WindowInput.LookAtMouse();
+            settings.Tick();
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"watching the settings of '{Text}' failed: {e.Message}"); }
+        finally { _watching = false; }
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        Unseen();
+        Settings?.Left();
+    }
+
+    /// <summary>What was done in a window on another thread or of another program went by unseen: it counts as something done.</summary>
+    private void Unseen()
+    {
+        if (Settings is not null && Area is not 0 and var area && WindowInput.Elsewhere(area)) Settings.Done(before: false);
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        Placed?.Invoke(this);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         Knobs?.Dispose();
         Knobs = null;
-        string state = "";
-        if (ReportState)
-            try { state = StateNow(); }
-            catch (Exception) { state = ""; }
+        try { Unseen(); Settings?.Now(); }
+        catch (Exception x) when (x is not OutOfMemoryException) { HostLog.Line($"the last settings of '{Text}' were not told: {x.Message}"); }
+        Settings = null;
+        WindowInput.Remove(this);
         base.OnFormClosing(e);
-        ClosedWithState?.Invoke(this, state);
+        Leaving?.Invoke(this);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -296,14 +386,19 @@ internal sealed class EditorWindow : Form
     private void StartFloating()
     {
         _float = new System.Windows.Forms.Timer { Interval = 200 };
-        _float.Tick += (_, _) =>
+        _float.Tick += (_, _) => { bool ours = InFront; if (TopMost != ours) TopMost = ours; };
+        _float.Start();
+    }
+
+    /// <summary>The app, or one of the plug-in windows, is the window in front.</summary>
+    private bool InFront
+    {
+        get
         {
             IntPtr front = GetForegroundWindow();
             GetWindowThreadProcessId(front, out uint pid);
-            bool ours = front == (IntPtr)_owner || pid == (uint)Environment.ProcessId;
-            if (TopMost != ours) TopMost = ours;
-        };
-        _float.Start();
+            return front == (IntPtr)_owner || pid == (uint)Environment.ProcessId;
+        }
     }
 
     protected override void Dispose(bool disposing)
@@ -311,6 +406,9 @@ internal sealed class EditorWindow : Form
         if (disposing) _float?.Dispose();
         base.Dispose(disposing);
     }
+
+    [DllImport("user32.dll")]
+    private static extern nint SetTimer(IntPtr window, nint id, uint interval, nint call);
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
