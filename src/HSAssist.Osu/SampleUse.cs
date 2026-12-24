@@ -1,11 +1,14 @@
 using System.Globalization;
+using Mapping_Tools.Core.BeatmapHelper;
+using MtGameMode = Mapping_Tools.Core.BeatmapHelper.Enums.GameMode;
 
 namespace HSAssist.Osu;
 
 /// <summary>
-/// Which sample files the difficulties of a mapset may play: by number (every set and sound of a custom index some line or
-/// object asks for: osu! finds those by their names, and files without a number are index 1), and by name (a storyboard's or
-/// an object's own file). It rather counts one too many.
+/// Which sample files the difficulties of a mapset play: the sounds of their objects, slider ends, bodies and ticks, looked
+/// up by Mapping Tools as its Mapset Cleaner does, and the files a storyboard or an object names. A difficulty it cannot look
+/// up (another mode, a file it cannot read) counts by number: every set and sound of each custom index it asks for. So it
+/// rather counts one too many.
 /// </summary>
 internal sealed class SampleUse
 {
@@ -16,7 +19,7 @@ internal sealed class SampleUse
     /// <summary>Reads a .osu or .osb file's lines.</summary>
     public void Add(IReadOnlyCollection<string> lines)
     {
-        OsuFiles.AddCustomIndices(lines, _indices);
+        if (!AddPlayed(lines)) OsuFiles.AddCustomIndices(lines, _indices);
         // A storyboard may write a part of a name as a variable: "$kick=drum-hitnormal2".
         var variables = new List<(string Name, string Value)>();
         string section = "";
@@ -31,6 +34,39 @@ internal sealed class SampleUse
         }
     }
 
+    /// <summary>The names an osu!standard difficulty's objects look up. False: it could not be worked out.</summary>
+    private bool AddPlayed(IReadOnlyCollection<string> lines)
+    {
+        if (!lines.Any(l => l.Trim() == "[HitObjects]")) return false;
+        var (map, _, _) = OsuFiles.Decode(string.Join('\n', lines));
+        if (map is null || ModeOf(map) != 0) return false;
+        try
+        {
+            foreach (string name in Played(map))
+            {
+                _names.Add(name);
+                // A line with no sample set plays the difficulty's own: any of the three.
+                if (name.StartsWith("none-", StringComparison.OrdinalIgnoreCase)) foreach (string set in new[] { "normal", "soft", "drum" }) _names.Add(set + name[4..]);
+            }
+            return true;
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { return false; }      // an object it has no answer for
+    }
+
+    /// <summary>The sample files a difficulty's objects look up, without their extensions; the skin's own (index 0) are left out.</summary>
+    internal static HashSet<string> Played(Beatmap map)
+    {
+        double ticks = map.Difficulty.TryGetValue("SliderTickRate", out var rate) ? rate.DoubleValue : 1;
+        return map.HitObjects.SelectMany(o => o.GetPlayingBodyFilenames(map.BeatmapTiming, ticks, false))
+            .Concat(map.GetTimeline().TimelineObjects.SelectMany(o => o.GetPlayingFilenames(MtGameMode.Standard, false)))
+            .Select(name => Path.GetFileNameWithoutExtension(name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>0 is osu!standard.</summary>
+    internal static int ModeOf(Beatmap map) =>
+        map.General.TryGetValue("Mode", out var mode) && int.TryParse(mode.Value, CultureInfo.InvariantCulture, out int number) ? number : 0;
+
+    /// <param name="file">A sample's file name, with or without its extension.</param>
     public bool Uses(string file)
     {
         string stem = Path.GetFileNameWithoutExtension(file);
@@ -41,9 +77,12 @@ internal sealed class SampleUse
     public static SampleUse Of(string mapset, IReadOnlyDictionary<string, string?> changed)
     {
         var use = new SampleUse();
-        foreach (string path in Directory.EnumerateFiles(mapset).Where(f => Path.GetExtension(f).ToLowerInvariant() is ".osu" or ".osb"))
-            if (!changed.ContainsKey(Path.GetFileName(path))) use.Add(File.ReadAllLines(path));
-        foreach (string? source in changed.Values) if (source is not null) use.Add(File.ReadAllLines(source));
+        foreach (string path in Maps(mapset, changed, ".osu", ".osb")) use.Add(File.ReadAllLines(path));
         return use;
     }
+
+    /// <summary>The files of a mapset with these extensions as they will be: where each one's text is now.</summary>
+    internal static IEnumerable<string> Maps(string mapset, IReadOnlyDictionary<string, string?> changed, params string[] extensions) =>
+        Directory.EnumerateFiles(mapset).Where(f => extensions.Contains(Path.GetExtension(f).ToLowerInvariant()) && !changed.ContainsKey(Path.GetFileName(f)))
+            .Concat(changed.Where(c => extensions.Contains(Path.GetExtension(c.Key).ToLowerInvariant())).Select(c => c.Value).OfType<string>());
 }

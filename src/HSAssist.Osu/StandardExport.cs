@@ -127,15 +127,16 @@ public static class StandardExport
         SampleSchema? previous = options.SchemaPath is { } schemaPath && File.Exists(schemaPath)
             ? SchemaFile.Read(schemaPath, options.IndicesInUse)
             : null;
-        var standard = engine.BuildStandard(packages, previous, allowGrowth: true, options.FirstCustomIndex,
-            s => IsValidSource(s) || s.Path == SkinHitnormal, comparer);
+        var standard = Allocate(engine, packages, previous, options.FirstCustomIndex, comparer);
 
         Directory.CreateDirectory(options.OutputFolder);
         string beatmapPath = WriteBeatmap(engine, options, standard.Events);
-        // Only the indices this difficulty plays: the plan also holds those that other difficulties of the mapset play,
-        // whose files are in the mapset already.
+        // Only the sounds this difficulty plays: an index of the plan can hold more, for a moment of another difficulty or of
+        // an earlier export.
         var played = standard.Events.Select(e => e.CustomIndex).ToHashSet();
-        var files = SampleWriter.WriteSchema(standard.Schema.Where(entry => played.Contains(SchemaFile.IndexOf(entry.Key))), options.OutputFolder, comparer, warnings,
+        var use = new SampleUse();
+        use.Add(File.ReadAllLines(beatmapPath));
+        var files = SampleWriter.WriteSchema(standard.Schema.Where(entry => use.Uses(entry.Key)), options.OutputFolder, comparer, warnings,
             options.SlotEffects, options.TrimLatePeaks, options.Format, options.RenderFolder, progress, cancel);
         if (options.SchemaPath is not null)
             SchemaFile.Write(options.SchemaPath, standard.Schema);
@@ -147,6 +148,34 @@ public static class StandardExport
             played.Count(index => index > 0),
             CountIndexChanges(standard.Events),
             warnings) { BorrowedHitnormals = Borrowed(packages, standard, comparer) };
+    }
+
+    /// <summary>
+    /// Gives every moment a custom index. A saved plan keeps its numbers and what they hold: only a moment that none of them
+    /// fits adds to it, in an index with room or in a new one, so the same hits get the same files again. (Mapping Tools'
+    /// growth merges every moment into the first index with room, also one that already had its own, and gives a number whose
+    /// sounds another one has too to something else.) A moment plays the lowest number that fits it, in the first export too,
+    /// so that the next one picks the same.
+    /// </summary>
+    private static HitsoundStudioStandardResult Allocate(HitsoundStudioEngine engine, List<SamplePackage> packages, SampleSchema? previous, int firstIndex, SampleGeneratingArgsComparer comparer)
+    {
+        static bool Valid(SampleGeneratingArgs sample) => IsValidSource(sample) || sample.Path == SkinHitnormal;
+        if (previous is null || previous.Count == 0)
+            previous = engine.BuildStandard(packages, null, allowGrowth: true, firstIndex, Valid, comparer).Schema;
+        var indices = previous.GetCustomIndices(comparer).OrderBy(i => i.Index).ToList();
+        var numbers = indices.Select(i => i.Index).ToHashSet();
+        int next = firstIndex;
+        foreach (var package in packages)
+        {
+            var needs = package.GetCustomIndex(comparer);
+            needs.CleanInvalids(Valid);
+            if (indices.Any(i => i.Fits(needs))) continue;
+            if (indices.FirstOrDefault(i => i.CanMerge(needs)) is { } room) { room.MergeWith(needs); continue; }
+            while (!numbers.Add(next)) next++;
+            needs.Index = next;
+            indices.Add(needs);
+        }
+        return engine.BuildStandard(packages, new SampleSchema(indices), allowGrowth: false, firstIndex, Valid, comparer);
     }
 
     internal static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings, bool checkFile = true)

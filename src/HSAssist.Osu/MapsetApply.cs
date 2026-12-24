@@ -62,6 +62,12 @@ public sealed record ApplyOptions
 
     /// <summary>Slider ends that get no hit are muted (5 % volume, Mapping Tools' slider-end muting).</summary>
     public bool MuteSliderEnds { get; init; }
+
+    /// <summary>
+    /// Sliders make no slide sound: an empty sliderslide file for every sample set and custom index of the ticked difficulties
+    /// and the preview. Off: the ones earlier exports wrote are removed.
+    /// </summary>
+    public bool MuteSliderSlides { get; init; }
 }
 
 
@@ -88,7 +94,7 @@ public sealed record DifficultyPlan(
 /// <summary>One file the write step creates, replaces or removes in the mapset folder.</summary>
 /// <param name="Name">File name in the mapset folder.</param>
 /// <param name="Action">"new", "replace" or "remove".</param>
-/// <param name="Kind">"difficulty", "sample", "tick sample", "preview" or "old sample" (one of an earlier export that nothing plays any more).</param>
+/// <param name="Kind">"difficulty", "sample", "tick sample", "silent slide", "preview" or "old sample" (one of an earlier export that nothing plays any more).</param>
 /// <param name="Source">The staged file that is copied in (null for a removal).</param>
 public sealed record PlannedFile(string Name, string Action, string Kind, string? Source);
 
@@ -174,7 +180,8 @@ public static class MapsetApply
         string difficultyFolder = Path.Combine(staging, "difficulties");
         string tickFolder = Path.Combine(staging, "ticks");
         string previewFolder = Path.Combine(staging, "preview");
-        foreach (string folder in new[] { hitsoundFolder, difficultyFolder, tickFolder, previewFolder })
+        string slideFolder = Path.Combine(staging, "slides");
+        foreach (string folder in new[] { hitsoundFolder, difficultyFolder, tickFolder, previewFolder, slideFolder })
             Directory.CreateDirectory(folder);
 
         // The saved schema keeps index numbers stable; the staged copy is saved back only on write.
@@ -227,8 +234,16 @@ public static class MapsetApply
         var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings, cancel: cancel);
         var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
-        var files = PlanFiles(options.MapsetFolder, difficulties, difficultyFolder, export, hitsoundFolder, tickFiles, tickFolder, preview);
-        files.AddRange(OldSamples(options.MapsetFolder, options.WorkFolder, files).Select(name => new PlannedFile(name, "remove", "old sample", null)));
+        // The difficulties as they will be say which of the sounds are written.
+        var (maps, previews) = PlanMaps(options.MapsetFolder, difficulties, difficultyFolder, preview);
+        var changed = ChangedMaps([.. maps, .. previews]);
+        var use = SampleUse.Of(options.MapsetFolder, changed);
+        export = export with { SampleFiles = OnlyPlayed(use, export.SampleFiles, hitsoundFolder, stagedSchema, options, warnings, cancel) };
+        tickFiles = Keep(use, tickFiles, tickFolder);
+        List<PlannedFile> files = [.. maps, .. PlanSamples(options.MapsetFolder, export.SampleFiles, hitsoundFolder, "sample"), .. PlanSamples(options.MapsetFolder, tickFiles, tickFolder, "tick sample")];
+        if (options.MuteSliderSlides) files.AddRange(PlanSlides(options, difficulties, preview, changed, files, slideFolder, warnings));
+        files.AddRange(previews);
+        files.AddRange(OldSamples(options, files).Select(name => new PlannedFile(name, "remove", "old sample", null)));
         var allWarnings = Warn(options, export, check, difficulties, files, warnings, preview is not null && PreviewNameTaken(options.MapsetFolder, preview));
         cancel.ThrowIfCancellationRequested();
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
@@ -344,32 +359,85 @@ public static class MapsetApply
         return new MapState(objects, redlines, velocities);
     }
 
-    private static List<PlannedFile> PlanFiles(string mapset, IReadOnlyList<DifficultyPlan> difficulties, string difficultyFolder,
-        StandardExportResult export, string hitsoundFolder, IReadOnlyList<string> tickFiles, string tickFolder,
-        PreviewExportResult? preview)
+    /// <summary>
+    /// The staged sounds some difficulty or storyboard of the mapset plays once the files are written; the others leave the
+    /// staging folder. A sound of the saved plan that only another difficulty plays, or an object that keeps an earlier
+    /// export's hitsound, is written too. The plan keeps what is played: a sound left in it would take a slot in every later export.
+    /// </summary>
+    private static IReadOnlyList<string> OnlyPlayed(SampleUse use, IReadOnlyList<string> written, string folder, string schemaPath, ApplyOptions options, List<string> warnings, CancellationToken cancel)
+    {
+        var schema = SchemaFile.Read(schemaPath);
+        var there = written.Select(n => Path.GetFileNameWithoutExtension(n)!).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var more = SampleWriter.WriteSchema(schema.Where(entry => !there.Contains(entry.Key) && use.Uses(entry.Key)), folder, new SampleGeneratingArgsComparer(), warnings,
+            null, options.TrimLatePeaks, options.Format, Path.Combine(options.WorkFolder, SampleBouncer.Folder), cancel: cancel);
+        // What the hitsound difficulty plays stays in the plan, also a hit that lands on no object now: it finds its number again.
+        var kept = new SampleSchema();
+        foreach (var (key, sources) in schema.Where(entry => there.Contains(entry.Key) || SchemaFile.IsSkin(entry.Value) || use.Uses(entry.Key))) kept[key] = sources;
+        SchemaFile.Write(schemaPath, kept);
+        return [.. Keep(use, written, folder).Concat(more).Order(StringComparer.OrdinalIgnoreCase)];
+    }
+
+    private static IReadOnlyList<string> Keep(SampleUse use, IReadOnlyList<string> staged, string folder)
+    {
+        foreach (string name in staged.Where(n => !use.Uses(n))) File.Delete(Path.Combine(folder, name));
+        return [.. staged.Where(use.Uses)];
+    }
+
+    /// <summary>The difficulties and storyboards a write changes, with their new text's file (null: removed).</summary>
+    private static Dictionary<string, string?> ChangedMaps(IEnumerable<PlannedFile> files) =>
+        files.Where(f => Path.GetExtension(f.Name).Equals(".osu", StringComparison.OrdinalIgnoreCase)).ToDictionary(f => f.Name, f => f.Source, StringComparer.OrdinalIgnoreCase);
+
+    private static List<PlannedFile> PlanSamples(string mapset, IReadOnlyList<string> names, string folder, string kind)
     {
         var files = new List<PlannedFile>();
-        foreach (var d in difficulties.Where(d => d.WillWrite))
-            files.Add(new PlannedFile(d.FileName, "replace", "difficulty", Path.Combine(difficultyFolder, d.FileName)));
-
-        void AddSamples(IEnumerable<string> names, string folder, string kind)
+        foreach (string name in names)
         {
-            foreach (string name in names)
+            string target = Path.Combine(mapset, name);
+            files.Add(new PlannedFile(name, File.Exists(target) ? "replace" : "new", kind, Path.Combine(folder, name)));
+            // The same name in another format would compete with the new file: it is backed up and removed.
+            foreach (string extension in OsuFiles.SampleFormats)
             {
-                string target = Path.Combine(mapset, name);
-                files.Add(new PlannedFile(name, File.Exists(target) ? "replace" : "new", kind, Path.Combine(folder, name)));
-                // The same name in another format would compete with the new file: it is backed up and removed.
-                foreach (string extension in OsuFiles.SampleFormats)
-                {
-                    string other = Path.GetFileNameWithoutExtension(name) + extension;
-                    if (!other.Equals(name, StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(mapset, other)))
-                        files.Add(new PlannedFile(other, "remove", kind, null));
-                }
+                string other = Path.GetFileNameWithoutExtension(name) + extension;
+                if (!other.Equals(name, StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(mapset, other)))
+                    files.Add(new PlannedFile(other, "remove", kind, null));
             }
         }
+        return files;
+    }
 
-        AddSamples(export.SampleFiles, hitsoundFolder, "sample");
-        AddSamples(tickFiles, tickFolder, "tick sample");
+    /// <summary>
+    /// The empty slides of the ticked difficulties and the preview that are not in the mapset yet. A slide sound that is there
+    /// stays, one of the mapset's own (said in a warning) as one that plays a hit.
+    /// </summary>
+    private static List<PlannedFile> PlanSlides(ApplyOptions options, IReadOnlyList<DifficultyPlan> difficulties, PreviewExportResult? preview,
+        IReadOnlyDictionary<string, string?> changed, IReadOnlyList<PlannedFile> files, string folder, List<string> warnings)
+    {
+        var sources = difficulties.Where(d => d.Error is null && d.TimingSafe).Select(d => changed.GetValueOrDefault(d.FileName) ?? Path.Combine(options.MapsetFolder, d.FileName)).ToList();
+        if (preview is not null) sources.Add(preview.BeatmapPath);
+        var planned = files.Where(f => f.Action != "remove").Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var made = ExportLedger.Of(options.WorkFolder, options.MapsetFolder).Made;
+        var slides = new List<PlannedFile>();
+        var own = new List<string>();
+        foreach (string name in sources.SelectMany(SilentSlides.NamesFor).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !planned.Contains(n)).Order(StringComparer.OrdinalIgnoreCase))
+        {
+            if (OsuFiles.SampleFormats.Select(e => Path.Combine(options.MapsetFolder, name + e)).FirstOrDefault(File.Exists) is { } there)
+            {
+                if (!SilentSlides.Is(there) && !made.Contains(Path.GetFileName(there))) own.Add(Path.GetFileName(there));
+                continue;
+            }
+            string file = name + ".wav";
+            SilentSlides.Write(Path.Combine(folder, file));
+            slides.Add(new PlannedFile(file, "new", "silent slide", Path.Combine(folder, file)));
+        }
+        if (own.Count > 0) warnings.Add($"The mapset has its own slider slide sounds, which stay: {string.Join(", ", own)}");
+        return slides;
+    }
+
+    /// <summary>The difficulties a write replaces, and what it does about previews.</summary>
+    private static (List<PlannedFile> Difficulties, List<PlannedFile> Previews) PlanMaps(string mapset, IReadOnlyList<DifficultyPlan> difficulties, string difficultyFolder, PreviewExportResult? preview)
+    {
+        List<PlannedFile> maps = [.. difficulties.Where(d => d.WillWrite).Select(d => new PlannedFile(d.FileName, "replace", "difficulty", Path.Combine(difficultyFolder, d.FileName)))];
+        var files = new List<PlannedFile>();
         string? previewName = preview is null ? null : Path.GetFileName(preview.BeatmapPath);
         // A difficulty of the user's own that happens to have the preview's name is never written over (see Warn).
         if (preview is not null && !PreviewNameTaken(mapset, preview))
@@ -386,24 +454,28 @@ public static class MapsetApply
                                  && OsuFiles.SampleFormats.Contains(Path.GetExtension(name).ToLowerInvariant());
             if (previewMap || previewSample) files.Add(new PlannedFile(name, "remove", "preview", null));
         }
-        return files;
+        return (maps, files);
     }
 
     /// <summary>
     /// Samples of earlier exports that nothing plays once <paramref name="files"/> are written: the app made them, they still
-    /// have what it wrote, and no difficulty or storyboard of the mapset asks for them. When a file cannot be read, none.
+    /// have what it wrote, and no difficulty or storyboard of the mapset plays them. An empty slide goes when the option is off,
+    /// or no difficulty uses its sample set and number any more. When a file cannot be read, none.
     /// </summary>
-    private static List<string> OldSamples(string mapset, string workFolder, IReadOnlyList<PlannedFile> files)
+    private static List<string> OldSamples(ApplyOptions options, IReadOnlyList<PlannedFile> files)
     {
+        string mapset = options.MapsetFolder, workFolder = options.WorkFolder;
         try
         {
             var ledger = ExportLedger.Of(workFolder, mapset);
             var planned = files.Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var candidates = ledger.Made.Where(n => !planned.Contains(n) && OsuFiles.SampleFormats.Contains(Path.GetExtension(n).ToLowerInvariant()) && File.Exists(Path.Combine(mapset, n))).ToList();
             if (candidates.Count == 0) return [];
-            var use = SampleUse.Of(mapset, files.Where(f => Path.GetExtension(f.Name).Equals(".osu", StringComparison.OrdinalIgnoreCase))
-                .ToDictionary(f => f.Name, f => f.Source, StringComparer.OrdinalIgnoreCase));
-            return [.. candidates.Where(n => !use.Uses(n) && ledger.IsOurs(mapset, n)).Order(StringComparer.OrdinalIgnoreCase)];
+            var changed = ChangedMaps(files);
+            var use = SampleUse.Of(mapset, changed);
+            var slides = options.MuteSliderSlides ? SampleUse.Maps(mapset, changed, ".osu").SelectMany(SilentSlides.NamesFor).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+            bool Stays(string name) => SilentSlides.Is(Path.Combine(mapset, name)) ? slides.Contains(Path.GetFileNameWithoutExtension(name)) : use.Uses(name);
+            return [.. candidates.Where(n => !Stays(n) && ledger.IsOurs(mapset, n)).Order(StringComparer.OrdinalIgnoreCase)];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
@@ -466,7 +538,7 @@ public static class MapsetApply
         if (plan.Files.Count == 0) throw new InvalidOperationException("Nothing to write.");
         // The old samples as they are now: one that was changed or came into use since the dry run stays.
         var ledger = ExportLedger.Of(plan.Options.WorkFolder, mapset);
-        var old = OldSamples(mapset, plan.Options.WorkFolder, [.. plan.Files.Where(f => f.Kind != "old sample")]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var old = OldSamples(plan.Options, [.. plan.Files.Where(f => f.Kind != "old sample")]).ToHashSet(StringComparer.OrdinalIgnoreCase);
         plan = plan with { Files = [.. plan.Files.Where(f => f.Kind != "old sample" || old.Contains(f.Name))] };
 
         string backup = NewBackupFolder(plan.Options.WorkFolder);

@@ -30,6 +30,9 @@ internal static class SchemaFile
         return int.TryParse(key.AsSpan(digits), CultureInfo.InvariantCulture, out int index) ? index : 1;
     }
 
+    /// <summary>An entry that only says an index has no hitnormal file (<see cref="StandardExport.SkinHitnormal"/>).</summary>
+    public static bool IsSkin(IEnumerable<SampleGeneratingArgs> sources) => sources.All(s => s.Path == StandardExport.SkinHitnormal);
+
     /// <param name="path">The saved schema.</param>
     /// <param name="keep">Only the entries of these indices are read (null: all of them).</param>
     public static SampleSchema Read(string path, IReadOnlySet<int>? keep = null)

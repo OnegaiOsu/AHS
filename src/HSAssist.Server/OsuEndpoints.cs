@@ -36,6 +36,8 @@ public static class OsuEndpoints
         public SampleFormat Format { get; init; } = SampleFormat.Default;
         /// <summary>Slider ends with no hit are muted.</summary>
         public bool MuteSliderEnds { get; init; }
+        /// <summary>Sliders make no slide sound: empty sliderslide files (ApplyOptions.MuteSliderSlides).</summary>
+        public bool MuteSliderSlides { get; init; }
         /// <summary>How finely the level of a sound sharing a moment with a louder one is kept, in dB (0: exactly); see StandardExportOptions.LevelStepDb.</summary>
         public double LevelStepDb { get; init; } = 1;
         /// <summary>Hitsound files whose first peak is later than 5 ms are trimmed.</summary>
@@ -121,6 +123,7 @@ public static class OsuEndpoints
             PreviewDifficulty = settings.PreviewDifficulty,
             Format = settings.Format,
             MuteSliderEnds = settings.MuteSliderEnds,
+            MuteSliderSlides = settings.MuteSliderSlides,
             LevelStepDb = settings.LevelStepDb,
             TrimLatePeaks = settings.TrimLatePeaks,
         }, share => progress?.Report(0.9 + 0.1 * share), cancel);

@@ -336,6 +336,9 @@ public sealed class ExportDialog : Window
         trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
+        var muteSlides = new CheckBox { Content = "Mute slider slides", IsChecked = s.MuteSliderSlides };
+        ToolTip.SetTip(muteSlides, "Adds an empty sliderslide file for every sample set and number the export uses. Off: removed on the next write");
+        muteSlides.IsCheckedChanged += (_, _) => Update(s with { MuteSliderSlides = muteSlides.IsChecked == true });
         // The preview difficulty: every sound on its own object, to hear them in the osu! editor (hs-preview).
         var preview = new CheckBox { Content = "Write the preview difficulty (hs-preview)", IsChecked = s.PreviewDifficulty };
         ToolTip.SetTip(preview, "Hear the hitsounds in the osu! editor. Off: removed on the next write");
@@ -394,7 +397,7 @@ public sealed class ExportDialog : Window
         kbps.SelectionChanged += (_, _) => SaveFormat();
         quality.SelectionChanged += (_, _) => SaveFormat();
         Estimate();
-        var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, trimPeaks, preview } };
+        var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, muteSlides, trimPeaks, preview } };
         _root.Children.Add(Card("Options", null,
             Option("Objects", mode), Option("", ticks), Option("Volume", tolerance),
             Option("Files", Row(kind, mono, kbps, quality)), Option("", estimate)));
