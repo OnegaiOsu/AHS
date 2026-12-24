@@ -153,7 +153,14 @@ internal sealed class Desk : Hand, IDisposable
     public string Saved(string lane) => ChainFile.Load(Path.Combine(Folder, ChainFile.DefaultName)).Of(lane).Devices[0].State;
 
     /// <summary>What the stand-in wrote down.</summary>
-    public List<string> HostLog() => File.Exists(Path.Combine(Folder, "standin.log")) ? [.. File.ReadAllLines(Path.Combine(Folder, "standin.log"))] : [];
+    public List<string> HostLog()
+    {
+        string log = Path.Combine(Folder, "standin.log");
+        if (!File.Exists(log)) return [];
+        // It may be writing now.
+        using var reader = new StreamReader(new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite));
+        return [.. reader.ReadToEnd().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)];
+    }
 
     /// <summary>A track's head and its track, by its key.</summary>
     public (Control Head, Border Track) Row(string key) => Timeline.RowOf(key) ?? throw new KeyNotFoundException(key);

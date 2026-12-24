@@ -669,6 +669,8 @@ public sealed class NativeEngine : IDisposable
     internal long RoomFrom { get; set; } = 2L << 30;
     /// <summary>The loading after an export (null: none was needed).</summary>
     internal Task? Restoring { get; private set; }
+    /// <summary>Why the plug-ins stayed all the same during the last one (the tests).</summary>
+    internal Exception? NoRoom { get; private set; }
 
     /// <summary>
     /// For the time of an export: playback's plug-ins, the song and the stems leave the host just before the first sound is
@@ -729,7 +731,7 @@ public sealed class NativeEngine : IDisposable
                 Call(Ops.LiveRelease, null);
             }
             // The export goes on without the room; what is missing is loaded at its end.
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or IOException or InvalidOperationException) { }
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or IOException or InvalidOperationException) { NoRoom = e; }
         }
     }
 

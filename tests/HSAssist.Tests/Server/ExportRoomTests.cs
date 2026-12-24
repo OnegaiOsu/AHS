@@ -89,6 +89,7 @@ public sealed class ExportRoomTests : IDisposable
             Render(p);
         }
         Restored();
+        Assert.Null(_engine.NoRoom);
         Assert.Equal([All, None, All], Loads());
         Assert.Equal(2, Log().Count(l => l == "render with 0 loaded"));
         Assert.Contains("release", Log());
