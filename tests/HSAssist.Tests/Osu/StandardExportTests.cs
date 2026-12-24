@@ -104,17 +104,25 @@ public sealed class StandardExportTests : IDisposable
     [Fact]
     public void A_moment_without_a_hitnormal_never_plays_another_moments_hitnormal()
     {
-        // A kick with a clap at 1000 (index 1 gets drum-hitnormal = kick), and a clap alone at 2000 on
-        // the drum set too: strict, 2000 gets an index with no drum-hitnormal file, so the skin's plays
+        // A kick with a clap at 1000 (index 1 gets drum-hitnormal = kick), and a clap alone at 2000 on a
+        // map set to Drum: strict, 2000 gets an index with no drum-hitnormal file, so the skin's plays
         // (Hitsound Studio's rule lets such a moment share an index with a kick: 659 of 1252 moments on
         // ITO KASHITARO played a hitnormal they had no hit for).
+        string map = Path.Combine(_folder, "drum.osu");
+        File.WriteAllText(map, BaseMap.Replace(",4,2,0,60,", ",4,3,0,60,").ReplaceLineEndings("\r\n"));
         var layers = new[]
         {
             new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Priority = 0 },
             new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1000, 2000]) { Priority = 1 },
         };
-        var strict = StandardExport.Run(layers, Options(Path.Combine(_folder, "strict")) with { SchemaPath = null, StrictHitnormals = true });
-        Assert.Equal(0, strict.BorrowedHitnormals);
+        var options = Options(Path.Combine(_folder, "strict")) with { SchemaPath = null, StrictHitnormals = true };
+        var strict = StandardExport.Run(layers, options with { BaseBeatmapPath = map });
+        Assert.Equal(2, strict.CustomIndices);
+        // On the Soft map it plays the soft hitnormal: the kick's file is not in its way.
+        var soft = StandardExport.Run(layers, options with { OutputFolder = Path.Combine(_folder, "soft") });
+        Assert.Equal(1, soft.CustomIndices);
+        Assert.Equal(["soft-hitnormal", "drum-hitclap"], Played(soft)[2000]);
+        Assert.Equal((0, 0), (strict.BorrowedHitnormals, soft.BorrowedHitnormals));
         Assert.DoesNotContain(strict.SampleFiles, f => f.Contains("skin", StringComparison.OrdinalIgnoreCase));
         // The clap-alone moment's index has no drum-hitnormal file: the skin's plays there.
         var objects = File.ReadLines(strict.BeatmapPath).SkipWhile(l => l != "[HitObjects]").Skip(1).TakeWhile(l => l.Length > 0).ToList();
@@ -122,6 +130,69 @@ public sealed class StandardExportTests : IDisposable
             .Select(l => l.Split(',')).Select(f => (Time: double.Parse(f[0], System.Globalization.CultureInfo.InvariantCulture), Index: int.Parse(f[4]))).ToList();
         int indexAt2000 = lines.Last(l => l.Time <= 2000).Index;
         Assert.DoesNotContain($"drum-hitnormal{(indexAt2000 == 1 ? "" : indexAt2000.ToString())}.wav", strict.SampleFiles);
+    }
+
+    /// <summary>What osu! plays at every object of an exported difficulty, by file name.</summary>
+    private static Dictionary<int, string[]> Played(StandardExportResult export)
+    {
+        var map = OsuFiles.Decode(File.ReadAllText(export.BeatmapPath)).Beatmap!;
+        return map.HitObjects.ToDictionary(o => (int)o.Time, o =>
+        {
+            int index = map.BeatmapTiming.GetTimingPointAtTime(o.Time + 5).SampleIndex;
+            string Name(object set, string sound) => $"{set.ToString()!.ToLowerInvariant()}-hit{sound}{(index == 1 ? "" : index.ToString())}";
+            return new[] { Name(o.SampleSet, "normal") }.Concat(o.Clap ? [Name(o.AdditionSet, "clap")] : []).Concat(o.Whistle ? [Name(o.AdditionSet, "whistle")] : []).ToArray();
+        });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_sound_without_a_hitnormal_plays_the_one_of_the_set_the_map_is_on(bool strict)
+    {
+        // Soft from the start, Drum from 3000, open (so the whole map's: Soft) from 4000, Normal from 5000.
+        string map = Path.Combine(_folder, "sets.osu");
+        File.WriteAllText(map, BaseMap.Replace("1200,-200,4,2,0,60,0,0", "1200,-200,4,2,0,60,0,0\n3000,-200,4,3,0,60,0,0\n4000,-200,4,0,0,60,0,0\n5000,-200,4,1,0,60,0,0").ReplaceLineEndings("\r\n"));
+        var layers = new[]
+        {
+            new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 3000]) { Priority = 0 },
+            new OsuLayer("snare", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1000, 2000, 2996, 3500, 4500, 5500]) { Priority = 1 },
+            new OsuLayer("hat", OsuSampleSet.Soft, OsuHitsound.Whistle, _clap, [2500, 5700]) { Priority = 2 },
+        };
+        var options = Options(Path.Combine(_folder, "sets")) with { BaseBeatmapPath = map, SchemaPath = null, StrictHitnormals = strict };
+        var export = StandardExport.Run(layers, options);
+        var played = Played(export);
+        // By the file names' beginnings: the numbers are the export's business.
+        string[] Sets(int time) => [.. played[time].Select(n => n.TrimEnd('1', '2', '3', '4', '5', '6', '7', '8', '9'))];
+        Assert.Equal(["drum-hitnormal", "normal-hitclap"], Sets(1000));     // with the kick, as before
+        Assert.Equal(["soft-hitnormal", "normal-hitclap"], Sets(2000));
+        Assert.Equal(["soft-hitnormal", "soft-hitwhistle"], Sets(2500));
+        Assert.Equal(["drum-hitnormal", "normal-hitclap"], Sets(3500));
+        Assert.Equal(["soft-hitnormal", "normal-hitclap"], Sets(4500));
+        Assert.Equal(["normal-hitnormal", "normal-hitclap"], Sets(5500));
+        Assert.Equal(["normal-hitnormal", "soft-hitwhistle"], Sets(5700));
+        // No hitnormal file of the export's own is played there: a kick's would be heard on a Drum stretch.
+        if (strict)
+        {
+            Assert.Equal(0, export.BorrowedHitnormals);
+            foreach (int time in new[] { 2000, 2500, 3500, 4500, 5500, 5700 }) Assert.DoesNotContain(played[time][0] + ".wav", export.SampleFiles);
+        }
+        Assert.Equal((export.Moments, export.CustomIndices, export.SampleFiles.Count), StandardExport.Estimate(layers, strictHitnormals: strict, baseBeatmapPath: map));
+    }
+
+    [Fact]
+    public void An_earlier_export_keeps_its_numbers_when_only_the_hitnormals_set_changes()
+    {
+        // As it was written before: the lone clap asked for no normal-hitnormal, not for no soft-hitnormal.
+        string schema = Path.Combine(_folder, "schema.json");
+        var strict = Options(Path.Combine(_folder, "a")) with { StrictHitnormals = true };
+        var first = StandardExport.Run(Layers(), strict);
+        string text = File.ReadAllText(schema);
+        Assert.Contains("soft-hitnormal", text);
+        File.WriteAllText(schema, text.Replace("soft-hitnormal", "normal-hitnormal"));
+        var second = StandardExport.Run(Layers(), strict with { OutputFolder = Path.Combine(_folder, "b") });
+        Assert.Equal(first.SampleFiles, second.SampleFiles);
+        Assert.Equal(first.CustomIndices, second.CustomIndices);
+        Assert.Equal(Played(first).OrderBy(x => x.Key).Select(x => string.Join(' ', x.Value)), Played(second).OrderBy(x => x.Key).Select(x => string.Join(' ', x.Value)));
     }
 
     [Fact]
@@ -201,7 +272,7 @@ public sealed class StandardExportTests : IDisposable
         Assert.Equal(5, check.HitsPlaced);
         Assert.Equal(6, check.Lookups);                  // four hitnormals and two claps
         Assert.Equal(5, check.LookupsFound);
-        Assert.Equal(["normal-hitnormal"], check.MissingFiles);   // 2500 has no kick: skin hitnormal plays
+        Assert.Equal(["soft-hitnormal"], check.MissingFiles);     // 2500 has no kick: the skin's hitnormal plays, of the map's set
         Assert.Empty(check.UnusedFiles);
         Assert.Equal(100, check.MinVolume);           // the base map's 60 % lines do not scale the hitsounds down
         Assert.Equal(1, check.MaxIndex);

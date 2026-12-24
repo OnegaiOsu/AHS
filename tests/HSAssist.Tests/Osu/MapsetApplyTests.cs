@@ -149,6 +149,36 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_work, "sample-schema.json")));   // saved only by a write
     }
 
+    [Theory]
+    [InlineData(CopyMode.Smart)]
+    [InlineData(CopyMode.OverwriteEverything)]
+    public void A_clap_alone_plays_the_hitnormal_of_the_maps_set_in_every_difficulty(CopyMode mode)
+    {
+        // The circle at 1500 names the Normal set, as an export before this one left it; the slider's two ends name none.
+        string file = Path.Combine(_mapset, Normal);
+        File.WriteAllText(file, File.ReadAllText(file).Replace("256,192,1500,1,0,0:0:0:0:", "256,192,1500,1,8,1:1:0:0:"));
+        var layers = new[]
+        {
+            new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Priority = 0 },
+            new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1500, 2000, 2250]) { Priority = 1 },
+        };
+        MapsetApply.Write(MapsetApply.Plan(layers, Options(mode)));
+        foreach (string name in new[] { Normal, Old })
+        {
+            var map = OsuFiles.Decode(File.ReadAllText(Path.Combine(_mapset, name))).Beatmap!;
+            var sets = new MapSampleSets(map);
+            string Set(object own, double time) => own.ToString() is { } s and not "None" ? s : sets.At(time).ToString();
+            var circle = map.HitObjects.Single(o => o.Time == 1500);
+            Assert.Equal(("Soft", "Normal", true), (Set(circle.SampleSet, 1500), circle.AdditionSet.ToString(), circle.Clap));
+            var slider = map.HitObjects.Single(o => o.IsSlider);
+            Assert.Equal(2250, slider.EndTime, 0);
+            Assert.Equal(["Soft", "Soft"], slider.EdgeSampleSets.Select((s, i) => Set(s, 2000 + 250 * i)));
+            Assert.Equal(["Normal", "Normal"], slider.EdgeAdditionSets.Select(s => s.ToString()));
+            var kick = map.HitObjects.Single(o => o.Time == 1000);
+            Assert.Equal("Drum", Set(kick.SampleSet, 1000));
+        }
+    }
+
     [Fact]
     public void A_dry_run_sums_up_in_plain_words_with_dropped_hits_apart()
     {

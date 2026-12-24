@@ -107,15 +107,15 @@ public static class StandardExport
             throw new ArgumentException("There are no layers to export.", nameof(layers));
         if (!File.Exists(options.BaseBeatmapPath))
             throw new FileNotFoundException("Base beatmap not found.", options.BaseBeatmapPath);
+        var (beatmap, error, _) = OsuFiles.Decode(File.ReadAllText(options.BaseBeatmapPath));
+        if (beatmap is null) throw new InvalidDataException($"{Path.GetFileName(options.BaseBeatmapPath)}: {error}");
 
         var warnings = new List<string>();
         var studioLayers = layers.Select(layer => ToStudioLayer(layer, warnings)).ToList();
         var comparer = new SampleGeneratingArgsComparer();
         var engine = new HitsoundStudioEngine();
 
-        // Moments with no hitnormal layer get this: no file, so osu! plays the skin's hitnormal.
-        var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, (options.StrictHitnormals ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs()), int.MaxValue, 1);
-        var packages = engine.ZipLayers(studioLayers, defaultSample, options.GroupingLeniencyMs).ToList();
+        var packages = Moments(engine, studioLayers, options.GroupingLeniencyMs, options.StrictHitnormals, new MapSampleSets(beatmap));
         engine.BalanceVolumes(packages, roughness: 0, alwaysFullVolume: false);
         KeepSkinPlain(packages);
         RoundLevels(packages, options.LevelStepDb);
@@ -130,7 +130,7 @@ public static class StandardExport
         var standard = Allocate(engine, packages, previous, options.FirstCustomIndex, comparer);
 
         Directory.CreateDirectory(options.OutputFolder);
-        string beatmapPath = WriteBeatmap(engine, options, standard.Events);
+        string beatmapPath = WriteBeatmap(engine, options, beatmap, standard.Events);
         // Only the sounds this difficulty plays: an index of the plan can hold more, for a moment of another difficulty or of
         // an earlier export.
         var played = standard.Events.Select(e => e.CustomIndex).ToHashSet();
@@ -148,6 +148,22 @@ public static class StandardExport
             played.Count(index => index > 0),
             CountIndexChanges(standard.Events),
             warnings) { BorrowedHitnormals = Borrowed(packages, standard, comparer) };
+    }
+
+    /// <summary>
+    /// The sounds, by moment. One with no hitnormal of its own gets a stand-in without a file, so osu! plays the skin's: the one of
+    /// the set the map is on there. (Left open, Mapping Tools takes the set of the sounds over it: a Normal/Clap snare alone on a
+    /// Soft map played the Normal hitnormal.)
+    /// </summary>
+    private static List<SamplePackage> Moments(HitsoundStudioEngine engine, IEnumerable<HitsoundLayer> layers, double leniencyMs, bool strict, MapSampleSets? map)
+    {
+        var standIn = new Sample(MtSampleSet.None, MtHitsound.Normal, strict ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs(), int.MaxValue, 1);
+        var packages = engine.ZipLayers(layers, standIn, leniencyMs).ToList();
+        if (map is not null)
+            foreach (var package in packages)
+                foreach (var sample in package.Samples.Where(s => s.SampleSet == MtSampleSet.None && s.Hitsound == MtHitsound.Normal && s.Priority == int.MaxValue))
+                    sample.SampleSet = map.At(package.Time);
+        return packages;
     }
 
     /// <summary>
@@ -210,11 +226,9 @@ public static class StandardExport
         !string.IsNullOrWhiteSpace(sample.Path) && File.Exists(sample.Path);
 
     /// <summary>Same steps as Hitsound Studio's ApplyExport for the standard mode.</summary>
-    private static string WriteBeatmap(HitsoundStudioEngine engine, StandardExportOptions options,
+    private static string WriteBeatmap(HitsoundStudioEngine engine, StandardExportOptions options, Beatmap beatmap,
         IReadOnlyList<HitsoundEvent> events)
     {
-        var (beatmap, error, _) = OsuFiles.Decode(File.ReadAllText(options.BaseBeatmapPath));
-        if (beatmap is null) throw new InvalidDataException($"{Path.GetFileName(options.BaseBeatmapPath)}: {error}");
         // Hitsound Studio scales each green line by the base map's own line volume there; a map whose
         // lines sit at 38 % would cap every hitsound at 38 %. The lines are the sounds' volumes as heard
         // (100 % = the loudest a lane plays), so the base's volumes count as 100 %.
@@ -257,15 +271,21 @@ public static class StandardExport
     /// grouping, balancing and index allocation as <see cref="Run"/> (every non-empty sample path
     /// counts as present). This is the budget meter's count.
     /// </summary>
+    /// <param name="layers">What sounds when.</param>
+    /// <param name="groupingLeniencyMs"><see cref="StandardExportOptions.GroupingLeniencyMs"/></param>
+    /// <param name="firstCustomIndex"><see cref="StandardExportOptions.FirstCustomIndex"/></param>
+    /// <param name="levelStepDb"><see cref="StandardExportOptions.LevelStepDb"/></param>
+    /// <param name="strictHitnormals"><see cref="StandardExportOptions.StrictHitnormals"/></param>
+    /// <param name="baseBeatmapPath"><see cref="StandardExportOptions.BaseBeatmapPath"/>, when there is one yet.</param>
     public static (int Moments, int CustomIndices, int SampleFiles) Estimate(IReadOnlyList<OsuLayer> layers,
-        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double levelStepDb = 0, bool strictHitnormals = true)
+        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double levelStepDb = 0, bool strictHitnormals = true, string? baseBeatmapPath = null)
     {
         if (layers.Count == 0) return (0, 0, 0);
         var warnings = new List<string>();
         var comparer = new SampleGeneratingArgsComparer(false);
         var engine = new HitsoundStudioEngine();
-        var defaultSample = new Sample(MtSampleSet.None, MtHitsound.Normal, (strictHitnormals ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs()), int.MaxValue, 1);
-        var packages = engine.ZipLayers(layers.Select(l => ToStudioLayer(l, warnings, checkFile: false)), defaultSample, groupingLeniencyMs).ToList();
+        var packages = Moments(engine, layers.Select(l => ToStudioLayer(l, warnings, checkFile: false)), groupingLeniencyMs, strictHitnormals,
+                               baseBeatmapPath is not null && File.Exists(baseBeatmapPath) ? MapSampleSets.Of(baseBeatmapPath) : null);
         engine.BalanceVolumes(packages, 0, false);
         KeepSkinPlain(packages);
         RoundLevels(packages, levelStepDb);
