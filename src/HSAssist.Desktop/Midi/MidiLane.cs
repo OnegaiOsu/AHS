@@ -181,6 +181,15 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         store.SetClips(trackId, MidiStore.Place(track, d.Draft));
     }
 
+    /// <summary>The mouse was taken away in the middle of a drag (another window came up): the clip stays as it was.</summary>
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        if (_drag is null) return;
+        _drag = null;
+        InvalidateVisual();
+    }
+
     /// <summary>A clip's menu (right-click): what its keys and the clip view do.</summary>
     private ContextMenu ClipMenu(MidiTrack track, MidiClip clip)
     {

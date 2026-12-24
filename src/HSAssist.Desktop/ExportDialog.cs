@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using HSAssist.Osu;
 using HSAssist.Server;
 
@@ -276,7 +277,8 @@ public sealed class ExportDialog : Window
             rows[key] = row;
             row.PointerPressed += (_, e) =>
             {
-                if (!e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
+                // Its two lists are not the row, neither closed nor open: a choice in them is for every row picked.
+                if (!e.IsIn(row) || (e.Source as Visual)?.FindAncestorOfType<ComboBox>(includeSelf: true) is not null || !e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
                 bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift);
                 int from = Array.IndexOf(keys, _pickedLast ?? key), to = Array.IndexOf(keys, key);
                 if (shift && from >= 0) _picked.UnionWith(keys[Math.Min(from, to)..(Math.Max(from, to) + 1)]);

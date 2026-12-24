@@ -361,6 +361,14 @@ public sealed class SampleBox : SkiaControl
         Committed?.Invoke(Trim);
     }
 
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        if (_dragging is null) return;
+        _dragging = null;
+        Committed?.Invoke(Trim);
+    }
+
     private void Move(double ms)
     {
         double total = _seconds * 1000;

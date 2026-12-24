@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="HSAssist.Tests" />
+    <InternalsVisibleTo Include="HSAssist.Desktop.Tests" />
   </ItemGroup>
 
   <PropertyGroup>

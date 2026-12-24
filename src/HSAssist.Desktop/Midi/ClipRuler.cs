@@ -158,6 +158,15 @@ public sealed class ClipRuler : SkiaControl
         else if (d.Kind != "view") Resize(d.Kind, 0, false, done: true);
     }
 
+    /// <summary>The mouse was taken away in the middle of a drag (another window came up): the length is the one reached.</summary>
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        if (_drag is not { } d) return;
+        _drag = null;
+        if (d.Moved && d.Kind != "view") Resize(d.Kind, 0, false, done: true);
+    }
+
     protected override void OnPointerExited(PointerEventArgs e) { base.OnPointerExited(e); if (_drag is null) _say(""); }
 }
 
@@ -259,4 +268,6 @@ public sealed class ClipOverview : SkiaControl
         _grab = null;
         e.Pointer.Capture(null);
     }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { base.OnPointerCaptureLost(e); _grab = null; }
 }

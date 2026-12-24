@@ -101,6 +101,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _heads.AddHandler(PointerPressedEvent, OnHeadsPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         _heads.AddHandler(PointerMovedEvent, OnHeadsMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         _heads.AddHandler(PointerReleasedEvent, OnHeadsReleased, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        _heads.PointerCaptureLost += (_, _) => EndLaneDrag();
         _vertical = new ScrollViewer { Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         SetRow(_vertical, 2);
         SetColumnSpan(_vertical, 2);
@@ -135,8 +136,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         studio.Midi.Changed += Redraw;
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Focusable = true;
-        AddHandler(PointerPressedEvent, (_, _) =>
+        AddHandler(PointerPressedEvent, (_, e) =>
         {
+            if (!e.IsIn(this)) return;
             _braceFocus = false;
             _headPressed = false;
             // A click here ends typing elsewhere: the next key is a shortcut, not a letter in the browser's search.
@@ -145,6 +147,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _ruler.PointerPressed += OnRulerPressed;
         _ruler.PointerMoved += OnRulerMoved;
         _ruler.PointerReleased += OnRulerReleased;
+        _ruler.PointerCaptureLost += (_, _) => _rulerGesture = null;      // a loop being dragged stays where it is
         Knobs = new KnobMoves(studio, this);
         Rebuild();
     }
@@ -333,6 +336,8 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     /// <summary>The keys of the rows shown now (the checks).</summary>
     public IReadOnlyList<string> RowKeys => [.. _rows.Select(r => r.Key).OfType<string>()];
+    /// <summary>A row's head and its track (the checks).</summary>
+    internal (Control Head, Border Track)? RowOf(string key) => _rows.FirstOrDefault(r => r.Key == key) is { } row ? (row.Head, row.Track) : null;
 
     /// <summary>The least height of a track that shows its automation: its two choosers under each other below the name, or side by side.</summary>
     private const double TallAutomation = 64, ShortAutomation = 46;
@@ -358,10 +363,15 @@ public sealed class TimelinePanel : Grid, IDisposable
         (pinned ? _pinnedHeads : _heads).Children.Add(head);
         (pinned ? _pinnedTracks : _tracks).Children.Add(border);
         if (key is null) return;
-        bool NearEdge(PointerEventArgs e) => e.GetPosition(head).Y >= head.Bounds.Height - 5 && !OnTarget(e.Source, head);
+        bool NearEdge(PointerEventArgs e) => e.IsIn(head) && e.GetPosition(head).Y >= head.Bounds.Height - 5 && !OnTarget(e.Source, head);
         head.AddHandler(PointerMovedEvent, (_, e) =>
         {
-            if (_resizing is { } r && r.Row == row) { SetHeight(row, r.DownHeight + e.GetPosition(this).Y - r.DownY); return; }
+            if (_resizing is { } r && r.Row == row)
+            {
+                if (e.GetCurrentPoint(head).Properties.IsLeftButtonPressed) SetHeight(row, r.DownHeight + e.GetPosition(this).Y - r.DownY);
+                else EndResize();       // let go where nobody saw it
+                return;
+            }
             head.Cursor = NearEdge(e) ? new Cursor(StandardCursorType.SizeNorthSouth) : null;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         head.AddHandler(PointerPressedEvent, (_, e) =>
@@ -374,10 +384,18 @@ public sealed class TimelinePanel : Grid, IDisposable
         head.AddHandler(PointerReleasedEvent, (_, e) =>
         {
             if (_resizing is null) return;
-            _resizing = null;
+            EndResize();
             e.Pointer.Capture(null);
-            SaveHeightsSoon();
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        head.PointerCaptureLost += (_, _) => EndResize();
+    }
+
+    /// <summary>The edge is let go, or the mouse was taken away (another window came up): the track keeps the height it has.</summary>
+    private void EndResize()
+    {
+        if (_resizing is null) return;
+        _resizing = null;
+        SaveHeightsSoon();
     }
 
     private void SetHeight(Row row, double height)
@@ -439,19 +457,20 @@ public sealed class TimelinePanel : Grid, IDisposable
         return blocks;
     }
 
-    /// <summary>On one of a head's own controls (boxes, buttons, the colour strip, its resize edge): they keep their drags and clicks.</summary>
     /// <summary>The style class of a head's switches: what is pressed is larger than what is drawn.</summary>
     private const string TargetClass = "target";
     /// <summary>The side of a switch's target.</summary>
     internal const double TargetSize = 24;
 
+    /// <summary>On a switch, a chooser or a box: theirs to the last pixel, also where they reach into the edge that resizes. (The colour strip runs down to it and leaves it alone.)</summary>
     private static bool OnTarget(object? source, Avalonia.Visual within)
     {
         for (var v = source as Avalonia.Visual; v is not null && v != within; v = v.GetVisualParent())
-            if (v is Border { Classes: var classes } && classes.Contains(TargetClass)) return true;
+            if (v is Chooser or DragBox || v is Border { Classes: var classes } && classes.Contains(TargetClass)) return true;
         return false;
     }
 
+    /// <summary>On one of a head's own controls (boxes, buttons, the colour strip): they keep their drags and clicks.</summary>
     private static bool OnControl(object? source, Avalonia.Visual within)
     {
         for (var v = source as Avalonia.Visual; v is not null && v != within; v = v.GetVisualParent())
@@ -463,7 +482,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     {
         _pressedPick = null;
         if (!e.GetCurrentPoint(_heads).Properties.IsLeftButtonPressed || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Shift)) != 0) return;
-        if (OnControl(e.Source, _heads)) return;
+        if (!e.IsIn(_heads) || OnControl(e.Source, _heads)) return;
         double y = e.GetPosition(_heads).Y;
         // A group's head drags the whole group; a track's head, the track (a track inside a group's block is its own block).
         var all = Blocks();
@@ -492,6 +511,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void OnHeadsMoved(object? sender, PointerEventArgs e)
     {
         if (_laneDrag is not { } d || _resizing is not null) return;
+        if (!e.GetCurrentPoint(_heads).Properties.IsLeftButtonPressed) { EndLaneDrag(); return; }
         double y = e.GetPosition(_heads).Y;
         if (!d.Dragging)
         {
@@ -511,14 +531,21 @@ public sealed class TimelinePanel : Grid, IDisposable
         _pressedPick = null;
         if (_laneDrag is not { Dragging: true } && clicked is not null) Editing.SelectedLane = clicked;
         if (_laneDrag is not { } d) return;
-        _laneDrag = null;
-        _dropLine.IsVisible = false;
-        _heads.Cursor = null;
+        EndLaneDrag();
         if (!d.Dragging) return;
         e.Pointer.Capture(null);
         e.Handled = true;
         var subjects = Dragged(d.Lane);
         MoveUnits(subjects, DropIndex(e.GetPosition(_heads).Y, subjects, out _));
+    }
+
+    /// <summary>The heads are let go, or the mouse was taken away: then nothing moves.</summary>
+    private void EndLaneDrag()
+    {
+        if (_laneDrag is null) return;
+        _laneDrag = null;
+        _dropLine.IsVisible = false;
+        _heads.Cursor = null;
     }
 
     /// <summary>
@@ -563,7 +590,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>A press on a head selects its track; with Ctrl it joins (or leaves) the selection, with Shift every track up to it does.</summary>
     private void SelectOnPress(Control head, string key, TextBlock? renames = null) => head.PointerPressed += (_, e) =>
     {
-        if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed) return;
+        if (!e.IsIn(head) || !e.GetCurrentPoint(head).Properties.IsLeftButtonPressed) return;
         _headPressed = true;
         if (e.ClickCount == 2 && e.KeyModifiers == KeyModifiers.None && !ReferenceEquals(e.Source, renames) && !OnControl(e.Source, head))
         {
@@ -1361,6 +1388,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void OnWheel(object? sender, PointerWheelEventArgs e)
     {
+        if (!e.IsIn(this)) return;
         double x = e.GetPosition(_tracks).X;
         bool overRuler = e.GetPosition(_ruler).Y is >= 0 and < RulerHeight;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Alt))

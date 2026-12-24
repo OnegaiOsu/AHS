@@ -445,6 +445,16 @@ public sealed class LaneTrack : SkiaControl
         Invalidate();
     }
 
+    /// <summary>The mouse was taken away in the middle of a drag (another window came up): the hits stay as they were.</summary>
+    protected override void OnPointerCaptureLost(Avalonia.Input.PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        if (_gesture is null) return;
+        _gesture = null;
+        (_editing.Drawing, _editing.MovingHit, _editing.Dragging) = (null, null, null);
+        Invalidate();
+    }
+
     private void Invalidate() => InvalidateVisual();
 
     /// <summary>One grid cell at the start point, in seconds.</summary>

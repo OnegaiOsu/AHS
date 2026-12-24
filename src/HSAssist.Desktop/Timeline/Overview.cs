@@ -95,4 +95,6 @@ public sealed class Overview : SkiaControl
         _dragging = false;
         e.Pointer.Capture(null);
     }
+
+    protected override void OnPointerCaptureLost(Avalonia.Input.PointerCaptureLostEventArgs e) { base.OnPointerCaptureLost(e); _dragging = false; }
 }

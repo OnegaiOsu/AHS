@@ -78,7 +78,7 @@ public sealed class AppState
     public string OutputRoot { get; }
     public SampleLibrary Library { get; }
     public StemCache Stems { get; }
-    public ProjectSession? Session { get; private set; }
+    public ProjectSession? Session { get; internal set; }
     public OpenJob? Job { get; private set; }
 
     /// <summary>Where projects live, one folder each (the song's copy, its stems, the project files): Documents\HSAssist\Projects (out\app\projects from a checkout), or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>

@@ -85,8 +85,13 @@ public sealed class Chooser : Panel
             Child = new StackPanel { Children = { _filter, _scroll, _note, _line, _last } },
         };
         _popup = new Popup { PlacementTarget = _face, Placement = PlacementMode.BottomEdgeAlignedLeft, IsLightDismissEnabled = true, InheritsTransform = true, VerticalOffset = 1, Child = _content };
-        // A row coming into view scrolls this list, not the timeline the button sits in.
+        // A row coming into view scrolls this list, not the timeline the button sits in. Nor does the wheel at the list's end, or a
+        // press beside its rows, go on to what the button is in.
         _content.AddHandler(RequestBringIntoViewEvent, (_, e) => e.Handled = true);
+        _content.PointerWheelChanged += (_, e) => e.Handled = true;
+        _content.PointerPressed += (_, e) => e.Handled = true;
+        // A press beside the rows (the scroll bar, the edge) leaves the filter the keys.
+        _content.GotFocus += (_, e) => { if (e.Source == _content && _filter.IsVisible) _filter.Focus(); };
         _popup.Closed += (_, _) => { _face.InvalidateVisual(); Focus(); };
         Children.Add(_face);
         Children.Add(_popup);

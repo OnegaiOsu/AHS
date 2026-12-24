@@ -14,13 +14,15 @@ public sealed class Studio : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private volatile EngineStatus? _status;
 
-    public Studio()
+    public Studio() : this(HSAssist.Core.Platform.AppPaths.Resolve(), new PluginService()) { }
+
+    /// <summary>With folders and a plug-in host of its own (the tests).</summary>
+    internal Studio(HSAssist.Core.Platform.AppPaths paths, PluginService plugins)
     {
-        var paths = HSAssist.Core.Platform.AppPaths.Resolve();
         var settings = AppSettings.Load();
         var library = settings.SampleFolders;
         State = new AppState(paths, library);
-        Plugins = new PluginService();
+        Plugins = plugins;
         Engine = new NativeEngine(Plugins);
         Parameters = new ParameterShelf(this);
         Midi = new Midi.MidiStore(this);
@@ -196,10 +198,22 @@ public sealed class Studio : IDisposable
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
-            Dispatcher.UIThread.Post(() => { Version++; Midi.Load(); History.Reset(); Opened?.Invoke(job); MainBusNotice(); if (job.Error is null && Project is { } opened) foreach (string note in opened.OpenNotes) Say(note); if (job.RanOnCpu) Say(CpuNotice(job)); });
+            Dispatcher.UIThread.Post(() => Show(job));
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
         return job;
+    }
+
+    /// <summary>What a finished job opened (or why it failed), on the screen.</summary>
+    internal void Show(OpenJob job)
+    {
+        Version++;
+        Midi.Load();
+        History.Reset();
+        Opened?.Invoke(job);
+        MainBusNotice();
+        if (job.Error is null && Project is { } opened) foreach (string note in opened.OpenNotes) Say(note);
+        if (job.RanOnCpu) Say(CpuNotice(job));
     }
 
     /// <summary>What the status bar says after a song was separated on the CPU.</summary>
