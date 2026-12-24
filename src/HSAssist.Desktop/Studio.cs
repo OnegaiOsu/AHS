@@ -57,7 +57,7 @@ public sealed class Studio : IDisposable
             string? report = PluginCrashes.Write(crash, AboutPage.Version, NameOf);
             string what = crash.Say(NameOf);
             void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
-            if (crash.Record?.Ui is { Step: HSAssist.Plugins.HostStep.SettingsOut, Plugin: { } asked })
+            if (crash.Stuck is null or { In: HSAssist.Plugins.StuckIn.Window } && crash.Record?.Ui is { Step: HSAssist.Plugins.HostStep.SettingsOut, Plugin: { } asked })
             {
                 Plugins.AskAtEnd(asked.Path);
                 what += $" It happened as AHS saved the settings of {asked.Name}: from now on they are saved when its window closes.";

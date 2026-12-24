@@ -36,7 +36,7 @@ internal static class Program
         Trail.FollowMessages(plugins.OfWindow);
         var serve = new Serve(pipe, thread, plugins);
         plugins.Send = serve.Send;
-        using var watch = new SoundWatch(Trail.Record, stuck => serve.Send(Protocol.Event(Ops.SoundStuck, stuck)));
+        using var watch = new HangWatch(Trail.Record, thread.Answers, stuck => serve.Send(Protocol.Event(Ops.Stuck, stuck)));
 
         if (int.TryParse(Arg(args, "--parent"), out int parent))
             _ = Task.Run(async () =>

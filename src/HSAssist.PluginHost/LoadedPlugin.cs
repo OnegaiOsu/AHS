@@ -56,6 +56,14 @@ internal sealed class LoadedPlugin : IDisposable
         using (Trail.Record.Do(HostStep.SettingsOut, Number)) return Convert.ToBase64String(Plugin.SaveState());
     }
 
+    /// <summary>One block of sound outside of playback.</summary>
+    public void Render(ReadOnlySpan<float> input, Span<float> output, int frames)
+    {
+        Trail.Record.Rendering(Number);
+        try { Plugin.Process(input, output, frames); }
+        finally { Trail.Record.Rendering(-1); }
+    }
+
     /// <summary>The plug-in goes; its file stays, with those that came with it (<see cref="Trail.LookAtFiles"/>).</summary>
     public void Dispose()
     {

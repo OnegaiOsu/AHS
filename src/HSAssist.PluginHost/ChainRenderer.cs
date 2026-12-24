@@ -73,7 +73,7 @@ internal static class ChainRenderer
         int settleBlocks = HSAssist.Plugins.RenderSettle.Blocks(d.Parameters?.Count > 0, args.SampleRate, block);
         for (int i = 0; i < Math.Max(args.WarmupBlocks, settleBlocks) || warm.ElapsedMilliseconds < args.WarmupMs; i++)
         {
-            plugin.Process(inBlock, outBlock, block);
+            loaded.Render(inBlock, outBlock, block);
             if (i >= args.WarmupBlocks) Thread.Sleep(5);      // real time passes for background loading
         }
         plugin.ResetEventSchedule();
@@ -102,7 +102,7 @@ internal static class ChainRenderer
                 sent[r] = value;
                 plugin.QueueProcessorParameter(ramps[r].Id, value);
             }
-            plugin.Process(inBlock, outBlock, block);
+            loaded.Render(inBlock, outBlock, block);
             for (int i = 0; i < block; i++)
             {
                 float loudest = 0;
@@ -165,7 +165,7 @@ internal static class ChainRenderer
         int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), HSAssist.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
         // The song's tempo for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
         plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, 4, playing: false));
-        for (int warm = 0; warm < warmBlocks; warm++) plugin.Process(inBlock, outBlock, block);
+        for (int warm = 0; warm < warmBlocks; warm++) loaded.Render(inBlock, outBlock, block);
         int quiet = 0, position = 0;
         bool capped = false;
         // Automated parameters that move during the sound are sent as often as live playback sends them.
@@ -195,7 +195,7 @@ internal static class ChainRenderer
                 if (at >= length) break;
                 for (int c = 0; c < inCh; c++) inBlock[i * inCh + c] = input[Math.Min(c, input.Length - 1)][at];
             }
-            plugin.Process(inBlock.AsSpan(0, n * inCh), outBlock.AsSpan(0, n * outCh), n);
+            loaded.Render(inBlock.AsSpan(0, n * inCh), outBlock.AsSpan(0, n * outCh), n);
             for (int i = 0; i < n; i++)
             {
                 float loudest = 0;
@@ -246,7 +246,7 @@ internal static class ChainRenderer
                 if (!plugin.IsInstrument)
                     for (int i = 0; i < input.Length; i++) input[i] = (float)(random.NextDouble() * 0.2 - 0.1);
                 watch.Restart();
-                plugin.Process(input, output, block);
+                loaded.Render(input, output, block);
                 times[b] = watch.Elapsed.TotalMicroseconds;
             }
             var warm = times.Skip(Math.Min(blocks / 10, 50)).OrderBy(t => t).ToArray();

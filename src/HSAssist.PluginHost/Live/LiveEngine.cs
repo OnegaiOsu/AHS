@@ -334,7 +334,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     private double? Silent()
     {
         if (_output is null || _mixer is null || _recovering || _outputChoice is null) return null;
-        // It waits for a plug-in, and would not stop before that is through: SoundWatch sees to that one.
+        // It waits for a plug-in, and would not stop before that is through: HangWatch sees to that one.
         if (_mixer.InCallback && Trail.Record.InPlayback.Plugin >= 0) return null;
         long last = _mixer.LastReadTimestamp, now = Stopwatch.GetTimestamp();
         double silent = Stopwatch.GetElapsedTime(last != 0 ? last : _openedAt, now).TotalSeconds;

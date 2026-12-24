@@ -57,8 +57,8 @@ public sealed record WindowsCrash(string Module, string Path, uint Code, ulong O
 /// <param name="ExitCode">Null when it is not known.</param>
 /// <param name="NoAnswer">What it did not answer, when that is why the app ended it.</param>
 /// <param name="Errors">What the host wrote about itself: after most crashes, the calls of the thread it happened on.</param>
-/// <param name="Stuck">It was ended because a plug-in did not come back from a block of sound.</param>
-public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, string Errors, WindowsCrash? Windows, HostSnapshot? Record, SoundStuck? Stuck = null)
+/// <param name="Stuck">It was ended because a plug-in did not come back from a call.</param>
+public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, string Errors, WindowsCrash? Windows, HostSnapshot? Record, PluginStuck? Stuck = null)
 {
     /// <summary>A plug-in whose window closed, or that was removed, so short before counts among the likely ones.</summary>
     private static readonly TimeSpan Shortly = TimeSpan.FromSeconds(10);
@@ -99,7 +99,7 @@ public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, str
     private (IReadOnlyList<RecordedPlugin>, bool) Find()
     {
         if (Record is not { } record) return ([], false);
-        if (Stuck is { } stuck && (stuck.Render ? record.Rendering : record.Playing) is { } hangs) return ([hangs], true);
+        if (Stuck?.In switch { StuckIn.Playback => record.Playing, StuckIn.Render => record.Rendering, StuckIn.Window => record.Ui.Plugin, _ => null } is { } hangs) return ([hangs], true);
         // What the thread it happened on was in; without knowing the thread, what either was in.
         var ui = record.Rendering ?? record.Ui.Plugin;
         var (place, called) = Where;

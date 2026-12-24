@@ -49,6 +49,9 @@ internal sealed class HostThread : NativeWindow, IMessageFilter, IDisposable
         Look();
     }
 
+    /// <summary>Whether messages are let in now, by us or by a plug-in with a menu or a dialog open. Not from this thread; it may take two seconds.</summary>
+    public bool Answers() => SendMessageTimeout(Handle, 0, 0, 0, 0, 2000, out _) != 0;
+
     bool IMessageFilter.PreFilterMessage(ref Message m)
     {
         // Handled right after this, so nothing comes between.
@@ -101,6 +104,9 @@ internal sealed class HostThread : NativeWindow, IMessageFilter, IDisposable
 
     [DllImport("user32.dll", EntryPoint = "PostMessageW")]
     private static extern bool PostMessage(nint window, int message, nint wParam, nint lParam);
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern nint SendMessageTimeout(nint window, int message, nint wParam, nint lParam, uint how, uint ms, out nint result);
 
     [DllImport("user32.dll")]
     private static extern nint SetTimer(nint window, nint id, uint interval, nint call);

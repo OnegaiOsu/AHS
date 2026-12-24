@@ -36,8 +36,8 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         public string? Record => record;
         /// <summary>The app ends it because it did not answer: what, and for how long.</summary>
         public volatile string? NoAnswer;
-        /// <summary>The app ends it because the sound of one of its plug-ins hangs.</summary>
-        public volatile SoundStuck? Stuck;
+        /// <summary>The app ends it because one of its plug-ins hangs.</summary>
+        public volatile PluginStuck? Stuck;
         /// <summary>The app ends it because it needs no host any more.</summary>
         public volatile bool Ending;
         /// <summary>It is crashing: Windows keeps the process for some seconds to look at it, and it answers nothing meanwhile.</summary>
@@ -294,7 +294,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                     try
                     {
                         string what = name.GetValueKind() == JsonValueKind.String ? (string?)name ?? "" : "";
-                        if (what == Ops.SoundStuck) EndStuck(run, message.Deserialize<SoundStuck>(Protocol.Json)!);
+                        if (what == Ops.Stuck) EndStuck(run, message.Deserialize<PluginStuck>(Protocol.Json)!);
                         else HostEvent?.Invoke(what, message);
                     }
                     catch (Exception e) { run.Wrote($"The app failed on {name}: {e.Message}"); }
@@ -325,11 +325,11 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         }
     }
 
-    /// <summary>Nothing gets a plug-in out of a block of sound it hangs in but the end of its process. What was in it comes back as after a crash.</summary>
-    private void EndStuck(Run run, SoundStuck stuck)
+    /// <summary>Nothing gets a plug-in out of a call it hangs in but the end of its process. What was in it comes back as after a crash.</summary>
+    private void EndStuck(Run run, PluginStuck stuck)
     {
         run.Stuck = stuck;
-        run.NoAnswer = $"a block of sound had not ended after {stuck.Seconds} s";
+        run.NoAnswer = $"{(stuck.In == StuckIn.Window ? "a plug-in had not come back from a call" : "a block of sound had not ended")} after {stuck.Seconds} s";
         _ = Task.Run(() => { if (ReferenceEquals(run, _run)) Kill(); });
     }
 

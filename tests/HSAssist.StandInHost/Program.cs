@@ -176,10 +176,12 @@ object? Do(string op, JsonNode? sent)
             if (called is "fails") throw new InvalidOperationException("not a plug-in");
             return new List<PluginClass> { new("00", called, "", "", "Audio Module Class", "Fx", false, true) };
         case Ops.DebugCrash: Environment.Exit(3); return null;
-        // The sound of a plug-in in use hangs, and what asked for this waits for it.
+        // A plug-in in use hangs, in its sound or in what is asked of it, and what asked for this waits for it.
         case "hang":
-            record.Playing(recorded[(string)sent!["key"]!]);
-            writer.WriteLine(Protocol.Event(Ops.SoundStuck, new SoundStuck(false, 5)));
+            int hangs = recorded[(string)sent!["key"]!];
+            bool sound = (string?)sent["in"] != "remove";
+            if (sound) record.Playing(hangs); else _ = record.Do(HostStep.Remove, hangs);
+            writer.WriteLine(Protocol.Event(Ops.Stuck, new PluginStuck(sound ? StuckIn.Playback : StuckIn.Window, sound ? 5 : 10)));
             return nothing;
         default: return null;
     }

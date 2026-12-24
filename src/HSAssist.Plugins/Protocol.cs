@@ -97,8 +97,8 @@ public static class Ops
     public const string KnobMoved = "knobMoved";
     /// <summary>Event: a plug-in set several knobs at once in its own window (a <see cref="KnobsSet"/>).</summary>
     public const string KnobsSet = "knobsSet";
-    /// <summary>Event: a plug-in does not come back from a block of sound (a <see cref="Plugins.SoundStuck"/>); the app ends the host then.</summary>
-    public const string SoundStuck = "soundStuck";
+    /// <summary>Event: a plug-in does not come back from a call (a <see cref="PluginStuck"/>); the app ends the host then.</summary>
+    public const string Stuck = "stuck";
     public const string Quit = "quit";
 }
 
@@ -321,8 +321,11 @@ public sealed record KnobsSet(string Lane, string Device, KnobMove? Shown);
 /// <summary>A knob's value (0..1), and the song time heard as it was set (null: stopped).</summary>
 public sealed record KnobPoint(double? Time, double Value);
 
-/// <summary>A plug-in has been in the same block of sound for so long, in playback or in a render.</summary>
-public sealed record SoundStuck(bool Render, int Seconds);
+/// <summary>What a plug-in does not come back from: a block of sound, in playback or in a render, or something on the windows' thread.</summary>
+public enum StuckIn { Playback, Render, Window }
+
+/// <summary>A plug-in has been in the same call for so long.</summary>
+public sealed record PluginStuck(StuckIn In, int Seconds);
 
 public sealed record LiveNotesArgs(string Lane, int[] Pitches, float Velocity, double Seconds);
 

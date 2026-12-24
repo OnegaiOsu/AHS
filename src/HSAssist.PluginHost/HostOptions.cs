@@ -32,6 +32,6 @@ internal static class HostOptions
         const int frames = 256;
         var input = new float[frames * Math.Max(1, plugin.InputChannelCount)];
         var output = new float[frames * Math.Max(1, plugin.OutputChannelCount)];
-        for (int i = 0; i < TakeBlocks; i++) plugin.Process(input, output, frames);
+        for (int i = 0; i < TakeBlocks; i++) loaded.Render(input, output, frames);
     }
 }
