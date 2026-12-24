@@ -554,12 +554,7 @@ public sealed class Studio : IDisposable
                     _latest[what] = null;
                 }
                 try { next(); }
-                catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or TimeoutException
-                                           or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException
-                                           or HSAssist.Plugins.PluginHostCrashedException)
-                {
-                    Say($"{what}: {e.Message}");
-                }
+                catch (Exception e) when (Sayable(e)) { Say($"{what}: {e.Message}"); }
             }
         });
     }
@@ -615,13 +610,13 @@ public sealed class Studio : IDisposable
     public void Background(Action action, string what) => _ = Task.Run(() =>
     {
         try { action(); }
-        catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or TimeoutException
-                                   or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException
-                                   or HSAssist.Plugins.PluginHostCrashedException)
-        {
-            Say($"{what}: {e.Message}");
-        }
+        catch (Exception e) when (Sayable(e)) { Say($"{what}: {e.Message}"); }
     });
+
+    /// <summary>What can go wrong in the engine's work without it being a fault in the app.</summary>
+    private static bool Sayable(Exception e) =>
+        e is InvalidOperationException or IOException or InvalidDataException or ArgumentException or TimeoutException
+            or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException;
 
     private async Task PollEngine()
     {

@@ -100,6 +100,57 @@ public sealed class ExportedSoundsTests : IDisposable
         }
     }
 
+    /// <summary>A map gets sounds that osu! plays and the ranking criteria allow, whatever kind of file a lane has.</summary>
+    [Theory]
+    [InlineData(SoundFiles.Wav, ".wav", true)]
+    [InlineData(SoundFiles.Ogg, ".ogg", true)]
+    [InlineData(SoundFiles.Ogg, ".OGG", true)]
+    [InlineData(SoundFiles.Mp3, ".mp3", false)]
+    [InlineData(SoundFiles.Flac, ".flac", false)]
+    [InlineData(SoundFiles.LongForm, ".wav", false)]
+    [InlineData(SoundFiles.MuLaw, ".wav", false)]
+    [InlineData(SoundFiles.OggInWav, ".wav", false)]
+    [InlineData(SoundFiles.OggInWav, ".ogg", false)]
+    [InlineData(SoundFiles.Ogg, ".wav", false)]
+    [InlineData(SoundFiles.Wav, ".ogg", false)]
+    public void A_lanes_only_sample_is_copied_if_osu_plays_it_as_it_is_and_written_as_a_wav_if_not(string kind, string extension, bool copied)
+    {
+        string file = SoundFiles.Write(Path.Combine(_root, "samples", "kick" + extension), kind);
+        var plan = Export([new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, file, [1000, 2000, 3000])]);
+        Assert.Equal(3, plan.Check.HitsPlaced);
+        string made = In(plan.Export.SampleFiles.Single(n => n.StartsWith("drum-hitnormal", StringComparison.Ordinal)));
+        if (copied) Assert.Equal(File.ReadAllBytes(file), File.ReadAllBytes(made));
+        Assert.Equal(copied ? extension.ToLowerInvariant() : ".wav", Path.GetExtension(made));
+        Assert.Equal(copied && kind == SoundFiles.Ogg ? SoundKind.Ogg : SoundKind.Wav, SoundHeader.Of(made)!.Kind);
+        Assert.Equal(0.6, AudioFile.Read(made).Channels[0].Max(), 0.05);
+    }
+
+    /// <summary>Nothing goes into a map with a sound missing that the user counts on: the dry run ends and names the file.</summary>
+    [Fact]
+    public void A_sample_that_cannot_be_read_ends_the_export_and_is_named()
+    {
+        string file = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "samples")).FullName, "broken.ogg");
+        File.WriteAllText(file, "no sound");
+        var ended = Assert.Throws<InvalidDataException>(() => Export([new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, file, [1000, 2000])]));
+        Assert.Equal("broken.ogg cannot be read as a sound.", ended.Message);
+    }
+
+    /// <summary>A pack of OGGs, as most mapsets have, layered and written in each format.</summary>
+    [Theory]
+    [InlineData("wav")]
+    [InlineData("ogg")]
+    [InlineData("mp3")]
+    public void Samples_of_different_kinds_sound_together(string format)
+    {
+        string At(string name) => Path.Combine(_root, "samples", name);
+        string[] files = [SoundFiles.Write(At("a.ogg"), SoundFiles.Ogg), SoundFiles.Write(At("b.flac"), SoundFiles.Flac, SoundFiles.Hit(0.3, hz: 900)), SoundFiles.Write(At("c.wav"), SoundFiles.LongForm, SoundFiles.Hit(0.1, 48000, 200))];
+        var plan = Export([.. files.Select((f, i) => new OsuLayer(Path.GetFileName(f), OsuSampleSet.Drum, OsuHitsound.Normal, f, [1000, 2000]))], Options with { Format = new SampleFormat(format) });
+        Assert.Empty(plan.Export.Warnings.Where(w => w.Contains("read", StringComparison.OrdinalIgnoreCase)));
+        var made = AudioFile.Read(In(plan.Export.SampleFiles.Single(n => n.StartsWith("drum-hitnormal", StringComparison.Ordinal))));
+        Assert.Equal((48000, 0.3), (made.SampleRate, Math.Round(made.DurationSeconds, 1)));
+        Assert.InRange(made.Channels[0].Max(), 0.8, 1);
+    }
+
     [Theory]
     [InlineData("hat")]
     [InlineData("rim")]

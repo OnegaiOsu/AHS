@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Refinement;
-using NAudio.Wave;
 
 namespace HSAssist.Core.Sounds;
 
@@ -10,7 +9,7 @@ namespace HSAssist.Core.Sounds;
 public sealed record SampleShape(string Path, double Seconds, float[] Shape);
 
 /// <summary>
-/// Ranks a sample library against a sound group: every one-shot (WAV up to <c>maxSeconds</c>; longer
+/// Ranks a sample library against a sound group: every one-shot (up to <c>maxSeconds</c>; longer
 /// files are loops or long hits) is described exactly as the song's clips are, and the samples closest
 /// to the group's most typical clip come first. Descriptions are cached by path, size and date, so
 /// only new or changed files are read again.
@@ -18,20 +17,6 @@ public sealed record SampleShape(string Path, double Seconds, float[] Shape);
 public static class SampleShapes
 {
     private const double LeadIn = 0.1;     // silence put before the sample, so "before the attack" is defined
-
-    /// <summary>Length of a WAV from its header alone, or null when it cannot be read.</summary>
-    public static double? WavSeconds(string path)
-    {
-        try
-        {
-            using var reader = new WaveFileReader(path);
-            return reader.TotalTime.TotalSeconds;
-        }
-        catch (Exception e) when (e is IOException or FormatException or InvalidDataException or ArgumentException or UnauthorizedAccessException)
-        {
-            return null;
-        }
-    }
 
     /// <summary>The sample's description, taken at its attack (first point within 26 dB of its peak).</summary>
     public static float[] Describe(AudioBuffer sample, ShapeSettings? settings = null)
@@ -49,36 +34,42 @@ public static class SampleShapes
     }
 
     /// <summary>
-    /// Describes every WAV one-shot under the given files, reading only what the cache does not have.
+    /// Describes every one-shot among the given files, reading only what the cache does not have.
     /// </summary>
     public static List<SampleShape> Index(IEnumerable<string> files, double maxSeconds = 1.0, string? cachePath = null,
                                           IProgress<double>? progress = null, CancellationToken cancellationToken = default)
     {
         var cache = LoadCache(cachePath);
-        var wavs = files.Where(f => f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)).ToList();
+        var samples = files.Where(SampleFiles.Is).ToList();
         var result = new ConcurrentBag<SampleShape>();
         var fresh = new ConcurrentDictionary<string, CacheEntry>();
         int done = 0;
-        Parallel.ForEach(wavs, new ParallelOptions { CancellationToken = cancellationToken }, file =>
+        Parallel.ForEach(samples, new ParallelOptions { CancellationToken = cancellationToken }, file =>
         {
             var info = new FileInfo(file);
             string key = $"{file}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{new ShapeSettings()}";
-            // Described again when a longer limit now includes a sample the cache skipped.
-            if (!cache.TryGetValue(key, out var entry) || (entry.Shape is null && entry.Seconds > 0 && entry.Seconds <= maxSeconds))
+            // Looked at again when a longer limit now includes a sample the cache skipped, or when it could not be read then.
+            if (!cache.TryGetValue(key, out var entry) || (entry.Shape is null && entry.Seconds <= maxSeconds))
             {
-                double? seconds = WavSeconds(file);
+                // By its header first: most of a library is longer than what is looked for.
+                double seconds = SoundHeader.Of(file)?.Seconds ?? -1;
                 float[]? shape = null;
-                if (seconds is { } s && s <= maxSeconds)
+                if (seconds >= 0 && seconds <= maxSeconds)
                 {
-                    try { shape = Describe(AudioFile.Read(file)); }
-                    catch (Exception e) when (e is IOException or FormatException or InvalidDataException or ArgumentException) { }
+                    try
+                    {
+                        var audio = AudioFile.Read(file);
+                        seconds = audio.DurationSeconds;        // not every header has it
+                        if (seconds <= maxSeconds) shape = Describe(audio);
+                    }
+                    catch (Exception e) when (e is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException) { }
                 }
-                entry = new CacheEntry(seconds ?? -1, shape);
+                entry = new CacheEntry(seconds, shape);
             }
             fresh[key] = entry;
             if (entry.Shape is not null && entry.Seconds <= maxSeconds) result.Add(new SampleShape(file, entry.Seconds, entry.Shape));
             int n = Interlocked.Increment(ref done);
-            if (n % 64 == 0) progress?.Report((double)n / wavs.Count);
+            if (n % 64 == 0) progress?.Report((double)n / samples.Count);
         });
         if (cachePath is not null)
         {

@@ -1312,7 +1312,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         activator = Chip(number.ToString(), !muted, colour, "Track on/off", () => { Editing.Toggle(Editing.Muted, lane.Id); Rebuild(); });
         solo = Chip("S", soloed, Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane.Id); Rebuild(); });
         var detail = Detail(sample is null ? "no sample" : Path.GetFileNameWithoutExtension(sample));
-        ToolTip.SetTip(detail, sample ?? "Drop a .wav here");
+        ToolTip.SetTip(detail, sample ?? "Drop a sample here");
         void PickColour(Control at) => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(at);
         // As Live's head: number, S and arm on the name's line; volume and pan under them, the sample beside.
         var laneName = HeadName(HSAssist.Server.TrackNames.Of(lane));
@@ -1335,8 +1335,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         DragDrop.SetAllowDrop(head, true);
         head.AddHandler(DragDrop.DropEvent, (_, e) =>
         {
-            var path = e.DataTransfer.TryGetFiles()?.Select(f => f.TryGetLocalPath()).FirstOrDefault(f => f is not null && f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase));
-            if (path is not null) Run(p2 => p2.SetLaneSamples(lane.Id, [path]));
+            if (SamplePicking.Sound(_studio, e.DataTransfer.TryGetFiles()) is { } path) Run(p2 => p2.SetLaneSamples(lane.Id, [path]));
         });
         return head;
     }
@@ -1422,13 +1421,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private async Task PickSample(string lane)
     {
-        if (TopLevel.GetTopLevel(this) is not { } top) return;
-        var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
-        {
-            Title = $"Sample for {_studio.NameOf(lane)}", AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }],
-        });
-        if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) Run(p => p.SetLaneSamples(lane, [path]));
+        if (await SamplePicking.Ask(this, _studio, lane) is { } path) Run(p => p.SetLaneSamples(lane, [path]));
     }
 
     // ---- View --------------------------------------------------------------------------------

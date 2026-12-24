@@ -240,9 +240,7 @@ public sealed class ClipView : DockPanel
         play.Click += (_, _) => { if (sample is not null) studio.Preview(sample, box.Trim.StartMs, box.Trim.EndMs, Math.Round(gain.Value, 1)); };
         swap.Click += async (_, _) =>
         {
-            if (TopLevel.GetTopLevel(this) is not { } top) return;
-            var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = $"Sample for {studio.NameOf(lane)}", FileTypeFilter = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }] });
-            if (files.Count > 0 && files[0].TryGetLocalPath() is { } path) { p.SetLaneSamples(lane, [path]); studio.Changed(); timeline.Rebuild(); }
+            if (await SamplePicking.Ask(this, studio, lane) is { } path) { p.SetLaneSamples(lane, [path]); studio.Changed(); timeline.Rebuild(); }
         };
         draw.Click += (_, _) => timeline.Editing.DrawMode = draw.IsChecked == true;
         // B switches it too.
@@ -265,13 +263,17 @@ public sealed class SampleBox : SkiaControl
 {
     private readonly float[]? _peaks;
     private readonly double _seconds;
+    /// <summary>What stands in the box when there is no wave to show.</summary>
+    private readonly string _nothing = "No sample";
     private string? _dragging;
 
     public SampleBox(string? path, SampleTrim trim)
     {
         Trim = trim;
         if (path is null || !File.Exists(path)) return;
-        var audio = AudioFile.Read(path);
+        AudioBuffer audio;
+        try { audio = AudioFile.Read(path); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { _nothing = "This sample cannot be read"; return; }
         _seconds = audio.DurationSeconds;
         const int bins = 1200;
         _peaks = new float[bins];
@@ -317,7 +319,7 @@ public sealed class SampleBox : SkiaControl
         {
             c.Clear(Paints.Sunken);
             using var text = new SKPaint { Color = Paints.Muted, IsAntialias = true };
-            if (peaks is null) { c.DrawText("No sample", 10, h / 2, Paints.Normal, text); return; }
+            if (peaks is null) { c.DrawText(_nothing, 10, h / 2, Paints.Normal, text); return; }
             using var wave = new SKPaint { Color = Paints.Muted };
             using var kept = new SKPaint { Color = Paints.Accent };
             float mid = h / 2;

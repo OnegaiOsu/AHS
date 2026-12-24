@@ -7,23 +7,49 @@ namespace HSAssist.Core.Audio;
 public static class AudioFile
 {
     /// <summary>
-    /// Decodes a whole file at its native sample rate.
-    /// MP3 goes through NLayer with gapless trimming, OGG Vorbis through NVorbis, WAV is read
-    /// directly, and anything else (FLAC, M4A) through Windows Media Foundation.
+    /// Decodes a whole file at its native sample rate, by what is in it: sounds are often called .wav and are something else.
+    /// MP3 goes through NLayer with gapless trimming, OGG Vorbis through NVorbis, a plain WAV is read
+    /// directly, any other WAV by libsndfile, and anything else (FLAC, M4A) by Windows Media Foundation.
     /// </summary>
+    /// <exception cref="InvalidDataException">There is no sound in it that can be read.</exception>
     public static AudioBuffer Read(string path)
     {
         if (!File.Exists(path))
             throw new FileNotFoundException("Audio file not found.", path);
 
-        return Path.GetExtension(path).ToLowerInvariant() switch
+        // One that does not begin like any of them (an MP3 with something else in front, M4A) goes by its name.
+        var header = SoundHeader.Of(path);
+        var kind = header?.Kind ?? Path.GetExtension(path).ToLowerInvariant() switch
         {
-            ".mp3" => ReadMp3(path),
-            ".ogg" => ReadVorbis(path),
-            ".wav" => ReadWithNAudio(new WaveFileReader(path)),
-            _ => ReadWithNAudio(new MediaFoundationReader(path,
-                     new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true })),
+            ".mp3" => SoundKind.Mp3, ".ogg" => SoundKind.Ogg, ".wav" => SoundKind.Wav, _ => (SoundKind?)null,
         };
+        try
+        {
+            return kind switch
+            {
+                SoundKind.Mp3 => ReadMp3(path),
+                SoundKind.Ogg => ReadVorbis(path, header?.At ?? 0),
+                SoundKind.Wav => ReadWithNAudio(new WaveFileReader(path)),
+                SoundKind.OtherWav => LibSndFile.Read(path),
+                SoundKind.Flac => ReadFlac(path),
+                _ => ReadWithWindows(path),
+            };
+        }
+        // Each decoder has its own way to say that it found no sound.
+        catch (Exception e) when (e is EndOfStreamException or not (IOException or UnauthorizedAccessException or OutOfMemoryException))
+        {
+            throw new InvalidDataException($"{Path.GetFileName(path)} cannot be read as a sound.", e);
+        }
+    }
+
+    private static AudioBuffer ReadWithWindows(string path) =>
+        ReadWithNAudio(new MediaFoundationReader(path, new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true }));
+
+    /// <summary>Windows does not take one with a tag in front, and not every edition of it has a decoder.</summary>
+    private static AudioBuffer ReadFlac(string path)
+    {
+        try { return ReadWithWindows(path); }
+        catch (System.Runtime.InteropServices.COMException) { return LibSndFile.Read(path); }
     }
 
     /// <summary>Writes 32-bit float WAV, which keeps the full range of model output.</summary>
@@ -66,7 +92,9 @@ public static class AudioFile
         var info = Mp3GaplessInfo.Read(path);
         float[] interleaved;
         int channels, sampleRate;
-        using (var reader = new NLayer.MpegFile(path))
+        // Opened here: the decoder leaves the file open when it finds nothing in it.
+        using (var file = File.OpenRead(path))
+        using (var reader = new NLayer.MpegFile(file))
         {
             channels = reader.Channels;
             sampleRate = reader.SampleRate;
@@ -97,9 +125,11 @@ public static class AudioFile
         return Deinterleave(span, channels, sampleRate);
     }
 
-    private static AudioBuffer ReadVorbis(string path)
+    private static AudioBuffer ReadVorbis(string path, long at)
     {
-        using var reader = new VorbisReader(path);
+        // Opened here, as with an MP3. From where it begins on: the decoder takes the stream's start for it.
+        using Stream file = at == 0 ? File.OpenRead(path) : new MemoryStream(File.ReadAllBytes(path)[(int)at..]);
+        using var reader = new VorbisReader(file, closeOnDispose: false);
         var samples = new List<float>(Expected(reader.TotalSamples * reader.Channels));
         var block = new float[reader.Channels * 8192];
         int read;

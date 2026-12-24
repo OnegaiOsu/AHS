@@ -58,6 +58,39 @@ public sealed class SampleLibraryTests : IDisposable
     }
 
     [Fact]
+    public void Samples_of_every_kind_are_listed_whatever_folder_they_are_in()
+    {
+        foreach (string folder in new[] { Packs, Extra })
+            foreach (string name in new[] { "kick.wav", "kick.ogg", "Snare.MP3", "hat.flac", "readme.txt", "cover.jpg", "map.osz" })
+                File.WriteAllText(Path.Combine(folder, name), Path.Combine(folder, name));
+        string[] all = ["hat.flac", "kick.ogg", "kick", "Snare.MP3"];
+        Assert.Equal(all, new SampleLibrary([Packs]).Files.Select(e => e.Name));
+        Assert.Equal(all, SampleLibrary.In(Extra).Select(e => e.Name));
+        Assert.Equal(["kick.ogg", "kick", "kick.ogg", "kick"], Listed("kick", Packs));
+        Assert.Contains("snare", SampleLibrary.In(Extra)[^1].Tags);
+        Assert.DoesNotContain("mp3", SampleLibrary.In(Extra)[^1].Tags);
+    }
+
+    [Fact]
+    public void The_songs_beside_the_samples_are_none()
+    {
+        // The song of a difficulty, whatever its length, and compressed files as long as songs.
+        File.WriteAllText(Path.Combine(Extra, "a.osu"), "osu file format v14\r\n\r\n[General]\r\nAudioFilename: short song.ogg\r\n\r\n[Events]\r\n");
+        File.WriteAllText(Path.Combine(Extra, "b.osu"), "osu file format v14\r\n\r\n[General]\r\nAudioFilename:Song.wav\r\n\r\n[HitObjects]\r\nAudioFilename: hat.ogg\r\n");
+        var random = new Random(1);
+        AudioBuffer Noise(double seconds) => new(44100, [[.. Enumerable.Range(0, (int)(44100 * seconds)).Select(_ => (float)(random.NextDouble() - 0.5))]]);
+        SoundFiles.Write(Path.Combine(Extra, "short song.ogg"), SoundFiles.Ogg);
+        SoundFiles.Write(Path.Combine(Extra, "song.wav"), SoundFiles.Wav);
+        SoundFiles.Write(Path.Combine(Extra, "another song.ogg"), SoundFiles.Ogg, Noise(31));
+        SoundFiles.Write(Path.Combine(Extra, "ambience.ogg"), SoundFiles.Ogg, Noise(29));
+        SoundFiles.Write(Path.Combine(Extra, "long.wav"), SoundFiles.Wav, new AudioBuffer(8000, [new float[8000 * 40]]));
+        SoundFiles.Write(Path.Combine(Extra, "hat.ogg"), SoundFiles.Ogg);
+        Assert.Equal(["ambience.ogg", "hat.ogg", "long"], SampleLibrary.In(Extra).Select(e => e.Name));
+        // A folder of the library shows all that is in it.
+        Assert.Equal(6, new SampleLibrary([Extra]).Files.Count);
+    }
+
+    [Fact]
     public void A_folder_that_is_gone_has_no_samples() => Assert.Empty(SampleLibrary.In(Path.Combine(_folder, "gone")));
 
     [Theory]
@@ -66,24 +99,25 @@ public sealed class SampleLibraryTests : IDisposable
     [InlineData(9.96, "10 s")]
     [InlineData(59.6, "1:00")]
     [InlineData(125, "2:05")]
-    public void A_length_reads_short(double seconds, string text) => Assert.Equal(text, WavLength.Text(seconds));
+    [InlineData(0, "")]
+    public void A_length_reads_short(double seconds, string text) => Assert.Equal(text, SoundHeader.Text(seconds));
 
     [Fact]
     public void A_wavs_length_comes_from_its_header()
     {
         string file = Path.Combine(_folder, "a.wav");
         AudioFile.WriteWav(file, new AudioBuffer(44100, [new float[11025], new float[11025]]));
-        Assert.Equal(0.25, WavLength.Of(file)!.Value, 6);
-        Assert.Null(WavLength.Of(Path.Combine(_folder, "none.wav")));
+        Assert.Equal(0.25, SoundHeader.Of(file)!.Seconds, 6);
+        Assert.Null(SoundHeader.Of(Path.Combine(_folder, "none.wav")));
         // Another chunk of odd size before the sound, as recorders write them.
         var bytes = File.ReadAllBytes(file).ToList();
         int data = System.Text.Encoding.ASCII.GetString([.. bytes]).IndexOf("data", StringComparison.Ordinal);
         bytes.InsertRange(data, [.. "LIST"u8, 3, 0, 0, 0, 1, 2, 3, 0]);
         File.WriteAllBytes(file, [.. bytes]);
-        Assert.Equal(0.25, WavLength.Of(file)!.Value, 6);
+        Assert.Equal(0.25, SoundHeader.Of(file)!.Seconds, 6);
         File.WriteAllBytes(file, [.. bytes.Take(30)]);
-        Assert.Null(WavLength.Of(file));
+        Assert.Null(SoundHeader.Of(file));
         File.WriteAllText(file, "not a sound at all, but long enough");
-        Assert.Null(WavLength.Of(file));
+        Assert.Null(SoundHeader.Of(file));
     }
 }

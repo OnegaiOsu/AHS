@@ -6,7 +6,7 @@ using NAudio.Wave;
 namespace HSAssist.Osu;
 
 /// <summary>
-/// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged source is
+/// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged WAV or OGG is
 /// copied as it is, anything else is decoded, scaled, summed and written as 16-bit WAV. This is
 /// what Mapping Tools' sample export does, minus float WAV (untested in osu!) and plus a check
 /// that a copied file is a format osu! plays.
@@ -68,11 +68,10 @@ internal static class SampleWriter
         foreach (string extension in OsuFormats)
             File.Delete(Path.Combine(folder, key + extension));
 
-        string extensionOfSource = valid[0].GetExtension().ToLowerInvariant();
         double? late = trimLatePeaks ? LatePeakMs(valid) : null;
-        if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && OsuFormats.Contains(extensionOfSource) && !Rendered(valid[0].Path, renderFolder))
+        if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && AsItIs(valid[0].Path) && !Rendered(valid[0].Path, renderFolder))
         {
-            string name = key + extensionOfSource;
+            string name = key + valid[0].GetExtension().ToLowerInvariant();
             File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
             return (name, warnings);
         }
@@ -111,6 +110,13 @@ internal static class SampleWriter
             warnings.Add($"{key}.wav: {clipped} samples clipped after mixing {valid.Count} sounds");
         return (key + ".wav", warnings);
     }
+
+    /// <summary>
+    /// Whether a source can go into a mapset as it is: a plain WAV or an OGG under its own name. An MP3 can't: the ranking
+    /// criteria want .wav or .ogg, and osu! would play the silence encoders put in front.
+    /// </summary>
+    private static bool AsItIs(string path) =>
+        (Path.GetExtension(path).ToLowerInvariant(), SoundHeader.Of(path)) is (".wav", { Kind: SoundKind.Wav }) or (".ogg", { Kind: SoundKind.Ogg, At: 0 });
 
     private static bool Rendered(string path, string? folder) =>
         folder is not null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);

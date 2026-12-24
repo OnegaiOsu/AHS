@@ -45,7 +45,7 @@ internal sealed class SampleLengths
                 if (!_known.TryGetValue(ask.Path, out string? text))
                 {
                     Read++;
-                    _known[ask.Path] = text = WavLength.Of(ask.Path) is { } seconds ? WavLength.Text(seconds) : "";
+                    _known[ask.Path] = text = SoundHeader.Of(ask.Path) is { } header ? SoundHeader.Text(header.Seconds) : "";
                 }
                 Dispatcher.UIThread.Post(() => ask.Show(text), DispatcherPriority.Background);
             }

@@ -4,6 +4,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using HSAssist.Core.Audio;
+using HSAssist.Core.Sounds;
 using HSAssist.Osu;
 using HSAssist.Server;
 
@@ -61,6 +63,7 @@ public sealed class ExportDialog : Window
         {
             if (e.Key == Avalonia.Input.Key.Enter && e.Source is Button { Tag: ChangesMapset }) e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Closed += (_, _) => _estimates++;       // one that is still being read stops
         Build();
     }
 
@@ -119,62 +122,75 @@ public sealed class ExportDialog : Window
         grid.Children.Add(control);
         return grid;
     }
-    /// <summary>The last dry run's files that are panned or wide (cached by the folder's time).</summary>
-    private static (string Folder, DateTime Time, (int Panned, int Total, bool WasMono) Result)? _stereo;
+    // ---- The size estimate: the last dry run's files, read once (the folder's time says when they changed) ----
 
-    /// <summary>Null: a write has emptied the folder since, and they were not looked at before.</summary>
-    private static (int Panned, int Total, bool WasMono)? StereoFiles(string folder)
-    {
-        if (!Directory.Exists(folder)) return _stereo is { } last && last.Folder == folder ? last.Result : null;
-        var time = Directory.GetLastWriteTimeUtc(folder);
-        if (_stereo is { } c && c.Folder == folder && c.Time == time) return c.Result;
-        int panned = 0, total = 0, stereo = 0;
-        foreach (string file in Directory.EnumerateFiles(folder).Where(x => new[] { ".wav", ".mp3", ".ogg" }.Contains(Path.GetExtension(x).ToLowerInvariant())))
-        {
-            try
-            {
-                var audio = HSAssist.Core.Audio.AudioFile.Read(file);
-                total++;
-                if (audio.ChannelCount > 1) stereo++;
-                if (HSAssist.Osu.SampleChecks.StereoShare(audio) > 0.05) panned++;
-            }
-            catch (Exception e) when (e is IOException or InvalidDataException or FormatException or NotSupportedException) { }
-        }
-        var result = (panned, total, total > 0 && stereo == 0);
-        _stereo = (folder, time, result);
-        return result;
-    }
+    /// <summary>What each file says of itself, and its size.</summary>
+    private sealed record Staged(string Folder, DateTime Time, List<(SoundHeader Sound, long Bytes)> Files);
+    /// <summary>How many are panned or wide.</summary>
+    private sealed record Wide(string Folder, DateTime Time, int Panned, int Total, bool WasMono);
+
+    private static Staged? _staged;
+    private static Wide? _wide;
+    /// <summary>Which estimate was asked for last: an older one that is still being read stops.</summary>
+    private int _estimates;
 
     private static string StagedSounds(ProjectSession p) => Path.Combine(OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
 
-    /// <summary>The last dry run's files by length, rate, channels and size (cached by the folder's time; kept when a write empties it).</summary>
-    private static (string Folder, DateTime Time, List<(double Seconds, int Rate, int Channels, long Bytes)> Files)? _measured;
-
-    private static List<(double Seconds, int Rate, int Channels, long Bytes)>? MeasuredFiles(string folder)
+    /// <summary>Null: there is no dry run, or there are files to look into and <paramref name="goOn"/> says no.</summary>
+    private static Staged? ReadStaged(string folder, Func<bool> goOn)
     {
-        if (!Directory.Exists(folder)) return _measured is { } last && last.Folder == folder ? last.Files : null;
+        // A write empties the folder: what was in it still counts.
+        if (!Directory.Exists(folder)) return _staged is { } last && last.Folder == folder ? last : null;
         var time = Directory.GetLastWriteTimeUtc(folder);
-        if (_measured is { } known && known.Folder == folder && known.Time == time) return known.Files;
-        var files = new List<(double, int, int, long)>();
-        foreach (string file in Directory.EnumerateFiles(folder).Where(x => new[] { ".wav", ".mp3", ".ogg" }.Contains(Path.GetExtension(x).ToLowerInvariant())))
+        if (_staged is { } known && known.Folder == folder && known.Time == time) return known;
+        var files = new List<(SoundHeader, long)>();
+        foreach (string file in Directory.EnumerateFiles(folder).Where(SampleFiles.Is))
         {
-            try { var (seconds, rate, channels) = Measure(file); files.Add((seconds, rate, channels, new FileInfo(file).Length)); }
-            catch (Exception e) when (e is IOException or InvalidDataException or FormatException or System.Runtime.InteropServices.COMException) { }
+            if (!goOn()) return null;
+            if (SoundHeader.Of(file) is { } sound) files.Add((sound, new FileInfo(file).Length));
         }
-        _measured = (folder, time, files);
-        return files;
+        return _staged = new(folder, time, files);
     }
 
-    /// <summary>A sample file's length, rate and channels (WAV and MP3 by their header; OGG decoded).</summary>
-    private static (double Seconds, int Rate, int Channels) Measure(string file)
+    /// <summary>As <see cref="ReadStaged"/>, but every file has to be decoded for it: only when Mono asks.</summary>
+    private static Wide? ReadWide(string folder, Func<bool> goOn)
     {
-        if (file.EndsWith(".ogg", StringComparison.OrdinalIgnoreCase))
+        if (!Directory.Exists(folder)) return _wide is { } last && last.Folder == folder ? last : null;
+        var time = Directory.GetLastWriteTimeUtc(folder);
+        if (_wide is { } known && known.Folder == folder && known.Time == time) return known;
+        int panned = 0, total = 0, stereo = 0;
+        foreach (string file in Directory.EnumerateFiles(folder).Where(SampleFiles.Is))
         {
-            var audio = HSAssist.Core.Audio.AudioFile.Read(file);
-            return (audio.Length / (double)audio.SampleRate, audio.SampleRate, audio.ChannelCount);
+            if (!goOn()) return null;
+            try
+            {
+                var audio = AudioFile.Read(file);
+                total++;
+                if (audio.ChannelCount > 1) stereo++;
+                if (SampleChecks.StereoShare(audio) > 0.05) panned++;
+            }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { }
         }
-        using var reader = new NAudio.Wave.AudioFileReader(file);
-        return (reader.TotalTime.TotalSeconds, reader.WaveFormat.SampleRate, reader.WaveFormat.Channels);
+        return _wide = new(folder, time, panned, total, total > 0 && stereo == 0);
+    }
+
+    /// <summary>What the last dry run's files would take as <paramref name="picked"/>, and what mono would centre. Null: files have to be read for it, and <paramref name="goOn"/> says no.</summary>
+    private static string? EstimateText(string folder, SampleFormat picked, Func<bool> goOn)
+    {
+        try
+        {
+            if (ReadStaged(folder, goOn) is not { } staged) return Directory.Exists(folder) ? null : "Estimated size: after a dry run";
+            double then = staged.Files.Sum(f => (double)picked.EstimateBytes(f.Sound.Seconds, f.Sound.Rate, f.Sound.Channels));
+            string text = $"About {then / 1048576.0:0.0} MB in {staged.Files.Count} files (last dry run: {staged.Files.Sum(f => f.Bytes) / 1048576.0:0.0} MB)";
+            // Mono centres every file: what the last dry run has panned or wide is lost (osu! still
+            // pans each hitsound by the object's place on the playfield, in mono and stereo alike).
+            if (!picked.Mono) return text;
+            if (ReadWide(folder, goOn) is not { } wide) return Directory.Exists(folder) ? null : text + "\nMono centres files that are panned or wide: a dry run shows how many.";
+            if (wide.WasMono) return text + "\nMono: the last dry run was mono, so its pans can't be checked; dry run in stereo to see what mono would centre.";
+            if (wide.Panned > 0) return text + $"\nMono centres {wide.Panned} of {wide.Total} files that are panned or wide (lane pan, pan automation, stereo devices or samples). Untick Mono to keep them.";
+            return text + "\nMono loses nothing here: no file of the last dry run is panned or wide.";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "Estimated size: the last dry run's files can't be read"; }
     }
 
     private static StackPanel Row(params Control[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; foreach (var i in items) r.Children.Add(i); return r; }
@@ -347,8 +363,7 @@ public sealed class ExportDialog : Window
         preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
 
         // Sample files: WAV as they are, at a lower rate, in mono; OGG Vorbis (small, keeps the
-        // timing); or MP3 (smaller, but its start silence breaks the 5 ms rule). The estimate reads
-        // the last dry run's files.
+        // timing); or MP3 (smaller, but its start silence breaks the 5 ms rule).
         var f = s.Format;
         (string Name, string Kind, int Rate)[] kinds =
         [
@@ -374,24 +389,20 @@ public sealed class ExportDialog : Window
             var k = kinds[Math.Max(0, kind.SelectedIndex)];
             return new(k.Kind, k.Rate, mono.IsChecked == true, rates[Math.Max(0, kbps.SelectedIndex)], qualities[Math.Max(0, quality.SelectedIndex)]);
         }
-        void Estimate()
+        async void Estimate()
         {
             var picked = Picked();
             kbps.IsVisible = picked.Kind == "mp3";
             quality.IsVisible = picked.Kind == "ogg";
+            int mine = ++_estimates;
             string staged = StagedSounds(p);
-            if (MeasuredFiles(staged) is not { } measured) { estimate.Text = "Estimated size: after a dry run"; return; }
-            double then = measured.Sum(m => (double)picked.EstimateBytes(m.Seconds, m.Rate, m.Channels));
-            estimate.Text = $"About {then / 1048576.0:0.0} MB in {measured.Count} files (last dry run: {measured.Sum(m => m.Bytes) / 1048576.0:0.0} MB)";
-            // Mono centres every file: what the last dry run has panned or wide is lost (osu! still
-            // pans each hitsound by the object's place on the playfield, in mono and stereo alike).
-            if (picked.Mono)
-            {
-                if (StereoFiles(staged) is not var (panned, total, wasMono)) estimate.Text += "\nMono centres files that are panned or wide: a dry run shows how many.";
-                else if (wasMono) estimate.Text += "\nMono: the last dry run was mono, so its pans can't be checked; dry run in stereo to see what mono would centre.";
-                else if (panned > 0) estimate.Text += $"\nMono centres {panned} of {total} files that are panned or wide (lane pan, pan automation, stereo devices or samples). Untick Mono to keep them.";
-                else estimate.Text += "\nMono loses nothing here: no file of the last dry run is panned or wide.";
-            }
+            // A dry run that is running writes them again.
+            if (_busy || _studio.Job?.What == "osu! dry run") { estimate.Text = "Estimated size: after a dry run"; return; }
+            if (EstimateText(staged, picked, () => false) is { } known) { estimate.Text = known; return; }
+            // There may be thousands, so not on this thread.
+            estimate.Text = "Estimated size: reading the last dry run…";
+            string? text = await Task.Run(() => EstimateText(staged, picked, () => mine == Volatile.Read(ref _estimates)));
+            if (text is not null && mine == _estimates) estimate.Text = text;
         }
         void SaveFormat() { Estimate(); if (Picked() != s.Format) Update(s with { Format = Picked() }); }
         kind.SelectionChanged += (_, _) => SaveFormat();

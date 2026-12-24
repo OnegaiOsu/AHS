@@ -70,6 +70,22 @@ public static class OsuFiles
         return list;
     }
 
+    /// <summary>The songs a mapset's difficulties play, by their file names (none: the folder is no mapset).</summary>
+    public static HashSet<string> Songs(string mapsetFolder)
+    {
+        var songs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string path in Directory.EnumerateFiles(mapsetFolder, "*.osu"))
+            foreach (string line in File.ReadLines(path))
+            {
+                // In its first section, before the long ones.
+                if (line.StartsWith("[Events]", StringComparison.Ordinal) || line.StartsWith("[HitObjects]", StringComparison.Ordinal)) break;
+                if (!line.StartsWith("AudioFilename", StringComparison.Ordinal) || line.IndexOf(':') is not (> 0 and var colon)) continue;
+                songs.Add(line[(colon + 1)..].Trim());
+                break;
+            }
+        return songs;
+    }
+
     /// <summary>
     /// The custom sample numbers the difficulties of a mapset ask for (green and red lines, and objects with a number of
     /// their own), read as plain text so a file Mapping Tools cannot decode counts too.

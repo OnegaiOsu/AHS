@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using HSAssist.Core.Sounds;
 using HSAssist.Osu.Effects;
 using HSAssist.Server;
 
@@ -353,7 +354,7 @@ public sealed class BrowserPanel : DockPanel
                 // Sound proximity: closest to the lane's typical hit in its kit stem first.
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 found = Flat(SoundProximity.Rank(_studio.State, p!, lane!, ClosestCount)
-                    .Select(r => new SampleEntry(r.Sample.Path, Path.GetFileNameWithoutExtension(r.Sample.Path),
+                    .Select(r => new SampleEntry(r.Sample.Path, SampleFiles.NameOf(r.Sample.Path),
                                                  $"distance {r.Distance:0.000} · {r.Sample.Seconds:0.00} s · {Path.GetFileName(Path.GetDirectoryName(r.Sample.Path))}", [])));
                 if (found.Count == ClosestCount) found.Add(new(0, Note: $"These are the {ClosestCount} closest. The others are in Samples."));
                 App.Trace($"closest to {lane}: {found.Count} in {clock.ElapsedMilliseconds} ms");
@@ -365,7 +366,7 @@ public sealed class BrowserPanel : DockPanel
                 found = mapsets.Count > 1 && query.Length == 0
                     ? SampleFolders.Rows(SampleFolders.Top([.. mapsets.Select(f => (f, (string?)null))], mapsets.SelectMany(SampleLibrary.In)), open)
                     : Flat(SampleLibrary.Matching(mapsets.SelectMany(SampleLibrary.In), query));
-                if (found.Count == 0) found = [new(0, Note: mapsets.Count == 0 ? "This project has no mapset yet. Pick one in Export." : query.Length > 0 ? "No sample in the mapset matches." : "The mapset has no WAV samples.")];
+                if (found.Count == 0) found = [new(0, Note: mapsets.Count == 0 ? "This project has no mapset yet. Pick one in Export." : query.Length > 0 ? "No sample in the mapset matches." : "The mapset has no samples.")];
             }
             else if (place == Where.Samples && query.Length == 0)
             {
@@ -434,6 +435,7 @@ public sealed class BrowserPanel : DockPanel
     {
         if (_studio.Status?.Playing == true && _lane() is { } lane && _studio.Project is { } p && p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase))
         {
+            if (!SamplePicking.IsSound(_studio, e.Path)) return;
             _studio.Trial = new HSAssist.Server.Playback.TrialRef(lane, e.Path);
             _studio.ApplyMix();
             _studio.Say($"Trying {e.Name} on {_studio.NameOf(lane)} (Enter: keep, Esc: back).", info: true);
@@ -453,11 +455,12 @@ public sealed class BrowserPanel : DockPanel
     public void UseSelected(bool addLayer = false)
     {
         // A sample being tried that is not in the list any more (it was filled again) is still the one meant.
-        var e = (_samples.SelectedItem as BrowserRow)?.Sample ?? (_studio.Trial is { } t ? new SampleEntry(t.Path, Path.GetFileNameWithoutExtension(t.Path), Path.GetDirectoryName(t.Path) ?? "", []) : null);
+        var e = (_samples.SelectedItem as BrowserRow)?.Sample ?? (_studio.Trial is { } t ? new SampleEntry(t.Path, SampleFiles.NameOf(t.Path), Path.GetDirectoryName(t.Path) ?? "", []) : null);
         if (e is null || _studio.Project is not { } p) return;
         if (p.Lanes.Count == 0) { _studio.Say("Add a lane first (Ctrl+T).", info: true); return; }
         if (_lane() is not { } lane) return;
         if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Samples go on drum lanes.", info: true); return; }
+        if (!SamplePicking.IsSound(_studio, e.Path)) return;
         var current = p.LaneSamples(lane).Files;
         p.SetLaneSamples(lane, addLayer ? [.. current.Where(f => !string.Equals(f, e.Path, StringComparison.OrdinalIgnoreCase)), e.Path] : [e.Path]);
         if (_studio.Trial is not null) { _studio.Trial = null; _studio.ApplyMix(); }

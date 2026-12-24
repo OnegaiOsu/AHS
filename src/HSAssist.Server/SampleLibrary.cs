@@ -1,9 +1,13 @@
+using HSAssist.Core.Audio;
+using HSAssist.Core.Sounds;
+using HSAssist.Osu;
+
 namespace HSAssist.Server;
 
 public sealed record SampleEntry(string Path, string Name, string Folder, string[] Tags);
 
 /// <summary>
-/// The user's WAV one-shots, indexed once (read-only: files are never written or moved). Tags are
+/// The user's one-shots (<see cref="SampleFiles"/>), indexed once (read-only: files are never written or moved). Tags are
 /// guessed from file and folder names, so "kick" finds kicks without the user tagging anything.
 /// </summary>
 public sealed class SampleLibrary
@@ -62,17 +66,25 @@ public sealed class SampleLibrary
                                               || e.Tags.Contains(w)));
     }
 
-    /// <summary>The samples right in a folder, in File Explorer's order (none when it is not there).</summary>
+    /// <summary>
+    /// The samples right in a folder that is not one of the library's (a mapset, or where a sample was picked), in File
+    /// Explorer's order (none when it is not there). Songs may lie beside them: those are left out.
+    /// </summary>
     public static List<SampleEntry> In(string folder)
     {
         try
         {
-            var files = Directory.GetFiles(folder, "*.wav");
+            var songs = OsuFiles.Songs(folder);
+            string[] files = [.. new DirectoryInfo(folder).EnumerateFiles().Where(f => SampleFiles.Is(f.Name) && !songs.Contains(f.Name) && !IsSong(f)).Select(f => f.FullName)];
             Array.Sort(files, ExplorerNameOrder.Instance);
             return [.. files.Select(ToEntry)];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
+
+    /// <summary>A compressed file of half a minute and more (only a large one can be one, so few are looked into).</summary>
+    private static bool IsSong(FileInfo file) =>
+        !file.Extension.Equals(".wav", StringComparison.OrdinalIgnoreCase) && file.Length > 200_000 && SoundHeader.Of(file.FullName)?.Seconds >= 30;
 
     /// <summary>True when the folder is one of the library's roots or inside one.</summary>
     public bool Contains(string folder)
@@ -82,7 +94,7 @@ public sealed class SampleLibrary
     }
 
     /// <summary>
-    /// Every WAV under the roots in File Explorer's order, each sample once: a file whose bytes match
+    /// Every sample under the roots in File Explorer's order, each sample once: a file whose bytes match
     /// one listed earlier (the same sample in two packs or folders) is left out. Only files of equal
     /// size are compared, so this reads very little.
     /// </summary>
@@ -120,7 +132,7 @@ public sealed class SampleLibrary
     }
 
     /// <summary>
-    /// WAVs under a folder in the order File Explorer shows them: each folder's subfolders first, then
+    /// The samples under a folder in the order File Explorer shows them: each folder's subfolders first, then
     /// its files, both by Explorer's own name order ("kick 2" before "kick 10").
     /// </summary>
     private static IEnumerable<string> InExplorerOrder(string folder)
@@ -129,7 +141,7 @@ public sealed class SampleLibrary
         try
         {
             subfolders = Directory.GetDirectories(folder);
-            files = Directory.GetFiles(folder, "*.wav");
+            files = [.. Directory.EnumerateFiles(folder).Where(SampleFiles.Is)];
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException) { yield break; }
         Array.Sort(subfolders, ExplorerNameOrder.Instance);
@@ -173,6 +185,6 @@ public sealed class SampleLibrary
             .SelectMany(Singular)
             .ToHashSet();
         var tags = TagWords.Where(t => t.Words.Any(word => words.Contains(word.TrimEnd('s')))).Select(t => t.Tag).ToArray();
-        return new SampleEntry(path, name, folder, tags);
+        return new SampleEntry(path, SampleFiles.NameOf(path), folder, tags);
     }
 }

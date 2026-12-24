@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="..\HSAssist.Tests\SoundFiles.cs" Link="SoundFiles.cs" />
   </ItemGroup>
 
   <ItemGroup>
