@@ -34,7 +34,8 @@ internal static class SampleWriter
             Parallel.For(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = effects.Count > 0 ? 1 : Workers, CancellationToken = cancel }, i =>
             {
                 results[i] = WriteEntry(entries[i].Key, entries[i].Value, folder, comparer, effects, trimLatePeaks, format, renderFolder);
-                progress?.Invoke(Interlocked.Increment(ref done) / (double)entries.Count);
+                // One at a time: it only goes up.
+                if (progress is not null) lock (results) progress(++done / (double)entries.Count);
             });
         }
         catch (AggregateException e) when (e.InnerException is not null)
