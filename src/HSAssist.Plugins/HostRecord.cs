@@ -126,9 +126,16 @@ public sealed unsafe class HostRecord : IDisposable
     private void Mark(int at, int plugin) => Volatile.Write(ref *(int*)(_data + at), plugin + 1);
 
     /// <summary>The audio thread goes into a plug-in (by its number), or is out of it again (-1).</summary>
-    public void Playing(int plugin) => Mark(AudioAt, plugin);
+    public void Playing(int plugin) { Volatile.Write(ref _playingCall, _playingCall + 1); Mark(AudioAt, plugin); }
     /// <summary>The same for a render, which runs on the UI thread while playback may go on.</summary>
-    public void Rendering(int plugin) => Mark(RenderAt, plugin);
+    public void Rendering(int plugin) { Volatile.Write(ref _renderingCall, _renderingCall + 1); Mark(RenderAt, plugin); }
+
+    private int _playingCall, _renderingCall;
+
+    /// <summary>The plug-in the audio thread is in (-1: none), and a number that changes with every call: the same again is the same call still.</summary>
+    public (int Plugin, int Call) InPlayback => (Volatile.Read(ref *(int*)(_data + AudioAt)) - 1, Volatile.Read(ref _playingCall));
+    /// <summary>The same for a render.</summary>
+    public (int Plugin, int Call) InRender => (Volatile.Read(ref *(int*)(_data + RenderAt)) - 1, Volatile.Read(ref _renderingCall));
 
     private void MarkUi(HostStep step, int plugin, int message = 0)
     {

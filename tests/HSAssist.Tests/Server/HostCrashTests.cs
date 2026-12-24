@@ -15,8 +15,8 @@ public sealed class HostCrashTests : IDisposable
                                        RecordedPlugin? rendering = null, RecordedLine[]? lines = null, params (string, string)[] cameWith) =>
         new(1234, At.AddMinutes(-20), false, plugins, new(step, ui, message), playing, rendering, lines ?? [], cameWith);
 
-    private static HostCrash Crash(HostSnapshot? record, string errors = "", string? module = null, string? noAnswer = null) =>
-        new(At, unchecked((int)0xC0000005), noAnswer, errors, module is null ? null : new(module, $@"C:\x\{module}", 0xC0000005, 0x35948f), record);
+    private static HostCrash Crash(HostSnapshot? record, string errors = "", string? module = null, string? noAnswer = null, SoundStuck? stuck = null) =>
+        new(At, unchecked((int)0xC0000005), noAnswer, errors, module is null ? null : new(module, $@"C:\x\{module}", 0xC0000005, 0x35948f), record, stuck);
 
     private static string[] Likely(HostCrash crash) => [.. crash.Likely.Select(p => p.Name)];
 
@@ -153,6 +153,16 @@ public sealed class HostCrashTests : IDisposable
         Assert.Contains("editorState went unanswered for 10 s", crash.Report("1.0", _ => "Lead"));
     }
 
+    [Theory]
+    [InlineData(false, "Pro-Q 3 (Lead) stopped responding and was ended.")]
+    [InlineData(true, "Saturn 2 (Lead) stopped responding and was ended.")]
+    public void A_sound_that_hangs_names_its_plugin_whatever_the_windows_were_doing(bool render, string said)
+    {
+        RecordedPlugin synth = Plugin("Serum2", "a", window: true), eq = Plugin("Pro-Q 3", "b"), drive = Plugin("Saturn 2", "c");
+        var crash = Crash(Record([synth, eq, drive], HostStep.SettingsOut, synth, playing: eq, rendering: drive), noAnswer: "a block of sound had not ended after 5 s", stuck: new(render, 5));
+        Assert.Equal((said, true), (crash.Say(_ => "Lead"), crash.Sure));
+    }
+
     [Fact]
     public void A_render_beside_playback_names_the_plugin_it_was_in()
     {
@@ -236,6 +246,23 @@ public sealed class HostCrashTests : IDisposable
         Assert.False(crashes.TryTake(out _, 1500));          // closing is no crash
         Assert.Equal(2, stops);
         Assert.Empty(Directory.GetFiles(Records));
+    }
+
+    [Fact]
+    public async Task One_whose_sound_hangs_is_ended_and_the_next_request_has_another()
+    {
+        using var host = new PluginHostClient(StandIn, Records);
+        var crashes = new System.Collections.Concurrent.BlockingCollection<HostCrash>();
+        host.HostCrashed += crashes.Add;
+        await host.CallAsync(Ops.LiveLoad, With(("kick", "Saturn"), ("main", "Limiter")), TimeSpan.FromSeconds(10));
+        // A request that waits for the plug-in ends with it, long before its own time is up. The host answers all the others.
+        var waiting = host.CallAsync("hang", new { key = "main/d" }, TimeSpan.FromSeconds(60));
+        await Assert.ThrowsAsync<PluginHostCrashedException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.True(crashes.TryTake(out var crash, TimeSpan.FromSeconds(10)));
+        Assert.Equal(("Limiter (main) stopped responding and was ended.", true), (crash.Say(lane => lane), crash.Sure));
+        Assert.Contains("a block of sound had not ended after 5 s", crash.Report("1.0", lane => lane));
+        await host.CallAsync(Ops.LiveState, null, TimeSpan.FromSeconds(10));
+        Assert.Equal((true, 2), (host.Running, host.Generation));
     }
 
     [Fact]

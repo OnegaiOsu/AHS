@@ -36,6 +36,8 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         public string? Record => record;
         /// <summary>The app ends it because it did not answer: what, and for how long.</summary>
         public volatile string? NoAnswer;
+        /// <summary>The app ends it because the sound of one of its plug-ins hangs.</summary>
+        public volatile SoundStuck? Stuck;
         /// <summary>The app ends it because it needs no host any more.</summary>
         public volatile bool Ending;
         /// <summary>It is crashing: Windows keeps the process for some seconds to look at it, and it answers nothing meanwhile.</summary>
@@ -289,7 +291,12 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                 if (message is null) continue;
                 if (message["event"] is { } name)
                 {
-                    try { HostEvent?.Invoke(name.GetValueKind() == JsonValueKind.String ? (string?)name ?? "" : "", message); }
+                    try
+                    {
+                        string what = name.GetValueKind() == JsonValueKind.String ? (string?)name ?? "" : "";
+                        if (what == Ops.SoundStuck) EndStuck(run, message.Deserialize<SoundStuck>(Protocol.Json)!);
+                        else HostEvent?.Invoke(what, message);
+                    }
                     catch (Exception e) { run.Wrote($"The app failed on {name}: {e.Message}"); }
                     continue;
                 }
@@ -316,6 +323,14 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             }
             Gone(run);
         }
+    }
+
+    /// <summary>Nothing gets a plug-in out of a block of sound it hangs in but the end of its process. What was in it comes back as after a crash.</summary>
+    private void EndStuck(Run run, SoundStuck stuck)
+    {
+        run.Stuck = stuck;
+        run.NoAnswer = $"a block of sound had not ended after {stuck.Seconds} s";
+        _ = Task.Run(() => { if (ReferenceEquals(run, _run)) Kill(); });
     }
 
     /// <summary>A host is gone: said once, however many notice; when it was not to be, what is known of it follows.</summary>
@@ -358,7 +373,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         if (record is { Ended: true } && code is null or 0) return null;
         // Windows writes down the ones that crashed (their exit codes are negative), not one that was ended or ended itself.
         var windows = run.NoAnswer is null && code < 0 ? WindowsCrash.Of(run.Id, TimeSpan.FromSeconds(3)) : null;
-        return new(at, code, run.NoAnswer, run.Errors, windows, record);
+        return new(at, code, run.NoAnswer, run.Errors, windows, record, run.Stuck);
     }
 
     /// <summary>The name of a host's pipe and record: which app it belongs to, and one of its own.</summary>
