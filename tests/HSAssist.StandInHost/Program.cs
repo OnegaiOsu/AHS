@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using HSAssist.Plugins;
 
 // HSAssist.StandInHost --pipe <name>: answers as the plug-in host does and writes what it holds, one line per request, into
-// standin.log beside the first "plug-in" it is given (a file the test made). Note 1 fails, note 2 ends the process, note 3 takes long.
+// standin.log beside the first "plug-in" it is given (a file the test made). It keeps a record as the real one does. Note 1 fails, note 2 ends the process, note 3 takes long.
 // Every note's begin and end go into renders.log there, with the process. A plug-in called one-exit, one-fail, one-silent or one-hang
 // does that while another process renders with it.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
@@ -14,6 +14,9 @@ pipe.Connect(10_000);
 var utf8 = new UTF8Encoding(false);
 using var reader = new StreamReader(pipe, utf8);
 using var writer = new StreamWriter(pipe, utf8) { AutoFlush = true, NewLine = "\n" };
+int place = Array.IndexOf(args, "--record");
+var record = place >= 0 ? HostRecord.Create(args[place + 1]) : HostRecord.InMemory();
+var recorded = new Dictionary<string, int>();
 LiveArrangement? held = null;
 int revision = 0;
 bool playing = false;
@@ -44,12 +47,21 @@ static FileStream? Only(string plugin)
     catch (IOException) { return null; }
 }
 
-// Every plug-in playback has, as lane/device=state.
-IEnumerable<(string Text, string Path)> Holds() =>
+// Every plug-in playback has.
+IEnumerable<(string Lane, LiveDevice Device)> Devices() =>
     held is not { } a ? [] : a.Lanes.SelectMany(l => l.Devices.Append(l.Instrument).OfType<LiveDevice>().Select(d => (l.Id, d)))
         .Concat((a.Groups ?? []).Append(a.Main).OfType<LiveGroup>().SelectMany(g => g.Devices.Select(d => (g.Id, d))))
-        .Where(x => !x.d.Path.StartsWith("native:", StringComparison.Ordinal))
-        .Select(x => ($"{x.Id}/{x.d.Id}={x.d.State}", x.d.Path)).Order();
+        .Where(x => !x.d.Path.StartsWith("native:", StringComparison.Ordinal));
+
+// The same as lane/device=state.
+IEnumerable<(string Text, string Path)> Holds() => Devices().Select(x => ($"{x.Lane}/{x.Device.Id}={x.Device.State}", x.Device.Path)).Order();
+
+void Record()
+{
+    var now = Devices().ToDictionary(x => $"{x.Lane}/{x.Device.Id}");
+    foreach (string gone in recorded.Keys.Where(k => !now.ContainsKey(k)).ToList()) { record.Gone(recorded[gone]); recorded.Remove(gone); }
+    foreach (var (key, x) in now) if (!recorded.ContainsKey(key)) recorded[key] = record.Add(Path.GetFileNameWithoutExtension(x.Device.Path), x.Device.Path, x.Lane, x.Device.Id);
+}
 
 object? Do(string op, JsonNode? sent)
 {
@@ -61,6 +73,7 @@ object? Do(string op, JsonNode? sent)
         case Ops.LiveOpen: return new LiveOpenResult(8000, 0, "stand-in");
         case Ops.LiveLoad:
             held = ArrangementDelta.Resolve(held, revision, Of<LiveArrangement>());
+            Record();
             var holds = Holds().ToList();
             Log($"load {string.Join(' ', holds.Select(h => h.Text))}|{(held.Song is null ? "no song" : "song")}", holds.Select(h => h.Path).FirstOrDefault());
             return new LiveLoadResult(++revision);
@@ -72,6 +85,7 @@ object? Do(string op, JsonNode? sent)
         case Ops.OpenEditor:
             var open = Of<OpenEditorArgs>();
             editors[open.Key] = open.State;
+            if (recorded.TryGetValue($"{open.Lane}/{open.Device}", out int shown)) record.Window(shown, true);
             return new EditorInfo(open.Key, 100, 100, false);
         // A knob was turned in the window since it opened.
         case Ops.EditorState: return new StateBlob(0, editors[Of<EditorKey>().Key] = "VFVSTkVE");
@@ -106,6 +120,7 @@ object? Do(string op, JsonNode? sent)
             }
             Wav(live.Output, (int)(live.Seconds * 44100), null);
             return null;
+        case Ops.DebugCrash: Environment.Exit(3); return null;
         default: return null;
     }
 }
@@ -124,9 +139,10 @@ while (reader.ReadLine() is { } line)
     var message = JsonNode.Parse(line)!;
     int id = (int)message["id"]!;
     string op = (string)message["op"]!;
-    if (op == Ops.Quit) return;
+    if (op == Ops.Quit) { record.Dispose(); return; }
     string answer;
     try { answer = Protocol.Answer(id, Do(op, message["args"])); }
     catch (Exception e) { answer = JsonSerializer.Serialize(new { id, ok = false, error = e.Message }); }
-    writer.WriteLine(answer);
+    try { writer.WriteLine(answer); }
+    catch (IOException) { return; }          // the app went
 }

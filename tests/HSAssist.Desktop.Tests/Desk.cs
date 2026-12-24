@@ -19,12 +19,13 @@ internal sealed class Desk : Hand, IDisposable
 {
     private static int _made;
 
-    public Desk(double width = 1500, double height = 900, int midiTracks = 0, Action<RefineFile>? project = null)
+    /// <param name="host">The program plug-ins run in; null: the one for the tests, which loads none.</param>
+    public Desk(double width = 1500, double height = 900, int midiTracks = 0, Action<RefineFile>? project = null, string? host = null)
     {
         string home = Path.Combine(Ui.Root, $"desk{++_made}");
         Folder = Path.Combine(home, "projects", "Song");
         Studio = new Studio(AppPaths.ForInstall(Path.Combine(home, "program"), Path.Combine(home, "local"), Path.Combine(home, "documents")) with { ProjectsDir = Path.Combine(home, "projects") },
-                            new PluginService { HostExe = Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe") });
+                            new PluginService { HostExe = host ?? Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe") });
         Studio.Message += (text, _, _) => Said.Add(text);
         base.Window = new MainWindow(Studio) { Width = width, Height = height };
         Window.Show();

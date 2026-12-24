@@ -105,7 +105,6 @@ public sealed class NativeEngine : IDisposable
     public NativeEngine(PluginService plugins)
     {
         _plugins = plugins;
-        _plugins.Host.HostStopped += () => { if (Playing) Error = "The plug-in host stopped (a plug-in crashed?); playback restarts where it was."; };
         _plugins.Host.HostEvent += (name, message) =>
         {
             if (name == Ops.Progress && (double?)message["fraction"] is { } fraction) RenderProgress?.Invoke(fraction);
@@ -114,7 +113,8 @@ public sealed class NativeEngine : IDisposable
         _watch = new Timer(_ => Watch(), null, 250, 250);
     }
 
-    private bool Playing { get { lock (_transport) return _playing; } }
+    /// <summary>The song plays, or is about to again after a crash.</summary>
+    public bool Playing { get { lock (_transport) return _playing; } }
     private PluginHostClient Host => _plugins.Host;
     private static readonly TimeSpan Quick = TimeSpan.FromSeconds(10), Slow = TimeSpan.FromSeconds(120);
 
@@ -251,7 +251,7 @@ public sealed class NativeEngine : IDisposable
             mix = Newest(p, mix);
             _project = p;
             _mix = mix;
-            _recoveries = 0;
+            _recoveries = GaveUpAfter = 0;
             _light = false;
             Open();
             // The levels first, so nothing new is ever heard at the old ones.
@@ -461,10 +461,22 @@ public sealed class NativeEngine : IDisposable
     /// <summary>Now rather than at the next watch: an edit while playing is sent at once.</summary>
     public void Sync() => Watch();
 
+    /// <summary>
+    /// After the host went down: returns when the song plays again (true), or when it does not go on, because it was stopped or has
+    /// given up (<see cref="GaveUpAfter"/>). Loading the plug-ins again can take a while.
+    /// </summary>
+    public bool AfterCrash()
+    {
+        Watch();
+        lock (_gate) return Playing;         // the timer's watch may have been first
+    }
+
     // Restarts after a crash: a plug-in that takes the host down every time stops playback after a few, not in a loop forever.
     private const int MostRecoveries = 3;
     private int _recoveries;
     private DateTime _recoveredAt;
+    /// <summary>So many times in a row the host went down until playback stopped (0: it goes on, or was started again since).</summary>
+    public int GaveUpAfter { get; private set; }
     // An arrangement that failed to load is tried again when something changed, or after a while.
     private string? _failed;
     private DateTime _failedAt;
@@ -534,7 +546,7 @@ public sealed class NativeEngine : IDisposable
         if (_recoveries >= MostRecoveries)
         {
             lock (_transport) { _playing = false; _now = null; _plays++; _idleSince = DateTime.UtcNow; }
-            Error = $"Playback stopped: the plug-in host went down {_recoveries + 1} times in a row, so one of the project's plug-ins crashes it. Turn off the device you changed last, then press Play.";
+            GaveUpAfter = _recoveries + 1;
             return false;
         }
         _recoveries++;

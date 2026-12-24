@@ -52,6 +52,8 @@ public static class Ops
     public const string AsioPanel = "asioPanel";
     /// <summary>Keeps the host's UI thread busy for some milliseconds (a stuck plug-in, for checks).</summary>
     public const string DebugBusy = "debugBusy";
+    /// <summary>Takes the host down as a plug-in's wild pointer does (for checks).</summary>
+    public const string DebugCrash = "debugCrash";
     public const string LiveClose = "liveClose";
     public const string LiveRelease = "liveRelease";
     public const string LiveLoad = "liveLoad";

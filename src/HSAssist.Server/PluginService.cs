@@ -26,9 +26,6 @@ public sealed class PluginService : IDisposable
     public string? HostExe { get; init; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
     /// <summary>The desktop app's main window (--owner, or set by the app), so plug-in windows float over it.</summary>
     public long Owner { get; set; }
-    /// <summary>Set when the host stopped with editors open (their unsaved edits are gone).</summary>
-    public string? LostEditors { get; private set; }
-
     private const string NoHost = "The plug-in host is not built next to the server (pluginhost\\HSAssist.PluginHost.exe). Build src\\HSAssist.Server again.";
 
     public PluginHostClient Host
@@ -38,17 +35,17 @@ public sealed class PluginService : IDisposable
             lock (_lock)
             {
                 if (_host is not null) return _host;
-                _host = new PluginHostClient(HostExe ?? throw new InvalidOperationException(NoHost));
+                _host = new PluginHostClient(HostExe ?? throw new InvalidOperationException(NoHost), PluginCrashes.Folder);
                 _host.HostEvent += OnHostEvent;
-                _host.HostStopped += () =>
-                {
-                    if (!_editors.IsEmpty) LostEditors = $"The plug-in host stopped with {_editors.Count} window(s) open; changes since they opened were lost.";
-                    _editors.Clear();
-                };
+                _host.HostStopped += _editors.Clear;
+                _host.HostCrashed += crash => Crashed?.Invoke(crash);
                 return _host;
             }
         }
     }
+
+    /// <summary>The host went down with its plug-ins: what is known of it (some moments later, on a thread of its own).</summary>
+    public event Action<HostCrash>? Crashed;
 
     public static string EditorKey(string outDir, string lane, string device) => $"{outDir}|{lane}|{device}";
 
@@ -196,6 +193,7 @@ public sealed class PluginService : IDisposable
     {
         _closing.Cancel();
         _ahead?.Dispose();
-        lock (_lock) { _host?.Dispose(); _host = null; }
+        // It stays, closed: whoever still asks for one (an export goes on for a moment as the app closes) does not start another.
+        lock (_lock) if (HostExe is not null) Host.Dispose();
     }
 }

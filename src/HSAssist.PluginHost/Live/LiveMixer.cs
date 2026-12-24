@@ -9,6 +9,8 @@ internal sealed class LiveChainDevice
 {
     public required string Id { get; init; }
     public Vst3Plugin? Plugin { get; init; }
+    /// <summary>The plug-in's number in the process's record.</summary>
+    public int Number { get; init; } = -1;
     /// <summary>A built-in device (Utility, Limiter) instead of a plug-in.</summary>
     public NativeProcessor? Native { get; init; }
     public required bool Bypass { get; init; }
@@ -442,8 +444,10 @@ internal sealed class LiveMixer : ISampleProvider
         if (plugin.HasQueuedValues) { plugin.HurryValues(); d.Owed = HostOptions.TakeBlocks; }
         if (d.Owed == 0) return;
         d.Owed--;
+        Running(d.Number);
         try { plugin.ProcessStereo(_asideL.AsSpan(0, n), _asideR.AsSpan(0, n), n, silentInput: true); }
         catch (InvalidOperationException) { /* as in RunDevice */ }
+        Running(-1);
         d.Clock += n;
     }
 
@@ -935,6 +939,15 @@ internal sealed class LiveMixer : ISampleProvider
         return fade;
     }
 
+    /// <summary>An offline engine's: it is run on the UI thread, while playback may go on.</summary>
+    public bool Offline { get; init; }
+
+    /// <summary>Marks the plug-in that runs now in the process's record (-1: none any more), or a crash in it could not name it.</summary>
+    private void Running(int plugin)
+    {
+        if (Offline) Trail.Record.Rendering(plugin); else Trail.Record.Playing(plugin);
+    }
+
     /// <summary>Runs one device over the lane's chunk, in place (an instrument replaces the lane's sound with its own). One that is off lets the sound be.</summary>
     private void RunDevice(LiveChainDevice d, float[] laneL, float[] laneR, int n, bool instrumentOnly)
     {
@@ -956,8 +969,10 @@ internal sealed class LiveMixer : ISampleProvider
             }
             if (_context is { } context) plugin.SetMusicalContext(in context);
             // A plug-in that refuses the block leaves silence rather than stopping the audio.
+            Running(d.Number);
             try { plugin.ProcessStereo(laneL.AsSpan(0, n), laneR.AsSpan(0, n), n, silentInput: instrumentOnly); }
             catch (InvalidOperationException) { Array.Clear(laneL, 0, n); Array.Clear(laneR, 0, n); }
+            Running(-1);
             d.Clock += n;
             if (!busy) d.Rest.Ran(laneL.AsSpan(0, n), laneR.AsSpan(0, n));
         }

@@ -25,8 +25,10 @@ internal static class HostOptions
     public const int TakeBlocks = 3;
 
     /// <summary>Runs an instance nobody plays over a little silence, so what was set on it is in its state.</summary>
-    public static void TakeValues(Vst3Plugin plugin)
+    public static void TakeValues(LoadedPlugin loaded)
     {
+        using var warming = Trail.Record.In(HSAssist.Plugins.HostStep.WarmUp, loaded.Number);
+        var plugin = loaded.Plugin;
         const int frames = 256;
         var input = new float[frames * Math.Max(1, plugin.InputChannelCount)];
         var output = new float[frames * Math.Max(1, plugin.OutputChannelCount)];

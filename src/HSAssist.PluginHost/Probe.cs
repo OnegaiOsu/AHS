@@ -54,7 +54,7 @@ internal static class Probe
                       ?? throw new InvalidOperationException("No audio module class found.");
             HostLog.Line($"using {cls.Name} ({cls.ClassId})");
             Describe(module, cls, rate, !args.Contains("--noview"));
-            if (args.Contains("--editor")) EditorProbe(module, cls, rate);
+            if (args.Contains("--editor")) EditorProbe(path, cls, rate);
             if (Arg(args, "--live") is { } midi)
                 LiveProbe(path, cls, midi, Arg(args, "--track") ?? "m2", double.TryParse(Arg(args, "--seconds"), out double sec) ? sec : 20, Arg(args, "--variant"), args.Contains("--trace"));
             if (Arg(args, "--window") is { } job) { WindowProbe.Run(path, cls, job); return 0; }
@@ -118,9 +118,9 @@ internal static class Probe
     }
 
     /// <summary>Opens the plug-in's editor in a real window and logs every size it asks for (see EditorWindow).</summary>
-    private static void EditorProbe(Vst3Module module, Vst3ClassInfo cls, int rate)
+    private static void EditorProbe(string path, Vst3ClassInfo cls, int rate)
     {
-        using var plugin = module.CreatePlugin(cls, rate, 512, new Vst3PluginOptions());
+        using var plugin = new LoadedPlugin(path, cls.ClassId.ToString() ?? "", rate, 512, new Vst3PluginOptions());
         using var window = new EditorWindow(new OpenEditorArgs("probe", "", cls.ClassId.ToString() ?? "", "", cls.Name ?? "probe", 0), plugin);
         bool ok = window.Open();
         HostLog.Line($"editor opened={ok}");
@@ -191,7 +191,7 @@ internal static class Probe
             var load = Stopwatch.StartNew();
             engine.Load(new LiveArrangement(null, [], [lane], hits, [], 4, from + seconds + 2));
             HostLog.Line($"[{name}] loaded in {load.ElapsedMilliseconds} ms");
-            var plugin = engine.InstanceOf("lane0", "instrument")!;
+            var plugin = engine.InstanceOf("lane0", "instrument")!.Plugin;
             var mixer = engine.MixerForProbe;
             int rate = mixer.Rate, callback = 480;
             var delivered = new List<(long At, int Type, int Pitch, int Channel, int NoteId, int Offset, int Flags)>();

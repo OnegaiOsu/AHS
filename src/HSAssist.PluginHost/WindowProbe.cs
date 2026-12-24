@@ -65,7 +65,8 @@ internal static class WindowProbe
         Load(job.Curve);
         engine.SetMix(new LiveMix(1, 1, 1, [], [], [], null, false, Limit: false));
         var mixer = engine.MixerForProbe;
-        var plugin = device ? engine.InstanceOf("lane", "eq") : null;
+        var loaded = device ? engine.InstanceOf("lane", "eq") : null;
+        var plugin = loaded?.Plugin;
         EditorWindow? editor = null;
         EditorKnobs? knobs = null;
         if (window)
@@ -73,9 +74,9 @@ internal static class WindowProbe
             IntPtr front = GetForegroundWindow();
             plugin!.ControlHeld += (id, held) => HostLog.Line($"  plug-in: {(held ? "beginEdit" : "endEdit")} {id} at {engine.Heard:0.00}");
             plugin.ControlMoved += (id, value) => HostLog.Line($"  plug-in: performEdit {id} = {value:0.0000} at {engine.Heard:0.00}");
-            editor = new EditorWindow(new OpenEditorArgs("probe", "", "", "", cls.Name ?? "probe", 0), plugin) { Hidden = true };
+            editor = new EditorWindow(new OpenEditorArgs("probe", "", "", "", cls.Name ?? "probe", 0), loaded) { Hidden = true };
             HostLog.Line($"window open: {editor.Open()}, {editor.Describe()}, focus kept: {GetForegroundWindow() == front}");
-            knobs = new EditorKnobs(engine, plugin, "lane", "eq", move => HostLog.Line($"  told: {move.Title} began={move.Began} ended={move.Ended} byHand={move.ByHand} from={move.From:0.000} points={move.Points.Count}"),
+            knobs = new EditorKnobs(engine, loaded!, "lane", "eq", move => HostLog.Line($"  told: {move.Title} began={move.Began} ended={move.Ended} byHand={move.ByHand} from={move.From:0.000} points={move.Points.Count}"),
                                      set => HostLog.Line($"  told: several set at once, shown: {set.Shown?.Title ?? "none"} = {set.Shown?.Points[0].Value:0.000}"));
         }
         long total = (long)(job.Seconds * job.Rate);

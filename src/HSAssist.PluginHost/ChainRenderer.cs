@@ -43,12 +43,11 @@ internal static class ChainRenderer
     {
         var watch = Stopwatch.StartNew();
         var d = args.Instrument;
-        using var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
-        var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId)
-                  ?? throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}.");
-        using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Offline);
-        if (!plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is not an instrument.");
-        if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
+        using var loaded = new LoadedPlugin(d.Path, d.ClassId, args.SampleRate, args.BlockSize, HostOptions.Offline);
+        var plugin = loaded.Plugin;
+        if (!plugin.IsInstrument) throw new InvalidOperationException($"{loaded.Class.Name} is not an instrument.");
+        if (d.State.Length > 0) loaded.LoadState(d.State);
+        using var rendering = Trail.Record.Do(HostStep.Render, loaded.Number);
         foreach (var (id, value) in d.Parameters ?? [])
             if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null)
             {
@@ -136,12 +135,11 @@ internal static class ChainRenderer
 
     private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm)
     {
-        using var module = Vst3Module.Load(PluginScanner.Binary(device.Path));
-        var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == device.ClassId)
-                  ?? throw new InvalidOperationException($"No plug-in {device.ClassId} in {Path.GetFileName(device.Path)}.");
-        using var plugin = module.CreatePlugin(cls, rate, block, HostOptions.Offline);
-        if (plugin.IsInstrument) throw new InvalidOperationException($"{cls.Name} is an instrument; a lane's chain takes effects (instruments come with V8).");
-        if (device.State.Length > 0) plugin.LoadState(Convert.FromBase64String(device.State));
+        using var loaded = new LoadedPlugin(device.Path, device.ClassId, rate, block, HostOptions.Offline);
+        var (plugin, name) = (loaded.Plugin, loaded.Class.Name);
+        if (plugin.IsInstrument) throw new InvalidOperationException($"{name} is an instrument; a lane's chain takes effects (instruments come with V8).");
+        if (device.State.Length > 0) loaded.LoadState(device.State);
+        using var rendering = Trail.Record.Do(HostStep.Render, loaded.Number);
         foreach (var (id, value) in device.Parameters ?? [])
             if (plugin.Parameters.TryGetById(id, out var parameter) && parameter is not null)
             {
@@ -151,7 +149,7 @@ internal static class ChainRenderer
                 plugin.QueueProcessorParameter(id, Math.Clamp(value, 0, 1));
             }
         int inCh = plugin.InputChannelCount, outCh = plugin.OutputChannelCount;
-        if (inCh == 0 || outCh == 0) throw new InvalidOperationException($"{cls.Name} has no audio {(inCh == 0 ? "input" : "output")}.");
+        if (inCh == 0 || outCh == 0) throw new InvalidOperationException($"{name} has no audio {(inCh == 0 ? "input" : "output")}.");
         int latency = (int)Math.Max(0, plugin.LatencySamples);
         int length = input[0].Length;
         float threshold = (float)Math.Pow(10, rules.ThresholdDb / 20);
@@ -224,10 +222,10 @@ internal static class ChainRenderer
         var random = new Random(1);
         foreach (var d in args.Devices)
         {
-            using var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
-            var cls = module.GetClasses().First(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
-            using var plugin = module.CreatePlugin(cls, args.SampleRate, args.BlockSize, HostOptions.Live);
-            if (d.State.Length > 0) plugin.LoadState(Convert.FromBase64String(d.State));
+            using var loaded = new LoadedPlugin(d.Path, d.ClassId, args.SampleRate, args.BlockSize, HostOptions.Live);
+            var plugin = loaded.Plugin;
+            if (d.State.Length > 0) loaded.LoadState(d.State);
+            using var running = Trail.Record.Do(HostStep.Render, loaded.Number);
             int block = args.BlockSize, inCh = Math.Max(1, plugin.InputChannelCount), outCh = Math.Max(1, plugin.OutputChannelCount);
             var input = new float[block * inCh];
             var output = new float[block * outCh];
@@ -252,7 +250,7 @@ internal static class ChainRenderer
                 times[b] = watch.Elapsed.TotalMicroseconds;
             }
             var warm = times.Skip(Math.Min(blocks / 10, 50)).OrderBy(t => t).ToArray();
-            timings.Add(new(cls.Name ?? "", plugin.IsInstrument, warm.Average(), warm[(int)(warm.Length * 0.99)], warm[^1]));
+            timings.Add(new(loaded.Class.Name ?? "", plugin.IsInstrument, warm.Average(), warm[(int)(warm.Length * 0.99)], warm[^1]));
         }
         return new(args.BlockSize * 1e6 / args.SampleRate, timings);
     }

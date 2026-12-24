@@ -29,7 +29,23 @@ public sealed class Studio : IDisposable
         Midi.Changed += SyncPlayback;       // a note edited while playing is heard at once
         History = new ProjectHistory(this);
         Updates = new Updater(this);
+        Plugins.Crashed += Crashed;
         _ = Task.Run(PollEngine);
+    }
+
+    /// <summary>
+    /// Plug-ins run in a process of their own; it went down, by itself or because it did not answer any more. Says which plug-in it
+    /// probably was, and then whether playback goes on. Not on the UI thread.
+    /// </summary>
+    private void Crashed(HSAssist.Plugins.HostCrash crash)
+    {
+        string? report = PluginCrashes.Write(crash, AboutPage.Version, NameOf);
+        string what = crash.Say(NameOf);
+        void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
+        if (!Engine.Playing && Engine.GaveUpAfter == 0) { Tell(""); return; }
+        Tell(" Loading the plug-ins again.");
+        Tell(Engine.AfterCrash() ? " Playback goes on."
+            : Engine.GaveUpAfter > 0 ? $" That was {Engine.GaveUpAfter} times in a row, so playback stopped: turn a plug-in off, then press Play." : "");
     }
 
     public AppState State { get; }

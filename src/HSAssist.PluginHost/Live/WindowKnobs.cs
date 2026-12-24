@@ -196,36 +196,39 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
 internal sealed class EditorKnobs : WindowKnobs.IWindow, IDisposable
 {
     private readonly LiveEngine _engine;
-    private readonly Vst3Plugin _plugin;
+    private readonly LoadedPlugin _loaded;
     private readonly string _lane, _device;
     private readonly Action<KnobMove> _send;
     private readonly Action<KnobsSet>? _sendSet;
     private readonly WindowKnobs _knobs;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 33 };
 
-    public EditorKnobs(LiveEngine engine, Vst3Plugin plugin, string lane, string device, Action<KnobMove> send, Action<KnobsSet>? sendSet = null)
+    private Vst3Plugin Plugin => _loaded.Plugin;
+
+    public EditorKnobs(LiveEngine engine, LoadedPlugin loaded, string lane, string device, Action<KnobMove> send, Action<KnobsSet>? sendSet = null)
     {
-        (_engine, _plugin, _lane, _device, _send, _sendSet) = (engine, plugin, lane, device, send, sendSet);
+        (_engine, _loaded, _lane, _device, _send, _sendSet) = (engine, loaded, lane, device, send, sendSet);
         _knobs = new(lane, device, this);
-        plugin.ControlHeld += _knobs.Held;
-        plugin.ControlMoved += _knobs.Moved;
+        Plugin.ControlHeld += _knobs.Held;
+        Plugin.ControlMoved += _knobs.Moved;
         _timer.Tick += Tick;
         _timer.Start();
     }
 
     private void Tick(object? sender, EventArgs e)
     {
+        using var following = Trail.Record.In(HostStep.Knobs, _loaded.Number);
         try
         {
-            _engine.Settle(_plugin);
+            _engine.Settle(Plugin);
             _knobs.Tick();
         }
         catch (Exception x) when (x is not OutOfMemoryException) { HostLog.Line($"following the knobs of {_lane}/{_device} failed: {x.Message}"); }
     }
 
     public (string Title, int Steps, bool Automatable, double Value)? Knob(uint id) =>
-        _plugin.Parameters.TryGetById(id, out var p) && p is { IsReadOnly: false, IsBypass: false, IsProgramChange: false } ? (p.Title ?? "", p.StepCount, p.CanAutomate, p.NormalizedValue) : null;
-    public void Show(uint id, double value) => _plugin.ShowParameter(id, value);
+        Plugin.Parameters.TryGetById(id, out var p) && p is { IsReadOnly: false, IsBypass: false, IsProgramChange: false } ? (p.Title ?? "", p.StepCount, p.CanAutomate, p.NormalizedValue) : null;
+    public void Show(uint id, double value) => Plugin.ShowParameter(id, value);
     public double? Heard => _engine.Heard;
     public IReadOnlyList<LiveCurveState> Curves => _engine.CurvesOf(_lane, _device);
     public long Now => Environment.TickCount64;
@@ -236,8 +239,8 @@ internal sealed class EditorKnobs : WindowKnobs.IWindow, IDisposable
     public void Dispose()
     {
         _timer.Dispose();
-        _plugin.ControlHeld -= _knobs.Held;
-        _plugin.ControlMoved -= _knobs.Moved;
+        Plugin.ControlHeld -= _knobs.Held;
+        Plugin.ControlMoved -= _knobs.Moved;
         try { _knobs.Close(); }
         catch (Exception x) when (x is not OutOfMemoryException) { HostLog.Line($"letting go of the knobs of {_lane}/{_device} failed: {x.Message}"); }
     }

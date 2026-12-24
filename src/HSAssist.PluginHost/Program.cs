@@ -7,7 +7,7 @@ using HSAssist.Plugins;
 namespace HSAssist.PluginHost;
 
 /// <summary>
-/// HSAssist.PluginHost --pipe NAME --parent PID. Connects to the app's pipe and answers its
+/// HSAssist.PluginHost --pipe NAME --parent PID [--record FILE]. Connects to the app's pipe and answers its
 /// requests one at a time. Plug-ins are created and called on this process's UI thread (STA, with
 /// a message loop), as VST3 editors and controllers expect; the pipe is read on another thread.
 /// The host quits when the app does.
@@ -26,9 +26,12 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => Console.Error.WriteLine($"UI thread: {e.Exception}");
 
+        if (Arg(args, "--record") is { } record) Trail.Keep(record);
+
         using var ui = new Control();
         ui.CreateControl();                 // a window handle, so work can be posted to this thread
         var plugins = new Plugins(ui);
+        Trail.FollowMessages(plugins.OfWindow);
         var serve = new Serve(pipe, ui, plugins);
         plugins.Send = serve.Send;
 
@@ -44,6 +47,7 @@ internal static class Program
         reader.Start();
         Application.Run();
         plugins.Dispose();
+        Trail.Record.Dispose();
         return 0;
     }
 
@@ -87,7 +91,7 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
         // Requests run on the UI thread in order, but the pipe is not held while they do: the reader
         // goes on reading, so the state and Stop (answered on this thread) never wait behind them.
         _post = work => ui.BeginInvoke(work);
-        Run(pipe, request => plugins.Handle(request.Op, request.Args), plugins);
+        Run(pipe, request => { using (Trail.Record.Do(request.Op)) return plugins.Handle(request.Op, request.Args); }, plugins);
         ui.BeginInvoke(Application.Exit);
     }
 

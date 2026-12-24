@@ -929,9 +929,14 @@ public sealed class StatusBar : Border
         _infoUntil = info ? DateTime.UtcNow.AddSeconds(8) : DateTime.MaxValue;
     }
 
+    /// <summary>The engine's error as it was last shown: it stays in its status for a while, but what is said after it stays on the bar.</summary>
+    private string? _engineError;
+
     public void Show(EngineStatus s)
     {
-        if (s.Error is { } error && _message.Text != error) Say(error);
+        string? before = _engineError;
+        _engineError = s.Error;
+        if (s.Error is { } error && error != before) Say(error);
         else if (_infoUntil < DateTime.UtcNow && _message.Foreground == Look.MutedBrush && _revealPath is null) _message.Text = "";
     }
 }

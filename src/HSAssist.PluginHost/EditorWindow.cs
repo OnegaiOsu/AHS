@@ -11,7 +11,6 @@ namespace HSAssist.PluginHost;
 /// </summary>
 internal sealed class EditorWindow : Form
 {
-    private readonly Vst3Module? _module;
     /// <summary>The window edits the live engine's instance (heard at once); it is not the window's to dispose.</summary>
     public bool Shared { get; }
     private readonly Panel _host = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
@@ -20,7 +19,10 @@ internal sealed class EditorWindow : Form
     private bool _resizing;
 
     public string Key { get; }
-    public Vst3Plugin Plugin { get; }
+    public LoadedPlugin Loaded { get; }
+    public Vst3Plugin Plugin => Loaded.Plugin;
+    /// <summary>The plug-in's number in the record.</summary>
+    public int Number => Loaded.Number;
     /// <summary>False when the window closes because its live instance went with its device (the state is not the device's any more).</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool ReportState { get; set; } = true;
@@ -37,36 +39,29 @@ internal sealed class EditorWindow : Form
     /// <summary>Set when the window closes, with the state at that moment ("" when <see cref="ReportState"/> is false).</summary>
     public event Action<EditorWindow, string>? ClosedWithState;
 
-    public EditorWindow(OpenEditorArgs args, Vst3Plugin? live = null)
+    public EditorWindow(OpenEditorArgs args, LoadedPlugin? live = null)
     {
         Key = args.Key;
         _owner = args.Owner;
         if (live is not null)
         {
-            Plugin = live;
+            Loaded = live;
             Shared = true;
-            live.Watched = true;                // its meters and analyser move while the song is stopped
-            Text = args.Title;
-            ShowInTaskbar = false;
-            MaximizeBox = false;
-            StartPosition = FormStartPosition.CenterScreen;
-            FormBorderStyle = FormBorderStyle.FixedSingle;
-            Controls.Add(_host);
-            return;
+            live.Plugin.Watched = true;         // its meters and analyser move while the song is stopped
         }
-        _module = Vst3Module.Load(PluginScanner.Binary(args.Path));
-        try
+        else
         {
-            var cls = _module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == args.ClassId)
-                      ?? throw new InvalidOperationException($"No plug-in {args.ClassId} in {Path.GetFileName(args.Path)}.");
-            Plugin = _module.CreatePlugin(cls, 44100, 512, HostOptions.Offline);
-            FreshValues.Note(Plugin, args.Path, args.ClassId);
-            if (args.State.Length > 0) Plugin.LoadState(Convert.FromBase64String(args.State));
-        }
-        catch
-        {
-            _module.Dispose();
-            throw;
+            Loaded = new LoadedPlugin(args.Path, args.ClassId, 44100, 512, HostOptions.Offline, args.Lane ?? "", args.Device ?? "");
+            try
+            {
+                FreshValues.Note(Plugin, args.Path, args.ClassId);
+                if (args.State.Length > 0) Loaded.LoadState(args.State);
+            }
+            catch
+            {
+                Loaded.Dispose();
+                throw;
+            }
         }
         Text = args.Title;
         ShowInTaskbar = false;
@@ -79,8 +74,10 @@ internal sealed class EditorWindow : Form
     /// <summary>Shows the window with the plug-in's view attached at its own size; false if it has no editor.</summary>
     public bool Open()
     {
+        using var opening = Trail.Record.Do(HostStep.OpenWindow, Number);
         _view = Plugin.CreateView();
         if (_view is null) return false;
+        Trail.Record.Window(Number, true);
         CreateControl();
         if (Hidden)
         {
@@ -107,7 +104,14 @@ internal sealed class EditorWindow : Form
         // Under every other window as well, so it takes no click.
         if (Hidden) SetWindowPos(Handle, 1, 0, 0, 0, 0, 0x0013); else Activate();
         // Some plug-ins settle their size a moment after they are shown: once more when the window has run.
-        BeginInvoke(() => { if (IsDisposed || _view is null) return; FitToView(); HostLog.Line($"editor '{Text}': settled getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}"); });
+        BeginInvoke(() =>
+        {
+            Trail.LookAtFiles(Loaded.Path);
+            if (IsDisposed || _view is null) return;
+            using var settling = Trail.Record.In(HostStep.OpenWindow, Number);
+            FitToView();
+            HostLog.Line($"editor '{Text}': settled getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}");
+        });
         return true;
     }
 
@@ -257,13 +261,8 @@ internal sealed class EditorWindow : Form
     public string StateNow()
     {
         // A live instance is the live engine's to run.
-        if (Shared)
-        {
-            Settle?.Invoke();
-            return Convert.ToBase64String(Plugin.SaveState());
-        }
-        HostOptions.TakeValues(Plugin);
-        return Convert.ToBase64String(Plugin.SaveState());
+        if (Shared) Settle?.Invoke(); else HostOptions.TakeValues(Loaded);
+        return Loaded.SaveState();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -281,12 +280,15 @@ internal sealed class EditorWindow : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         base.OnFormClosed(e);
-        _view?.Detach();
-        _view?.Dispose();
-        _view = null;
-        if (Shared) { Plugin.Watched = false; return; }
-        Plugin.Dispose();
-        _module?.Dispose();
+        using (Trail.Record.Do(HostStep.CloseWindow, Number))
+        {
+            _view?.Detach();
+            _view?.Dispose();
+            _view = null;
+        }
+        Trail.Record.Window(Number, false);
+        if (Shared) { Plugin.Watched = false; Trail.LookAtFiles(Loaded.Path); }
+        else Loaded.Dispose();
     }
 
     private System.Windows.Forms.Timer? _float;

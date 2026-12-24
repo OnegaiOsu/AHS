@@ -18,7 +18,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 {
     private sealed class Instance
     {
-        public Vst3Module? Module;
+        /// <summary>The plug-in (null: a built-in).</summary>
+        public LoadedPlugin? Loaded;
         public required LiveChainDevice Device;
         public required string Plugin;       // path|classId
         public required string AppliedState;
@@ -68,8 +69,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     internal const string MainLane = "main";
 
     /// <summary>The live instance of a lane, group or Main device (id/device), for its editor window and parameter list.</summary>
-    public Vst3Plugin? InstanceOf(string lane, string device) =>
-        _instances.TryGetValue(Key(lane, device), out var i) ? i.Device.Plugin : null;
+    public LoadedPlugin? InstanceOf(string lane, string device) =>
+        _instances.TryGetValue(Key(lane, device), out var i) ? i.Loaded : null;
 
     /// <summary>The curves the arrangement playing now has for a device.</summary>
     public IReadOnlyList<LiveCurveState> CurvesOf(string lane, string device) =>
@@ -87,13 +88,10 @@ internal sealed class LiveEngine(Control ui) : IDisposable
 
     private void Release(Instance i, bool keepState)
     {
-        if (i.Device.Plugin is { } plugin)
-        {
-            try { Releasing?.Invoke(plugin, keepState); }
-            catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"closing the window of a released plug-in failed: {e.Message}"); }
-            plugin.Dispose();
-        }
-        i.Module?.Dispose();
+        if (i.Loaded is not { } loaded) return;
+        try { Releasing?.Invoke(loaded.Plugin, keepState); }
+        catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"closing the window of a released plug-in failed: {e.Message}"); }
+        loaded.Dispose();
     }
 
     // Instances no longer in the arrangement, kept until the audio thread cannot be using them. An instance
@@ -183,7 +181,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         {
             Close();
             int at = choice.SampleRate > 0 ? choice.SampleRate : 48000;
-            _mixer = new LiveMixer(at);
+            _mixer = new LiveMixer(at) { Offline = true };
             _outputLatency = 0;
             _outputName = "offline";
             _outputChoice = choice;
@@ -592,10 +590,10 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             var now = automated.GetValueOrDefault(key) ?? [];
             string back = instance.AppliedState.Length > 0 ? instance.AppliedState : instance.Initial ?? "";
             // While its window is open what it shows stays: knobs turned there are not in the saved state yet.
-            if (instance.Automated.Except(now).Any() && instance.Device.Plugin is { Watched: false } plugin && back.Length > 0)
+            if (instance.Automated.Except(now).Any() && instance.Loaded is { Plugin.Watched: false } plugin && back.Length > 0)
             {
-                plugin.LoadState(Convert.FromBase64String(back));
-                _reloaded.Add(plugin);
+                plugin.LoadState(back);
+                _reloaded.Add(plugin.Plugin);
             }
             instance.Automated = now;
         }
@@ -711,33 +709,31 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             _instances[key] = new Instance { Device = built, Plugin = plugin, AppliedState = d.State };
             return built;
         }
-        if (_instances.TryGetValue(key, out var known) && known.Plugin == plugin && known.Device.Plugin is not null
+        if (_instances.TryGetValue(key, out var known) && known.Plugin == plugin && known.Loaded is { } held
             && (d.State.Length > 0 || known.AppliedState.Length == 0 || known.Initial is not null))
         {
             if (known.AppliedState != d.State)
             {
                 // Back to no saved state (an undo): the one it started with. One that never had that is made anew, below.
-                known.Device.Plugin!.LoadState(Convert.FromBase64String(d.State.Length > 0 ? d.State : known.Initial!));
-                _reloaded.Add(known.Device.Plugin);
+                held.LoadState(d.State.Length > 0 ? d.State : known.Initial!);
+                _reloaded.Add(held.Plugin);
                 known.AppliedState = d.State;
             }
             if (known.Device.Bypass == d.Bypass) return known.Device;
             // Bypass is the lane's choice: a new wrapper around the same instance.
             // The clock is shared, not copied: the audio thread keeps moving it until the new arrangement is in.
-            var rewrapped = new LiveChainDevice { Id = d.Id, Plugin = known.Device.Plugin, Bypass = d.Bypass, ClockCell = known.Device.ClockCell, Rest = known.Device.Rest };
+            var rewrapped = new LiveChainDevice { Id = d.Id, Plugin = held.Plugin, Number = held.Number, Bypass = d.Bypass, ClockCell = known.Device.ClockCell, Rest = known.Device.Rest };
             known.Device = rewrapped;
             return rewrapped;
         }
         if (known is not null) { _instances.Remove(key); _staleUntilSwap.Add((known, false)); }
-        var module = Vst3Module.Load(PluginScanner.Binary(d.Path));
-        var cls = module.GetClasses().FirstOrDefault(c => c.IsAudioModule && c.ClassId.ToString() == d.ClassId);
-        if (cls is null) { module.Dispose(); throw new InvalidOperationException($"No plug-in {d.ClassId} in {Path.GetFileName(d.Path)}."); }
-        var instance = module.CreatePlugin(cls, rate, LiveMixer.Chunk, PluginOptions());
+        var loaded = new LoadedPlugin(d.Path, d.ClassId, rate, LiveMixer.Chunk, PluginOptions(), lane, d.Id);
+        var instance = loaded.Plugin;
         FreshValues.Note(instance, d.Path, d.ClassId);
-        if (d.State.Length > 0) instance.LoadState(Convert.FromBase64String(d.State));
+        if (d.State.Length > 0) loaded.LoadState(d.State);
         var device = new LiveChainDevice
         {
-            Id = d.Id, Plugin = instance, Bypass = d.Bypass,
+            Id = d.Id, Plugin = instance, Number = loaded.Number, Bypass = d.Bypass,
             Rest = new() { After = DeviceRest.AfterFor(instance.TailSamples, (int)Math.Max(0, instance.LatencySamples), rate) },
         };
         // A plug-in's first process calls often set things up (allocate, build tables): they happen
@@ -745,14 +741,15 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         // Silence only: a signal would leave a tail (a reverb's) that is heard when the device is added.
         var silentL = new float[LiveMixer.Chunk];
         var silentR = new float[LiveMixer.Chunk];
-        for (int i = 0; i < 16; i++) instance.ProcessStereo(silentL, silentR, LiveMixer.Chunk, silentInput: true);
+        using (Trail.Record.Do(HostStep.WarmUp, loaded.Number))
+            for (int i = 0; i < 16; i++) instance.ProcessStereo(silentL, silentR, LiveMixer.Chunk, silentInput: true);
         if (instance.IsInstrument) instance.ResetEventSchedule();
         instance.LatencyChanged += (_, _) => LatencyChanged();
         string? initial = null;
         if (d.State.Length == 0)
-            try { initial = Convert.ToBase64String(instance.SaveState()); }
+            try { initial = loaded.SaveState(); }
             catch (Exception e) when (e is not OutOfMemoryException) { /* a plug-in without a state: nothing to go back to */ }
-        _instances[key] = new Instance { Module = module, Device = device, Plugin = plugin, AppliedState = d.State, Initial = initial };
+        _instances[key] = new Instance { Loaded = loaded, Device = device, Plugin = plugin, AppliedState = d.State, Initial = initial };
         return device;
     }
 

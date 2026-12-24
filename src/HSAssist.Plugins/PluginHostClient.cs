@@ -21,19 +21,56 @@ public sealed class PluginHostException(string message) : Exception(message);
 /// <see cref="PluginHostCrashedException"/>, and the next call starts a fresh host. Instances
 /// loaded before a crash are gone; <see cref="Generation"/> counts the hosts started.
 /// </summary>
-public sealed class PluginHostClient(string hostExe) : IDisposable
+/// <param name="records">A folder where the host keeps its record while it runs (<see cref="HostRecord"/>), so a crash can name the plug-in; null: without one.</param>
+public sealed class PluginHostClient(string hostExe, string? records = null) : IDisposable
 {
+    /// <summary>One host process, from its start to its end.</summary>
+    private sealed class Run(Process process, string? record)
+    {
+        private const int First = 8000, Last = 24000;
+        private readonly StringBuilder _first = new(), _last = new();
+        private int _stopped;
+
+        public Process Process => process;
+        public int Id { get; } = process.Id;
+        public string? Record => record;
+        /// <summary>The app ends it because it did not answer: what, and for how long.</summary>
+        public volatile string? NoAnswer;
+        /// <summary>The app ends it because it needs no host any more.</summary>
+        public volatile bool Ending;
+        /// <summary>It is crashing: Windows keeps the process for some seconds to look at it, and it answers nothing meanwhile.</summary>
+        public volatile bool Crashing;
+        /// <summary>True for the first who sees that it is gone.</summary>
+        public bool Stopped() => Interlocked.Exchange(ref _stopped, 1) == 0;
+
+        public void Wrote(string line)
+        {
+            if (HostCrash.IsEnd(line)) Crashing = true;
+            lock (_first)
+            {
+                if (_first.Length < First) { _first.AppendLine(line); return; }
+                _last.AppendLine(line);
+                if (_last.Length > Last * 2) _last.Remove(0, _last.Length - Last);
+            }
+        }
+
+        /// <summary>What it wrote to stderr: the beginning, and the end (where a crash is).</summary>
+        public string Errors { get { lock (_first) return _last.Length == 0 ? _first.ToString() : $"{_first}…{Environment.NewLine}{_last}"; } }
+    }
+
     private readonly SemaphoreSlim _start = new(1, 1);
     private readonly SemaphoreSlim _write = new(1, 1);
     private readonly ConcurrentDictionary<int, TaskCompletionSource<JsonNode?>> _pending = new();
-    private Process? _process;
+    private volatile Run? _run;
+    private Process? _process => _run?.Process;
     private NamedPipeServerStream? _pipe;
     private StreamWriter? _writer;
     private int _nextId;
     private volatile bool _connected;
     // The host answered Hello with our protocol: only then may requests other than Hello go to it.
     private volatile bool _ready;
-    private readonly object _errorsGate = new();
+    // From now on no host is started: an export or a check may still be at it for a moment as the app closes.
+    private volatile bool _disposed;
 
     public string HostExe { get; } = hostExe;
     /// <summary>How many hosts have been started (a new one after each crash).</summary>
@@ -59,13 +96,12 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             return 0;
         }
     }
-    /// <summary>The host's stderr from its last run, for a crash report.</summary>
-    public string LastErrors { get { lock (_errorsGate) return _lastErrors; } private set { lock (_errorsGate) _lastErrors = value; } }
-    private string _lastErrors = "";
     /// <summary>A message the host sent by itself: its "event" name and the rest of it.</summary>
     public event Action<string, JsonObject>? HostEvent;
     /// <summary>The host stopped (its open editors are gone).</summary>
     public event Action? HostStopped;
+    /// <summary>It went down by itself, or was ended because it did not answer: what is known of it, some moments after <see cref="HostStopped"/>.</summary>
+    public event Action<HostCrash>? HostCrashed;
 
     /// <summary>Finds the host next to this app: a pluginhost folder (copied by the server's build), or beside it.</summary>
     public static string? FindHost(string baseDirectory)
@@ -86,9 +122,6 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     /// behind it are late, not lost.
     /// </summary>
     public static TimeSpan BusyLimit { get; set; } = TimeSpan.FromMinutes(15);
-
-    /// <summary>Why the host was last stopped by the app (a request that went unanswered), for the error a caller sees.</summary>
-    public string? LastStop { get; private set; }
 
     /// <param name="autoStart">False: only the host running now (the liveness probe, Hello); never starts another.</param>
     private async Task<JsonNode?> CallAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel, bool stopWhenLate, bool autoStart)
@@ -123,7 +156,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
                     if (!stopWhenLate) throw;
                     // Busy, not stuck: the host still answers at once on its pipe thread. Wait on.
                     if (DateTime.UtcNow - started < BusyLimit && op != Ops.LiveState && await AliveAsync(generation).ConfigureAwait(false)) continue;
-                    LastStop = $"{op} went unanswered for {(DateTime.UtcNow - started).TotalSeconds:0} s";
+                    if (_run is { Crashing: false } late && Generation == generation) late.NoAnswer = $"{op} went unanswered for {(DateTime.UtcNow - started).TotalSeconds:0} s";
                     Kill();
                     throw new PluginHostCrashedException($"The plug-in host did not answer {op} within {(DateTime.UtcNow - started).TotalSeconds:0} s, so it was stopped.");
                 }
@@ -143,7 +176,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     }
 
     private PluginHostCrashedException Crashed(string op, Exception? inner) =>
-        new($"The plug-in host stopped during {op}.{ExitInfo()}{(LastStop is { } why ? $" (stopped by the app: {why})" : "")}", inner);
+        new($"The plug-in host stopped during {op}.{ExitInfo()}{(_run?.NoAnswer is { } why ? $" (stopped by the app: {why})" : "")}", inner);
 
     /// <summary>
     /// Whether the host that got a request (its <paramref name="generation"/>) still answers. Never starts a new
@@ -163,38 +196,56 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     private async Task EnsureStartedAsync(CancellationToken cancel)
     {
         if (Running) return;
+        ObjectDisposedException.ThrowIf(_disposed, this);
         await _start.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
             if (Running) return;
+            ObjectDisposedException.ThrowIf(_disposed, this);
             Kill();
+            // It is gone before its reader saw it: said here, so nobody takes the next host's windows for lost.
+            if (_run is { } before) Gone(before);
             if (!File.Exists(HostExe)) throw new FileNotFoundException("The plug-in host is missing; build src\\HSAssist.Server again.", HostExe);
-            string name = $"hsassist-plugins-{Environment.ProcessId}-{Guid.NewGuid():N}";
+            string name = $"{Named}{Environment.ProcessId}-{Guid.NewGuid():N}";
             var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
-            var errors = new StringBuilder();
-            var process = Process.Start(new ProcessStartInfo(HostExe, $"--pipe {name} --parent {Environment.ProcessId}")
+            var start = new ProcessStartInfo(HostExe)
             {
+                ArgumentList = { "--pipe", name, "--parent", $"{Environment.ProcessId}" },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,
                 RedirectStandardOutput = true,         // plug-ins log to stdout; kept out of the app's console
                 WorkingDirectory = Path.GetDirectoryName(HostExe)!,
-            }) ?? throw new PluginHostCrashedException("The plug-in host did not start.");
-            LastErrors = "";
-            process.ErrorDataReceived += (_, e) => { if (e.Data is not null) lock (errors) { if (errors.Length < 8000) errors.AppendLine(e.Data); LastErrors = errors.ToString(); } };
+            };
+            string? record = null;
+            if (records is not null)
+            {
+                Directory.CreateDirectory(records);
+                Tidy();
+                start.ArgumentList.Add("--record");
+                start.ArgumentList.Add(record = Path.Combine(records, $"{name}{HostRecord.Extension}"));
+            }
+            var process = Process.Start(start) ?? throw new PluginHostCrashedException("The plug-in host did not start.");
+            var run = new Run(process, record);
+            process.ErrorDataReceived += (_, e) => { if (e.Data is not null) run.Wrote(e.Data); };
             process.BeginErrorReadLine();
             process.OutputDataReceived += (_, _) => { };
             process.BeginOutputReadLine();
-            _process = process;
+            _run = run;
             _pipe = pipe;
             Generation++;
+            if (_disposed) { Kill(); throw new ObjectDisposedException(nameof(PluginHostClient)); }      // closed just before it was there to be ended
             using (var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel))
             {
                 limit.CancelAfter(TimeSpan.FromSeconds(15));
                 try { await pipe.WaitForConnectionAsync(limit.Token).ConfigureAwait(false); }
-                catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+                catch (OperationCanceledException)
                 {
+                    bool given = cancel.IsCancellationRequested;
+                    if (!given) run.NoAnswer = "it did not connect within 15 s";
                     Kill();
+                    Gone(run);
+                    if (given) throw;
                     throw new PluginHostCrashedException("The plug-in host did not connect within 15 s.");
                 }
             }
@@ -202,7 +253,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             _writer = new StreamWriter(pipe, utf8, 1 << 16, leaveOpen: true) { NewLine = "\n" };
             var reader = new StreamReader(pipe, utf8, false, 1 << 16, leaveOpen: true);
             _connected = true;
-            _ = Task.Run(() => ReadLoop(reader, process));
+            _ = Task.Run(() => ReadLoop(reader, run));
             // Both sides must speak the same protocol, before any other caller's request goes out (they wait on _start).
             var node = await CallAsync(Ops.Hello, null, TimeSpan.FromSeconds(15), cancel, stopWhenLate: false, autoStart: false).ConfigureAwait(false);
             var hello = node.Deserialize<HelloResult>(Protocol.Json) ?? throw new PluginHostCrashedException("The plug-in host's answer to hello was empty.");
@@ -215,6 +266,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
         }
         catch (TimeoutException)
         {
+            if (_run is { } silent) silent.NoAnswer = "it did not answer hello within 15 s";
             Kill();
             throw new PluginHostCrashedException("The plug-in host did not answer hello within 15 s.");
         }
@@ -224,7 +276,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
         }
     }
 
-    private async Task ReadLoop(StreamReader reader, Process process)
+    private async Task ReadLoop(StreamReader reader, Run run)
     {
         try
         {
@@ -238,7 +290,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
                 if (message["event"] is { } name)
                 {
                     try { HostEvent?.Invoke(name.GetValueKind() == JsonValueKind.String ? (string?)name ?? "" : "", message); }
-                    catch (Exception e) { lock (_errorsGate) _lastErrors += $"\nEvent handler failed: {e.Message}"; }
+                    catch (Exception e) { run.Wrote($"The app failed on {name}: {e.Message}"); }
                     continue;
                 }
                 try
@@ -252,18 +304,81 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { /* the host went */ }
-        catch (Exception e) { lock (_errorsGate) _lastErrors += $"\nThe pipe reader failed: {e.Message}"; }
+        catch (Exception e) { run.Wrote($"The pipe reader failed: {e.Message}"); }
         finally
         {
             // Whatever ended the reader, the callers waiting on this host hear it (they would otherwise wait out the busy limit).
-            if (ReferenceEquals(process, _process))
+            if (ReferenceEquals(run, _run))
             {
                 _connected = false;
                 _ready = false;
                 foreach (var waiting in _pending.Values) waiting.TrySetException(Crashed("a request", null));
-                try { HostStopped?.Invoke(); } catch (Exception) { /* a handler's own failure */ }
             }
+            Gone(run);
         }
+    }
+
+    /// <summary>A host is gone: said once, however many notice; when it was not to be, what is known of it follows.</summary>
+    private void Gone(Run run)
+    {
+        if (!run.Stopped()) return;
+        var at = DateTime.UtcNow;
+        bool meant = run.Ending;
+        try { HostStopped?.Invoke(); } catch (Exception) { /* a handler's own failure */ }
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                int? code = await Exit(run).ConfigureAwait(false);
+                if (!meant && HostCrashed is { } told && Examine(run, at, code) is { } crash) told(crash);
+            }
+            catch (Exception) { /* a handler's own failure */ }
+            finally { Remove(run.Record); }
+        });
+    }
+
+    /// <summary>Waits until a host has ended and all it wrote has come (null: it is not known how it ended).</summary>
+    private static async Task<int?> Exit(Run run)
+    {
+        try
+        {
+            // A program that a plug-in started may hold its end of the pipe open for longer.
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            try { await run.Process.WaitForExitAsync(limit.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { /* what there is */ }
+            return run.Process.HasExited ? run.Process.ExitCode : null;
+        }
+        catch (InvalidOperationException) { return null; }       // let go of meanwhile
+    }
+
+    /// <summary>What a host that went down has left: its record, what it wrote at the end, and what Windows says about it. Null: it ended as it should.</summary>
+    private static HostCrash? Examine(Run run, DateTime at, int? code)
+    {
+        var record = run.Record is { } file ? HostRecord.Read(file) : null;
+        if (record is { Ended: true } && code is null or 0) return null;
+        // Windows writes down the ones that crashed (their exit codes are negative), not one that was ended or ended itself.
+        var windows = run.NoAnswer is null && code < 0 ? WindowsCrash.Of(run.Id, TimeSpan.FromSeconds(3)) : null;
+        return new(at, code, run.NoAnswer, run.Errors, windows, record);
+    }
+
+    /// <summary>The name of a host's pipe and record: which app it belongs to, and one of its own.</summary>
+    private const string Named = "hsassist-plugins-";
+
+    /// <summary>Clears away the records of hosts whose app went down before them (it would have read them).</summary>
+    private void Tidy()
+    {
+        foreach (string old in Directory.EnumerateFiles(records!, $"{Named}*{HostRecord.Extension}"))
+        {
+            if (!int.TryParse(Path.GetFileName(old)[Named.Length..].Split('-')[0], out int app) || app == Environment.ProcessId) continue;
+            try { using var alive = Process.GetProcessById(app); }
+            catch (ArgumentException) { Remove(old); }
+        }
+    }
+
+    private static void Remove(string? record)
+    {
+        try { if (record is not null) File.Delete(record); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* cleared away another time */ }
     }
 
     private string ExitInfo()
@@ -289,6 +404,12 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     {
         _connected = false;
         _ready = false;
+        var run = _run;
+        bool runs = false;
+        try { runs = run is { Process.HasExited: false }; }
+        catch (InvalidOperationException) { /* let go of already */ }
+        // It would go on, and it answered: ended because it is not needed any more, which is no crash. Known before its pipe goes.
+        if (runs && run is { NoAnswer: null, Crashing: false }) run.Ending = true;
         // The writer goes under the write gate, so a request being written never sees it disposed under it (bounded:
         // a write stuck on a broken pipe does not keep the host from being stopped).
         bool gate = _write.Wait(TimeSpan.FromSeconds(2));
@@ -300,12 +421,14 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
         finally { if (gate) _write.Release(); }
         try { _pipe?.Dispose(); } catch (IOException) { /* same */ }
         _pipe = null;
-        try { if (_process is { HasExited: false }) { _process.Kill(); _process.WaitForExit(2000); } }
+        try { if (runs) { run!.Process.Kill(); run.Process.WaitForExit(2000); } }
         catch (InvalidOperationException) { /* already gone */ }
     }
 
     public void Dispose()
     {
+        _disposed = true;
+        if (_run is { } run) run.Ending = true;
         try
         {
             if (Running && _write.Wait(500))
@@ -323,6 +446,7 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
         {
             // Always: never leave a host process behind.
             Kill();
+            Remove(_run?.Record);
             _process?.Dispose();
         }
     }
