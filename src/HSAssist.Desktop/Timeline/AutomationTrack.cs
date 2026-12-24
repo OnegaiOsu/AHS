@@ -70,7 +70,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     private int _drag = -1;
     private bool _drawing;
     /// <summary>A drag of points: the curve as it was, which of them move, where the hand is and where it has brought them (Shift: slower).</summary>
-    private (List<AutomationPoint> Points, HashSet<int> Moved, Point Hand, Point Start, Point Now, bool New)? _move;
+    private (List<AutomationPoint> Points, HashSet<int> Moved, bool Picked, Point Hand, Point Start, Point Now, bool New)? _move;
     /// <summary>Ctrl+drag over empty space: the range selected, in pixels.</summary>
     private (double From, double To)? _band;
     /// <summary>The point under the pointer or in the hand, whose value shows beside it.</summary>
@@ -308,7 +308,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         e.Handled = true;
         if (props.IsRightButtonPressed)
         {
-            Menu(points, hit, min, max).Open(this);
+            Menu(points, hit).Open(this);
             return;
         }
         if (!props.IsLeftButtonPressed) return;
@@ -345,7 +345,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             _pressed = clicks == 1 ? at : null;
             // One of several selected points takes them all along; any other moves alone.
             var spot = Spot(points[hit], min, max);
-            _move = (points, Picked(points) is { } all && all.Contains(hit) ? all : [hit], at, spot, spot, false);
+            var all = Picked(points);
+            _move = (points, all.Contains(hit) ? all : [hit], all.Contains(hit), at, spot, spot, false);
             return;
         }
         if (pick) { _band = (at.X, at.X); return; }
@@ -359,22 +360,19 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         _drag = insert;
         _drawing = draw;
         _dragFile = loaded;
-        _move = (points, [insert], at, at, at, true);
+        _move = (points, [insert], false, at, at, at, true);
         _label = points[insert];
         Save(points);
     }
-
-    /// <summary>A whole curve copied (any lane, any parameter): its points and the range its values were in.</summary>
-    private static (List<AutomationPoint> Points, double Min, double Max, string What)? _copied;
 
     /// <summary>What the lane's head adds to this menu: its clears.</summary>
     public Func<IEnumerable<Control>>? More { get; set; }
 
     /// <summary>
-    /// Right-click: on a point, type its value or delete it; anywhere, copy this curve or paste the copied one over it
-    /// (values carried across ranges), and clear envelopes.
+    /// Right-click: on a point, type its value or delete it; anywhere, copy this curve or paste what was copied (see
+    /// <see cref="Paste"/>), and clear envelopes.
     /// </summary>
-    internal ContextMenu Menu(List<AutomationPoint> points, int hit, double min, double max)
+    internal ContextMenu Menu(List<AutomationPoint> points, int hit)
     {
         var items = new List<Control>();
         if (hit >= 0)
@@ -392,19 +390,128 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             hold.Click += (_, _) => Save([.. Curve(AutomationFile.Shared(FilePath)).Points.Select(x => x == point ? x with { Hold = !x.Hold } : x)]);
             items.AddRange([edit, hold, delete, new Separator()]);
         }
-        string what = target.DeviceKey ?? target.Parameter.ToString();
-        var copy = new MenuItem { Header = $"Copy this curve ({points.Count} points)", IsEnabled = points.Count > 0 };
-        copy.Click += (_, _) => _copied = ([.. points], min, max, $"{studio.NameOf(lane)} {what}");
-        var paste = new MenuItem { Header = _copied is { } c ? $"Paste {c.What} here" : "Paste a curve here", IsEnabled = _copied is not null };
-        paste.Click += (_, _) =>
-        {
-            if (_copied is not { } from) return;
-            double Map(double v) => max - min < 1e-12 || from.Max - from.Min < 1e-12 ? v : min + (v - from.Min) / (from.Max - from.Min) * (max - min);
-            Save([.. from.Points.Select(pt => pt with { Value = Math.Clamp(Map(pt.Value), min, max) })]);
-        };
+        var copy = new MenuItem { Header = $"Copy this curve ({Count(points.Count)})", IsEnabled = points.Count > 0 };
+        copy.Click += (_, _) => studio.Say(CopyCurve(), info: true);
+        // Names as text: an underscore in one is no access key.
+        var paste = new MenuItem { Header = new TextBlock { Text = PasteText, FontSize = Drawn.Small }, IsEnabled = CopiedLast.Curves is not null };
+        paste.Click += (_, _) => studio.Say(PasteAsked?.Invoke() ?? "", info: true);
         items.AddRange([copy, paste]);
         if (More?.Invoke().ToList() is { Count: > 0 } more) { items.Add(new Separator()); items.AddRange(more); }
         return new ContextMenu { Classes = { "compact" }, ItemsSource = items };
+    }
+
+    // ---- Copy and paste ---------------------------------------------------------------------------
+
+    /// <summary>What was copied is to be pasted on this track: the timeline does it, and says what happened.</summary>
+    public Func<string>? PasteAsked { get; init; }
+
+    private static string PasteText => CopiedLast.Curves switch
+    {
+        null => "Paste a curve here",
+        { What: CopyOf.Points, Copy: var points } => $"Paste {Count(points.Curves[0].Piece.Own.Count())} at the playhead",
+        { What: CopyOf.Track, Name: var track } => $"Paste all automation of {track}",
+        { Name: var curve } => $"Paste {curve} here",
+    };
+
+    private static string Count(int points) => $"{points} point{(points == 1 ? "" : "s")}";
+
+    /// <summary>The curve's name: "Kick Volume", "Kick Pro-Q 3: Band 1 Gain".</summary>
+    private string NameOf(AutomationFile file) => $"{studio.NameOf(lane)} {ControlName(file)}";
+    private string ControlName(AutomationFile file) => target.DeviceKey is not { } key ? target.Parameter.ToString()
+        : file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(key)?.Label ?? target.Knobs.GetValueOrDefault(key)?.Label ?? key;
+
+    private void Copy(CopyOf what, AutomationFile file, CurvePiece piece)
+    {
+        var p = studio.Project!;
+        var (_, step, _, _, standing) = Curve(file);
+        var curve = AutomationCopy.Curve(Chains.Read(p).Of(lane), target.DeviceKey is null ? target.Parameter : null, target.DeviceKey, piece, step, ControlName(file), standing);
+        CopiedLast.Put(what, new AutomationCopy(p.OutDir, lane, [curve]), NameOf(file));
+    }
+
+    /// <summary>The whole curve copied, for the same place on another one.</summary>
+    internal string CopyCurve()
+    {
+        if (studio.Project is null || !target.Shows) return "No curve is shown.";
+        var file = AutomationFile.Shared(FilePath);
+        var points = Curve(file).Points;
+        if (points.Count == 0) return $"{NameOf(file)} has no automation.";
+        Copy(CopyOf.Curve, file, new CurvePiece(points, 0));
+        return $"Copied {NameOf(file)} ({Count(points.Count)}).";
+    }
+
+    /// <summary>The selected points as a piece of the curve, and where they begin. Null: none is selected on the curve that is shown.</summary>
+    private (CurvePiece Piece, double Start)? PickedPiece(AutomationFile file)
+    {
+        if (studio.Project is null || !target.Shows || _drag >= 0) return null;
+        var points = Curve(file).Points;
+        var picked = Picked(points);
+        return picked.Count == 0 ? null : (CurvePieces.Of(points, picked, editing.CellAt(points[picked.Max()].Time)), points[picked.Min()].Time);
+    }
+
+    /// <summary>The selected points copied. Null when none is, as for the two below.</summary>
+    internal string? CopyPicked()
+    {
+        var file = AutomationFile.Shared(FilePath);
+        if (PickedPiece(file) is not { Piece: var piece }) return null;
+        Copy(CopyOf.Points, file, piece);
+        return $"Copied {Count(piece.Own.Count())}.";
+    }
+
+    internal string? CutPicked() => CopyPicked() is null ? null : $"Cut {Count(DeletePicked())}.";
+
+    /// <summary>The selected points once more, right after themselves.</summary>
+    internal string? DuplicatePicked()
+    {
+        if (PickedPiece(AutomationFile.Shared(FilePath)) is not var (piece, start)) return null;
+        return $"Duplicated {Count(PutIn(piece, start + piece.Next(editing.CellAt(start))))}.";
+    }
+
+    /// <summary>A piece put into the curve at a time, its points selected: one step. How many points it has.</summary>
+    private int PutIn(CurvePiece piece, double at, double? step = null)
+    {
+        var (points, _, _, _, standing) = Curve(AutomationFile.Load(FilePath));
+        studio.History.Commit();
+        Save(CurvePieces.Put(points, standing, piece, at), step);
+        HashSet<AutomationPoint> own = [.. piece.Own.Select(x => x with { Time = at + x.Time })];
+        Pick(own);
+        return own.Count;
+    }
+
+    /// <summary>
+    /// Copied points go into the curve at <paramref name="playhead"/> (on the grid); a copied curve takes the place of the whole one.
+    /// From a control with another range they keep their shape. One step.
+    /// </summary>
+    internal string Paste(CopiedLast.Automation copied, double playhead)
+    {
+        if (studio.Project is not { } p || !target.Shows || _drag >= 0) return "";
+        var file = AutomationFile.Load(FilePath);
+        var (points, _, min, max, _) = Curve(file);
+        var from = copied.Copy.Curves[0];
+        var piece = from.ScaledTo(min, max);
+        // A curve is rounded as it was where it comes from, unless that means something else here.
+        int steps = target.DeviceKey is { } key ? target.Knobs.GetValueOrDefault(key)?.Steps ?? 0 : 0;
+        double? step = from.Mixer != (target.DeviceKey is null ? target.Parameter : null) ? null : steps > 0 ? AutomationFile.StepFor(steps) : from.Step;
+        if (copied.What == CopyOf.Points)
+        {
+            int put = PutIn(piece, Math.Max(0, editing.SnapTime(playhead)), points.Count > 0 || target.Steps.ContainsKey(target.Id) ? null : step);
+            return $"Pasted {Count(put)} on {NameOf(file)}.";
+        }
+        studio.History.Commit();
+        editing.PickedPoints = null;
+        // A hand on the control overrode the curve that goes, not this one.
+        if (points.Count > 0) AutomationEndpoints.SetOverride(p, target.DeviceKey is { } own ? AutomationFile.DeviceKeyOf(lane, own) : AutomationFile.KeyOf(lane, target.Parameter), false);
+        Save([.. piece.Points], step);
+        return $"Pasted {copied.Name} onto {NameOf(file)}.";
+    }
+
+    /// <summary>These points are what the keys are for now: nothing else stays selected.</summary>
+    private void Pick(HashSet<AutomationPoint> points)
+    {
+        editing.Select(null, null);
+        studio.Midi.Selected = null;
+        editing.SelectedLane = lane;
+        editing.PickedPoints = new PointPick(lane, target.Id, points);
+        InvalidateVisual();
     }
 
     private Osu.Effects.NativeDevices.NativeParameter? Native => AutomationMenu.NativeOf(Chains.Read(studio.Project!).Of(lane), target.DeviceKey);
@@ -494,7 +601,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         // As in Live: points move between their neighbours and never past them, so points sharing a
         // time (a vertical step) keep their order instead of swapping on every move.
         var next = PointEdits.Move(m.Points, m.Moved, time - held.Time, wanted - held.Value, min, max, view.Duration);
-        if (m.Moved.Count > 1) editing.PickedPoints = new PointPick(lane, target.Id, [.. m.Moved.Select(i => next[i])]);
+        if (m.Picked) editing.PickedPoints = new PointPick(lane, target.Id, [.. m.Moved.Select(i => next[i])]);
         _label = next[_drag];
         Save(next);
         PointHeld?.Invoke(_dragFile!, next[_drag].Time);
@@ -513,13 +620,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             _band = null;
             var there = PointEdits.Between(Curve(AutomationFile.Shared(FilePath)).Points, view.Time(band.From), view.Time(band.To));
             if (Math.Abs(band.To - band.From) < 4 || there.Count == 0) { editing.PickedPoints = null; InvalidateVisual(); return; }
-            // The points are what the keys are for now: nothing else stays selected.
-            editing.Select(null, null);
-            studio.Midi.Selected = null;
-            editing.SelectedLane = lane;
-            editing.PickedPoints = new PointPick(lane, target.Id, there);
+            Pick(there);
             studio.Say($"{there.Count} automation point{(there.Count == 1 ? "" : "s")} selected.", info: true);
-            InvalidateVisual();
             return;
         }
         if (_pressed is null || _drag < 0) { EndDrag(); return; }

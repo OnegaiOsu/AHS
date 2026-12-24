@@ -11,7 +11,7 @@ public sealed class SettingsKeeperTests : IDisposable
     private static readonly TimeSpan Long = TimeSpan.FromSeconds(10);
 
     public SettingsKeeperTests() => Directory.CreateDirectory(_folder);
-    public void Dispose() => Directory.Delete(_folder, recursive: true);
+    public void Dispose() { _keeper.Flush(Long); Directory.Delete(_folder, recursive: true); }
 
     private string Chains(string project) => Path.Combine(_folder, project, ChainFile.DefaultName);
     private static ChainDevice Device(string id, string classId = "c") => new(id, @"C:\plug.vst3", classId, "Plug", "", "AAAA");

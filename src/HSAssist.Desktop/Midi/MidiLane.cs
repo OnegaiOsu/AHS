@@ -210,33 +210,17 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                     store.Checkpoint();
                     store.SetClip(trackId, now with { Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim() });
                 }),
-                Item("Duplicate", new KeyGesture(Avalonia.Input.Key.D, KeyModifiers.Control), () => studio.Say(Duplicate(store, track, clip), info: true)),
+                Item("Duplicate", new KeyGesture(Avalonia.Input.Key.D, KeyModifiers.Control), () => studio.Say(Duplicate(store, trackId, clip.Id), info: true)),
                 Item("Delete", new KeyGesture(Avalonia.Input.Key.Delete), () => { store.Checkpoint(); store.SetClips(trackId, [.. (store.Track(trackId)?.Clips ?? []).Where(x => x.Id != clip.Id)]); }),
             },
         };
     }
 
-    /// <summary>The clip once more, right after itself.</summary>
-    private static string Duplicate(MidiStore store, MidiTrack track, MidiClip clip)
-    {
-        var copy = clip with { Id = MidiStore.NewId(track), Start = clip.Start + clip.Length };
-        store.Checkpoint();
-        store.SetClips(track.Id, MidiStore.Place(track, copy));
-        store.Selected = (track.Id, copy.Id);
-        return "Clip duplicated.";
-    }
+    private static string Duplicate(MidiStore store, string track, string clip) => $"Clip duplicated{Editing.AutomationNote(store.DuplicateClip(track, clip), " with")}.";
 
     // ---- Keys on the selected clip: Ctrl+C/X/V/D, Delete, Ctrl+E ------------------------------
 
     private static MidiClip? _clipboard;
-
-    /// <summary>One cell of the grid in use at a time, in seconds.</summary>
-    private static double CellOf(HSAssist.Core.Beats.BeatGrid grid, Editing editing, double at)
-    {
-        int division = Math.Max(1, editing.Division(grid));
-        double beat = grid.BeatPosition(at);
-        return grid.TimeAt(beat + 1.0 / division) - grid.TimeAt(beat);
-    }
 
     public static string? Key(MidiStore store, Editing editing, KeyEventArgs e, double startPoint)
     {
@@ -244,12 +228,13 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var clip = store.SelectedClip is { } c && store.Selected?.Track == trackId ? c : null;
         void Edit(List<MidiClip> clips) { store.Checkpoint(); store.SetClips(trackId, clips); }
+        static void Copy(MidiClip copied) { _clipboard = copied; CopiedLast.PutOther(); }
         switch (e.Key)
         {
-            case Avalonia.Input.Key.C when ctrl && clip is not null: _clipboard = clip; return "Clip copied.";
-            case Avalonia.Input.Key.X when ctrl && clip is not null: _clipboard = clip; Edit([.. track.Clips!.Where(x => x.Id != clip.Id)]); return "Clip cut.";
+            case Avalonia.Input.Key.C when ctrl && clip is not null: Copy(clip); return "Clip copied.";
+            case Avalonia.Input.Key.X when ctrl && clip is not null: Copy(clip); Edit([.. track.Clips!.Where(x => x.Id != clip.Id)]); return "Clip cut.";
             case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back when clip is not null: Edit([.. track.Clips!.Where(x => x.Id != clip.Id)]); return "";
-            case Avalonia.Input.Key.D when ctrl && clip is not null: return Duplicate(store, track, clip);
+            case Avalonia.Input.Key.D when ctrl && clip is not null: return Duplicate(store, trackId, clip.Id);
             case Avalonia.Input.Key.V when ctrl && _clipboard is not null:
             {
                 var copy = _clipboard with { Id = MidiStore.NewId(track), Start = Math.Max(0, editing.SnapTime(startPoint)) };
@@ -261,7 +246,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
             case Avalonia.Input.Key.Left or Avalonia.Input.Key.Right when clip is not null && e.KeyModifiers.HasFlag(KeyModifiers.Alt):
             {
                 int dir = e.Key == Avalonia.Input.Key.Right ? 1 : -1;
-                double step = ctrl && store.Grid is { } grid ? CellOf(grid, editing, clip.Start)
+                double step = ctrl ? editing.CellAt(clip.Start)
                             : e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.001 : 0.005;
                 var moved = clip with { Start = Math.Max(0, clip.Start + dir * step) };
                 Edit(MidiStore.Place(track, moved));

@@ -329,6 +329,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             Overlay = true,
             PointHeld = (file, time) => { if (target.DeviceKey is null) Links.Hold(AutomationFile.KeyOf(lane, target.Parameter), file, time); },
             PointLeft = Links.LetGo,
+            PasteAsked = () => PasteAutomation(lane),
         };
         _automationHeads[lane] = new AutomationHead(_studio, this, lane, target, overlay);
         return (head(), new Panel { Children = { track, overlay } });
@@ -740,6 +741,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             {
                 Item("Rename…", () => _ = Rename(lane)),
                 Item("Duplicate", () => { if (_studio.Midi.Duplicate(track.Id) is { } copy) { Editing.SelectedLane = Midi.MidiStore.LaneOf(copy.Id); _studio.Changed(); Rebuild(); } }),
+                CopyItem(lane), PasteItem(lane),
                 DeleteItem(lane),
             }.Concat(GroupItems(lane)).ToArray(),
         };
@@ -822,6 +824,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             {
                 Item("Show devices", () => { Editing.SelectedLane = MainTrack.Id; Editing.AskDetail(true); }),
                 Item(Editing.AutomationShown.Contains(MainTrack.Id) ? "Hide automation" : "Show automation", () => { Editing.SelectedLane = MainTrack.Id; ToggleAutomation(MainTrack.Id); }),
+                CopyItem(MainTrack.Id), PasteItem(MainTrack.Id),
             },
         };
         return head;
@@ -875,11 +878,17 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// </summary>
     public void ShowDeviceAutomation(string lane, string deviceKey, AutomationTarget.Knob? knob = null)
     {
-        Editing.AutomationShown.Add(lane);
         var target = TargetOf(lane);
         if (knob is not null) target.Knobs[deviceKey] = knob;
         target.DeviceKey = deviceKey;
-        target.AutomatedOnly = false;
+        ShowTarget(lane);
+    }
+
+    /// <summary>Opens a lane's automation on what its target is.</summary>
+    private void ShowTarget(string lane)
+    {
+        Editing.AutomationShown.Add(lane);
+        TargetOf(lane).AutomatedOnly = false;
         // A track in a folded group has no row to show it on.
         if (_studio.Project is { } p && HSAssist.Server.TrackGroups.Of(HSAssist.Server.TrackGroups.Load(p), lane) is { Folded: true } folded)
         {
@@ -888,6 +897,72 @@ public sealed class TimelinePanel : Grid, IDisposable
         }
         Rebuild();
         Dispatcher.UIThread.Post(() => _rows.FirstOrDefault(r => string.Equals(r.Key, lane, StringComparison.OrdinalIgnoreCase) && !r.Pinned)?.Head.BringIntoView(), DispatcherPriority.Loaded);
+    }
+
+    // ---- Copying automation from track to track ------------------------------------------------
+
+    private bool TakesAutomation(string? track) => track is not null && _studio.Project is { } p
+        && (track == MainTrack.Id || p.Instruments.Contains(track, StringComparer.OrdinalIgnoreCase) || Midi.MidiStore.TrackOf(track) is { } midi && _studio.Midi.Track(midi) is not null);
+
+    private MenuItem CopyItem(string track)
+    {
+        var item = Item("Copy all automation", () => Say(CopyAutomation(track)));
+        item.AttachedToVisualTree += (_, _) => item.IsEnabled = _studio.Project is { } p && AutomationMenu.Devices(AutomationEndpoints.Read(p), Chains.Read(p).Of(track), track).Any(d => d.Automated);
+        return item;
+    }
+
+    private MenuItem PasteItem(string track)
+    {
+        var item = Item("Paste automation", () => Say(PasteAutomation(track)));
+        item.AttachedToVisualTree += (_, _) => item.IsEnabled = CopiedLast.Curves is not null;
+        return item;
+    }
+
+    /// <summary>Every curve of a track copied.</summary>
+    private string CopyAutomation(string track)
+    {
+        if (_studio.Project is not { } p) return "";
+        var copy = AutomationCopy.Whole(p.OutDir, AutomationEndpoints.Read(p), Chains.Read(p).Of(track), track);
+        if (copy.Curves.Count == 0) return $"{_studio.NameOf(track)} has no automation.";
+        CopiedLast.Put(CopyOf.Track, copy, _studio.NameOf(track));
+        return $"Copied{Editing.AutomationNote(copy.Curves.Count, "")} of {_studio.NameOf(track)}.";
+    }
+
+    /// <summary>
+    /// The copied automation onto a track, as one undo step: all of a track's curves each onto its own control there; points (at the
+    /// playhead) or one curve onto the curve that is shown, or, on a track that shows none, onto the control they are of, which then shows.
+    /// </summary>
+    private string PasteAutomation(string? track)
+    {
+        if (_studio.Project is not { } p || CopiedLast.Curves is not { } copied) return "No automation copied.";
+        if (track is null || !TakesAutomation(track)) return "Select a track first.";
+        if (copied.What == CopyOf.Track)
+        {
+            var done = PasteResult.Nothing;
+            _studio.History.Commit();
+            if (AutomationEndpoints.Change(p, file => (done = copied.Copy.PasteWhole(file, p.OutDir, track, Chains.Read(p).Of(track))).Curves > 0))
+            {
+                Editing.PickedPoints = null;
+                _studio.Changed();
+                Rebuild();
+            }
+            return $"{(done.Curves > 0 ? $"Pasted{Editing.AutomationNote(done.Curves, "")} onto {_studio.NameOf(track)}" : "Nothing pasted")}.{done.Note(_studio.NameOf(track))}";
+        }
+        Editing.SelectedLane = track;
+        if (!_curves.ContainsKey(track) || !TargetOf(track).Shows)
+        {
+            var curve = copied.Copy.Curves[0];
+            if (curve.Mixer is { } mixer)
+            {
+                TargetOf(track).Parameter = mixer;
+                TargetOf(track).DeviceKey = null;
+                ShowTarget(track);
+            }
+            else if (copied.Copy.KeyOn(curve, p.OutDir, track, Chains.Read(p).Of(track)) is { } key)
+                ShowDeviceAutomation(track, key, new(curve.Label, _studio.StandsAt(track, key) ?? curve.Default, 0) { Drawn = true });
+            else return $"Nothing pasted.{new PasteResult(0, [curve.Label]).Note(_studio.NameOf(track))}";
+        }
+        return _curves.GetValueOrDefault(track)?.Paste(copied, _cursor()) ?? "";
     }
 
     private AutomationTarget TargetOf(string lane) => _automation.TryGetValue(lane, out var target) ? target : _automation[lane] = new AutomationTarget();
@@ -1253,6 +1328,7 @@ public sealed class TimelinePanel : Grid, IDisposable
                 Item("Rename…", () => _ = Rename(lane.Id)),
                 Item("Sample…", () => _ = PickSample(lane.Id)),
                 Item("Duplicate", () => Run(p2 => { string copy = p2.DuplicateInstrument(lane.Id); HSAssist.Server.LaneCopy.Copy(p2, lane.Id, copy); Editing.SelectedLane = copy; })),
+                CopyItem(lane.Id), PasteItem(lane.Id),
                 DeleteItem(lane.Id),
             }.Concat(GroupItems(lane.Id)).ToArray(),
         };
@@ -1770,12 +1846,10 @@ public sealed class TimelinePanel : Grid, IDisposable
     public bool Key(KeyEventArgs e)
     {
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
-        // Automation points selected: Delete takes them, never what else is selected.
-        if (e.Key is Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back && Editing.PickedPoints is { } picked && _curves.GetValueOrDefault(picked.Lane)?.DeletePicked() is > 0 and var gone)
-        {
-            Say($"Deleted {gone} automation point{(gone == 1 ? "" : "s")}.");
-            return true;
-        }
+        // Automation points selected: the editing keys are for them, never for what else is selected.
+        if (Editing.PickedPoints is { } picked && _curves.GetValueOrDefault(picked.Lane) is { } points && PointsKey(points, e.Key, ctrl) is { } done) { Say(done); return true; }
+        // The last thing copied was automation: that is what is pasted.
+        if (ctrl && e.Key == Avalonia.Input.Key.V && CopiedLast.IsAutomation) { Say(PasteAutomation(Editing.SelectedLane)); return true; }
         // A MIDI track selected: its selected clip takes the editing keys.
         if (Editing.Selection is null && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
         if (_braceFocus && e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right or Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
@@ -1798,6 +1872,9 @@ public sealed class TimelinePanel : Grid, IDisposable
             case Avalonia.Input.Key.W when !ctrl: _view.Fit(); return true;
             case Avalonia.Input.Key.H when !ctrl: FitHeights(); return true;
             case Avalonia.Input.Key.F when !ctrl: _view.Follow = !_view.Follow; Say($"Follow {(_view.Follow ? "on" : "off")}"); return true;
+            // Nothing selected on a track that shows a curve: the whole curve.
+            case Avalonia.Input.Key.C when ctrl && Editing.Selection is null && ShownCurve() is { } whole: Say(whole.CopyCurve()); return true;
+            case Avalonia.Input.Key.X when ctrl && Editing.Selection is null && ShownCurve() is not null: Say("Select automation points first: Ctrl+drag over them."); return true;
             case Avalonia.Input.Key.C when ctrl: Say(Editing.Copy()); return true;
             case Avalonia.Input.Key.X when ctrl: Say(Editing.Cut()); return true;
             case Avalonia.Input.Key.V when ctrl: Say(Editing.Paste(_cursor())); return true;
@@ -1857,6 +1934,19 @@ public sealed class TimelinePanel : Grid, IDisposable
         }
         return false;
     }
+
+    /// <summary>What an editing key does with the selected automation points; null: it is another key, or none of them is on the curve that shows.</summary>
+    private static string? PointsKey(AutomationTrack points, Avalonia.Input.Key key, bool ctrl) => key switch
+    {
+        Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back => points.DeletePicked() is > 0 and var gone ? $"Deleted {gone} automation point{(gone == 1 ? "" : "s")}." : null,
+        Avalonia.Input.Key.C when ctrl => points.CopyPicked(),
+        Avalonia.Input.Key.X when ctrl => points.CutPicked(),
+        Avalonia.Input.Key.D when ctrl => points.DuplicatePicked(),
+        _ => null,
+    };
+
+    /// <summary>The curve the selected track shows.</summary>
+    private AutomationTrack? ShownCurve() => Editing.SelectedLane is { } lane && _curves.GetValueOrDefault(lane) is { } curve && TargetOf(lane).Shows ? curve : null;
 
     /// <summary>Ctrl+T: pick the new lane's sound type (or another sound, by name).</summary>
     private async Task NewLane()

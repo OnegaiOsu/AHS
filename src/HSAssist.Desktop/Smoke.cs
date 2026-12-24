@@ -1673,7 +1673,7 @@ public static class Smoke
                 menu.Close();
                 var track = timeline.CurveOf(lane)!;
                 var points = Now().Devices[lane][key].Points.ToList();
-                menu = track.Menu(points, 1, 0, 1);
+                menu = track.Menu(points, 1);
                 menu.Placement = Avalonia.Controls.PlacementMode.Center;
                 menu.Open(track);
                 await Settle(500);

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using HSAssist.Core.Audio;
+using HSAssist.Core.Automation;
 using HSAssist.Core.Beats;
 using HSAssist.Core.Drums;
 using HSAssist.Core.Pipeline;
@@ -83,14 +84,48 @@ internal sealed class Desk : Hand, IDisposable
     // ---- Plug-ins (the stand-in's: there is none) ----------------------------------------------------
 
     /// <summary>Puts an effect on a lane, as its device "d1".</summary>
-    public void AddEffect(string lane, string name, string state = "")
+    public void AddEffect(string lane, string name, string state = "") => PutChain(lane, new LaneChain([Plugin("d1", name, state)]));
+
+    /// <summary>A plug-in by its name: another name is another plug-in.</summary>
+    public ChainDevice Plugin(string id, string name, string state = "")
     {
         string file = Path.Combine(Folder, name + ".vst3");
         File.WriteAllText(file, "");
+        return new ChainDevice(id, file, "class of " + name, name, "", state);
+    }
+
+    public void PutChain(string lane, LaneChain chain)
+    {
         var chains = Chains.Load(Project);
-        chains.Lanes[lane] = new LaneChain([new ChainDevice("d1", file, "c", name, "", state)]);
+        chains.Lanes[lane] = chain;
         chains.Save(ChainEndpoints.PathOf(Project));
         Studio.Changed();
+    }
+
+    // ---- Automation and the start point -------------------------------------------------------------
+
+    /// <summary>A curve of the project's file: a mixer control's by its name, a device's by its key. No points: there is none.</summary>
+    public IReadOnlyList<AutomationPoint> Curve(string lane, string control)
+    {
+        var file = AutomationFile.Load(Path.Combine(Folder, AutomationFile.DefaultName));
+        return Enum.TryParse(control, out AutomationParameter mixer)
+            ? file.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(mixer)?.Points ?? []
+            : file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(control)?.Points ?? [];
+    }
+
+    public void PutCurve(string lane, string control, params AutomationPoint[] points) => AutomationEndpoints.Change(Project, file =>
+    {
+        if (Enum.TryParse(control, out AutomationParameter mixer)) file.Set(lane, mixer, new AutomationCurve(points, AutomationFile.Range(mixer).Step));
+        else file.SetDevice(lane, control, new DeviceCurve(points, 0.01, $"{Chains.Load(Project).Of(lane) switch { { Instrument: { } i } when control.StartsWith("instrument:", StringComparison.Ordinal) => i.Name, var c => c.Devices[0].Name }}: Gain", 0.5));
+        return true;
+    });
+
+    /// <summary>Clicks a time under the ruler's brace: playback starts there, and what is pasted lands there.</summary>
+    public void StartAt(double time)
+    {
+        var ruler = Seen<Ruler>().First();
+        Click(ruler, Timeline.View.X(time), ruler.Bounds.Height - 3);
+        Assert.Equal(time, Timeline.StartPoint(), 3);
     }
 
     public void OpenWindow(string lane) => Done(Task.Run(() => Chains.OpenEditor(Project, Studio.Plugins, Studio.Engine, lane, "d1")), "the plug-in's window");

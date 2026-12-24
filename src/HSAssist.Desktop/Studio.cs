@@ -315,6 +315,17 @@ public sealed class Studio : IDisposable
     public double[]? Loop { get; set; }
     /// <summary>What a track is called in every message.</summary>
     public string NameOf(string key) => Project is { } p ? TrackNames.Of(p, key) : key;
+
+    /// <summary>Where a device's control stands (0 to 1), by its curve's key. Null: a plug-in's that was not read yet.</summary>
+    public double? StandsAt(string lane, string key)
+    {
+        if (Project is not { } p) return null;
+        var chain = Chains.Read(p).Of(lane);
+        string device = AutomationMenu.DeviceOf(key);
+        if (ChainEndpoints.Find(chain, device) is not { } d) return null;
+        if (AutomationMenu.NativeOf(chain, key) is { } native) return native.Normalized(Osu.Effects.NativeDevices.ValueOf(d.Path, d.State, native.Id));
+        return uint.TryParse(key[(device.Length + 1)..], out uint id) ? Parameters.Of(lane, device).Find(id)?.Value : null;
+    }
     /// <summary>Lanes left silent (muted, or not soloed).</summary>
     public List<string> Silenced { get; set; } = [];
     /// <summary>The switched-off tracks and whether any is soloed, for the export (it leaves out the first and ignores the second).</summary>

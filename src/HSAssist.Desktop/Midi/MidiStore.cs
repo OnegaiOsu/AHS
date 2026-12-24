@@ -51,9 +51,6 @@ public sealed class MidiStore(Studio studio)
     /// <summary>Just before an edit (or a drag): what was changed before it is a step of its own.</summary>
     public void Checkpoint() => studio.History.Commit();
 
-    /// <summary>The open song's beat grid.</summary>
-    public HSAssist.Core.Beats.BeatGrid? Grid => studio.Project?.Grid;
-
     public MidiTrack? Track(string id) => Tracks.FirstOrDefault(t => t.Id == id);
     public MidiClip? Clip(string track, string clip) => Track(track)?.Clips?.FirstOrDefault(c => c.Id == clip);
     public MidiClip? SelectedClip => Selected is { } s ? Clip(s.Track, s.Clip) : null;
@@ -95,6 +92,28 @@ public sealed class MidiStore(Studio studio)
         if (p.Refine.Levels?.TryGetValue(from, out double level) == true) studio.SetLevel(to, level);
         Write();
         return copy;
+    }
+
+    /// <summary>
+    /// A clip once more, right after itself and selected, with the track's automation under it: volume, pan, pitch and every device's
+    /// curves, in place of what they had there. One undo step. Returns how many curves went along.
+    /// </summary>
+    public int DuplicateClip(string track, string clip)
+    {
+        if (studio.Project is not { } p || Track(track) is not { } on || Clip(track, clip) is not { } own) return 0;
+        var copy = own with { Id = NewId(on), Start = own.Start + own.Length };
+        string lane = LaneOf(track);
+        var chain = Chains.Read(p).Of(lane);
+        var automation = AutomationCopy.Range(p.OutDir, AutomationEndpoints.Read(p), chain, lane, own.Start, copy.Start);
+        int curves = 0;
+        studio.History.Join(() =>
+        {
+            SetClips(track, Place(on, copy));
+            AutomationEndpoints.Change(p, file => (curves = automation.PasteAt(file, p.OutDir, lane, chain, copy.Start).Curves) > 0);
+        });
+        Selected = (track, copy.Id);
+        if (curves > 0) studio.Changed();
+        return curves;
     }
 
     public void Remove(string id) { Checkpoint(); Tracks = Tracks.Where(t => t.Id != id).ToList(); Write(); }

@@ -35,7 +35,8 @@ public static class AutomationMenu
     /// <summary>The device a curve's key belongs to.</summary>
     public static string DeviceOf(string key) => key.IndexOf(':') is > 0 and var at ? key[..at] : key;
 
-    private static IEnumerable<ChainDevice> All(LaneChain chain) => chain.Instrument is { } i ? chain.Devices.Prepend(i) : chain.Devices;
+    /// <summary>A track's instrument and its devices, in their order.</summary>
+    internal static IEnumerable<ChainDevice> All(LaneChain chain) => chain.Instrument is { } i ? chain.Devices.Prepend(i) : chain.Devices;
 
     /// <summary>The mixer, then the track's instrument and devices in their order, then removed devices that left curves behind.</summary>
     public static List<MenuDevice> Devices(AutomationFile file, LaneChain chain, string lane)
