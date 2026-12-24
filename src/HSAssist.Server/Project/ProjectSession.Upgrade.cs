@@ -27,6 +27,7 @@ public sealed partial class ProjectSession
     {
         if (Refine.FormatVersion >= ProjectFormat.Current) return;
         if (Refine.FormatVersion < 1) UpgradeToPlacedHits();     // migration 1
+        if (Refine.FormatVersion < 2) CarryPlayedTimes();        // migration 2
         Refine.FormatVersion = ProjectFormat.Current;
         SaveFiles();
     }
@@ -88,6 +89,21 @@ public sealed partial class ProjectSession
                 hits.Add(new DrumHit(DrumLaneOfType(entry.Type), placed.Time, placed.Velocity, 1) { Instrument = entry.Id });
         }
         return hits;
+    }
+
+    // ---- Migration 2: projects whose hits were pulled onto the grid ----------------------------------------
+
+    /// <summary>What opening an older project did to its hits; null when it was not needed.</summary>
+    public PlayedTimes? Carried { get; private set; }
+
+    /// <summary>
+    /// Once per project: hits were kept where they were put but played (and exported) on the nearest sixteenth or triplet when
+    /// that was within 35 ms. They are played where they are kept now, so each is kept where it played: nothing sounds different.
+    /// </summary>
+    private void CarryPlayedTimes()
+    {
+        Carried = PlayedTimes.Carry(Refine.Corrections, Lanes.Select(l => l.Id), Grid);
+        Refine.FormatVersion = 2;
     }
 
     public List<SectionPlan> Plan() => Refine.ToPlan(Grid, Mix.DurationSeconds);

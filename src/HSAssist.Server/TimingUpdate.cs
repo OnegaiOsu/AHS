@@ -164,7 +164,7 @@ public static class TimingUpdate
             return true;
         }
 
-        // Drum hits: from where each is heard (its snapped time) to the same place in the new beat.
+        // Drum hits: from where each is heard to the same place in the new beat.
         var heard = new Dictionary<(string, double), double>();
         foreach (var h in p.Hits) if (h.Instrument is { } lane) heard[(lane.ToLowerInvariant(), h.Time)] = h.OutputTime;
         var corrections = new SongCorrections();
@@ -187,16 +187,8 @@ public static class TimingUpdate
         }
         var check = new List<HitToCheck>();
         if (!match.Same)
-        {
-            // Snapped as the project will: a hit the new grid pulls elsewhere is one to look at.
-            var lands = GridQuantizer.Snap([.. placed.Select(x => x.Hit).OrderBy(h => h.Time)], grid)
-                .GroupBy(h => (h.Instrument, h.Time)).ToDictionary(g => g.Key, g => g.First().OutputTime);
             foreach (var (hit, clear) in placed)
-            {
-                double at = lands[(hit.Instrument, hit.Time)];
-                if (!clear || Math.Abs(at - hit.Time) > 0.001) check.Add(new(hit.Instrument!, at));
-            }
-        }
+                if (!clear) check.Add(new(hit.Instrument!, hit.Time));
 
         // Automation: every curve's points, of lanes and of devices.
         var automation = AutomationEndpoints.Read(p).Copy();

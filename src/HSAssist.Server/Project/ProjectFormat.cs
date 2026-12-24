@@ -10,12 +10,13 @@ namespace HSAssist.Server;
 /// project saved by a newer HSAssist is refused rather than half-read and overwritten.
 /// <list type="bullet">
 /// <item>1: every hit is a placed hit (the one-time upgrade of projects that still showed transcribed hits).</item>
+/// <item>2: a hit plays exactly where it is kept (before, it was pulled onto the grid as it played: <see cref="PlayedTimes"/>).</item>
 /// </list>
 /// </summary>
 public static class ProjectFormat
 {
     /// <summary>The version this build reads and writes.</summary>
-    public const int Current = 1;
+    public const int Current = 2;
 
     public const string BackupsFolder = "backups";
 

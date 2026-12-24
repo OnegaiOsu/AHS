@@ -67,7 +67,7 @@ public sealed class TimingUpdateTests : IDisposable
         refine.Corrections["kick"] = new() { Hits = [.. Enumerable.Range(first, last - first).Select(b => new PlacedHit(At(b)))] };
         refine.Corrections["hat"] = new() { Hits = [.. Enumerable.Range(first * 4, 200).Select(s => new PlacedHit(At(s / 4.0), 0.5))] };
         refine.Corrections["snare"] = new() { Hits = [.. Enumerable.Range((first + 60) * 3, 60).Select(s => new PlacedHit(At(s / 3.0)))] };
-        // Heard 9 ms late: snapped, so it belongs to its line.
+        // Played 9 ms late: it stays that much behind its line.
         refine.Corrections["kick"].Hits[3] = new(refine.Corrections["kick"].Hits[3].Time + 0.009);
         refine.Save(Path.Combine(Folder, "refine.json"));
         File.WriteAllText(Path.Combine(Folder, "timing.json"), System.Text.Json.JsonSerializer.Serialize(timing, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));

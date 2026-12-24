@@ -72,7 +72,7 @@ public sealed partial class ProjectSession
     public (string Path, double Gain)? StemFile(string name) => _cache.FileOf(Hash, name);
     public string OutDir { get; }
     public AudioBuffer Mix { get; }
-    /// <summary>The grid the editor shows and hits snap to: the project's timing, else the detected beats.</summary>
+    /// <summary>The grid the editor shows and snaps to while drawing and dragging: the project's timing, else the detected beats.</summary>
     public BeatGrid Grid { get; private set; }
     /// <summary>The beat grid detected in the song (checked against the drum attacks).</summary>
     public BeatGrid DetectedGrid { get; }
@@ -86,7 +86,7 @@ public sealed partial class ProjectSession
     /// <summary>The kit stems' onsets (for projects from before placed-only hits: the old transcription, read by their upgrade).</summary>
     public IReadOnlyList<DrumHit> V1Hits { get; }
     public RefineFile Refine { get; private set; }
-    /// <summary>The song's hits: every lane's placed hits, snapped to the grid, each with its lane and note.</summary>
+    /// <summary>The song's hits: every lane's placed hits, each with its lane and note.</summary>
     public List<DrumHit> Hits { get; private set; } = [];
     public string RefinePath => Path.Combine(OutDir, RefineFile.DefaultName);
 
@@ -125,7 +125,7 @@ public sealed partial class ProjectSession
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
         progress.Report(new PipelineProgress("Project", 0));
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
-        session.OpenNotes = notes;
+        session.OpenNotes = session.Carried?.Note is { } carried ? [.. notes, carried] : notes;
         session.SaveFiles();
         progress.Report(new PipelineProgress("Project", 1));
         return session;
@@ -214,6 +214,7 @@ public sealed partial class ProjectSession
             KeptSamples.Mend(OutDir, Refine);
             Timing = LoadTiming();
             Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
+            if (Refine.FormatVersion < 2) CarryPlayedTimes();       // the files of a backup from before
             Recompute();
             Refine.Save(RefinePath);
             HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);

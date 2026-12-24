@@ -19,7 +19,8 @@ public sealed record QuantizeOptions(QuantizeMode Mode = QuantizeMode.Auto, doub
 /// <summary>
 /// Snaps hits to the beat grid. Each bar is snapped either to straight sixteenths or to
 /// eighth-note triplets, whichever explains its hits better, so a shuffle bar does not get
-/// forced onto a straight grid. The original time is always kept on the hit.
+/// forced onto a straight grid. The original time is always kept on the hit. The app does not move placed hits with it any
+/// more; it works out where the hits of an older project played, so its result must not change.
 /// </summary>
 public static class GridQuantizer
 {

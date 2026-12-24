@@ -19,10 +19,7 @@ public static class TimingEndpoints
         double? onObjects = null;
         if (osuFile is not null && File.Exists(osuFile))
         {
-            // Snapped as they would be with this timing, then moved onto the beatmap clock.
-            var grid = timing.ToBeatGrid(p.Mix.DurationSeconds);
-            var snapped = HSAssist.Core.Drums.GridQuantizer.Snap(p.Hits.Where(h => !h.Silent).Select(h => h with { SnappedTime = null }).ToList(), grid);
-            onObjects = TimingScores.OnObjects(snapped.Select(h => timing.ToOsuMs(h.OutputTime)).ToList(), OsuTimingSource.ObjectTimes(osuFile));
+            onObjects = TimingScores.OnObjects(p.Hits.Where(h => !h.Silent).Select(h => timing.ToOsuMs(h.OutputTime)).ToList(), OsuTimingSource.ObjectTimes(osuFile));
         }
         return new TimingScoreView(fit.Beats, fit.MedianErrorMs, fit.Within10Ms, fit.SuggestedOffsetMs, onObjects, osuFile is null ? null : Path.GetFileName(osuFile));
     }

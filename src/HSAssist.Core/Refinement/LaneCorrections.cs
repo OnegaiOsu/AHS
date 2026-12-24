@@ -15,7 +15,7 @@ public sealed class LaneCorrections
     [JsonPropertyName("confirm")] public List<double>? Confirm { get; set; }
 }
 
-/// <summary>A hit on a lane: its time in seconds of the song (before snapping) and velocity 0..1.</summary>
+/// <summary>A hit on a lane: its time in seconds of the song, where it plays, and velocity 0..1.</summary>
 public sealed record PlacedHit([property: JsonPropertyName("t")] double Time, [property: JsonPropertyName("v")] double Velocity = 0.8);
 
 /// <summary>Per-song corrections, keyed by lane name (kick, snare, clap, hat, openhat, crash, ride, tom).</summary>

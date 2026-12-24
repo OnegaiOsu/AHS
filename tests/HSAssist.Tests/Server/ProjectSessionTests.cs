@@ -37,7 +37,7 @@ public sealed class ProjectSessionTests : IDisposable
         return ProjectSession.FromResult(Path.Combine(_folder, "song.wav"), _folder, result, refine, new StemCache(Path.Combine(_folder, "stems")));
     }
 
-    private static RefineFile Empty() => new() { InstrumentLanes = [new() { Id = "kick", Type = "kick" }, new() { Id = "snare", Type = "snare" }], PlacedOnly = true };
+    private static RefineFile Empty() => new() { InstrumentLanes = [new() { Id = "kick", Type = "kick" }, new() { Id = "snare", Type = "snare" }], PlacedOnly = true, FormatVersion = ProjectFormat.Current };
 
     private static List<(string Lane, double Time)> Hits(ProjectSession p) =>
         p.Hits.Select(h => (h.Instrument!, Math.Round(h.OutputTime, 3))).ToList();
@@ -147,7 +147,7 @@ public sealed class ProjectSessionTests : IDisposable
     [Fact]
     public void Of_two_hits_close_together_the_one_meant_is_removed_or_moved()
     {
-        // 30 ms apart, as an imported roll can be (hits placed by hand replace one within 35 ms).
+        // 30 ms apart, as an imported roll can be.
         ProjectSession Roll()
         {
             var file = Empty();
@@ -163,11 +163,11 @@ public sealed class ProjectSessionTests : IDisposable
     }
 
     [Fact]
-    public void Hits_snap_to_the_grid_and_quantise_moves_them_onto_it()
+    public void Hits_stay_where_they_are_put_and_quantise_moves_them_onto_the_grid()
     {
         var p = Open(Empty());
-        p.AddHit("kick", 1.02);                                 // within the snap window of 1.0
-        Assert.Equal(1.0, p.Hits.Single().OutputTime, 3);
+        p.AddHit("kick", 1.02);
+        Assert.Equal(1.02, p.Hits.Single().OutputTime);
         p.AddHit("kick", 3.3);                                  // between 16ths (3.25, 3.375)
         Assert.Equal(1, p.QuantiseHits("kick", 3, 4, 2));       // onto eighths: 3.25
         Assert.Contains(p.Hits, h => Math.Abs(h.OutputTime - 3.25) < 0.001);

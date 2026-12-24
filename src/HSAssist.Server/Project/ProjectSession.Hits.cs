@@ -76,7 +76,7 @@ public sealed partial class ProjectSession
         {
             foreach (var (lane, times) in lanes)
                 foreach (double t in times.Distinct().Order())
-                    if (double.IsFinite(t) && t >= 0) Correct(lane, t, add: true);
+                    if (double.IsFinite(t) && t >= 0) Place(lane, t, within: label is null ? TappedAgain : SamePlace);
         });
         return added;
     }
@@ -95,9 +95,10 @@ public sealed partial class ProjectSession
                 foreach (var hit in own)
                 {
                     double target = Grid.TimeAt(Math.Round(Grid.BeatPosition(hit.OutputTime) * division) / division);
-                    if (Math.Abs(target - hit.OutputTime) <= 0.001) continue;
+                    double by = Math.Abs(target - hit.Time);
+                    if (by < 1e-7) continue;
                     Place(lane, target, Remove(lane, hit.Time) ?? hit.Velocity);
-                    moved++;
+                    if (by > 0.001) moved++;      // less than that is only made exact
                 }
             }
         });
@@ -160,11 +161,16 @@ public sealed partial class ProjectSession
         else Remove(lane, time);
     }
 
-    /// <summary>Places a hit (one already within 35 ms of it is replaced).</summary>
-    private void Place(string lane, double time, double velocity = 0.8)
+    /// <summary>Two hits of a lane closer than this (seconds) are one hit. A step of a 1/16 grid is 12 ms at 300 BPM.</summary>
+    private const double SamePlace = 0.002;
+    /// <summary>A tap this close to a hit is that hit played again (a loop recorded over); no two taps of one lane come this close.</summary>
+    private const double TappedAgain = 0.035;
+
+    /// <summary>Places a hit exactly at <paramref name="time"/>; one already there is replaced.</summary>
+    private void Place(string lane, double time, double velocity = 0.8, double within = SamePlace)
     {
         var hits = Fixes(lane).Hits;
-        hits.RemoveAll(h => Math.Abs(h.Time - time) <= 0.035);
+        hits.RemoveAll(h => Math.Abs(h.Time - time) <= within);
         hits.Add(new PlacedHit(time, Math.Clamp(velocity, 0.01, 1)));
     }
 
@@ -191,7 +197,7 @@ public sealed partial class ProjectSession
 
     // ---- Hits ----------------------------------------------------------------------------
 
-    /// <summary>The hits: every lane's placed hits, snapped to the grid, each with its lane and its lane's note.</summary>
+    /// <summary>The hits: every lane's placed hits, exactly where they were put, each with its lane and its lane's note.</summary>
     private void Recompute()
     {
         var hits = new List<DrumHit>();
@@ -199,10 +205,9 @@ public sealed partial class ProjectSession
             if (Refine.Corrections.TryGetValue(entry.Id, out var lane))
                 foreach (var placed in lane.Hits)
                     hits.Add(new DrumHit(DrumLaneOfType(entry.Type), placed.Time, placed.Velocity, 1) { Instrument = entry.Id });
-        hits = GridQuantizer.Snap(hits.OrderBy(h => h.Time).ToList(), Grid);
         var notes = Lanes.ToDictionary(l => l.Id, l => l.Note ?? (l.Type == Perc ? PercNote : (int?)null), StringComparer.OrdinalIgnoreCase);
         Hits = hits.Where(h => h.Instrument is { } id && notes.ContainsKey(id))
             .Select(h => h with { Note = notes[h.Instrument!] })
-            .OrderBy(h => h.OutputTime).ThenBy(h => h.Lane).ToList();
+            .OrderBy(h => h.Time).ThenBy(h => h.Lane).ToList();
     }
 }

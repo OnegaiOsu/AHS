@@ -14,6 +14,7 @@ using HSAssist.Server.Playback;
 namespace HSAssist.Tests.Server;
 
 /// <summary>Playback and the osu! export of the same project: the export is the reference, playback must play what it writes.</summary>
+[Collection("The folder of playback's files")]
 public sealed class ParityTests : IDisposable
 {
     private const int Rate = 44100;
