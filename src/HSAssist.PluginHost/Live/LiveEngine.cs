@@ -142,7 +142,8 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// <summary>Marks a live instance's state as current (its window changed it), so a reload does not overwrite it.</summary>
     public void Adopt(string lane, string device, string state)
     {
-        if (_instances.TryGetValue(Key(lane, device), out var one)) one.AppliedState = state;
+        // The same settings written another way: the app keeps the state it has, and sending that again must not load it again.
+        if (_instances.TryGetValue(Key(lane, device), out var one) && !PluginState.Same(one.AppliedState, state)) one.AppliedState = state;
     }
 
     /// <summary>The playhead was put somewhere while nothing plays (from the pipe thread).</summary>

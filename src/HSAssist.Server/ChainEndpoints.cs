@@ -108,6 +108,10 @@ public static class ChainEndpoints
     public static ChainDevice? Find(LaneChain chain, string id) =>
         chain.Devices.FirstOrDefault(d => d.Id == id) ?? (chain.Instrument?.Id == id ? chain.Instrument : null);
 
+    /// <summary>
+    /// A device's state as its window has it now. One with the same settings (see <see cref="PluginState"/>) changes nothing:
+    /// the project is not edited, and its rendered sounds stay the ones of the state it has.
+    /// </summary>
     public static void SetState(string outDir, string lane, string id, string state)
     {
         lock (Gate)
@@ -116,14 +120,14 @@ public static class ChainEndpoints
             var chains = ChainFile.Load(path);
             if (chains.Of(lane).Instrument is { } instrument && instrument.Id == id)
             {
-                if (instrument.State == state) return;
+                if (PluginState.Same(instrument.State, state)) return;
                 chains.Lanes[lane] = chains.Of(lane) with { Instrument = instrument with { State = state } };
                 chains.Save(path);
                 return;
             }
             var list = chains.Of(lane).Devices;
             int at = list.FindIndex(d => d.Id == id);
-            if (at < 0 || list[at].State == state) return;
+            if (at < 0 || PluginState.Same(list[at].State, state)) return;
             list[at] = list[at] with { State = state };
             chains.Lanes[lane] = chains.Of(lane) with { Devices = list };
             chains.Save(path);
