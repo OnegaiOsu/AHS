@@ -379,13 +379,16 @@ public sealed class LaneTrack : SkiaControl
         {
             case "draw":
             {
-                // Every grid cell the pointer crosses gets a hit (shown faintly until release).
+                // Every grid cell the pointer crosses gets a hit (shown faintly until release); one that has its hit keeps it.
+                double cell = CellSeconds();
+                double[] there = [.. Hits().Where(h => !h.Silent).Select(h => h.OutputTime)];
+                int crossed = 0;
                 double a = Math.Min(g.DownTime, t), b = Math.Max(g.DownTime, t);
                 g.Drawn.Clear();
-                for (double c = _editing.SnapTime(a); c <= b + 1e-6; c = _editing.SnapTime(c + Math.Max(0.01, CellSeconds())))
+                for (double c = _editing.SnapTime(a); c <= b + 1e-6; c = _editing.SnapTime(c + Math.Max(0.01, cell)))
                 {
-                    g.Drawn.Add(Math.Round(c, 4));
-                    if (g.Drawn.Count > 2000) break;
+                    if (HSAssist.Server.LaneClicks.IsFree(c, cell, there)) g.Drawn.Add(c);
+                    if (++crossed > 2000) break;
                 }
                 _editing.Drawing = (Lane.Id, [.. g.Drawn]);
                 break;
@@ -418,7 +421,7 @@ public sealed class LaneTrack : SkiaControl
         {
             case "draw" when g.Moved:
                 _editing.Drawing = null;
-                Say(_editing.AddHits(Lane.Id, [.. g.Drawn]));
+                if (g.Drawn.Count > 0) Say(_editing.AddHits(Lane.Id, [.. g.Drawn]));
                 break;
             case "hit" when !g.Moved:
                 Click(g.Hit, g.DownTime, g.Draw, shift: e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift));

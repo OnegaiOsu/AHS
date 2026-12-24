@@ -35,6 +35,17 @@ public static class LaneClicks
         foreach (double t in times) if (t > hit + 0.002 && t < end) end = t;
         return (hit, end);
     }
+
+    /// <summary>
+    /// Whether a run drawn over a grid <paramref name="line"/> puts a hit there: not where a hit of the lane stands on it or
+    /// just beside it (tapped, a little off), which stays as it is. One on another grid's line is no reason: straight hits and
+    /// triplets stand side by side.
+    /// </summary>
+    public static bool IsFree(double line, double cell, IEnumerable<double> times)
+    {
+        double beside = Math.Max(0.002, Math.Min(0.035, cell / 5));
+        return !times.Any(t => Math.Abs(t - line) <= beside);
+    }
 }
 
 /// <summary>A hint that is not repeated while it still stands in the status bar.</summary>

@@ -35,6 +35,21 @@ public sealed class LaneClicksTests
     }
 
     [Fact]
+    public void A_drawn_run_fills_the_cells_without_a_hit_and_stands_beside_other_grids()
+    {
+        const double beat = 1 / 3.0;                                                       // 180 BPM
+        foreach (int cells in new[] { 1, 2, 3, 4, 6, 8, 12, 16, 24 })
+        {
+            double cell = beat / cells;
+            Assert.False(LaneClicks.IsFree(2, cell, [1, 2]));                              // its own hit
+            Assert.False(LaneClicks.IsFree(2, cell, [2 + cell / 10]));      // one a little off
+            Assert.True(LaneClicks.IsFree(2, cell, [2 - cell, 2 + cell]));                 // its neighbours
+        }
+        Assert.True(LaneClicks.IsFree(beat / 4, beat / 4, [beat / 3]));                    // a sixteenth beside a triplet
+        Assert.True(LaneClicks.IsFree(beat / 3, beat / 3, [beat / 4]));                    // and the other way round
+    }
+
+    [Fact]
     public void The_hint_is_not_repeated_while_it_still_shows()
     {
         var now = new DateTime(2026, 1, 1);
