@@ -6,6 +6,8 @@ using HSAssist.Plugins;
 
 // HSAssist.StandInHost --pipe <name>: answers as the plug-in host does and writes what it holds, one line per request, into
 // standin.log beside the first "plug-in" it is given (a file the test made). Note 1 fails, note 2 ends the process, note 3 takes long.
+// Every note's begin and end go into renders.log there, with the process. A plug-in called one-exit, one-fail, one-silent or one-hang
+// does that while another process renders with it.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
 pipe.Connect(10_000);
@@ -24,8 +26,22 @@ void Log(string line, string? plugin = null)
     waiting.Add(line);
     if (log is null && plugin is not null) log = Path.Combine(Path.GetDirectoryName(plugin)!, "standin.log");
     if (log is null) return;
-    File.AppendAllLines(log, waiting);
+    Append(log, waiting);
     waiting.Clear();
+}
+
+// Several of these processes may write at once.
+static void Append(string file, IEnumerable<string> lines)
+{
+    for (int i = 0; ; i++)
+        try { File.AppendAllLines(file, lines); return; }
+        catch (IOException) when (i < 500) { Thread.Sleep(2); }
+}
+
+static FileStream? Only(string plugin)
+{
+    try { return new FileStream(plugin + ".used", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+    catch (IOException) { return null; }
 }
 
 // Every plug-in playback has, as lane/device=state.
@@ -62,20 +78,45 @@ object? Do(string op, JsonNode? sent)
         case Ops.RenderNote:
             var note = Of<RenderNoteArgs>();
             Log($"render with {Holds().Count()} loaded", note.Instrument.Path);
+            string kind = Path.GetFileNameWithoutExtension(note.Instrument.Path), renders = Path.Combine(Path.GetDirectoryName(note.Instrument.Path)!, "renders.log");
+            using (var only = kind.StartsWith("one-", StringComparison.Ordinal) ? Only(note.Instrument.Path) : null)
+            {
+                bool crowded = kind.StartsWith("one-", StringComparison.Ordinal) && only is null;
+                Append(renders, [$"{Environment.ProcessId} begin {note.Note}"]);
+                if (crowded && kind == "one-exit") Environment.Exit(1);
+                if (crowded && kind == "one-hang") Thread.Sleep(60_000);
+                Thread.Sleep(note.WarmupMs);
+                Append(renders, [$"{Environment.ProcessId} end {note.Note}"]);
+                if (crowded && kind == "one-fail") throw new InvalidOperationException("only one copy may run");
+                if (crowded && kind == "one-silent") { File.WriteAllBytes(note.Output, []); return new RenderResult(441, 44100, 2, 0, 0, false, -200, 1); }
+            }
             if (note.Note == 1) throw new InvalidOperationException("the plug-in did not play");
             if (note.Note == 2) Environment.Exit(1);
             if (note.Note == 3) Thread.Sleep(1000);
-            using (var wav = new BinaryWriter(File.Create(note.Output)))
-            {
-                const int frames = 441;
-                wav.Write("RIFF"u8); wav.Write(36 + frames * 4); wav.Write("WAVEfmt "u8); wav.Write(16);
-                wav.Write((short)1); wav.Write((short)2); wav.Write(44100); wav.Write(44100 * 4); wav.Write((short)4); wav.Write((short)16);
-                wav.Write("data"u8); wav.Write(frames * 4);
-                for (int i = 0; i < frames * 2; i++) wav.Write((short)(note.Note * 100 + i));
-            }
+            Wav(note.Output, 441, note.Note * 100);
             return new RenderResult(441, 44100, 2, 0, 0, false, -6, 1);
+        // Whether the synth plays one note at a time is asked with one of these: it hears nothing.
+        case Ops.LiveRender:
+            var live = Of<LiveRenderArgs>();
+            if (live.Arrangement.Lanes[0].Instrument is { } asked && Path.GetFileName(asked.Path).StartsWith("one-", StringComparison.Ordinal))
+            {
+                using var only = Only(asked.Path);
+                if (only is null) Environment.Exit(1);
+                Thread.Sleep(200);
+            }
+            Wav(live.Output, (int)(live.Seconds * 44100), null);
+            return null;
         default: return null;
     }
+}
+
+static void Wav(string file, int frames, int? first)
+{
+    using var wav = new BinaryWriter(File.Create(file));
+    wav.Write("RIFF"u8); wav.Write(36 + frames * 4); wav.Write("WAVEfmt "u8); wav.Write(16);
+    wav.Write((short)1); wav.Write((short)2); wav.Write(44100); wav.Write(44100 * 4); wav.Write((short)4); wav.Write((short)16);
+    wav.Write("data"u8); wav.Write(frames * 4);
+    for (int i = 0; i < frames * 2; i++) wav.Write((short)(first + i ?? 0));
 }
 
 while (reader.ReadLine() is { } line)

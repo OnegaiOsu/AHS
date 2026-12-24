@@ -260,15 +260,16 @@ public static class ChainEndpoints
             (parameters is null ? "" : "|s" + string.Join(';', parameters.OrderBy(kv => kv.Key).Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))), 8);
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{name}-n{chain.Note}-{key}{variant}.wav"));
         if (SameAs(path) is { } same) return same;
-        if (!render || File.Exists(path)) return path;
-        if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
+        if (!render && !RenderAhead.Looking || File.Exists(path)) return path;
         string temp = path + ".float.wav";
+        var note = new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
+                                      temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps);
+        if (!render) { RenderAhead.Want(note); return path; }
+        if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
         {
-            var result = plugins.Render(Ops.RenderNote,
-                new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
-                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps), TimeSpan.FromSeconds(180));
+            var result = plugins.Render(Ops.RenderNote, note, TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{TrackNames.Of(p, lane)}: {instrument.Name} played nothing for note {chain.Note}; load a sound or kit in its window, or give it more load time."));
             if (result.PeakDb > 0)
@@ -305,15 +306,16 @@ public static class ChainEndpoints
         string family = $"{name}-n{pitch}-v{(int)Math.Round(velocity * 100)}-{key}";
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{family}-{motion}.wav"));
         if (SameAs(path) is { } same) return same;
-        if (!render || File.Exists(path)) return path;
-        if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
+        if (!render && !RenderAhead.Looking || File.Exists(path)) return path;
         string temp = path + ".float.wav";
+        var asked = new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
+                                       temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps);
+        if (!render) { RenderAhead.Want(asked); return path; }
+        if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
         {
-            var result = plugins.Render(Ops.RenderNote,
-                new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
-                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps), TimeSpan.FromSeconds(180));
+            var result = plugins.Render(Ops.RenderNote, asked, TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{instrument.Name} played nothing for note {pitch}; load a sound in its window, or give it more load time."));
             SampleBouncer.Save(path, AudioFile.Read(temp));

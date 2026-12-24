@@ -49,6 +49,16 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
             return 0;
         }
     }
+    /// <summary>The most memory the host had since it started (0: it does not run).</summary>
+    public long PeakMemoryBytes
+    {
+        get
+        {
+            try { if (Running && _process is { } p) { p.Refresh(); return p.PeakPagedMemorySize64; } }
+            catch (InvalidOperationException) { /* it went */ }
+            return 0;
+        }
+    }
     /// <summary>The host's stderr from its last run, for a crash report.</summary>
     public string LastErrors { get { lock (_errorsGate) return _lastErrors; } private set { lock (_errorsGate) _lastErrors = value; } }
     private string _lastErrors = "";

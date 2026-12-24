@@ -67,8 +67,8 @@ public sealed class NoteCut
             LiveHit Note(double time, int pitch, double seconds) => new(time, 0, null, 0, 0, 1, 1, 1, 0.8f, Note: pitch, NoteSeconds: seconds);
             var arrangement = new LiveArrangement(null, [], [new LiveLane("voices", [], new LiveDevice(instrument.Id, instrument.Path, instrument.ClassId, instrument.State, false))],
                 [Note(First, A, Held + Apart), Note(Second + Apart, B, Held), Note(Both, A, Held + Apart), Note(Both + Apart, B, Held)], [], 4, Both + 1);
-            plugins.Host.CallAsync(Ops.LiveRender, new LiveRenderArgs(arrangement, new LiveMix(1, 0, 1, [], [], [], null, false, Limit: false), 0, Both + 1, wav),
-                                   TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
+            plugins.Try(new(instrument.Path, instrument.ClassId, instrument.State), Ops.LiveRender, new LiveRenderArgs(arrangement, new LiveMix(1, 0, 1, [], [], [], null, false, Limit: false), 0, Both + 1, wav),
+                                   TimeSpan.FromSeconds(180));
             var audio = AudioFile.Read(wav);
             bool one = OneAtATime(Spectrum(audio, First), Spectrum(audio, Second), Spectrum(audio, Both));
             AtomicFile.WriteAllText(path, one ? "one" : "many");

@@ -63,7 +63,37 @@ public sealed class PluginService : IDisposable
     internal RenderResult Render(string op, object args, TimeSpan timeout)
     {
         Rendering?.Invoke();
-        return Host.CallAsync<RenderResult>(op, args, timeout).GetAwaiter().GetResult();
+        RenderResult Now() => Host.CallAsync<RenderResult>(op, args, timeout).GetAwaiter().GetResult();
+        return _ahead is not { } ahead ? Now()
+            : args is RenderNoteArgs note ? ahead.Render(note, Now)
+            : args is RenderArgs { Devices: var devices } ? ahead.Alone(devices, Now) : Now();
+    }
+
+    /// <summary>Lets the host try something with a plug-in loaded for it alone; an export's other hosts have no copy of it meanwhile.</summary>
+    internal void Try(RenderDevice plugin, string op, object args, TimeSpan timeout)
+    {
+        object? Now() => Host.CallAsync(op, args, timeout).GetAwaiter().GetResult();
+        _ = _ahead is { } ahead ? ahead.Alone([plugin], Now) : Now();
+    }
+
+    /// <summary>How many notes an export renders at once.</summary>
+    public RenderLimits Limits { get; } = new();
+    private RenderAhead? _ahead;
+
+    /// <summary>The memory of the app's own host (0: it does not run).</summary>
+    internal long HostMemory { get { lock (_lock) return _host?.MemoryBytes ?? 0; } }
+
+    /// <summary>
+    /// For the time of an export: the notes <paramref name="look"/> comes across that are not rendered yet are rendered several
+    /// at once, and <see cref="Render"/> hands them out (<see cref="RenderAhead"/>).
+    /// </summary>
+    /// <param name="folder">For their files meanwhile, of its own.</param>
+    internal RenderAhead? Ahead(Action look, string folder, CancellationToken cancel)
+    {
+        if (Limits.Most < 2 || HostExe is null) return null;
+        var notes = RenderAhead.Wanted(look);
+        if (notes.Count > 0) Rendering?.Invoke();       // room first: the memory that is free then says how many can run
+        return _ahead = new RenderAhead(this, notes, folder, cancel);       // it hands out nothing more once it is disposed
     }
 
     /// <summary>The devices of this project with an open window.</summary>
@@ -165,6 +195,7 @@ public sealed class PluginService : IDisposable
     public void Dispose()
     {
         _closing.Cancel();
+        _ahead?.Dispose();
         lock (_lock) { _host?.Dispose(); _host = null; }
     }
 }

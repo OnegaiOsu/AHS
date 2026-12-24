@@ -98,7 +98,14 @@ public static class OsuEndpoints
         }
         // Lane samples that sit in the mapset are read from the project's copies: this export may write over them.
         var kept = settings.MapsetFolder is { } target && Directory.Exists(target) ? KeptSamples.Keep(p, target) : null;
-        var layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => total += more, kept);
+        List<OsuLayer> layers;
+        // The synths' notes take nearly all the time: they are rendered several at once, beside this.
+        using (var ahead = plugins.Ahead(() => Layers(p, settings, render: false, step: cancel.ThrowIfCancellationRequested, mutes: mutes, kept: kept),
+                                         Path.Combine(WorkFolder(p), SampleBouncer.Folder, "ahead"), cancel))
+        {
+            layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => total += more, kept);
+            ahead?.Complete();
+        }
         progress?.Report(0.9);
         if (layers.Count == 0) throw new InvalidOperationException("No hits with a sample to export.");
         if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
