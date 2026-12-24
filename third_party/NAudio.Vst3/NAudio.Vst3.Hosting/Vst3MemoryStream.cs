@@ -36,8 +36,6 @@ internal sealed partial class Vst3MemoryStream : IBStream, ISizeableStream, IStr
 {
 	private readonly MemoryStream _stream;
 
-	private Vst3HostAttributeList? _attributes;
-
 	private nint _attributesPtr;
 
 	public Vst3MemoryStream()
@@ -173,21 +171,7 @@ internal sealed partial class Vst3MemoryStream : IBStream, ISizeableStream, IStr
 	{
 		if (_attributesPtr == IntPtr.Zero)
 		{
-			_attributes = new Vst3HostAttributeList();
-			nint orCreateComInterfaceForObject = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(_attributes, CreateComInterfaceFlags.None);
-			try
-			{
-				Guid iid = Vst3StandardInterfaceIds.IAttributeList;
-				if (Marshal.QueryInterface(orCreateComInterfaceForObject, in iid, out _attributesPtr) != 0 || _attributesPtr == IntPtr.Zero)
-				{
-					_attributesPtr = IntPtr.Zero;
-					return IntPtr.Zero;
-				}
-			}
-			finally
-			{
-				Marshal.Release(orCreateComInterfaceForObject);
-			}
+			_attributesPtr = Vst3HostAttributeList.Create();
 		}
 		return _attributesPtr;
 	}
@@ -211,6 +195,5 @@ internal sealed partial class Vst3MemoryStream : IBStream, ISizeableStream, IStr
 			Marshal.Release(_attributesPtr);
 			_attributesPtr = IntPtr.Zero;
 		}
-		_attributes = null;
 	}
 }

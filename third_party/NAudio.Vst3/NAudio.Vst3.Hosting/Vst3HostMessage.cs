@@ -1,96 +1,147 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
-using System.Text;
+using System.Threading;
 using NAudio.Vst3.Interop;
 
 namespace NAudio.Vst3.Hosting;
 
 /// <summary>
-/// Host-side managed implementation of <see cref="T:NAudio.Vst3.Interop.IMessage" /> — a named bag with an owned
-/// <see cref="T:NAudio.Vst3.Interop.IAttributeList" />, returned from <see cref="M:NAudio.Vst3.Hosting.Vst3HostApplication.CreateInstance(System.IntPtr,System.IntPtr,System.IntPtr@)" />
-/// when the plug-in asks for <c>IMessage::iid</c>.
+/// The host's <see cref="IMessage" />: a name and a <see cref="Vst3HostAttributeList" />, which a plug-in's processor and
+/// its window send each other. In native memory, for the reason given there.
 /// </summary>
 /// <remarks>
-/// The owned <see cref="T:NAudio.Vst3.Hosting.Vst3HostAttributeList" /> is materialised lazily on the first call to
-/// <see cref="M:NAudio.Vst3.Hosting.Vst3HostMessage.GetAttributes" />. Per the SDK convention <see cref="M:NAudio.Vst3.Hosting.Vst3HostMessage.GetAttributes" /> returns a
-/// borrowed pointer (the caller does not <c>Release</c> it); we hold one native ref on the
-/// attribute list to keep it alive for the lifetime of this message and release it from the
-/// finalizer once the message's own native refcount drops to zero.
+/// The list is made when it is first asked for. As in the SDK, <c>getAttributes</c> hands it out without a reference of the
+/// caller's own: the message holds one and gives it back when it goes.
 /// </remarks>
-[GeneratedComClass]
-internal sealed partial class Vst3HostMessage : IMessage
+internal static unsafe class Vst3HostMessage
 {
-	private nint _messageId;
-
-	private Vst3HostAttributeList? _attributes;
-
-	private nint _attributesPtr;
-
-	public nint GetMessageId()
+	private struct Message
 	{
-		return _messageId;
+		public void** Calls;
+
+		public int References;
+
+		public byte* Id;
+
+		public nint Attributes;
 	}
 
-	public unsafe void SetMessageId(nint id)
+	private const int Ok = 0, NoInterface = -2147467262, BadArgument = -2147024809;
+
+	private static readonly void** Calls = MakeCalls();
+
+	private static int _alive;
+
+	/// <summary>How many there are now (the tests).</summary>
+	internal static int Alive => Volatile.Read(ref _alive);
+
+	/// <summary>A new one without a name, with a reference for whoever gets it.</summary>
+	public static nint Create()
 	{
-		if (_messageId != IntPtr.Zero)
+		Message* message = (Message*)NativeMemory.AllocZeroed((nuint)sizeof(Message));
+		message->Calls = Calls;
+		message->References = 1;
+		Interlocked.Increment(ref _alive);
+		return (nint)message;
+	}
+
+	private static void** MakeCalls()
+	{
+		void** calls = (void**)RuntimeHelpers.AllocateTypeAssociatedMemory(typeof(Vst3HostMessage), 6 * sizeof(void*));
+		calls[0] = (delegate* unmanaged<Message*, Guid*, void**, int>)&QueryInterface;
+		calls[1] = (delegate* unmanaged<Message*, uint>)&AddRef;
+		calls[2] = (delegate* unmanaged<Message*, uint>)&Release;
+		calls[3] = (delegate* unmanaged<Message*, byte*>)&GetMessageId;
+		calls[4] = (delegate* unmanaged<Message*, byte*, void>)&SetMessageId;
+		calls[5] = (delegate* unmanaged<Message*, nint>)&GetAttributes;
+		return calls;
+	}
+
+	[UnmanagedCallersOnly]
+	private static int QueryInterface(Message* message, Guid* iid, void** obj)
+	{
+		if (obj == null)
 		{
-			NativeMemory.Free((void*)_messageId);
-			_messageId = IntPtr.Zero;
+			return BadArgument;
 		}
-		if (id != IntPtr.Zero)
+		*obj = null;
+		if (iid == null || (*iid != Vst3StandardInterfaceIds.IMessage && *iid != Vst3StandardInterfaceIds.FUnknown))
 		{
-			ReadOnlySpan<byte> bytes = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)id);
-			if (bytes.IsEmpty)
+			return NoInterface;
+		}
+		Interlocked.Increment(ref message->References);
+		*obj = message;
+		return Ok;
+	}
+
+	[UnmanagedCallersOnly]
+	private static uint AddRef(Message* message)
+	{
+		return (uint)Interlocked.Increment(ref message->References);
+	}
+
+	[UnmanagedCallersOnly]
+	private static uint Release(Message* message)
+	{
+		int left = Interlocked.Decrement(ref message->References);
+		if (left == 0)
+		{
+			NativeMemory.Free(message->Id);
+			if (message->Attributes != IntPtr.Zero)
 			{
-				_messageId = (nint)NativeMemory.AllocZeroed(1u);
-				return;
+				Marshal.Release(message->Attributes);
 			}
-			string s = Encoding.UTF8.GetString(bytes);
-			byte[] bytes2 = Encoding.UTF8.GetBytes(s);
-			byte* ptr = (byte*)NativeMemory.Alloc((nuint)bytes2.Length + (nuint)1u);
-			bytes2.AsSpan().CopyTo(new Span<byte>(ptr, bytes2.Length));
-			ptr[bytes2.Length] = 0;
-			_messageId = (nint)ptr;
+			NativeMemory.Free(message);
+			Interlocked.Decrement(ref _alive);
 		}
+		return (uint)left;
 	}
 
-	public nint GetAttributes()
+	[UnmanagedCallersOnly]
+	private static byte* GetMessageId(Message* message)
 	{
-		if (_attributesPtr == IntPtr.Zero)
+		return message->Id;
+	}
+
+	[UnmanagedCallersOnly]
+	private static void SetMessageId(Message* message, byte* id)
+	{
+		byte* copy = null;
+		if (id != null)
 		{
-			_attributes = new Vst3HostAttributeList();
-			nint orCreateComInterfaceForObject = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(_attributes, CreateComInterfaceFlags.None);
+			nuint length = 1;
+			while (id[length - 1] != 0)
+			{
+				length++;
+			}
 			try
 			{
-				Guid iid = Vst3StandardInterfaceIds.IAttributeList;
-				if (Marshal.QueryInterface(orCreateComInterfaceForObject, in iid, out _attributesPtr) != 0 || _attributesPtr == IntPtr.Zero)
-				{
-					_attributesPtr = IntPtr.Zero;
-					return IntPtr.Zero;
-				}
+				copy = (byte*)NativeMemory.Alloc(length);
 			}
-			finally
+			catch (OutOfMemoryException)
 			{
-				Marshal.Release(orCreateComInterfaceForObject);
+				return;
 			}
+			NativeMemory.Copy(id, copy, length);
 		}
-		return _attributesPtr;
+		NativeMemory.Free(message->Id);
+		message->Id = copy;
 	}
 
-	unsafe ~Vst3HostMessage()
+	[UnmanagedCallersOnly]
+	private static nint GetAttributes(Message* message)
 	{
-		if (_messageId != IntPtr.Zero)
+		if (message->Attributes == IntPtr.Zero)
 		{
-			NativeMemory.Free((void*)_messageId);
-			_messageId = IntPtr.Zero;
+			try
+			{
+				message->Attributes = Vst3HostAttributeList.Create();
+			}
+			catch (OutOfMemoryException)
+			{
+			}
 		}
-		if (_attributesPtr != IntPtr.Zero)
-		{
-			Marshal.Release(_attributesPtr);
-			_attributesPtr = IntPtr.Zero;
-		}
-		_attributes = null;
+		return message->Attributes;
 	}
 }

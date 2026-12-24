@@ -1,32 +1,27 @@
 using System;
-using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.Marshalling;
-using System.Text;
+using System.Threading;
 using NAudio.Vst3.Interop;
 
 namespace NAudio.Vst3.Hosting;
 
 /// <summary>
-/// Host-side managed implementation of <see cref="T:NAudio.Vst3.Interop.IAttributeList" /> — a typed string-keyed
-/// dictionary that JUCE-wrapped and Steinberg-SDK-helper plug-ins use as the on-wire container
-/// for their parameter state. Returned from <see cref="M:NAudio.Vst3.Hosting.Vst3HostApplication.CreateInstance(System.IntPtr,System.IntPtr,System.IntPtr@)" />
-/// when the plug-in asks for <c>IAttributeList::iid</c>.
+/// The host's <see cref="IAttributeList" />: values by name, which a plug-in fills and reads.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Per the SDK contract: <c>setBinary</c> copies the supplied bytes; the pointer returned from
-/// <c>getBinary</c> is owned by the attribute list and remains valid until the same key is
-/// overwritten or the list is released. We honour both rules by allocating native memory for
-/// each binary value and freeing it when overwritten or on finalisation.
+/// It is an object in native memory, which goes with its last reference. A plug-in with an open window may send itself a
+/// message with such a list for every picture it draws: more than a hundred a second, with some kilobytes in each. As
+/// managed objects they waited for the garbage collector, and that saw little reason to run (it knows nothing of the
+/// native memory they held): one window took up to 90 MB a minute.
 /// </para>
 /// <para>
-/// <c>AttrID</c> keys are <c>const char*</c> in the SDK; we decode them as UTF-8 (which covers
-/// the ASCII identifiers JUCE and the SDK helpers use in practice).
+/// As in the SDK, what is set is copied, a pointer that was handed out is valid until the same name is set again or the
+/// list goes, and a value that is not there leaves the caller's variable as it was.
 /// </para>
 /// </remarks>
-[GeneratedComClass]
-internal sealed partial class Vst3HostAttributeList : IAttributeList
+internal static unsafe class Vst3HostAttributeList
 {
 	private enum Kind
 	{
@@ -36,196 +31,281 @@ internal sealed partial class Vst3HostAttributeList : IAttributeList
 		Binary
 	}
 
-	private readonly struct Value
+	private struct Entry
 	{
-		public readonly Kind Kind;
+		public Entry* Next;
 
-		public readonly long IntValue;
+		/// <summary>Behind the entry, in the same piece of memory.</summary>
+		public byte* Name;
 
-		public readonly double FloatValue;
+		public Kind Kind;
 
-		public readonly string? StringValue;
+		/// <summary>A whole number, or a float's bits.</summary>
+		public long Number;
 
-		public readonly nint BinaryPointer;
+		/// <summary>A string's characters (without an end), or the bytes.</summary>
+		public void* Data;
 
-		public readonly uint BinarySize;
-
-		public Value(long v)
-		{
-			Kind = Kind.Int;
-			IntValue = v;
-			FloatValue = 0.0;
-			StringValue = null;
-			BinaryPointer = IntPtr.Zero;
-			BinarySize = 0u;
-		}
-
-		public Value(double v)
-		{
-			Kind = Kind.Float;
-			IntValue = 0L;
-			FloatValue = v;
-			StringValue = null;
-			BinaryPointer = IntPtr.Zero;
-			BinarySize = 0u;
-		}
-
-		public Value(string v)
-		{
-			Kind = Kind.String;
-			IntValue = 0L;
-			FloatValue = 0.0;
-			StringValue = v;
-			BinaryPointer = IntPtr.Zero;
-			BinarySize = 0u;
-		}
-
-		public Value(nint ptr, uint size)
-		{
-			Kind = Kind.Binary;
-			IntValue = 0L;
-			FloatValue = 0.0;
-			StringValue = null;
-			BinaryPointer = ptr;
-			BinarySize = size;
-		}
+		public uint Size;
 	}
 
-	private readonly Dictionary<string, Value> _values = new Dictionary<string, Value>(StringComparer.Ordinal);
-
-	public int SetInt(nint id, long value)
+	private struct List
 	{
-		if (!TryReadKey(id, out string key))
-		{
-			return -2147024809;
-		}
-		ReplaceValue(key, new Value(value));
-		return 0;
+		public void** Calls;
+
+		public int References;
+
+		public Entry* First;
 	}
 
-	public int GetInt(nint id, out long value)
+	private const int Ok = 0, NotFound = 1, NoInterface = -2147467262, BadArgument = -2147024809, NoMemory = -2147024882;
+
+	private static readonly void** Calls = MakeCalls();
+
+	private static int _alive;
+
+	/// <summary>How many there are now (the tests).</summary>
+	internal static int Alive => Volatile.Read(ref _alive);
+
+	/// <summary>A new, empty one, with a reference for whoever gets it.</summary>
+	public static nint Create()
 	{
-		value = 0L;
-		if (!TryReadKey(id, out string key) || !_values.TryGetValue(key, out var value2) || value2.Kind != Kind.Int)
-		{
-			return 1;
-		}
-		value = value2.IntValue;
-		return 0;
+		List* list = (List*)NativeMemory.AllocZeroed((nuint)sizeof(List));
+		list->Calls = Calls;
+		list->References = 1;
+		Interlocked.Increment(ref _alive);
+		return (nint)list;
 	}
 
-	public int SetFloat(nint id, double value)
+	private static void** MakeCalls()
 	{
-		if (!TryReadKey(id, out string key))
-		{
-			return -2147024809;
-		}
-		ReplaceValue(key, new Value(value));
-		return 0;
+		void** calls = (void**)RuntimeHelpers.AllocateTypeAssociatedMemory(typeof(Vst3HostAttributeList), 11 * sizeof(void*));
+		calls[0] = (delegate* unmanaged<List*, Guid*, void**, int>)&QueryInterface;
+		calls[1] = (delegate* unmanaged<List*, uint>)&AddRef;
+		calls[2] = (delegate* unmanaged<List*, uint>)&Release;
+		calls[3] = (delegate* unmanaged<List*, byte*, long, int>)&SetInt;
+		calls[4] = (delegate* unmanaged<List*, byte*, long*, int>)&GetInt;
+		calls[5] = (delegate* unmanaged<List*, byte*, double, int>)&SetFloat;
+		calls[6] = (delegate* unmanaged<List*, byte*, double*, int>)&GetFloat;
+		calls[7] = (delegate* unmanaged<List*, byte*, char*, int>)&SetString;
+		calls[8] = (delegate* unmanaged<List*, byte*, char*, uint, int>)&GetString;
+		calls[9] = (delegate* unmanaged<List*, byte*, void*, uint, int>)&SetBinary;
+		calls[10] = (delegate* unmanaged<List*, byte*, void**, uint*, int>)&GetBinary;
+		return calls;
 	}
 
-	public int GetFloat(nint id, out double value)
+	[UnmanagedCallersOnly]
+	private static int QueryInterface(List* list, Guid* iid, void** obj)
 	{
-		value = 0.0;
-		if (!TryReadKey(id, out string key) || !_values.TryGetValue(key, out var value2) || value2.Kind != Kind.Float)
+		if (obj == null)
 		{
-			return 1;
+			return BadArgument;
 		}
-		value = value2.FloatValue;
-		return 0;
+		*obj = null;
+		if (iid == null || (*iid != Vst3StandardInterfaceIds.IAttributeList && *iid != Vst3StandardInterfaceIds.FUnknown))
+		{
+			return NoInterface;
+		}
+		Interlocked.Increment(ref list->References);
+		*obj = list;
+		return Ok;
 	}
 
-	public int SetString(nint id, nint value)
+	[UnmanagedCallersOnly]
+	private static uint AddRef(List* list)
 	{
-		if (!TryReadKey(id, out string key))
-		{
-			return -2147024809;
-		}
-		string v = ((value == IntPtr.Zero) ? string.Empty : (Marshal.PtrToStringUni(value) ?? string.Empty));
-		ReplaceValue(key, new Value(v));
-		return 0;
+		return (uint)Interlocked.Increment(ref list->References);
 	}
 
-	public unsafe int GetString(nint id, nint value, uint sizeInBytes)
+	[UnmanagedCallersOnly]
+	private static uint Release(List* list)
 	{
-		if (!TryReadKey(id, out string key) || !_values.TryGetValue(key, out var value2) || value2.Kind != Kind.String)
+		int left = Interlocked.Decrement(ref list->References);
+		if (left == 0)
 		{
-			return 1;
-		}
-		if (value == IntPtr.Zero || sizeInBytes < 2)
-		{
-			return -2147024809;
-		}
-		int num = (int)(sizeInBytes / 2);
-		Span<char> destination = new Span<char>((void*)value, num);
-		destination.Clear();
-		ReadOnlySpan<char> readOnlySpan = value2.StringValue;
-		readOnlySpan[..Math.Min(readOnlySpan.Length, num - 1)].CopyTo(destination);
-		return 0;
-	}
-
-	public unsafe int SetBinary(nint id, nint data, uint sizeInBytes)
-	{
-		if (!TryReadKey(id, out string key))
-		{
-			return -2147024809;
-		}
-		nint num = IntPtr.Zero;
-		if (sizeInBytes != 0)
-		{
-			num = (nint)NativeMemory.Alloc(sizeInBytes);
-			if (data != IntPtr.Zero)
+			for (Entry* entry = list->First; entry != null;)
 			{
-				Buffer.MemoryCopy((void*)data, (void*)num, sizeInBytes, sizeInBytes);
+				Entry* next = entry->Next;
+				NativeMemory.Free(entry->Data);
+				NativeMemory.Free(entry);
+				entry = next;
 			}
+			NativeMemory.Free(list);
+			Interlocked.Decrement(ref _alive);
 		}
-		ReplaceValue(key, new Value(num, sizeInBytes));
-		return 0;
+		return (uint)left;
 	}
 
-	public int GetBinary(nint id, out nint data, out uint sizeInBytes)
+	private static bool Same(byte* a, byte* b)
 	{
-		data = IntPtr.Zero;
-		sizeInBytes = 0u;
-		if (!TryReadKey(id, out string key) || !_values.TryGetValue(key, out var value) || value.Kind != Kind.Binary)
+		while (*a == *b)
 		{
-			return 1;
-		}
-		data = value.BinaryPointer;
-		sizeInBytes = value.BinarySize;
-		return 0;
-	}
-
-	private unsafe void ReplaceValue(string key, Value newValue)
-	{
-		if (_values.TryGetValue(key, out var value) && value.Kind == Kind.Binary && value.BinaryPointer != IntPtr.Zero)
-		{
-			NativeMemory.Free((void*)value.BinaryPointer);
-		}
-		_values[key] = newValue;
-	}
-
-	private unsafe static bool TryReadKey(nint ptr, out string key)
-	{
-		if (ptr == IntPtr.Zero)
-		{
-			key = string.Empty;
-			return false;
-		}
-		ReadOnlySpan<byte> bytes = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)ptr);
-		key = Encoding.UTF8.GetString(bytes);
-		return true;
-	}
-
-	unsafe ~Vst3HostAttributeList()
-	{
-		foreach (Value value in _values.Values)
-		{
-			if (value.Kind == Kind.Binary && value.BinaryPointer != IntPtr.Zero)
+			if (*a == 0)
 			{
-				NativeMemory.Free((void*)value.BinaryPointer);
+				return true;
 			}
+			a++;
+			b++;
 		}
-		_values.Clear();
+		return false;
+	}
+
+	private static Entry* Find(List* list, byte* name)
+	{
+		if (name == null)
+		{
+			return null;
+		}
+		Entry* entry = list->First;
+		while (entry != null && !Same(entry->Name, name))
+		{
+			entry = entry->Next;
+		}
+		return entry;
+	}
+
+	private static Entry* Find(List* list, byte* name, Kind kind)
+	{
+		Entry* entry = Find(list, name);
+		return entry != null && entry->Kind == kind ? entry : null;
+	}
+
+	/// <summary>Puts a value in the place of the one with that name; what is behind <paramref name="data" /> is copied.</summary>
+	private static int Set(List* list, byte* name, Kind kind, long number, void* data = null, uint size = 0)
+	{
+		if (name == null)
+		{
+			return BadArgument;
+		}
+		try
+		{
+			// First the copy: the data may be what is there under that name now.
+			void* copy = null;
+			if (size != 0)
+			{
+				copy = data == null ? NativeMemory.AllocZeroed(size) : NativeMemory.Alloc(size);
+				if (data != null)
+				{
+					NativeMemory.Copy(data, copy, size);
+				}
+			}
+			Entry* entry = Find(list, name);
+			if (entry == null)
+			{
+				nuint length = 1;
+				while (name[length - 1] != 0)
+				{
+					length++;
+				}
+				entry = (Entry*)NativeMemory.AllocZeroed((nuint)sizeof(Entry) + length);
+				entry->Name = (byte*)(entry + 1);
+				NativeMemory.Copy(name, entry->Name, length);
+				entry->Next = list->First;
+				list->First = entry;
+			}
+			NativeMemory.Free(entry->Data);
+			entry->Kind = kind;
+			entry->Number = number;
+			entry->Data = copy;
+			entry->Size = size;
+			return Ok;
+		}
+		catch (OutOfMemoryException)
+		{
+			return NoMemory;
+		}
+	}
+
+	[UnmanagedCallersOnly]
+	private static int SetInt(List* list, byte* name, long value)
+	{
+		return Set(list, name, Kind.Int, value);
+	}
+
+	[UnmanagedCallersOnly]
+	private static int GetInt(List* list, byte* name, long* value)
+	{
+		Entry* entry = Find(list, name, Kind.Int);
+		if (entry == null || value == null)
+		{
+			return NotFound;
+		}
+		*value = entry->Number;
+		return Ok;
+	}
+
+	[UnmanagedCallersOnly]
+	private static int SetFloat(List* list, byte* name, double value)
+	{
+		return Set(list, name, Kind.Float, BitConverter.DoubleToInt64Bits(value));
+	}
+
+	[UnmanagedCallersOnly]
+	private static int GetFloat(List* list, byte* name, double* value)
+	{
+		Entry* entry = Find(list, name, Kind.Float);
+		if (entry == null || value == null)
+		{
+			return NotFound;
+		}
+		*value = BitConverter.Int64BitsToDouble(entry->Number);
+		return Ok;
+	}
+
+	[UnmanagedCallersOnly]
+	private static int SetString(List* list, byte* name, char* value)
+	{
+		uint length = 0;
+		while (value != null && value[length] != 0)
+		{
+			length++;
+		}
+		return Set(list, name, Kind.String, 0L, value, length * sizeof(char));
+	}
+
+	[UnmanagedCallersOnly]
+	private static int GetString(List* list, byte* name, char* value, uint sizeInBytes)
+	{
+		Entry* entry = Find(list, name, Kind.String);
+		if (entry == null)
+		{
+			return NotFound;
+		}
+		if (value == null || sizeInBytes < sizeof(char))
+		{
+			return BadArgument;
+		}
+		// Cut if it does not fit, and with an end in any case.
+		Span<char> to = new Span<char>(value, (int)(sizeInBytes / sizeof(char)));
+		to.Clear();
+		new ReadOnlySpan<char>(entry->Data, Math.Min((int)(entry->Size / sizeof(char)), to.Length - 1)).CopyTo(to);
+		return Ok;
+	}
+
+	[UnmanagedCallersOnly]
+	private static int SetBinary(List* list, byte* name, void* data, uint sizeInBytes)
+	{
+		return Set(list, name, Kind.Binary, 0L, data, sizeInBytes);
+	}
+
+	[UnmanagedCallersOnly]
+	private static int GetBinary(List* list, byte* name, void** data, uint* sizeInBytes)
+	{
+		Entry* entry = Find(list, name, Kind.Binary);
+		if (entry == null || data == null || sizeInBytes == null)
+		{
+			if (data != null)
+			{
+				*data = null;
+			}
+			if (sizeInBytes != null)
+			{
+				*sizeInBytes = 0;
+			}
+			return NotFound;
+		}
+		*data = entry->Data;
+		*sizeInBytes = entry->Size;
+		return Ok;
 	}
 }

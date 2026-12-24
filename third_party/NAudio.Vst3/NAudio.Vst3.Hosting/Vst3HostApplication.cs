@@ -16,7 +16,7 @@ namespace NAudio.Vst3.Hosting;
 /// </para>
 /// <para>
 /// <see cref="M:NAudio.Vst3.Hosting.Vst3HostApplication.CreateInstance(System.IntPtr,System.IntPtr,System.IntPtr@)" /> mints host-side <see cref="T:NAudio.Vst3.Hosting.Vst3HostMessage" /> and
-/// <see cref="T:NAudio.Vst3.Hosting.Vst3HostAttributeList" /> CCWs on demand. JUCE-wrapped plug-ins lean on
+/// <see cref="T:NAudio.Vst3.Hosting.Vst3HostAttributeList" /> objects on demand. JUCE-wrapped plug-ins lean on
 /// <c>IAttributeList</c> during <c>IComponent::getState</c>, so this entry point gates state
 /// save/load for the most popular wrapper.
 /// </para>
@@ -62,13 +62,11 @@ internal sealed partial class Vst3HostApplication : IHostApplication, IPlugInter
 		Guid guid2 = ReadTuid(iid);
 		if (guid == Vst3StandardInterfaceIds.IMessage && guid2 == Vst3StandardInterfaceIds.IMessage)
 		{
-			obj = CreateCcw(new Vst3HostMessage(), guid2);
-			return (obj == IntPtr.Zero) ? 1 : 0;
+			return Created(Vst3HostMessage.Create, out obj);
 		}
 		if (guid == Vst3StandardInterfaceIds.IAttributeList && guid2 == Vst3StandardInterfaceIds.IAttributeList)
 		{
-			obj = CreateCcw(new Vst3HostAttributeList(), guid2);
-			return (obj == IntPtr.Zero) ? 1 : 0;
+			return Created(Vst3HostAttributeList.Create, out obj);
 		}
 		return 1;
 	}
@@ -91,17 +89,17 @@ internal sealed partial class Vst3HostApplication : IHostApplication, IPlugInter
 		return 1;
 	}
 
-	private static nint CreateCcw(object ccwTarget, Guid iidGuid)
+	private static int Created(Func<nint> create, out nint obj)
 	{
-		nint orCreateComInterfaceForObject = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(ccwTarget, CreateComInterfaceFlags.None);
 		try
 		{
-			nint ppv;
-			return (Marshal.QueryInterface(orCreateComInterfaceForObject, in iidGuid, out ppv) == 0) ? ppv : IntPtr.Zero;
+			obj = create();
+			return 0;
 		}
-		finally
+		catch (OutOfMemoryException)
 		{
-			Marshal.Release(orCreateComInterfaceForObject);
+			obj = IntPtr.Zero;
+			return 1;
 		}
 	}
 
