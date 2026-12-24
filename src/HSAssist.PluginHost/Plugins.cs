@@ -12,14 +12,14 @@ internal sealed class Plugins : IDisposable
     private readonly Dictionary<string, EditorWindow> _editors = [];
     private int _next;
 
-    public Plugins(Control ui)
+    private readonly HostThread _thread;
+
+    public Plugins(HostThread thread)
     {
-        Ui = ui;
-        Live = new(ui) { Releasing = CloseWindowsOf };
+        _thread = thread;
+        Live = new(thread) { Releasing = CloseWindowsOf };
         Live.Given = (plugin, state) => { foreach (var editor in _editors.Values) if (ReferenceEquals(editor.Plugin, plugin)) editor.Settings?.Loaded(state); };
     }
-
-    public Control Ui { get; }
 
     /// <summary>The plug-in shown in a window of ours (its number in the record), or null: it is no plug-in's.</summary>
     public int? OfWindow(nint window)
@@ -41,9 +41,17 @@ internal sealed class Plugins : IDisposable
         foreach (var editor in _editors.Values.Where(e => e.Shared && ReferenceEquals(e.Plugin, plugin)).ToList())
         {
             if (!keepState) editor.Settings = null;
-            editor.Close();
+            editor.Shut();
         }
     }
+
+    /// <summary>Closes a window: now, or as soon as nothing of a plug-in is under way (its own menu may be open).</summary>
+    private void Close(EditorWindow editor)
+    {
+        editor.Going = true;
+        _thread.WhenFree(() => { if (editor.Going) editor.Shut(); });
+    }
+
     /// <summary>Sends a line to the app (an event); set by the pipe.</summary>
     public Action<string> Send
     {
@@ -132,6 +140,7 @@ internal sealed class Plugins : IDisposable
         {
             using var looking = Trail.Record.Do(HostStep.Scan, number);
             using var module = Vst3Module.Load(PluginScanner.Binary(path));
+            Trail.LookAtFiles(path);
             string vendor = FactoryVendor(module);
             return module.GetClasses().Where(c => c.IsAudioModule).Select(c => ToClass(c, vendor)).ToList();
         }
@@ -220,15 +229,16 @@ internal sealed class Plugins : IDisposable
     }
 
     /// <summary>A device in use has other settings (null: its plug-in does not hand them over). They are playback's from here on, and the app saves them.</summary>
-    /// <param name="live">It is playback's own instance.</param>
-    private void Tell(string key, string classId, string? lane, string? device, bool live, string? state, bool byApp = false) =>
-        Send(Protocol.Event(Ops.SettingsChanged, new DeviceSettings(key, classId, state, byApp, live && state is not null ? Live.Adopt(lane!, device!, state) : 0)));
+    /// <param name="live">Playback's own instance of it (null: it is another one).</param>
+    private void Tell(string key, string classId, string? lane, string? device, Vst3Plugin? live, string? state, bool byApp = false) =>
+        Send(Protocol.Event(Ops.SettingsChanged, new DeviceSettings(key, classId, state, byApp, live is not null && state is not null ? Live.Adopt(lane!, device!, live, state) : 0)));
 
     /// <summary>Opens a device's editor, or brings the open one to the front.</summary>
     private EditorInfo OpenEditor(OpenEditorArgs args)
     {
         if (_editors.TryGetValue(args.Key, out var open))
         {
+            open.Going = false;
             if (args.Back is null)
             {
                 if (open.WindowState == FormWindowState.Minimized) open.WindowState = FormWindowState.Normal;
@@ -238,28 +248,29 @@ internal sealed class Plugins : IDisposable
         }
         var live = args.Lane is { } lane && args.Device is { } device ? Live.InstanceOf(lane, device) : null;
         var editor = new EditorWindow(args, live) { Playback = live is null ? null : Live };
-        editor.Changed += (window, state, byApp) => Tell(window.Key, args.ClassId, args.Lane, args.Device, window.Shared, state, byApp);
+        editor.Changed += (window, state, byApp) => Tell(window.Key, args.ClassId, args.Lane, args.Device, live?.Plugin, state, byApp);
         editor.Refuses += (window, why) =>
         {
             HostLog.Line($"'{window.Text}' does not hand over its settings: {why}");
-            Tell(window.Key, args.ClassId, args.Lane, args.Device, window.Shared, null);
+            Tell(window.Key, args.ClassId, args.Lane, args.Device, live?.Plugin, null);
         };
         editor.HandOn += (window, on) => Send(Protocol.Event(Ops.EditorTouched, new EditorTouched(window.Key, on)));
         editor.Placed += window => Send(Protocol.Event(Ops.EditorMoved, new EditorPlace(window.Key, window.Left, window.Top)));
         // It has other settings than before, by itself or because of what was done in the window a while ago (from any thread).
         void Restart(Vst3Plugin plugin, int flags) => editor.Settings?.Says(values: false);
+        editor.Asked += window => _thread.Post(() => Close(window));
         editor.Leaving += window =>
         {
             window.Plugin.RestartRequested -= Restart;
             _editors.Remove(window.Key);
             Send(Protocol.Event(Ops.EditorClosed, new EditorKey(window.Key)));
         };
-        if (!editor.Open())
-        {
-            editor.Dispose();
-            throw new InvalidOperationException($"{args.Title} has no editor window.");
-        }
+        // From here on, so that a plug-in that has one window only is not asked for another while this one opens.
         _editors[args.Key] = editor;
+        bool opened = false;
+        try { opened = editor.Open(); }
+        finally { if (!opened) editor.Shut(); }
+        if (!opened) throw new InvalidOperationException($"{args.Title} has no editor window.");
         var settings = editor.Settings = new SettingsWatch(editor, live is null ? args.State : Live.StateOf(args.Lane!, args.Device!) ?? args.State) { AtEnd = args.KeepAtEnd };
         editor.Plugin.RestartRequested += Restart;
         if (live is null) editor.Plugin.ControlMoved += (_, _) => settings.Says(values: true);
@@ -298,7 +309,7 @@ internal sealed class Plugins : IDisposable
                 Live.Settle(instance.Plugin, wait: true);
                 string state = instance.SaveState();
                 bool given = !PluginState.IsEmpty(state) || PluginState.IsEmpty(args.State) && !PluginState.IsEmpty(state, whole: true);
-                Tell(args.Key, args.ClassId, lane, device, live: true, given ? state : null, byApp: true);
+                Tell(args.Key, args.ClassId, lane, device, instance.Plugin, given ? state : null, byApp: true);
                 return null;
             });
         using var loaded = new LoadedPlugin(args.Path, args.ClassId, 44100, 512, HostOptions.Offline);
@@ -345,7 +356,10 @@ internal sealed class Plugins : IDisposable
 
     private object? CloseEditor(string key)
     {
-        if (_editors.TryGetValue(key, out var editor)) editor.Close();
+        if (!_editors.TryGetValue(key, out var editor)) return null;
+        Close(editor);
+        // It stays a moment: what was changed in it until now is told with the answer all the same.
+        editor.Settings?.Now();
         return null;
     }
 
@@ -389,17 +403,18 @@ internal sealed class Plugins : IDisposable
                 Live.SetMix(args.Mix with { Limit = true });      // what is previewed next is held under full scale again
             }
         }
-        using var engine = new Live.LiveEngine(Ui) { Stopped = stopped };
+        using var engine = new Live.LiveEngine(null) { Stopped = stopped };
         engine.Open(new LiveOutput("offline", SampleRate: args.SampleRate));
         engine.Load(args.Arrangement);
         engine.SetMix(args.Mix);
         return engine.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output));
     }
 
+    /// <summary>Everything goes: the process ends after this.</summary>
     public void Dispose()
     {
         // Windows first: a shared one shows a live instance, whose view must be detached before the plug-in goes.
-        foreach (var editor in _editors.Values.ToList()) editor.Close();
+        foreach (var editor in _editors.Values.ToList()) editor.Shut();
         Live.Dispose();
         foreach (int instance in _loaded.Keys.ToList()) Unload(instance);
     }

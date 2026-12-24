@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Text;
@@ -60,16 +61,17 @@ public sealed class Vst3Module : IDisposable
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path, "path");
 		string text = ResolveBundleBinary(path);
-		// HSAssist: one native load and one InitDll per binary, however many modules are open on it. Each module
-		// takes a reference; ExitDll and the free run only when the last one goes. Before, disposing any
-		// second module on the same .vst3 (a parameter read, a preset, a scan, one of two lanes with the same
-		// plug-in) ran ExitDll under instances that other modules were still processing (0xC0000005).
+		// HSAssist: one native load and one InitDll per binary, however many modules are open on it, and it stays
+		// until the process ends (ExitAll). Before, disposing any second module on the same .vst3 (a parameter
+		// read, a preset, a scan, one of two lanes with the same plug-in) ran ExitDll under instances that other
+		// modules were still processing (0xC0000005), and what a plug-in had left behind (a thread, a timer, a
+		// hook) called into a file that was gone.
 		SharedLibrary library = SharedLibrary.Acquire(text);
 		IPluginFactory pluginFactory = null;
 		nint num2 = IntPtr.Zero;
 		try
 		{
-			num2 = Marshal.GetDelegateForFunctionPointer<GetPluginFactoryDelegate>(NativeLibrary.GetExport(library.Handle, "GetPluginFactory"))();
+			num2 = SharedLibrary.FactoryNative(library.Handle);
 			if (num2 == IntPtr.Zero)
 			{
 				throw new InvalidOperationException("GetPluginFactory returned null for '" + text + "'.");
@@ -94,36 +96,36 @@ public sealed class Vst3Module : IDisposable
 		}
 	}
 
-	/// <summary>HSAssist: how many modules are open on a binary now (0: not loaded). For tests and diagnostics.</summary>
+	/// <summary>HSAssist: how many modules are open on a binary now. For tests and diagnostics.</summary>
 	public static int OpenCount(string path) => SharedLibrary.Count(ResolveBundleBinary(path));
 
+	/// <summary>HSAssist: the process ends: every binary that no module is open on any more is told so (ExitDll).</summary>
+	public static void ExitAll() => SharedLibrary.ExitAll();
+
 	/// <summary>
-	/// HSAssist: a loaded binary shared by every <see cref="Vst3Module" /> on it, reference counted
-	/// (InitDll on the first, ExitDll and FreeLibrary after the last).
+	/// HSAssist: a loaded binary shared by every <see cref="Vst3Module" /> on it: InitDll with the first, ExitDll
+	/// once the process ends. It is never freed: Windows does that with the process.
 	/// </summary>
 	internal sealed class SharedLibrary
 	{
 		private static readonly Dictionary<string, SharedLibrary> Open = new Dictionary<string, SharedLibrary>(StringComparer.OrdinalIgnoreCase);
 
+		private static readonly List<SharedLibrary> Order = new List<SharedLibrary>();
+
 		private static readonly object Gate = new object();
 
-		/// <summary>Test seam: how a binary is loaded, its InitDll/ExitDll run and freed (the real ones by default).</summary>
+		/// <summary>Test seam: how a binary is loaded and its InitDll run, its factory got, and its ExitDll (the real ones by default).</summary>
 		internal static Func<string, (nint Handle, bool Inited)> LoadNative = LoadAndInit;
 
-		internal static Action<nint, bool> FreeNative = ExitAndFree;
+		internal static Func<nint, nint> FactoryNative = Factory;
 
-		private readonly string _key;
+		internal static Action<nint> ExitNative = Exit;
 
 		private int _references;
 
 		private bool _inited;
 
-		public nint Handle { get; private set; }
-
-		private SharedLibrary(string key)
-		{
-			_key = key;
-		}
+		public nint Handle { get; private init; }
 
 		private static string KeyOf(string path)
 		{
@@ -156,35 +158,45 @@ public sealed class Vst3Module : IDisposable
 					return value;
 				}
 				(nint handle, bool inited) = LoadNative(path);
-				SharedLibrary library = new SharedLibrary(key)
+				SharedLibrary library = new SharedLibrary
 				{
 					Handle = handle,
 					_inited = inited,
 					_references = 1
 				};
 				Open[key] = library;
+				Order.Add(library);
 				return library;
 			}
 		}
 
-		/// <summary>Drops one reference; the last one runs ExitDll and frees the binary.</summary>
+		/// <summary>Drops one reference. The binary stays, for whoever opens it next and for what still calls into it.</summary>
 		public void Release()
 		{
 			lock (Gate)
 			{
-				if (_references <= 0)
+				if (_references > 0)
 				{
-					return;
+					_references--;
 				}
-				if (--_references > 0)
+			}
+		}
+
+		/// <summary>ExitDll for every binary, the one loaded last first; not for one whose plug-ins are still there.</summary>
+		public static void ExitAll()
+		{
+			lock (Gate)
+			{
+				foreach (SharedLibrary library in Order.AsEnumerable().Reverse())
 				{
-					return;
+					if (library._references == 0 && library._inited)
+					{
+						library._inited = false;
+						ExitNative(library.Handle);
+					}
 				}
-				Open.Remove(_key);
-				nint handle = Handle;
-				Handle = IntPtr.Zero;
-				FreeNative(handle, _inited);
-				_inited = false;
+				Order.Clear();
+				Open.Clear();
 			}
 		}
 
@@ -208,17 +220,15 @@ public sealed class Vst3Module : IDisposable
 			}
 		}
 
-		private static void ExitAndFree(nint handle, bool inited)
+		private static nint Factory(nint handle) =>
+			Marshal.GetDelegateForFunctionPointer<GetPluginFactoryDelegate>(NativeLibrary.GetExport(handle, "GetPluginFactory"))();
+
+		private static void Exit(nint handle)
 		{
-			if (handle == IntPtr.Zero)
-			{
-				return;
-			}
-			if (inited && NativeLibrary.TryGetExport(handle, "ExitDll", out var address))
+			if (NativeLibrary.TryGetExport(handle, "ExitDll", out var address))
 			{
 				Marshal.GetDelegateForFunctionPointer<ExitDllDelegate>(address)();
 			}
-			NativeLibrary.Free(handle);
 		}
 	}
 
@@ -300,7 +310,7 @@ public sealed class Vst3Module : IDisposable
 			((ComObject)(object)_factory).FinalRelease();
 			_factory = null;
 		}
-		// HSAssist: the binary stays loaded (and initialised) while another module still uses it.
+		// HSAssist: the binary stays loaded (and initialised).
 		_library?.Release();
 		_library = null;
 	}

@@ -45,8 +45,13 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     public event Action<EditorWindow, string>? Refuses;
     /// <summary>Something was done in it, or what that changed is told.</summary>
     public event Action<EditorWindow, bool>? HandOn;
-    /// <summary>It is about to close; its settings were told.</summary>
+    /// <summary>The user closes it: <see cref="Shut"/> takes it apart, once nothing of the plug-in is under way.</summary>
+    public event Action<EditorWindow>? Asked;
+    /// <summary>It is about to go; its settings were told.</summary>
     public event Action<EditorWindow>? Leaving;
+    /// <summary>It is to be closed as soon as that can be done.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool Going { get; set; }
     /// <summary>It was put somewhere else on the screen.</summary>
     public event Action<EditorWindow>? Placed;
 
@@ -92,15 +97,18 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         _view = Plugin.CreateView();
         if (_view is null) return false;
         Trail.Record.Window(Number, true);
-        CreateControl();
+        _resizing = true;                   // until it has the plug-in's size, what changes its own is not the user
         if (Hidden)
         {
             StartPosition = FormStartPosition.Manual;
             Location = Screen.PrimaryScreen!.WorkingArea.Location;
-            int on = 1;
-            // DWMWA_CLOAK
-            if (DwmSetWindowAttribute(Handle, 13, ref on, sizeof(int)) != 0) throw new InvalidOperationException("The window cannot be hidden.");
         }
+        // Before the plug-in's window comes into it, which so far came into one of WinForms' own and moved over: a plug-in may take note of
+        // the window around its own as it is attached (to handle its messages as well), and WinForms' goes as soon as it is empty.
+        CreateHandle();
+        int on = 1;
+        // DWMWA_CLOAK
+        if (Hidden && DwmSetWindowAttribute(Handle, 13, ref on, sizeof(int)) != 0) throw new InvalidOperationException("The window cannot be hidden.");
         // Not owned by the app's window: an owner in another process ties the two windows' input
         // together, so the plug-in's window stuttered whenever the app's (a busy web view) was busy.
         // Instead it stays on top while the app or one of the plug-in windows is in front.
@@ -113,6 +121,12 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         _view.AttachTo(_host.Handle, DeviceDpi / 96f);
         if (_view.CanResize()) { FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = true; }
         FitToView();
+        if (StartPosition == FormStartPosition.CenterScreen)
+        {
+            var area = Screen.FromControl(this).WorkingArea;
+            Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + Math.Max(0, (area.Height - Height) / 2));
+        }
+        _resizing = false;
         HostLog.Line($"editor '{Text}': after attach getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}");
         Show();
         // Under every other window as well, so it takes no click. One that comes back by itself does not cover the program worked in meanwhile.
@@ -355,30 +369,73 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         Placed?.Invoke(this);
     }
 
-    protected override void OnFormClosing(FormClosingEventArgs e)
+    // ---- Its end ------------------------------------------------------------------------------------
+
+    private bool _apart;
+
+    /// <summary>
+    /// The plug-in's view goes out of the window first, then the window, and at last the plug-in, if it was loaded for this window alone.
+    /// Only while nothing of the plug-in is under way (<see cref="HostThread.WhenFree"/>): it may have changed how this window handles its
+    /// messages, or have a menu open, and would go on in what was taken from it.
+    /// </summary>
+    public void Shut()
     {
+        TakeApart();
+        Close();
+        if (!Shared) Loaded.Dispose();
+    }
+
+    private void TakeApart()
+    {
+        // Again before it is through: a plug-in lets messages in meanwhile.
+        if (_apart) return;
+        _apart = true;
+        _float?.Stop();
         Knobs?.Dispose();
         Knobs = null;
-        try { Unseen(); Settings?.Now(); }
-        catch (Exception x) when (x is not OutOfMemoryException) { HostLog.Line($"the last settings of '{Text}' were not told: {x.Message}"); }
+        TellLast();
         Settings = null;
         WindowInput.Remove(this);
-        base.OnFormClosing(e);
         Leaving?.Invoke(this);
+        // The files that came since it opened (the graphics driver's) stay, whatever the plug-in lets go now.
+        Trail.LookAtFiles(Loaded.Path);
+        if (_view is { } view)
+        {
+            _view = null;
+            view.Resized -= OnViewResized;
+            using (Trail.Record.Do(HostStep.CloseWindow, Number))
+            {
+                view.Detach();
+                view.Dispose();
+            }
+            Trail.Record.Window(Number, false);
+        }
+        if (Shared) Plugin.Watched = false;
+        Trail.LookAtFiles(Loaded.Path);
+    }
+
+    private void TellLast()
+    {
+        try { Unseen(); Settings?.Now(); }
+        catch (Exception x) when (x is not OutOfMemoryException) { HostLog.Line($"the last settings of '{Text}' were not told: {x.Message}"); }
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_apart && e.CloseReason == CloseReason.UserClosing && Asked is { } asked)
+        {
+            e.Cancel = true;
+            asked(this);
+        }
+        // Windows shuts down: that may still be called off.
+        else if (e.CloseReason == CloseReason.WindowsShutDown) TellLast();
+        base.OnFormClosing(e);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        TakeApart();
         base.OnFormClosed(e);
-        using (Trail.Record.Do(HostStep.CloseWindow, Number))
-        {
-            _view?.Detach();
-            _view?.Dispose();
-            _view = null;
-        }
-        Trail.Record.Window(Number, false);
-        if (Shared) { Plugin.Watched = false; Trail.LookAtFiles(Loaded.Path); }
-        else Loaded.Dispose();
     }
 
     private System.Windows.Forms.Timer? _float;

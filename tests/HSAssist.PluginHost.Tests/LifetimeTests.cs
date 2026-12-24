@@ -3,46 +3,66 @@ using NAudio.Vst3;
 
 namespace HSAssist.PluginHost.Tests;
 
-/// <summary>Plug-in lifetimes in the host: shared module loads, freeing only once the audio thread is past, and commands that are never lost.</summary>
+/// <summary>Plug-in lifetimes in the host: files that stay, instances freed only once the audio thread is past, and commands that are never lost.</summary>
 [Collection("NativeSeams")]
 public sealed class LifetimeTests
 {
     [Fact]
-    public void A_binary_is_initialised_once_and_exited_only_when_its_last_module_goes()
+    public void A_plug_ins_file_stays_until_the_process_ends()
     {
         var loaded = new List<string>();
-        var freed = new List<(nint Handle, bool Inited)>();
-        var (load, free) = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FreeNative);
-        Vst3Module.SharedLibrary.LoadNative = path => { loaded.Add(path); return ((nint)1234, true); };
-        Vst3Module.SharedLibrary.FreeNative = (handle, inited) => freed.Add((handle, inited));
+        var ended = new List<nint>();
+        var (load, exit) = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.ExitNative);
+        Vst3Module.SharedLibrary.LoadNative = path => { loaded.Add(Path.GetFileName(path)); return (loaded.Count, !path.Contains("Plain")); };
+        Vst3Module.SharedLibrary.ExitNative = ended.Add;
         try
         {
-            string path = Path.Combine(Path.GetTempPath(), "hsassist-test", "Plug.vst3");
+            string At(string name) => Path.Combine(Path.GetTempPath(), "hsassist-test", name);
+            string path = At("Plug.vst3");
             var first = Vst3Module.SharedLibrary.Acquire(path);
             var second = Vst3Module.SharedLibrary.Acquire(path.ToUpperInvariant());      // Windows paths: same file, any case
             Assert.Same(first, second);
-            Assert.Single(loaded);
+            Assert.Equal(["Plug.vst3"], loaded);
             Assert.Equal(2, Vst3Module.SharedLibrary.Count(path));
 
             second.Release();                 // one of two lanes with the same plug-in is removed
-            Assert.Empty(freed);              // the other lane's instance still runs on it: no ExitDll
             Assert.Equal(1, Vst3Module.SharedLibrary.Count(path));
-
-            first.Release();
-            Assert.Equal([((nint)1234, true)], freed);
-            Assert.Equal(0, Vst3Module.SharedLibrary.Count(path));
+            first.Release();                  // and the other: what the plug-in left behind may still call into its file
             first.Release();                  // a second release does nothing
-            Assert.Single(freed);
+            Assert.Equal(0, Vst3Module.SharedLibrary.Count(path));
+            Assert.Empty(ended);
 
-            Vst3Module.SharedLibrary.Acquire(path).Release();     // loaded again after the last one went
-            Assert.Equal(2, loaded.Count);
+            Assert.Same(first, Vst3Module.SharedLibrary.Acquire(path));       // put on a lane again
+            Assert.Equal(["Plug.vst3"], loaded);
+            first.Release();
+
+            Vst3Module.SharedLibrary.Acquire(At("Plain.vst3")).Release();     // one without InitDll and ExitDll
+            Vst3Module.SharedLibrary.Acquire(At("Last.vst3")).Release();
+            Vst3Module.SharedLibrary.Acquire(At("Used.vst3"));                // something still runs in it (its dialog is open)
+            Vst3Module.ExitAll();
+            Assert.Equal([3, 1], ended);
         }
         finally
         {
             Vst3Module.SharedLibrary.LoadNative = load;
-            Vst3Module.SharedLibrary.FreeNative = free;
+            Vst3Module.SharedLibrary.ExitNative = exit;
         }
     }
+
+    [Fact]
+    public void A_file_that_came_with_a_plug_in_stays_too()
+    {
+        // Any library that is not here yet: a plug-in brings it and lets it go again.
+        Trail.LookAtFiles("before");
+        string name = ((string[])["msports.dll", "mscat32.dll", "mswsock.dll", "loghours.dll"]).First(n => GetModuleHandle(n) == 0);
+        nint file = System.Runtime.InteropServices.NativeLibrary.Load(Path.Combine(Environment.SystemDirectory, name));
+        Trail.LookAtFiles("a plug-in");
+        System.Runtime.InteropServices.NativeLibrary.Free(file);
+        Assert.NotEqual(0, GetModuleHandle(name));
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "GetModuleHandleW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern nint GetModuleHandle(string name);
 
     [Fact]
     public async Task A_swapped_out_device_waits_for_the_callback_that_was_running_at_the_swap()

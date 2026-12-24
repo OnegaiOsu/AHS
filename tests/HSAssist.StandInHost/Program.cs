@@ -9,6 +9,8 @@ using HSAssist.Plugins;
 // standin.log beside the first "plug-in" it is given (a file the test made). It keeps a record as the real one does. Note 1 fails, note 2 ends the process, note 3 takes long.
 // Every note's begin and end go into renders.log there, with the process. A plug-in called one-exit, one-fail, one-silent or one-hang
 // does that while another process renders with it. What a hand does in a plug-in's window is the request "turn" (Turn).
+// Every file that is looked at goes into scan.log beside it, with the process. One called falls takes the process down, falls-later only one
+// that looked at others before, fails is answered with an error, and hangs never.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
 pipe.Connect(10_000);
@@ -24,6 +26,8 @@ bool playing = false;
 string? log = null;
 var waiting = new List<string>();
 var windows = new Dictionary<string, Window>();
+var nothing = new object();         // no answer
+int looked = 0;
 
 void Log(string line, string? plugin = null)
 {
@@ -163,6 +167,14 @@ object? Do(string op, JsonNode? sent)
             }
             Wav(live.Output, (int)(live.Seconds * 44100), null);
             return null;
+        case Ops.Scan:
+            string file = Of<ScanArgs>().Path, called = Path.GetFileNameWithoutExtension(file);
+            Append(Path.Combine(Path.GetDirectoryName(file)!, "scan.log"), [$"{Environment.ProcessId} {called}"]);
+            if (called is "falls" || called is "falls-later" && looked > 0) Environment.Exit(3);
+            if (called is "hangs") return nothing;
+            looked++;
+            if (called is "fails") throw new InvalidOperationException("not a plug-in");
+            return new List<PluginClass> { new("00", called, "", "", "Audio Module Class", "Fx", false, true) };
         case Ops.DebugCrash: Environment.Exit(3); return null;
         default: return null;
     }
@@ -184,7 +196,12 @@ while (reader.ReadLine() is { } line)
     string op = (string)message["op"]!;
     if (op == Ops.Quit) { record.Dispose(); return; }
     string answer;
-    try { answer = Protocol.Answer(id, Do(op, message["args"])); }
+    try
+    {
+        object? done = Do(op, message["args"]);
+        if (ReferenceEquals(done, nothing)) continue;
+        answer = Protocol.Answer(id, done);
+    }
     catch (Exception e) { answer = JsonSerializer.Serialize(new { id, ok = false, error = e.Message }); }
     try { writer.WriteLine(answer); }
     catch (IOException) { return; }          // the app went

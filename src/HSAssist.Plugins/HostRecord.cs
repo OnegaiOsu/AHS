@@ -7,7 +7,7 @@ using System.Text.Unicode;
 namespace HSAssist.Plugins;
 
 /// <summary>What the plug-in host does with a plug-in. The numbers are in the record: a new one goes at the end.</summary>
-public enum HostStep { None, Load, SettingsIn, SettingsOut, WarmUp, OpenWindow, CloseWindow, Remove, LetFileGo, Message, Knobs, Values, Render, Scan }
+public enum HostStep { None, Load, SettingsIn, SettingsOut, WarmUp, OpenWindow, CloseWindow, Remove, Message, Knobs, Values, Render, Scan }
 
 /// <summary>A plug-in in the record: loaded, or gone since <see cref="Changed"/>.</summary>
 /// <param name="Lane">The track it is on ("": none, it was loaded for something else).</param>

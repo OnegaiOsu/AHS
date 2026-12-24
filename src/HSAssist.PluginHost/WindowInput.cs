@@ -11,7 +11,7 @@ internal static class WindowInput
     private static readonly List<EditorWindow> Open = [];
     private static EditorWindow? _last;
     private static (nint Window, int Message) _now;
-    private static bool _listening;
+    [ThreadStatic] private static bool _listening;          // a thread has its own filters
 
     public static void Add(EditorWindow window)
     {

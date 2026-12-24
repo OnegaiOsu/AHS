@@ -154,7 +154,6 @@ public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, str
         HostStep.OpenWindow => "window opening",
         HostStep.CloseWindow => "window closing",
         HostStep.Remove => "being removed",
-        HostStep.LetFileGo => "its file being let go",
         HostStep.Message => $"message 0x{message:X4} for its window",
         HostStep.Knobs => "its window following automation",
         HostStep.Values => "its knobs being read or set",

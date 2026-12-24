@@ -14,7 +14,8 @@ namespace HSAssist.PluginHost.Live;
 /// open window stays connected). Runs on the host's UI thread, as every plug-in call outside the
 /// audio callback does.
 /// </summary>
-internal sealed class LiveEngine(Control ui) : IDisposable
+/// <param name="thread">That thread; null for an engine that lives within one request (a render): its plug-ins are its own, and what they ask for later is of no use to it.</param>
+internal sealed class LiveEngine(HostThread? thread) : IDisposable
 {
     private sealed class Instance
     {
@@ -89,12 +90,18 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// </summary>
     public Action<Vst3Plugin, bool>? Releasing { get; set; }
 
+    /// <summary>Lets an instance go: now, or as soon as nothing of a plug-in is under way (its window may have a menu open).</summary>
     private void Release(Instance i, bool keepState)
     {
         if (i.Loaded is not { } loaded) return;
-        try { Releasing?.Invoke(loaded.Plugin, keepState); }
-        catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"closing the window of a released plug-in failed: {e.Message}"); }
-        loaded.Dispose();
+        if (thread is null) Go(); else thread.WhenFree(Go);
+
+        void Go()
+        {
+            try { Releasing?.Invoke(loaded.Plugin, keepState); }
+            catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"closing the window of a released plug-in failed: {e.Message}"); }
+            loaded.Dispose();
+        }
     }
 
     // Instances no longer in the arrangement, kept until the audio thread cannot be using them. An instance
@@ -113,7 +120,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (_retiring.Count > 0 && _retireTimer is null)
         {
             _retireTimer = new System.Windows.Forms.Timer { Interval = 15 };
-            _retireTimer.Tick += (_, _) => DrainRetired();
+            _retireTimer.Tick += (_, _) => Once(ref _draining, () => { _draining = false; DrainRetired(); });
             _retireTimer.Start();
         }
     }
@@ -137,6 +144,17 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (_retiring.Count == 0 && _retireTimer is not null) { _retireTimer.Dispose(); _retireTimer = null; }
     }
 
+    /// <summary>A timer's work, among the requests and not in the middle of one: a plug-in that lets messages in lets the timers in too.</summary>
+    /// <param name="asked">It waits already.</param>
+    private void Once(ref bool asked, Action work)
+    {
+        if (asked || thread is null) return;
+        asked = true;
+        thread.Post(work);
+    }
+
+    private bool _draining, _checking;
+
     /// <summary>For tests: instances waiting to be freed.</summary>
     internal int Retiring => _retiring.Count + _staleUntilSwap.Count;
 
@@ -144,9 +162,10 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// A live instance has other settings, changed on it (in its window, or a value the app set): they are its own from here on, and an
     /// arrangement made before the app had them does not put it back. Returns when (<see cref="DeviceSettings.At"/>).
     /// </summary>
-    public long Adopt(string lane, string device, string state)
+    /// <param name="plugin">The instance: by now another one may be in its place.</param>
+    public long Adopt(string lane, string device, Vst3Plugin plugin, string state)
     {
-        if (!_instances.TryGetValue(Key(lane, device), out var one)) return 0;
+        if (!_instances.TryGetValue(Key(lane, device), out var one) || !ReferenceEquals(one.Loaded?.Plugin, plugin)) return 0;
         one.AppliedState = state;
         // The computer's own clock: it goes on when this process does not.
         return one.Adopted = Stopwatch.GetTimestamp();
@@ -306,19 +325,22 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     private System.Windows.Forms.Timer StartWatchdog()
     {
         var timer = new System.Windows.Forms.Timer { Interval = 250 };
-        timer.Tick += (_, _) =>
-        {
-            if (_output is null || _mixer is null || _recovering || _outputChoice is null) return;
-            long last = _mixer.LastReadTimestamp, now = Stopwatch.GetTimestamp();
-            double silent = Stopwatch.GetElapsedTime(last != 0 ? last : _openedAt, now).TotalSeconds;
-            if (silent > (last != 0 ? 1.0 : 2.5)) Recover("the audio callbacks stopped for " + silent.ToString("0.0") + " s");
-        };
+        timer.Tick += (_, _) => { if (Silent() is not null) Once(ref _checking, () => { _checking = false; if (Silent() is { } silent) Recover("the audio callbacks stopped for " + silent.ToString("0.0") + " s"); }); };
         timer.Start();
         return timer;
     }
 
+    /// <summary>For how long the output has asked for nothing, if that is too long (s).</summary>
+    private double? Silent()
+    {
+        if (_output is null || _mixer is null || _recovering || _outputChoice is null) return null;
+        long last = _mixer.LastReadTimestamp, now = Stopwatch.GetTimestamp();
+        double silent = Stopwatch.GetElapsedTime(last != 0 ? last : _openedAt, now).TotalSeconds;
+        return silent > (last != 0 ? 1.0 : 2.5) ? silent : null;
+    }
+
     /// <summary>A driver event from its own thread: handled on the host's UI thread, and only for the output that is open now.</summary>
-    private void Trouble(IWavePlayer player, string why, bool byDriver = false) => ui.BeginInvoke(() => { if (ReferenceEquals(player, _output)) Recover(why, byDriver); });
+    private void Trouble(IWavePlayer player, string why, bool byDriver = false) => thread?.Post(() => { if (ReferenceEquals(player, _output)) Recover(why, byDriver); });
 
     /// <summary>The driver's preferred buffer when the output was opened: another one now means its panel was used.</summary>
     private int _preferredAtOpen;
@@ -499,14 +521,13 @@ internal sealed class LiveEngine(Control ui) : IDisposable
             while (mixer.InCallback && waited.ElapsedMilliseconds < 2000) Thread.Sleep(1);
         }
         _retireTimer?.Dispose(); _retireTimer = null;
-        foreach (var r in _retiring) Release(r.Instance, r.KeepState);
+        List<(Instance Instance, bool KeepState)> gone = [.. _retiring.Select(r => (r.Instance, r.KeepState)), .. _staleUntilSwap, .. _instances.Values.Select(i => (i, true))];
         _retiring.Clear();
-        foreach (var (i, keep) in _staleUntilSwap) Release(i, keep);
         _staleUntilSwap.Clear();
-        foreach (var i in _instances.Values) Release(i, keepState: true);
         _instances.Clear();
         _last = null;
         _hits = null;
+        foreach (var (i, keep) in gone) Release(i, keep);
     }
 
     private LiveMixer Mixer => _mixer ?? throw new InvalidOperationException("The live output is not open.");
@@ -540,7 +561,7 @@ internal sealed class LiveEngine(Control ui) : IDisposable
     /// A plug-in's latency changed while it is loaded (oversampling or a linear-phase mode switched in its window):
     /// the arrangement is lined up again, once however many ask at once, or that lane played early or late until the next edit.
     /// </summary>
-    private void LatencyChanged() => ui.BeginInvoke(() =>
+    private void LatencyChanged() => thread?.Post(() =>
     {
         if (_mixer is null || _last is not { } last || Latencies() == _alignedFor) return;
         try { LoadResolved(last, last.Lanes.GroupBy(l => l.Id).Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal), sameRevision: true); }
@@ -774,8 +795,16 @@ internal sealed class LiveEngine(Control ui) : IDisposable
         if (known is not null) { _instances.Remove(key); _staleUntilSwap.Add((known, false)); }
         var loaded = new LoadedPlugin(d.Path, d.ClassId, rate, LiveMixer.Chunk, PluginOptions(), lane, d.Id);
         var instance = loaded.Plugin;
-        FreshValues.Note(instance, d.Path, d.ClassId);
-        if (d.State.Length > 0) loaded.LoadState(d.State);
+        try
+        {
+            FreshValues.Note(instance, d.Path, d.ClassId);
+            if (d.State.Length > 0) loaded.LoadState(d.State);
+        }
+        catch
+        {
+            loaded.Dispose();
+            throw;
+        }
         var device = new LiveChainDevice
         {
             Id = d.Id, Plugin = instance, Number = loaded.Number, Bypass = d.Bypass,

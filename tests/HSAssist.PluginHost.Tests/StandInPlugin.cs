@@ -1,0 +1,268 @@
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+using System.Text;
+using NAudio.Vst3;
+using NAudio.Vst3.Interop;
+
+namespace HSAssist.PluginHost.Tests;
+
+/// <summary>
+/// A plug-in made of managed objects, which the host loads and calls as any other: an effect with one knob, whose settings are the
+/// knob's value as text. It writes down what is done with it, and does what plug-ins do: it lets messages in, opens a menu, and so on.
+/// </summary>
+internal static class StandIn
+{
+    public const string ClassId = "00112233445566778899AABBCCDDEEFF";
+
+    /// <summary>What was done with the plug-ins, in order.</summary>
+    public static ConcurrentQueue<string> Log { get; private set; } = new();
+    public static ConcurrentDictionary<int, StandInComponent> All { get; private set; } = new();
+    /// <summary>What a plug-in does as it is created, as it gets its window and as that is taken from it.</summary>
+    public static Action<StandInComponent>? OnCreate, OnAttach, OnRemove;
+    public static bool HasWindow;
+    private static int _number;
+
+    /// <summary>Every file is this plug-in from here on.</summary>
+    public static IDisposable Install()
+    {
+        (Log, All) = (new(), new());
+        (OnCreate, OnAttach, OnRemove, HasWindow) = (null, null, null, true);
+        _number = 0;
+        var before = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FactoryNative, Vst3Module.SharedLibrary.ExitNative);
+        Vst3Module.SharedLibrary.LoadNative = path => { Log.Enqueue($"file {Path.GetFileNameWithoutExtension(path)}"); return (1, true); };
+        Vst3Module.SharedLibrary.FactoryNative = _ => Pointer(new StandInFactory(), Vst3StandardInterfaceIds.IPluginFactory);
+        Vst3Module.SharedLibrary.ExitNative = _ => Log.Enqueue("file told of the end");
+        return new Installed(() =>
+        {
+            Vst3Module.ExitAll();
+            (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FactoryNative, Vst3Module.SharedLibrary.ExitNative) = before;
+        });
+    }
+
+    private sealed class Installed(Action undo) : IDisposable { public void Dispose() => undo(); }
+
+    internal static int Next() => Interlocked.Increment(ref _number);
+
+    /// <summary>A managed object as a plug-in hands it out: with a reference for whoever gets it.</summary>
+    internal static nint Pointer(object of, Guid iid)
+    {
+        nint unknown = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(of, CreateComInterfaceFlags.None);
+        try { return Marshal.QueryInterface(unknown, in iid, out nint pointer) == 0 ? pointer : 0; }
+        finally { Marshal.Release(unknown); }
+    }
+
+    /// <summary>A message loop of the plug-in's own, as a menu or a dialog has one.</summary>
+    public static void Loop(Func<bool> until)
+    {
+        while (!until())
+        {
+            while (PeekMessage(out var m, 0, 0, 0, 1)) { TranslateMessage(in m); DispatchMessage(in m); }
+            Thread.Sleep(1);
+        }
+    }
+
+    /// <summary>The same for some time.</summary>
+    public static void Loop(int ms) { long end = Environment.TickCount64 + ms; Loop(() => Environment.TickCount64 >= end); }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Msg { public nint Window; public uint Message; public nint W, L; public uint Time; public int X, Y; }
+    [DllImport("user32.dll", EntryPoint = "PeekMessageW")]
+    private static extern bool PeekMessage(out Msg message, nint window, uint first, uint last, uint remove);
+    [DllImport("user32.dll")]
+    private static extern bool TranslateMessage(in Msg message);
+    [DllImport("user32.dll", EntryPoint = "DispatchMessageW")]
+    private static extern nint DispatchMessage(in Msg message);
+}
+
+[GeneratedComClass]
+internal sealed unsafe partial class StandInFactory : IPluginFactory
+{
+    public int GetFactoryInfo(out PFactoryInfo info) { info = default; return 0; }
+    public int CountClasses() => 1;
+
+    public int GetClassInfo(int index, out PClassInfo info)
+    {
+        info = default;
+        fixed (byte* id = info.Cid, category = info.Category, name = info.Name)
+        {
+            Convert.FromHexString(StandIn.ClassId).CopyTo(new Span<byte>(id, 16));
+            "Audio Module Class"u8.CopyTo(new Span<byte>(category, 32));
+            "Stand-in"u8.CopyTo(new Span<byte>(name, 64));
+        }
+        return 0;
+    }
+
+    public int CreateInstance(nint cid, nint iid, out nint obj)
+    {
+        obj = StandIn.Pointer(new StandInComponent(), Vst3StandardInterfaceIds.IComponent);
+        return obj != 0 ? 0 : 1;
+    }
+}
+
+/// <summary>The plug-in: processor and controller in one.</summary>
+[GeneratedComClass]
+internal sealed unsafe partial class StandInComponent : IComponent, IAudioProcessor, IEditController
+{
+    public int Number { get; } = StandIn.Next();
+    public double Value;
+    public uint Latency;
+    /// <summary>Something of it is under way (its menu is open).</summary>
+    public bool Inside;
+    public StandInView? View;
+    private IComponentHandler? _host;
+
+    public void Say(string what) => StandIn.Log.Enqueue($"{Number} {what}{(Inside ? " INSIDE" : "")}");
+
+    /// <summary>What a hand on its knob does.</summary>
+    public void Turn(double to)
+    {
+        Value = to;
+        _host!.BeginEdit(1);
+        _host.PerformEdit(1, to);
+        _host.EndEdit(1);
+    }
+
+    /// <summary>It takes longer from now on, and says so.</summary>
+    public void NewLatency(uint samples) { Latency = samples; _host!.RestartComponent(8); }
+
+    public int Initialize(nint context) { StandIn.All[Number] = this; Say("created"); StandIn.OnCreate?.Invoke(this); return 0; }
+    public int Terminate() { Say(IsWindow(Holder) ? "gone BEFORE ITS WINDOW" : "gone"); _host = null; return 0; }
+
+    /// <summary>The host's window that its own was last in.</summary>
+    public nint Holder;
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(nint window);
+
+    public int GetControllerClassId(nint classId) => 1;
+    public int SetIoMode(IoMode mode) => 0;
+    public int GetBusCount(MediaType type, BusDirection dir) => type == MediaType.Audio ? 1 : 0;
+    public int GetBusInfo(MediaType type, BusDirection dir, int index, out BusInfo bus) { bus = default; bus.ChannelCount = 2; return 0; }
+    public int GetRoutingInfo(ref RoutingInfo inInfo, out RoutingInfo outInfo) { outInfo = default; return 1; }
+    public int ActivateBus(MediaType type, BusDirection dir, int index, byte state) => 0;
+    public int SetActive(byte state) => 0;
+    public int SetState(nint state)
+    {
+        var text = new byte[64];
+        int read = 0;
+        fixed (byte* to = text) Stream(state).Read((nint)to, text.Length, (nint)(&read));
+        Value = double.Parse(Encoding.ASCII.GetString(text, 0, read), System.Globalization.CultureInfo.InvariantCulture);
+        Say($"has {Encoding.ASCII.GetString(text, 0, read)}");
+        return 0;
+    }
+    public int GetState(nint state)
+    {
+        byte[] text = Encoding.ASCII.GetBytes(Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        fixed (byte* from = text) Stream(state).Write((nint)from, text.Length, 0);
+        return 0;
+    }
+    private static IBStream Stream(nint pointer) => (IBStream)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(pointer, CreateObjectFlags.UniqueInstance);
+
+    public int SetBusArrangements(nint inputs, int numIns, nint outputs, int numOuts) => 0;
+    public int GetBusArrangement(BusDirection dir, int index, ref ulong arr) { arr = 3; return 0; }
+    public int CanProcessSampleSize(int symbolicSampleSize) => 0;
+    public uint GetLatencySamples() => Latency;
+    public int SetupProcessing(ref ProcessSetup setup) => 0;
+    public int SetProcessing(byte state) => 0;
+    public int Process(ref ProcessData data) => 0;
+    public uint GetTailSamples() => 0;
+
+    int IEditController.SetState(nint state) => 0;
+    int IEditController.GetState(nint state) => 0;
+    public int SetComponentState(nint state) => 0;
+    public int GetParameterCount() => 1;
+    public int GetParameterInfo(int paramIndex, out NAudio.Vst3.Interop.ParameterInfo info)
+    {
+        info = default;
+        info.Id = 1;
+        info.Flags = 1;
+        fixed (char* title = info.Title) "Knob".CopyTo(new Span<char>(title, 128));
+        return 0;
+    }
+    public int GetParamStringByValue(uint id, double valueNormalized, nint stringOut) => 1;
+    public int GetParamValueByString(uint id, nint stringIn, out double valueNormalized) { valueNormalized = 0; return 1; }
+    public double NormalizedParamToPlain(uint id, double valueNormalized) => valueNormalized;
+    public double PlainParamToNormalized(uint id, double plainValue) => plainValue;
+    public double GetParamNormalized(uint id) => Value;
+    public int SetParamNormalized(uint id, double value) { Value = value; return 0; }
+    public int SetComponentHandler(nint handler)
+    {
+        _host = handler == 0 ? null : (IComponentHandler)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(handler, CreateObjectFlags.UniqueInstance);
+        return 0;
+    }
+    public nint CreateView(nint name)
+    {
+        if (!StandIn.HasWindow) return 0;
+        Say("asked for a window");
+        return StandIn.Pointer(new StandInView(this), Vst3StandardInterfaceIds.IPlugView);
+    }
+}
+
+/// <summary>Its window: one of its own in the host's, whose messages it handles.</summary>
+[GeneratedComClass]
+internal sealed partial class StandInView(StandInComponent plugin) : IPlugView
+{
+    /// <summary>Its menu opens and stays open until <see cref="MenuClosed"/>.</summary>
+    public const int Menu = 0x8005, Click = 0x0201;
+    public volatile bool MenuOpen, MenuClosed;
+    /// <summary>What a click in it does.</summary>
+    public Action? Clicked;
+    public nint Handle => _window?.Handle ?? 0;
+    private Window? _window;
+    private nint _parent;
+
+    private sealed class Window(StandInView view) : NativeWindow
+    {
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Menu) view.OpenMenu();
+            else if (m.Msg == Click) view.Clicked?.Invoke();
+            else base.WndProc(ref m);
+        }
+    }
+
+    private void OpenMenu()
+    {
+        plugin.Inside = MenuOpen = true;
+        StandIn.Loop(() => MenuClosed);
+        plugin.Say("menu closes");
+        plugin.Inside = MenuOpen = MenuClosed = false;
+    }
+
+    public int IsPlatformTypeSupported(nint type) => 0;
+    public int Attached(nint parent, nint type)
+    {
+        _parent = parent;
+        _window = new Window(this);
+        _window.CreateHandle(new CreateParams { Parent = parent, Style = 0x50000000, Width = 300, Height = 200 });     // WS_CHILD | WS_VISIBLE
+        plugin.View = this;
+        plugin.Holder = GetAncestor(parent, 2);
+        plugin.Say("window opened");
+        StandIn.OnAttach?.Invoke(plugin);
+        return 0;
+    }
+    public int Removed()
+    {
+        plugin.Say($"window taken{(IsWindow(_parent) ? "" : " AFTER ITS PARENT")}");
+        StandIn.OnRemove?.Invoke(plugin);
+        _window?.DestroyHandle();
+        _window = null;
+        plugin.View = null;
+        plugin.Say("window through");
+        return 0;
+    }
+    public int OnWheel(float distance) => 1;
+    public int OnKeyDown(ushort key, short keyCode, short modifiers) => 1;
+    public int OnKeyUp(ushort key, short keyCode, short modifiers) => 1;
+    public int GetSize(out ViewRect size) { size = new ViewRect { Right = 300, Bottom = 200 }; return 0; }
+    public int OnSize(ref ViewRect newSize) => 0;
+    public int OnFocus(byte state) => 0;
+    public int SetFrame(nint frame) => 0;
+    public int CanResize() => 1;
+    public int CheckSizeConstraint(ref ViewRect rect) => 0;
+
+    [DllImport("user32.dll")]
+    private static extern bool IsWindow(nint window);
+    [DllImport("user32.dll")]
+    private static extern nint GetAncestor(nint window, uint which);
+}

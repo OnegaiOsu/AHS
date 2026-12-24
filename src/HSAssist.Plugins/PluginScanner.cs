@@ -19,7 +19,10 @@ public sealed record ScanProgress(int Done, int Total, string? Current, int Reus
 public static class PluginScanner
 {
     public const int CacheVersion = 1;
-    public static readonly TimeSpan ModuleTimeout = TimeSpan.FromSeconds(30);
+    /// <summary>What a module may take. One that waits for something (a dialog of its own) keeps the host alive all the while.</summary>
+    public static readonly TimeSpan ModuleTimeout = TimeSpan.FromSeconds(60);
+    /// <summary>A host keeps the files of every plug-in it had: after so many the next one goes on.</summary>
+    internal const int PerHost = 25;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
     public static string DefaultCachePath => System.IO.Path.Combine(
@@ -87,13 +90,15 @@ public static class PluginScanner
     /// Scans the folders, reusing the cache for unchanged modules (all of them again when
     /// <paramref name="full"/>), saves the cache and returns it.
     /// </summary>
+    /// <param name="host">One of its own: it is ended and started again on the way.</param>
     public static async Task<PluginCache> ScanAsync(PluginHostClient host, IReadOnlyList<string> folders, string cachePath,
-                                                    bool full, IProgress<ScanProgress>? progress, CancellationToken cancel = default)
+                                                    bool full, IProgress<ScanProgress>? progress, CancellationToken cancel = default, TimeSpan? limit = null)
     {
         var previous = Load(cachePath).Modules.ToDictionary(m => m.Path, StringComparer.OrdinalIgnoreCase);
         var modules = FindModules(folders);
         var result = new List<ScannedModule>();
         int reused = 0, failed = 0;
+        int looked = 0, by = 0;         // how many the host has looked at, and which host
         for (int i = 0; i < modules.Count; i++)
         {
             cancel.ThrowIfCancellationRequested();
@@ -108,16 +113,28 @@ public static class PluginScanner
                 reused++;
                 continue;
             }
-            try
+            if (looked >= PerHost) host.End();
+            List<PluginClass>? classes = null;
+            string? error = null;
+            for (bool again = false; classes is null && error is null; again = true)
             {
-                var classes = await host.CallAsync<List<PluginClass>>(Ops.Scan, new ScanArgs(path), ModuleTimeout, cancel);
-                result.Add(new(path, size, modified, classes, null, DateTime.UtcNow));
+                using var late = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+                late.CancelAfter(limit ?? ModuleTimeout);
+                try { classes = await host.CallAsync<List<PluginClass>>(Ops.Scan, new ScanArgs(path), Timeout.InfiniteTimeSpan, late.Token); }
+                catch (PluginHostException e) { error = e.Message; }
+                // What one of the others left behind may have brought it down: this one is tried in a host of its own.
+                catch (PluginHostCrashedException) when (!again && looked > 0 && host.Generation == by) { continue; }
+                catch (PluginHostCrashedException e) { error = e.Message; }
+                catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
+                {
+                    host.Terminate();
+                    error = $"It did not answer within {(limit ?? ModuleTimeout).TotalSeconds:0} s.";
+                }
+                looked = host.Generation == by ? looked + 1 : 1;
+                by = host.Generation;
             }
-            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
-            {
-                failed++;
-                result.Add(new(path, size, modified, [], e.Message, DateTime.UtcNow));
-            }
+            if (error is not null) failed++;
+            result.Add(new(path, size, modified, classes ?? [], error, DateTime.UtcNow));
         }
         var cache = new PluginCache(CacheVersion, [.. folders], result);
         Save(cachePath, cache);

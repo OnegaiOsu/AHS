@@ -19,7 +19,6 @@ internal static class Trail
         try { Record = HostRecord.Create(file); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Console.Error.WriteLine($"No record of the plug-ins: {e.Message}"); return; }
         Kept = true;
-        LookAtFiles(null);
     }
 
     // ---- The files in the process ----------------------------------------------------------------
@@ -31,22 +30,19 @@ internal static class Trail
 
     public static void Loaded(string plugin, int number)
     {
-        if (!Kept) return;
-        Numbers[plugin] = number;
+        if (Kept) Numbers[plugin] = number;
         LookAtFiles(plugin);
     }
 
     /// <summary>
-    /// Says which files came into the process and which went since the last look. A plug-in brings others with it (its own libraries, the
-    /// graphics driver's), a crash can be in any of them, and some go again while something still calls them.
+    /// Keeps the files that came into the process since the last look, and says which came and which went. A plug-in brings others with it
+    /// (its own libraries, the graphics driver's) and lets them go itself, some while a thread, a timer or a hook of theirs is still called:
+    /// those stay in the process from here on, as the plug-in's own file does. A crash can be in any of them.
     /// </summary>
-    /// <param name="plugin">The plug-in that ran since then.</param>
+    /// <param name="plugin">The plug-in that ran since then (null: the process begins).</param>
     public static void LookAtFiles(string? plugin)
     {
-        if (!Kept) return;
-        var handles = new nint[1024];
-        if (!EnumProcessModules(-1, handles, handles.Length * IntPtr.Size, out int size)) return;
-        var now = handles.AsSpan(0, Math.Min(handles.Length, size / IntPtr.Size)).ToArray().ToHashSet();
+        if (Modules() is not { } now) return;
         List<string> came = [], gone = [], own = [];
         foreach (nint handle in Files.Keys.Where(h => !now.Contains(h)).ToList())
         {
@@ -58,14 +54,28 @@ internal static class Trail
             string file = NameOf(handle);
             bool ours = Ours.Any(folder => file.StartsWith(folder, StringComparison.OrdinalIgnoreCase));
             bool theirs = plugin is not null && !ours && !file.StartsWith(Windows, StringComparison.OrdinalIgnoreCase);
+            // GET_MODULE_HANDLE_EX_FLAG_PIN, by an address in it.
+            if (plugin is not null && !ours) GetModuleHandleEx(0x5, handle, out _);
             Files[handle] = (file, theirs ? plugin : null);
             if (theirs) own.Add(file);
             if (!ours) came.Add(file);
         }
-        if (plugin is null) return;
+        if (plugin is null || !Kept) return;
         Record.CameWith(plugin, own);
         Say("Files in", came);
         Say("Files out", gone);
+    }
+
+    /// <summary>Every file in the process, by its handle.</summary>
+    private static HashSet<nint>? Modules()
+    {
+        for (int most = 1024; ; most *= 2)
+        {
+            var handles = new nint[most];
+            if (!EnumProcessModules(-1, handles, most * IntPtr.Size, out int size)) return null;
+            int count = size / IntPtr.Size;
+            if (count <= most) return [.. handles.AsSpan(0, count)];
+        }
     }
 
     private static readonly string Windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows) + Path.DirectorySeparatorChar;

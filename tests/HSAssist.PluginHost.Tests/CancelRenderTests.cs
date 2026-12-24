@@ -29,8 +29,8 @@ public sealed class CancelRenderTests : IDisposable
     [Fact]
     public void A_cancel_that_arrives_before_its_render_begins_stops_it()
     {
-        using var ui = new Control();
-        using var plugins = new Plugins(ui);
+        using var thread = new HostThread();
+        using var plugins = new Plugins(thread);
         plugins.HandleFast(Ops.CancelRender, Cancel("a"));         // the pipe thread, while the render waits for the UI thread
         Assert.Throws<OperationCanceledException>(() => plugins.Handle(Ops.LiveRender, Render("a")));
         Assert.False(File.Exists(_wav));
@@ -39,8 +39,8 @@ public sealed class CancelRenderTests : IDisposable
     [Fact]
     public void A_late_cancel_does_not_stop_the_next_render()
     {
-        using var ui = new Control();
-        using var plugins = new Plugins(ui);
+        using var thread = new HostThread();
+        using var plugins = new Plugins(thread);
         plugins.HandleFast(Ops.CancelRender, Cancel("over"));
         plugins.Handle(Ops.LiveRender, Render("next"));
         Assert.True(new FileInfo(_wav).Length > 44100);
@@ -49,9 +49,8 @@ public sealed class CancelRenderTests : IDisposable
     [Fact]
     public void A_bounce_stops_at_the_block_it_is_told_in()
     {
-        using var ui = new Control();
         int asked = 0;
-        using var engine = new LiveEngine(ui) { Stopped = () => ++asked > 5 };
+        using var engine = new LiveEngine(null) { Stopped = () => ++asked > 5 };
         engine.Open(new LiveOutput("offline", SampleRate: 48000));
         engine.Load(Silence);
         engine.SetMix(Mix);

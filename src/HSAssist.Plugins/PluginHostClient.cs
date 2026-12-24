@@ -428,6 +428,14 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     public void Dispose()
     {
         _disposed = true;
+        End();
+        Remove(_run?.Record);
+        _process?.Dispose();
+    }
+
+    /// <summary>Ends the host: it closes what it has, and is stopped when that takes too long. The next request starts another, unless this is closed.</summary>
+    public void End()
+    {
         if (_run is { } run) run.Ending = true;
         try
         {
@@ -442,12 +450,6 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { /* it went already */ }
-        finally
-        {
-            // Always: never leave a host process behind.
-            Kill();
-            Remove(_run?.Record);
-            _process?.Dispose();
-        }
+        finally { Kill(); }         // always: never leave a host process behind
     }
 }

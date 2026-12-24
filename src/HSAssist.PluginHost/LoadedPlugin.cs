@@ -56,12 +56,17 @@ internal sealed class LoadedPlugin : IDisposable
         using (Trail.Record.Do(HostStep.SettingsOut, Number)) return Convert.ToBase64String(Plugin.SaveState());
     }
 
+    /// <summary>The plug-in goes; its file stays, with those that came with it (<see cref="Trail.LookAtFiles"/>).</summary>
     public void Dispose()
     {
         if (_gone) return;
         _gone = true;
-        using (Trail.Record.Do(HostStep.Remove, Number)) Plugin.Dispose();
-        using (Trail.Record.Do(HostStep.LetFileGo, Number)) _module.Dispose();
+        Trail.LookAtFiles(Path);
+        using (Trail.Record.Do(HostStep.Remove, Number))
+        {
+            Plugin.Dispose();
+            _module.Dispose();
+        }
         Trail.Record.Gone(Number);
         Trail.LookAtFiles(Path);
     }

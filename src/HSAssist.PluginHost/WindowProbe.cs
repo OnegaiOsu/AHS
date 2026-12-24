@@ -36,25 +36,24 @@ internal static class WindowProbe
         Directory.CreateDirectory(job.Out);
         string sample = Path.Combine(job.Out, "sample.wav");
         Resample(job.Sample, sample, job.Rate);
-        using var ui = new Control();
-        ui.CreateControl();
+        using var thread = new HostThread();
         BlocksNeeded(plugin, cls, job.Parameter);
         LiveEngine.OptionsOverride = _ => HostOptions.Live;
         try
         {
-            var dry = Play(plugin, cls, job, sample, ui, device: false, window: false);
+            var dry = Play(plugin, cls, job, sample, thread, device: false, window: false);
             Save(Path.Combine(job.Out, "dry.wav"), job.Rate, dry);
-            var wet = Play(plugin, cls, job, sample, ui, device: true, window: false);
+            var wet = Play(plugin, cls, job, sample, thread, device: true, window: false);
             Save(Path.Combine(job.Out, "wet.wav"), job.Rate, wet);
-            var seen = Play(plugin, cls, job, sample, ui, device: true, window: true);
+            var seen = Play(plugin, cls, job, sample, thread, device: true, window: true);
             Save(Path.Combine(job.Out, "wet-window.wav"), job.Rate, seen);
         }
         finally { LiveEngine.OptionsOverride = null; }
     }
 
-    private static float[] Play(string path, Vst3ClassInfo cls, Job job, string sample, Control ui, bool device, bool window)
+    private static float[] Play(string path, Vst3ClassInfo cls, Job job, string sample, HostThread thread, bool device, bool window)
     {
-        using var engine = new LiveEngine(ui);
+        using var engine = new LiveEngine(thread);
         engine.Open(new LiveOutput("offline", SampleRate: job.Rate));
         LiveCurve Curve(double[][] points) => new("eq", job.Parameter, [.. points.Select(c => c[0])], [.. points.Select(c => c[1])],
                                                   [.. points.Select((c, i) => (c, i)).Where(x => x.c.Length > 2 && x.c[2] > 0).Select(x => x.i)], job.Step);

@@ -179,13 +179,12 @@ internal static class Probe
             ("live options (realtime, ids, playing, output lists)", _ => Vst3PluginOptions.Live),
             ("host default (what the app's engine does)", null),
         };
-        using var ui = new Control();
-        ui.CreateControl();
+        using var thread = new HostThread();
         foreach (var (name, options) in variants)
         {
             if (only is not null && !name.Contains(only, StringComparison.OrdinalIgnoreCase)) continue;
             LiveEngine.OptionsOverride = options;
-            using var engine = new LiveEngine(ui);
+            using var engine = new LiveEngine(thread);
             engine.Open(new LiveOutput("offline"));
             var lane = new LiveLane("lane0", [], new LiveDevice("instrument", pluginPath, cls.ClassId.ToString() ?? "", "", false), 60, 0.25);
             var load = Stopwatch.StartNew();

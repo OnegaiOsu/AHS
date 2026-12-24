@@ -42,6 +42,8 @@ public sealed class Vst3PluginView : IDisposable
 
 	private bool _attached;
 
+	private bool _leaving;
+
 	/// <summary>
 	/// Raised when the plug-in asks the host to resize its window (<c>IPlugFrame::resizeView</c>).
 	/// The host should resize the parent window to the supplied size; the view is told the new
@@ -186,6 +188,9 @@ public sealed class Vst3PluginView : IDisposable
 		EnsureUiThread();
 		if (_view != null && _attached)
 		{
+			// HSAssist: noted before the call. A plug-in may let messages in meanwhile, and removed() comes once.
+			_attached = false;
+			_leaving = true;
 			try
 			{
 				_view.Removed();
@@ -193,12 +198,15 @@ public sealed class Vst3PluginView : IDisposable
 			catch
 			{
 			}
-			_attached = false;
 		}
 	}
 
 	private void OnPlugRequestedResize(ViewRect rect)
 	{
+		if (_leaving)
+		{
+			return;
+		}
 		Resized?.Invoke(this, new Vst3ViewSize(rect.Width, rect.Height));
 		ViewRect newSize = rect;
 		_view?.OnSize(ref newSize);
@@ -237,15 +245,17 @@ public sealed class Vst3PluginView : IDisposable
 		if (_view != null)
 		{
 			Detach();
+			_leaving = true;
+			IPlugView view = _view;
+			_view = null;
 			try
 			{
-				_view.SetFrame(IntPtr.Zero);
+				view.SetFrame(IntPtr.Zero);
 			}
 			catch
 			{
 			}
-			((ComObject)(object)_view).FinalRelease();
-			_view = null;
+			((ComObject)(object)view).FinalRelease();
 		}
 		if (_viewPtr != IntPtr.Zero)
 		{

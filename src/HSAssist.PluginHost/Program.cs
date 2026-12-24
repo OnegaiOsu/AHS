@@ -3,6 +3,7 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json.Nodes;
 using HSAssist.Plugins;
+using NAudio.Vst3;
 
 namespace HSAssist.PluginHost;
 
@@ -27,12 +28,13 @@ internal static class Program
         Application.ThreadException += (_, e) => Console.Error.WriteLine($"UI thread: {e.Exception}");
 
         if (Arg(args, "--record") is { } record) Trail.Keep(record);
+        Trail.LookAtFiles(null);
 
-        using var ui = new Control();
-        ui.CreateControl();                 // a window handle, so work can be posted to this thread
-        var plugins = new Plugins(ui);
+        using var thread = new HostThread();
+        thread.Follow();
+        var plugins = new Plugins(thread);
         Trail.FollowMessages(plugins.OfWindow);
-        var serve = new Serve(pipe, ui, plugins);
+        var serve = new Serve(pipe, thread, plugins);
         plugins.Send = serve.Send;
 
         if (int.TryParse(Arg(args, "--parent"), out int parent))
@@ -46,7 +48,8 @@ internal static class Program
         var reader = new Thread(serve.Run) { IsBackground = true, Name = "pipe" };
         reader.Start();
         Application.Run();
-        plugins.Dispose();
+        // Their files are still here: they are told that it is over, and go with the process.
+        Vst3Module.ExitAll();
         Trail.Record.Dispose();
         return 0;
     }
@@ -66,7 +69,7 @@ internal static class Program
 /// its next request, freezing the plug-in window. Lines go out through a queue on their own
 /// thread, so neither the UI thread nor the audio thread ever waits on the pipe.
 /// </summary>
-internal sealed class Serve(string name, Control ui, Plugins plugins)
+internal sealed class Serve(string name, HostThread thread, Plugins plugins)
 {
     private readonly System.Collections.Concurrent.BlockingCollection<string> _out = new();
 
@@ -90,9 +93,14 @@ internal sealed class Serve(string name, Control ui, Plugins plugins)
         using var pipe = Connect(name);
         // Requests run on the UI thread in order, but the pipe is not held while they do: the reader
         // goes on reading, so the state and Stop (answered on this thread) never wait behind them.
-        _post = work => ui.BeginInvoke(work);
+        _post = thread.Post;
         Run(pipe, request => { using (Trail.Record.Do(request.Op)) return plugins.Handle(request.Op, request.Args); }, plugins);
-        ui.BeginInvoke(Application.Exit);
+        // In the middle of something a plug-in does (its dialog is open) nothing is taken from it: the app ends the process then.
+        thread.Post(() => thread.WhenFree(() =>
+        {
+            plugins.Dispose();
+            Application.Exit();
+        }));
     }
 
     /// <summary>Serves one connected pipe: reads requests, runs each with <paramref name="handle"/>, writes answers and queued events.</summary>
