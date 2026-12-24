@@ -121,6 +121,23 @@ public sealed class DamagedFilesTests : IDisposable
     }
 
     [Fact]
+    public void The_export_settings_too()
+    {
+        var p = Open();
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { LevelStepDb = 2 });
+        string file = At(Path.Combine("osu", "settings.json"));
+        Assert.Equal(2, OsuEndpoints.SettingsOf(Open()).LevelStepDb);
+        const string damaged = "{ \"levelStepDb\": ";
+        File.WriteAllText(file, damaged);
+        p = Open();
+        Assert.Equal(@"It opened without its export settings. The damaged file is kept in its folder as osu\settings.json.damaged.", ProjectFormat.About(p.Damaged).Text);
+        Assert.Equal(1, OsuEndpoints.SettingsOf(p).LevelStepDb);
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p));
+        Assert.Equal(damaged, File.ReadAllText(file + ".damaged"));
+        Assert.Empty(Open().Damaged);
+    }
+
+    [Fact]
     public void Each_damage_has_a_copy_of_its_own_and_none_is_written_over()
     {
         string file = At("midi.json");

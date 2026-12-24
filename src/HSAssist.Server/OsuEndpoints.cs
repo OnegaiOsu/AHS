@@ -226,16 +226,20 @@ public static class OsuEndpoints
 
     public static string WorkFolder(ProjectSession p) => Path.Combine(p.OutDir, "osu");
 
-    private static string SettingsPath(ProjectSession p) => Path.Combine(WorkFolder(p), "settings.json");
+    /// <summary>The export settings' file in the project's folder.</summary>
+    internal static readonly string SettingsName = Path.Combine("osu", "settings.json");
+    private static string SettingsPath(ProjectSession p) => Path.Combine(p.OutDir, SettingsName);
 
     private static OsuSettings Load(ProjectSession p)
     {
-        string path = SettingsPath(p);
-        var settings = File.Exists(path) ? Read(HSAssist.Core.IO.AtomicFile.ReadAllText(path)) : new();
+        var settings = HSAssist.Core.IO.DamagedFile.Read(SettingsPath(p), Parse) ?? new();
         if (settings.MapsetFolder is null && SuggestedMapset(p) is { } suggested)
             settings = settings with { MapsetFolder = suggested };
         return settings;
     }
+
+    /// <summary>The settings in a file, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
+    internal static OsuSettings? Parse(string path) => File.Exists(path) ? Read(HSAssist.Core.IO.AtomicFile.ReadAllText(path)) : null;
 
     /// <summary>
     /// The export settings as saved. Ones from before <see cref="OsuSettings.LevelStepDb"/> have <c>volumeTolerance</c>, a share of
@@ -243,7 +247,7 @@ public static class OsuEndpoints
     /// </summary>
     internal static OsuSettings Read(string json)
     {
-        var settings = JsonSerializer.Deserialize<OsuSettings>(json, Json) ?? new();
+        var settings = JsonSerializer.Deserialize<OsuSettings>(json, Json) ?? throw new JsonException("The file holds nothing.");
         using var saved = JsonDocument.Parse(json);
         if (saved.RootElement.ValueKind != JsonValueKind.Object || saved.RootElement.TryGetProperty("levelStepDb", out _)
             || !saved.RootElement.TryGetProperty("volumeTolerance", out var old) || !old.TryGetDouble(out double share)) return settings;

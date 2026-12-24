@@ -81,6 +81,7 @@ public static class ProjectFormat
         (TrackOrder.FileName, "track order", path => TrackOrder.Parse(path)),
         (ClipEndpoints.FileName, "sample start, end and gain", path => ClipEndpoints.Parse(path)),
         (ProjectSession.TimingName, "timing", path => ProjectSession.ParseTiming(path)),
+        (OsuEndpoints.SettingsName, "export settings", path => OsuEndpoints.Parse(path)),
     ];
 
     /// <summary>
@@ -104,7 +105,7 @@ public static class ProjectFormat
     {
         static string Listed(IEnumerable<string> all) => all.ToList() is { Count: > 1 } list ? $"{string.Join(", ", list[..^1])} and {list[^1]}" : all.First();
         string text = $"It opened without its {Listed(damaged.Select(d => d.Holds))}.";
-        var kept = damaged.Where(d => d.Copy is not null).Select(d => Path.GetFileName(d.Copy)!).ToList();
+        var kept = damaged.Where(d => d.Copy is not null).Select(d => Path.Combine(Path.GetDirectoryName(d.File)!, Path.GetFileName(d.Copy)!)).ToList();
         var not = damaged.Where(d => d.Copy is null).Select(d => d.File).ToList();
         if (kept.Count > 0) text += $" The damaged file{(kept.Count == 1 ? " is" : "s are")} kept in its folder as {Listed(kept)}.";
         if (not.Count > 0) text += $" {Listed(not)} could not be copied: copy {(not.Count == 1 ? "it" : "them")} yourself before you change anything.";
@@ -156,7 +157,7 @@ public static class ProjectFormat
 }
 
 /// <summary>A file of a project that cannot be read any more.</summary>
-/// <param name="File">Its name.</param>
+/// <param name="File">Its name in the project's folder.</param>
 /// <param name="Holds">What is in it ("plug-ins").</param>
 /// <param name="Copy">The copy kept of it; null when none could be made.</param>
 public sealed record DamagedPart(string File, string Holds, string? Copy);
