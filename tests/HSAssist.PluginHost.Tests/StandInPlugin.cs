@@ -44,6 +44,13 @@ internal static class StandIn
 
     internal static int Next() => Interlocked.Increment(ref _number);
 
+    /// <summary>Its settings with the knob there, as the app has them.</summary>
+    public static string Settings(double value)
+    {
+        byte[] text = Encoding.ASCII.GetBytes(value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        return Convert.ToBase64String([.. "V3ST"u8, .. BitConverter.GetBytes(1), .. BitConverter.GetBytes(text.Length), .. text, .. BitConverter.GetBytes(0)]);
+    }
+
     /// <summary>A managed object as a plug-in hands it out: with a reference for whoever gets it.</summary>
     internal static nint Pointer(object of, Guid iid)
     {
@@ -114,10 +121,20 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
 
     public void Say(string what) => StandIn.Log.Enqueue($"{Number} {what}{(Inside ? " INSIDE" : "")}");
 
+    /// <summary>A part of its sound. New settings bring a new one.</summary>
+    private sealed class Part { public bool Gone; }
+    private Part _part = new();
+    /// <summary>What was turned and its sound has not heard of yet: the part it is for.</summary>
+    private readonly ConcurrentQueue<Part> _turned = new();
+    /// <summary>The blocks of sound it has had, and how many those were each time it got settings.</summary>
+    public int Blocks;
+    public List<int> BlocksAtSettings { get; } = [];
+
     /// <summary>What a hand on its knob does.</summary>
     public void Turn(double to)
     {
         Value = to;
+        _turned.Enqueue(_part);
         _host!.BeginEdit(1);
         _host.PerformEdit(1, to);
         _host.EndEdit(1);
@@ -147,6 +164,9 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
         int read = 0;
         fixed (byte* to = text) Stream(state).Read((nint)to, text.Length, (nint)(&read));
         Value = double.Parse(Encoding.ASCII.GetString(text, 0, read), System.Globalization.CultureInfo.InvariantCulture);
+        BlocksAtSettings.Add(Blocks);
+        _part.Gone = true;
+        _part = new();
         Say($"has {Encoding.ASCII.GetString(text, 0, read)}");
         return 0;
     }
@@ -164,7 +184,12 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
     public uint GetLatencySamples() => Latency;
     public int SetupProcessing(ref ProcessSetup setup) => 0;
     public int SetProcessing(byte state) => 0;
-    public int Process(ref ProcessData data) => 0;
+    public int Process(ref ProcessData data)
+    {
+        Blocks++;
+        while (_turned.TryDequeue(out var part)) if (part.Gone) Say("went to a part that is GONE");
+        return 0;
+    }
     public uint GetTailSamples() => 0;
 
     int IEditController.SetState(nint state) => 0;

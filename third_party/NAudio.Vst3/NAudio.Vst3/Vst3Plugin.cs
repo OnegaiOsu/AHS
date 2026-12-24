@@ -222,6 +222,9 @@ public sealed class Vst3Plugin : IDisposable
 
 	private bool _processing;
 
+	/// <summary>HSAssist: a window of it was made: something may have been turned in it.</summary>
+	private bool _hadView;
+
 	private int _latencySamples;
 
 	/// <summary>Wire-format version for the bundle written by <see cref="M:NAudio.Vst3.Vst3Plugin.SaveState" />.</summary>
@@ -985,6 +988,7 @@ public sealed class Vst3Plugin : IDisposable
 		}
 		if (num != IntPtr.Zero)
 		{
+			_hadView = true;
 			return new Vst3PluginView(num);
 		}
 		return null;
@@ -1094,6 +1098,7 @@ public sealed class Vst3Plugin : IDisposable
 		bool flag = false;
 		if (_processing && _processor != null)
 		{
+			FinishWhatWaitsHeld();
 			_processor.SetProcessing(0);
 			_processing = false;
 			flag = true;
@@ -1124,6 +1129,32 @@ public sealed class Vst3Plugin : IDisposable
 					_processing = true;
 				}
 			}
+		}
+	}
+
+	/// <summary>
+	/// HSAssist: a little silence before a plug-in's settings are replaced, with the processor held, so that it is done with
+	/// what was turned in its window a moment ago. Serum 2 hands such a turn to its processor as a pointer to one of its own
+	/// parts. New settings do away with those parts, and its next block went through the pointer all the same and crashed.
+	/// No note and no value goes in, and the clock stands still: what waits on the host's side is for the next real block.
+	/// One that has not run yet and never had a window has nothing to finish.
+	/// </summary>
+	private unsafe void FinishWhatWaitsHeld()
+	{
+		if (_samplePosition == 0 && !_hadView)
+		{
+			return;
+		}
+		int numSamples = Math.Min(MaxBlockSize, 256);
+		for (int block = 0; block < 2; block++)
+		{
+			for (int i = 0; i < _inputChannels; i++)
+			{
+				new Span<float>(_inputBuffers[i], numSamples).Clear();
+			}
+			ClearOutputs(numSamples);
+			_inputEvents?.Clear();
+			CallProcessor(numSamples, IntPtr.Zero, _isInstrument ? _inputEventsPtr : IntPtr.Zero);
 		}
 	}
 
@@ -1612,14 +1643,7 @@ public sealed class Vst3Plugin : IDisposable
 	/// </summary>
 	private unsafe int RunBlock(int numSamples)
 	{
-		for (int k = 0; k < _outputChannels; k++)
-		{
-			new Span<float>(_outputBuffers[k], numSamples).Clear();
-		}
-		if (_auxSilence != null)
-		{
-			new Span<float>(_auxSilence, numSamples).Clear();
-		}
+		ClearOutputs(numSamples);
 		Interlocked.Increment(ref _clockSequence);
 		Volatile.Write(ref _blockStartSample, _samplePosition);
 		Volatile.Write(ref _blockStartTimestampTicks, Stopwatch.GetTimestamp());
@@ -1639,7 +1663,6 @@ public sealed class Vst3Plugin : IDisposable
 			inputParameterChanges = _inputChangesPtr;
 		}
 		nint inputEvents = IntPtr.Zero;
-		ProcessContext processContext = default;
 		if (_isInstrument && _inputEvents != null)
 		{
 			_inputEvents.Clear();
@@ -1687,14 +1710,45 @@ public sealed class Vst3Plugin : IDisposable
 			DispatchPendingLiveEvents(num, numSamples);
 			inputEvents = _inputEventsPtr;
 		}
+		BlockObserver?.Invoke(_samplePosition, numSamples, _observed, _observedCount);
+		_observedCount = 0;
+		int num3 = CallProcessor(numSamples, inputParameterChanges, inputEvents);
+		if (_sysexBuffersThisBlock.Count > 0)
+		{
+			FreeSysExBuffers();
+		}
+		_samplePosition += numSamples;
+		if (num3 != 0)
+		{
+			return num3;
+		}
+		_lastOutputSilenceFlags = _outputBus->SilenceFlags;
+		return 0;
+	}
+
+	/// <summary>HSAssist: silence in the output buffers, and in what the side-chain inputs get.</summary>
+	private unsafe void ClearOutputs(int numSamples)
+	{
+		for (int k = 0; k < _outputChannels; k++)
+		{
+			new Span<float>(_outputBuffers[k], numSamples).Clear();
+		}
+		if (_auxSilence != null)
+		{
+			new Span<float>(_auxSilence, numSamples).Clear();
+		}
+	}
+
+	/// <summary>HSAssist: the call into the plug-in, at the clock's place.</summary>
+	private unsafe int CallProcessor(int numSamples, nint inputParameterChanges, nint inputEvents)
+	{
+		ProcessContext processContext = default;
 		if (_isInstrument || Options.EffectContext)
 		{
 			processContext = BuildProcessContext(_samplePosition);
 		}
 		_outputEvents?.Clear();
 		_outputChanges?.BeginBlock();
-		BlockObserver?.Invoke(_samplePosition, numSamples, _observed, _observedCount);
-		_observedCount = 0;
 		ProcessData data = new ProcessData
 		{
 			ProcessMode = (int)Options.ProcessMode,
@@ -1711,18 +1765,7 @@ public sealed class Vst3Plugin : IDisposable
 			ProcessContext = ((_isInstrument || Options.EffectContext) ? ((nint)(&processContext)) : IntPtr.Zero)
 		};
 		// HSAssist: straight through the interface's table. The generated wrapper looks the interface up on every call.
-		int num3 = _processFunction(_processorPtr, &data);
-		if (_sysexBuffersThisBlock.Count > 0)
-		{
-			FreeSysExBuffers();
-		}
-		_samplePosition += numSamples;
-		if (num3 != 0)
-		{
-			return num3;
-		}
-		_lastOutputSilenceFlags = _outputBus->SilenceFlags;
-		return 0;
+		return _processFunction(_processorPtr, &data);
 	}
 
 	/// <summary>

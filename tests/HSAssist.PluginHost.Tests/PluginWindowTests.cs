@@ -209,6 +209,22 @@ public sealed class PluginWindowTests : IDisposable
         string Settings(int which) => Encoding.ASCII.GetString(Convert.FromBase64String((string)_rig.Events.Where(e => (string?)e["event"] == Ops.SettingsChanged).ElementAt(which)["state"]!));
     }
 
+    [Fact]
+    public void What_was_turned_a_moment_ago_is_done_with_before_other_settings_come()
+    {
+        Live(_rig.Device("a", StandIn.Settings(0.1)));
+        Window("a");
+        _rig.Thread.Post(() => One(1).Turn(0.25));
+        Rig.Done(_rig.Load(_rig.Device("a", StandIn.Settings(0.5))), "an undo right after it");
+        string sound = Path.GetTempFileName();
+        try { _rig.Get(Ops.LiveBounce, new LiveBounceArgs(0, 0.05, sound)); }
+        finally { File.Delete(sound); }
+        Assert.True(Said("1 has 0.5"));
+        Assert.DoesNotContain("GONE", Log);
+        // Its first settings came before it ran at all.
+        Assert.Equal((0, true), (One(1).BlocksAtSettings[0], One(1).BlocksAtSettings[^1] > 0));
+    }
+
     [DllImport("user32.dll")]
     private static extern bool IsWindow(nint window);
 }
