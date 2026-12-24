@@ -252,6 +252,7 @@ public sealed class NativeEngine : IDisposable
             _project = p;
             _mix = mix;
             _recoveries = 0;
+            _light = false;
             Open();
             // The levels first, so nothing new is ever heard at the old ones.
             Call(Ops.LiveMix, LiveMixOf(p, mix));
@@ -302,6 +303,7 @@ public sealed class NativeEngine : IDisposable
             // Something else is playing (another project closing): this one must not take over its transport.
             if (Playing && _project is not null && !ReferenceEquals(_project, p)) Stop();
             _project = p;
+            _light = false;
             if (Host.Running && Host.Generation == _generation && _fingerprint == Fingerprint(p, mix)) return;
             Open();
             Call(Ops.LiveMix, LiveMixOf(p, mix));
@@ -567,6 +569,7 @@ public sealed class NativeEngine : IDisposable
         if (_hitsSeen is null || !_hitsSeen.TryGetTarget(out var seen) || !ReferenceEquals(seen, hits)) { _hitsSeen = new(hits); _hitsVersion++; }
         text.Append("|hits").Append(_hitsVersion).Append('/').Append(hits.Count);
         text.Append("|live").Append(Volatile.Read(ref _liveVersion));
+        if (_light) text.Append("|light").AppendJoin(';', _plugins.Windows(p.OutDir).Order());
         return text.ToString();
     }
 
@@ -630,13 +633,130 @@ public sealed class NativeEngine : IDisposable
             if (!Playing) Call(Ops.LiveAt, new LivePlayArgs(at));
             var live = LiveCurves(p);
             var builder = Builder(p, mix, _rate, live is not null);
-            SendArrangement(builder.Build());
+            SendArrangement(_light ? Light(builder.Build(), _plugins.Windows(p.OutDir)) : builder.Build());
             LoadedSong = $"{mix.Mode}: {builder.SongFile ?? "none"}";
             _fingerprint = made;
             _loadedMix = MixKey(mix);
             _missing = (p, builder.MissingNotes);
         }
         finally { Loads++; LastLoadMs = clock.Elapsed.TotalMilliseconds; }
+    }
+
+    // ---- Room for an export ------------------------------------------------------------------
+
+    /// <summary>
+    /// Under _gate: an export has the memory, so the host holds only the plug-ins with an open window. The next Play, note or
+    /// window loads the others again, and so does the end of the export.
+    /// </summary>
+    private bool _light;
+    /// <summary>Exports under way that asked for room.</summary>
+    private int _rooms;
+
+    /// <summary>Below this the host's plug-ins stay loaded during an export: little would be won.</summary>
+    internal long RoomFrom { get; set; } = 2L << 30;
+    /// <summary>The loading after an export (null: none was needed).</summary>
+    internal Task? Restoring { get; private set; }
+
+    /// <summary>
+    /// For the time of an export: playback's plug-ins, the song and the stems leave the host just before the first sound is
+    /// rendered (an export where every sound is there already changes nothing), and come back in the background when this is
+    /// disposed. Playing goes on undisturbed, and Play during the export works: after that they leave again only once nothing
+    /// has played for <see cref="ReleaseAfter"/>.
+    /// </summary>
+    /// <param name="open">Whether the project is still the open one, asked at the end: a closed one is not loaded again.</param>
+    public IDisposable MakeRoom(ProjectSession p, Func<bool> open)
+    {
+        lock (_gate) _rooms++;
+        return new Room(this, p, open);
+    }
+
+    private sealed class Room : IDisposable
+    {
+        private readonly NativeEngine _engine;
+        private readonly ProjectSession _project;
+        private readonly Func<bool> _open;
+        private bool? _worth;
+        private int _disposed;
+
+        public Room(NativeEngine engine, ProjectSession project, Func<bool> open)
+        {
+            (_engine, _project, _open) = (engine, project, open);
+            engine._plugins.Rendering += Clear;
+        }
+
+        private void Clear()
+        {
+            bool first = _worth is null;
+            if (_worth ??= _engine.Host.MemoryBytes >= _engine.RoomFrom) _engine.Unload(_project, atOnce: first);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            _engine._plugins.Rendering -= Clear;
+            _engine.Leave(_project, _open);
+        }
+    }
+
+    private void Unload(ProjectSession p, bool atOnce)
+    {
+        bool Quiet() { lock (_transport) return !_playing && _now is null && (atOnce || DateTime.UtcNow - _idleSince > ReleaseAfter); }
+        if (!Quiet()) return;
+        lock (_gate)
+        {
+            // Another project's, or a host that holds nothing of ours: not this export's to change.
+            if (_light || _disposed || _busy || !Quiet() || !ReferenceEquals(p, _project) || _mix is not { } mix || !Host.Running || Host.Generation != _generation) return;
+            try
+            {
+                _light = true;
+                Load(p, mix);
+                // The output goes with them, as after a while of quiet: the host tidies its memory then.
+                if (!Quiet()) return;
+                _released = true;
+                Call(Ops.LiveRelease, null);
+            }
+            // The export goes on without the room; what is missing is loaded at its end.
+            catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or IOException or InvalidOperationException) { }
+        }
+    }
+
+    private void Leave(ProjectSession p, Func<bool> open)
+    {
+        lock (_gate) if (--_rooms > 0 || !_light) return;
+        Restoring = Task.Run(() =>
+        {
+            try
+            {
+                lock (_gate)
+                {
+                    // Another export began, Play or a window loaded them already, or another project is here.
+                    if (_rooms > 0 || !_light || _disposed || !ReferenceEquals(p, _project) || !open()) return;
+                    // A host that went down is started by the next Play.
+                    if (!Host.Running || Host.Generation != _generation) { _light = false; return; }
+                    Prepare(p);
+                }
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) { if (!_disposed) Error = e.Message; }
+        });
+    }
+
+    /// <summary>The arrangement with only the plug-ins that have an open window (their knobs follow the playhead as before), without the song and stems.</summary>
+    internal static LiveArrangement Light(LiveArrangement a, IReadOnlySet<(string Lane, string Device)> windows)
+    {
+        bool Stays(string owner, LiveDevice d) => windows.Contains((owner, d.Id));
+        List<LiveCurve>? Curves(string owner, List<LiveCurve>? all) => all?.Where(c => windows.Contains((owner, c.Device))).ToList();
+        LiveGroup Group(LiveGroup g, string owner) => g with { Devices = [.. g.Devices.Where(d => Stays(owner, d))], Curves = Curves(owner, g.Curves) };
+        return a with
+        {
+            Song = null, Stems = [],
+            Lanes = [.. a.Lanes.Select(l => l with
+            {
+                Devices = [.. l.Devices.Where(d => Stays(l.Id, d))], Instrument = l.Instrument is { } i && Stays(l.Id, i) ? i : null,
+                Curves = Curves(l.Id, l.Curves), Audio = null,
+            })],
+            Groups = a.Groups?.Select(g => Group(g, g.Id)).ToList(),
+            Main = a.Main is { } main ? Group(main, main.Id) : null,
+        };
     }
 
     private ArrangementBuilder Builder(ProjectSession p, MixState mix, int rate, bool dragging = false, CancellationToken cancel = default) =>

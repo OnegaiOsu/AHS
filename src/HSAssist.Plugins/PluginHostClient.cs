@@ -39,6 +39,16 @@ public sealed class PluginHostClient(string hostExe) : IDisposable
     /// <summary>How many hosts have been started (a new one after each crash).</summary>
     public int Generation { get; private set; }
     public bool Running => _connected && _ready && _process is { HasExited: false };
+    /// <summary>The memory the host has now, its plug-ins' included (0: it does not run).</summary>
+    public long MemoryBytes
+    {
+        get
+        {
+            try { if (Running && _process is { } p) { p.Refresh(); return p.PrivateMemorySize64; } }
+            catch (InvalidOperationException) { /* it went */ }
+            return 0;
+        }
+    }
     /// <summary>The host's stderr from its last run, for a crash report.</summary>
     public string LastErrors { get { lock (_errorsGate) return _lastErrors; } private set { lock (_errorsGate) _lastErrors = value; } }
     private string _lastErrors = "";

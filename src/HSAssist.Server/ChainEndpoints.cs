@@ -83,8 +83,7 @@ public static class ChainEndpoints
         try
         {
             AudioFile.WriteWav(input, audio);
-            var result = plugins.Host.CallAsync<RenderResult>(Ops.Render, new RenderArgs(devices, input, output, rules, Bpm: bpm), RenderTimeout)
-                .GetAwaiter().GetResult();
+            var result = plugins.Render(Ops.Render, new RenderArgs(devices, input, output, rules, Bpm: bpm), RenderTimeout);
             if (result.PeakDb > 0)
                 notes.Add(new("plugin-clip", $"{lane}: {names} peaks at +{result.PeakDb:0.0} dBFS; the exported file is clipped there. Turn its output down or add the Limiter."));
             if (result.TailCapped)
@@ -263,9 +262,9 @@ public static class ChainEndpoints
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
         {
-            var result = plugins.Host.CallAsync<RenderResult>(Ops.RenderNote,
+            var result = plugins.Render(Ops.RenderNote,
                 new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
-                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
+                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps), TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{TrackNames.Of(p, lane)}: {instrument.Name} played nothing for note {chain.Note}; load a sound or kit in its window, or give it more load time."));
             if (result.PeakDb > 0)
@@ -308,9 +307,9 @@ public static class ChainEndpoints
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
         {
-            var result = plugins.Host.CallAsync<RenderResult>(Ops.RenderNote,
+            var result = plugins.Render(Ops.RenderNote,
                 new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
-                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps), TimeSpan.FromSeconds(180)).GetAwaiter().GetResult();
+                                   temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps), TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{instrument.Name} played nothing for note {pitch}; load a sound in its window, or give it more load time."));
             SampleBouncer.Save(path, AudioFile.Read(temp));

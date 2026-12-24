@@ -23,7 +23,7 @@ public sealed class PluginService : IDisposable
 
 
     public string CachePath { get; } = PluginScanner.DefaultCachePath;
-    public string? HostExe { get; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
+    public string? HostExe { get; init; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
     /// <summary>The desktop app's main window (--owner, or set by the app), so plug-in windows float over it.</summary>
     public long Owner { get; set; }
     /// <summary>Set when the host stopped with editors open (their unsaved edits are gone).</summary>
@@ -55,6 +55,20 @@ public sealed class PluginService : IDisposable
     public void EditorOpened(string key, string outDir, string lane, string device) => _editors[key] = (outDir, lane, device);
 
     public bool IsOpen(string key) => _editors.ContainsKey(key);
+
+    /// <summary>Called just before the host renders a sound for a file (an export's note or effects), on the thread that asked for it.</summary>
+    public event Action? Rendering;
+
+    /// <summary>A sound rendered in the host, on plug-ins loaded for it alone.</summary>
+    internal RenderResult Render(string op, object args, TimeSpan timeout)
+    {
+        Rendering?.Invoke();
+        return Host.CallAsync<RenderResult>(op, args, timeout).GetAwaiter().GetResult();
+    }
+
+    /// <summary>The devices of this project with an open window.</summary>
+    public HashSet<(string Lane, string Device)> Windows(string outDir) =>
+        [.. _editors.Values.Where(e => e.OutDir == outDir).Select(e => (e.Lane, e.Device))];
 
     /// <summary>A plug-in window of this project is open.</summary>
     public bool HasWindows(string outDir) => !_editors.IsEmpty && _editors.Values.Any(e => e.OutDir == outDir);

@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\HSAssist.Core\HSAssist.Core.csproj" />
     <ProjectReference Include="..\..\src\HSAssist.Osu\HSAssist.Osu.csproj" />
     <ProjectReference Include="..\..\src\HSAssist.Server\HSAssist.Server.csproj" />
+    <ProjectReference Include="..\HSAssist.StandInHost\HSAssist.StandInHost.csproj" />
   </ItemGroup>
 
 </Project>

@@ -586,6 +586,7 @@ public sealed class ExportDialog : Window
             {
                 try
                 {
+                    using var room = _studio.Engine.MakeRoom(p, () => ReferenceEquals(_studio.Project, p));
                     var (plan, _) = OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel, mutes);
                     return ((ApplyPlan Plan, ExportSummary Summary)?)(plan, ExportSummary.Of(plan));
                 }
