@@ -113,21 +113,26 @@ public static class OsuEndpoints
         plugins.KeepSettings();     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
         var renderNotes = new List<ApplyWarning>();
-        // Progress: the sounds rendered (most of the time), then the export on the copies.
-        int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Read(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0;
+        // Progress: the sounds gone through and the synths' notes rendered beside that (most of the time), then the export on the copies.
+        int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Read(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0, moments = 0, notes = 0, left = 0;
+        double shown = 0;
+        var counted = new Lock();
+        // It only goes up, also when there turns out to be more to do.
+        void Report() => progress?.Report(shown = Math.Max(shown, 0.85 * Math.Min(1, (done + notes - left) / (double)(total + notes))));
         void Step()
         {
             cancel.ThrowIfCancellationRequested();
-            if (++done % 8 == 0) progress?.Report(0.85 * Math.Min(1, done / (double)total));
+            lock (counted) if (++done % 8 == 0) Report();
         }
+        void Left(int now) { lock (counted) { (notes, left) = (Math.Max(notes, now), now); Report(); } }
         // Lane samples that sit in the mapset are read from the project's copies: this export may write over them.
         var kept = settings.MapsetFolder is { } target && Directory.Exists(target) ? KeptSamples.Keep(p, target) : null;
         List<OsuLayer> layers;
         // The synths' notes take nearly all the time: they are rendered several at once, beside this.
-        using (var ahead = plugins.Ahead(() => Layers(p, settings, render: false, step: cancel.ThrowIfCancellationRequested, mutes: mutes, kept: kept),
-                                         Path.Combine(WorkFolder(p), SampleBouncer.Folder, "ahead"), cancel))
+        using (var ahead = plugins.Ahead(() => Layers(p, settings, render: false, step: cancel.ThrowIfCancellationRequested, mutes: mutes, moreSteps: more => total += moments = more, kept: kept),
+                                         Path.Combine(WorkFolder(p), SampleBouncer.Folder, "ahead"), cancel, Left))
         {
-            layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => total += more, kept);
+            layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => { lock (counted) total += more - moments; }, kept);
             ahead?.Complete();
         }
         progress?.Report(0.9);

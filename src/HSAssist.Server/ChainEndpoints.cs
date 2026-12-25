@@ -201,7 +201,8 @@ public static class ChainEndpoints
     {
         string alias = path + ".same";
         if (!File.Exists(alias)) return null;
-        string target = File.ReadAllText(alias).Trim();
+        // Beside it, wherever the project's folder is now.
+        string target = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileName(File.ReadAllText(alias).Trim()));
         return File.Exists(target) ? RenderCache.Ask(target) : null;
     }
 

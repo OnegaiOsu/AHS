@@ -88,6 +88,7 @@ internal sealed class RenderAhead : IDisposable
     private readonly string _folder;
     private readonly CancellationTokenSource _stop;
     private readonly int _export = Environment.CurrentManagedThreadId;
+    private readonly Action<int>? _left;
     private readonly object _gate = new();
     private readonly List<Note> _notes = [];
     private readonly Dictionary<string, Note> _byOutput = new(StringComparer.OrdinalIgnoreCase);
@@ -120,9 +121,10 @@ internal sealed class RenderAhead : IDisposable
     /// Where the notes wait for the export. Whole ones an earlier export left there (it was cancelled) are used if this one needs them;
     /// anything else goes.
     /// </param>
-    public RenderAhead(PluginService plugins, IEnumerable<RenderNoteArgs> notes, string folder, CancellationToken cancel)
+    /// <param name="told">How many notes are left, said before the first one and after each (by the workers).</param>
+    public RenderAhead(PluginService plugins, IEnumerable<RenderNoteArgs> notes, string folder, CancellationToken cancel, Action<int>? told = null)
     {
-        (_plugins, _limits, _most) = (plugins, plugins.Limits, plugins.Limits.Most);
+        (_plugins, _limits, _most, _left) = (plugins, plugins.Limits, plugins.Limits.Most, told);
         _stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         _folder = folder;
         foreach (var args in notes)
@@ -146,6 +148,7 @@ internal sealed class RenderAhead : IDisposable
             _workers.Add(worker);
             _threads.Add(new Thread(() => Work(worker)) { IsBackground = true, Name = $"render {i + 1}" });
         }
+        _left?.Invoke(left);
         foreach (var thread in _threads.ToList()) thread.Start();
     }
 
@@ -320,7 +323,13 @@ internal sealed class RenderAhead : IDisposable
         // Nothing to hear: by itself it may play (a plug-in that lets only one copy work).
         if (result.PeakDb < -100) { Leave(note); return; }
         File.WriteAllText(note.Answer, JsonSerializer.Serialize(result));
-        lock (_gate) (note.Result, note.Stage) = (result, Stage.Done);
+        int left;
+        lock (_gate)
+        {
+            (note.Result, note.Stage) = (result, Stage.Done);
+            left = _notes.Count(n => n.Stage is Stage.Waiting or Stage.Running);
+        }
+        if (!_stop.IsCancellationRequested) _left?.Invoke(left);
     }
 
     private void Leave(Note note)

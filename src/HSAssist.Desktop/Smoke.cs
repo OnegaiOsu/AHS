@@ -537,7 +537,12 @@ public static class Smoke
                     var seen = new List<double>();
                     void Watch() { if (studio.Job is { } j) lock (seen) seen.Add(j.Fraction); }
                     Dispatcher.UIThread.Invoke(() => studio.JobChanged += Watch);
-                    var plan = studio.RunJob("osu! dry run", (prog, ct) => (object?)HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins, prog, ct)).GetAwaiter().GetResult();
+                    var plan = studio.RunJob("osu! dry run", (prog, ct) =>
+                    {
+                        // As the export window does it: with playback's plug-ins loaded, a heavy project leaves no room to render several notes at once.
+                        using var room = studio.Engine.MakeRoom(p, () => true);
+                        return (object?)HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins, prog, ct);
+                    }).GetAwaiter().GetResult();
                     Thread.Sleep(300);                     // the last reports arrive on the UI thread
                     double dryMax; int dryCount; lock (seen) { dryMax = seen.DefaultIfEmpty(0).Max(); dryCount = seen.Count; seen.Clear(); }
                     var cancelled = Task.Run(async () => { await Task.Delay(1500); Dispatcher.UIThread.Post(studio.CancelJob); });

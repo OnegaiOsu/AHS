@@ -377,6 +377,34 @@ public sealed class RenderAheadTests : IDisposable
         NothingIsLeftOf(p);
     }
 
+    [Fact]
+    public void Progress_knows_the_sounds_that_Mains_devices_meet_together_from_the_start()
+    {
+        var p = Open("two", Enumerable.Range(40, 24), plugins: ["synth", "other"]);
+        var chains = ChainEndpoints.Load(p);
+        chains.Lanes[HSAssist.Server.Playback.MainTrack.Id] = new LaneChain([new("l1", HSAssist.Osu.Effects.NativeDevices.LimiterPath, "", "Limiter", "HSAssist", "{\"ceilingDb\":-40,\"releaseMs\":60,\"lookaheadMs\":1.5}")]);
+        chains.Save(ChainEndpoints.PathOf(p));
+        var seen = new Seen();
+        var plan = DryRun(p, progress: seen);
+        Assert.Contains(plan.Warnings, w => w.Code == "bus-sum");
+        Assert.Equal(seen.Values.Order(), seen.Values);
+        // It does not stand at the end of the first part while the second goes on.
+        Assert.InRange(seen.Values.Count(v => v is > 0.8 and < 0.9), 1, 4);
+        Assert.Equal(1, seen.Values[^1]);
+    }
+
+    [Fact]
+    public void Notes_that_share_a_file_still_do_after_the_projects_folder_was_moved()
+    {
+        var p = Open("many", [40, 41, 42, 40, 41, 42, 40, 41, 42]);
+        DryRun(p);
+        int before = Renders().Count;
+        foreach (string f in Directory.GetFiles(Path.Combine(Work(p), SampleBouncer.Folder, "notes"), "*.same"))
+            File.WriteAllText(f, Path.Combine(@"C:\where it was", Path.GetFileName(File.ReadAllText(f))));
+        DryRun(p);
+        Assert.Equal(before, Renders().Count);
+    }
+
     private sealed class Seen : IProgress<double>
     {
         public List<double> Values { get; } = [];

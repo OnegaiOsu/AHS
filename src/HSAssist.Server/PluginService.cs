@@ -130,12 +130,13 @@ public sealed class PluginService : IDisposable
     /// at once, and <see cref="Render"/> hands them out (<see cref="RenderAhead"/>).
     /// </summary>
     /// <param name="folder">For their files meanwhile, of its own.</param>
-    internal RenderAhead? Ahead(Action look, string folder, CancellationToken cancel)
+    /// <param name="left">Told how many notes are left: before the first one and after each (from other threads).</param>
+    internal RenderAhead? Ahead(Action look, string folder, CancellationToken cancel, Action<int>? left = null)
     {
         if (Limits.Most < 2 || HostExe is null) return null;
         var notes = RenderAhead.Wanted(look);
         if (notes.Count > 0) Rendering?.Invoke();       // room first: the memory that is free then says how many can run
-        return _ahead = new RenderAhead(this, notes, folder, cancel);       // it hands out nothing more once it is disposed
+        return _ahead = new RenderAhead(this, notes, folder, cancel, left);       // it hands out nothing more once it is disposed
     }
 
     /// <summary>The devices of this project with an open window.</summary>
