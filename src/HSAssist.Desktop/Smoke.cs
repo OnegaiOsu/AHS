@@ -672,7 +672,7 @@ public static class Smoke
             HSAssist.Server.AutomationEndpoints.SetPan(p, lane, 0);
             Check($"volume +6 dB saved as {saved:0.0000} ({DragBox.Db(DragBox.DbOf(saved))} dB), pan {DragBox.Pan(at.Pan * 50)} reaches the hits' values ({at.Pan:0.00})",
                   Math.Abs(DragBox.DbOf(saved) - 6) < 0.01 && Math.Abs(at.Pan + 0.28) < 1e-9);
-            // Song pan: hard left in the mix, bounced offline; the right channel goes quiet.
+            // Song pan: hard left in the mix, bounced offline; the right channel goes quiet, the left one plays as loud as PanLaw says.
             if (studio.Status?.Output.Name == "offline")
             {
                 studio.Engine.Prepare(p);
@@ -693,13 +693,13 @@ public static class Smoke
                 var left = BounceSong("l");
                 HSAssist.Server.AutomationEndpoints.SetPan(p, "song", 0);
                 studio.Silenced = silenced;
-                if (!(left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L) < centre.L * 0.05))
+                bool panned = left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L * HSAssist.Core.Audio.PanLaw.Gains(-1).Left) < centre.L * 0.05;
+                if (!panned)
                 {
                     var m = studio.Mix();
                     line($"    song pan detail: mode {m.Mode}, song gain {m.Song:0.###}, master {m.Master:0.###}, muted {m.MutedLanes.Count}, loaded '{studio.Engine.LoadedSong}', host running {studio.Plugins.Host.Running}");
                 }
-                Check($"song pan: centre L/R {20 * Math.Log10(centre.L + 1e-9):0.0}/{20 * Math.Log10(centre.R + 1e-9):0.0} dB, 50L {20 * Math.Log10(left.L + 1e-9):0.0}/{20 * Math.Log10(left.R + 1e-9):0.0} dB",
-                      left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L) < centre.L * 0.05);
+                Check($"song pan: centre L/R {20 * Math.Log10(centre.L + 1e-9):0.0}/{20 * Math.Log10(centre.R + 1e-9):0.0} dB, 50L {20 * Math.Log10(left.L + 1e-9):0.0}/{20 * Math.Log10(left.R + 1e-9):0.0} dB", panned);
             }
             // Sound proximity: the library's one-shots closest to the kick lane's hits in the kick stem.
             var proximityClock = Stopwatch.StartNew();
