@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
+using HSAssist.Core.IO;
 using Mapping_Tools.Core.BeatmapHelper;
 using MtGameMode = Mapping_Tools.Core.BeatmapHelper.Enums.GameMode;
 
@@ -10,8 +12,15 @@ namespace HSAssist.Osu;
 /// up (another mode, a file it cannot read) counts by number: every set and sound of each custom index it asks for. So it
 /// rather counts one too many.
 /// </summary>
-internal sealed class SampleUse
+internal sealed partial class SampleUse
 {
+    /// <summary>The use of one .osu or .osb file, kept until it changes.</summary>
+    public static readonly FileCache<SampleUse> Files = new(path => { var use = new SampleUse(); use.Add(File.ReadAllLines(path)); return use; }, keep: 64);
+
+    /// <summary>A sound that hits and sliders look up by its name, unlike a skin's others ("combobreak").</summary>
+    [GeneratedRegex(@"^(normal|soft|drum)-(hit(normal|whistle|finish|clap)|slider(tick|slide|whistle))\d*\.\w+$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    public static partial Regex ForHits { get; }
+
     private static readonly char[] Between = [',', ':', '"', '/', '\\', '|', '=', ' ', '\t'];
     private readonly HashSet<int> _indices = [];
     private readonly HashSet<string> _names = new(StringComparer.OrdinalIgnoreCase);

@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using HSAssist.Osu;
 using HSAssist.Server;
 
@@ -15,7 +16,8 @@ internal sealed class SizeGauge : Grid
     [
         ("Song", Look.Brush(Look.Original), s => s.Song),
         ("Background", Look.Brush(Color.Parse(Look.TrackColours[3][5])), s => s.Background),
-        ("Hitsounds", Look.Brush(Look.Accent), s => s.Hitsounds),
+        ("Hitsounds", Look.Brush(Look.Accent), s => s.Hitsounds - s.Unplayed),
+        ("Not played", new ImmutableSolidColorBrush(Look.Accent, 0.4), s => s.Unplayed),
         ("Other", Look.Brush(Look.LineStrong), s => s.Other),
     ];
     /// <summary>A part smaller than this says nothing: "0 KB".</summary>
@@ -38,7 +40,7 @@ internal sealed class SizeGauge : Grid
         SetColumn(_legend, 1);
         Children.AddRange([_bar, _figure, _legend]);
         MinHeight = 32;
-        ToolTip.SetTip(this, "The mapset packed as a .osz, the way osu! measures it.\nThe limit: 5 MB, and 10 MB for every minute up to the last object. At most 100 MB");
+        ToolTip.SetTip(this, "The mapset packed as a .osz, the way osu! measures it.\nThe limit: 5 MB, and 10 MB for every minute up to the last object. At most 100 MB.\nNot played: sounds that no difficulty and no storyboard uses, such as those of an earlier export. They count too");
     }
 
     /// <summary>Null: there is no mapset, or it cannot be read.</summary>

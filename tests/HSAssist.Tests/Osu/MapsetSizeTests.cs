@@ -98,6 +98,28 @@ public sealed class MapsetSizeTests : IDisposable
     }
 
     [Fact]
+    public void Sounds_for_hits_that_nothing_plays_are_told_apart()
+    {
+        long Packed(string name) => MapsetSize.Packed(In(name), name);
+        SoundFiles.Write(In("normal-hitfinish7.wav"), SoundFiles.Wav, SoundFiles.Hit(0.5));
+        Noise("combobreak.wav", 5000, 5);                               // not one for hits
+        // The lines ask for the skin's sounds.
+        var before = MapsetSize.Of(Mapset);
+        Assert.Equal(Packed("soft-hitnormal.wav") + Packed("soft-sliderslide.wav") + Packed("drum-hitclap2.ogg") + Packed("normal-hitfinish7.wav"), before.Unplayed);
+        Assert.Equal(before.Unplayed + Packed("combobreak.wav"), before.Hitsounds);
+
+        // A line for the map's first sounds, a hit with a clap of its own, and a storyboard sample.
+        File.WriteAllText(In(Hard), File.ReadAllText(In(Hard)).Replace("0,500,4,2,0,60,1,0", "0,500,4,2,1,60,1,0").Replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,8,0:3:2:0:"));
+        Assert.Equal(Packed("normal-hitfinish7.wav"), MapsetSize.Of(Mapset).Unplayed);
+        File.AppendAllText(In("A - T (c).osb"), "Sample,1000,0,\"normal-hitfinish7.wav\",80\r\n");
+        Assert.Equal(0, MapsetSize.Of(Mapset).Unplayed);
+        // As a write would leave it: the difficulty plays the skin's again.
+        string next = Path.Combine(_root, Hard);
+        File.WriteAllText(next, File.ReadAllText(In(Hard)).Replace("0,500,4,2,1,60,1,0", "0,500,4,2,0,60,1,0"));
+        Assert.Equal(Packed("soft-hitnormal.wav") + Packed("soft-sliderslide.wav"), MapsetSize.Of(Mapset, [new(Hard, "replace", "difficulty", next)]).Unplayed);
+    }
+
+    [Fact]
     public void The_limit_is_osus_rule_up_to_the_end_of_the_last_object()
     {
         Assert.Equal(65_000, MapsetSize.Of(Mapset).LengthMs);           // where the spinner ends, not where it starts

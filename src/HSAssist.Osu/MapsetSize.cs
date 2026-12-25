@@ -21,6 +21,9 @@ public sealed record MapsetSize(long Song, long Background, long Hitsounds, long
 
     public static long LimitFor(double lengthMs) => Math.Min(Most, Start + (long)(Math.Max(0, lengthMs) / 1000 * PerSecond));
 
+    /// <summary>Of <see cref="Hitsounds"/>, those for hits and sliders that no difficulty and no storyboard plays: an earlier export's, for example.</summary>
+    public long Unplayed { get; init; }
+
     public long Total => Song + Background + Hitsounds + Other;
     public long Limit => LimitFor(LengthMs);
     /// <summary>What is too much for osu! (0: it fits).</summary>
@@ -41,14 +44,18 @@ public sealed record MapsetSize(long Song, long Background, long Hitsounds, long
         var maps = all.Where(f => Path.GetExtension(f.Key).Equals(".osu", StringComparison.OrdinalIgnoreCase)).Select(f => Maps.Get(f.Value)).ToList();
         var songs = maps.Select(m => m.Song).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var pictures = maps.SelectMany(m => m.Pictures).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var uses = all.Where(f => Path.GetExtension(f.Key).ToLowerInvariant() is ".osu" or ".osb" && !f.Key.Contains(Path.DirectorySeparatorChar)).Select(f => SampleUse.Files.Get(f.Value)).ToList();
         // By what it is: the song, a background, another sound, the rest.
         var sizes = new long[4];
+        long unplayed = 0;
         Parallel.ForEach(all, new ParallelOptions { MaxDegreeOfParallelism = SampleWriter.Workers }, file =>
         {
             int kind = songs.Contains(file.Key) ? 0 : pictures.Contains(file.Key) ? 1 : OsuFiles.SampleFormats.Contains(Path.GetExtension(file.Key).ToLowerInvariant()) ? 2 : 3;
-            Interlocked.Add(ref sizes[kind], Packed(file.Value, file.Key));
+            long packed = Packed(file.Value, file.Key);
+            Interlocked.Add(ref sizes[kind], packed);
+            if (kind == 2 && SampleUse.ForHits.IsMatch(file.Key) && !uses.Any(u => u.Uses(file.Key))) Interlocked.Add(ref unplayed, packed);
         });
-        return new(sizes[0], sizes[1], sizes[2], sizes[3], maps.Count == 0 ? 0 : maps.Max(m => m.EndMs));
+        return new(sizes[0], sizes[1], sizes[2], sizes[3], maps.Count == 0 ? 0 : maps.Max(m => m.EndMs)) { Unplayed = unplayed };
     }
 
     // ---- One file ------------------------------------------------------------------------------
