@@ -511,6 +511,7 @@ public sealed class NativeEngine : IDisposable
                 }
             }
             if (_project is not { } p || _mix is not { } mix) return;
+            _plugins.CloseGone(p);
             bool crashed = !Host.Running || Host.Generation != _generation;
             // Stopped: only what an open window shows, on an arrangement that is there already.
             if (!playing && (crashed || moved || _fingerprint.Length == 0 || !_plugins.HasWindows(p.OutDir))) return;

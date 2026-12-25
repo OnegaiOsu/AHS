@@ -83,7 +83,7 @@ public sealed class Studio : IDisposable
         foreach (var w in windows)
         {
             if (Project is not { } p || p.OutDir != w.OutDir) return "";
-            if (ChainEndpoints.Find(Chains.Read(p).Of(w.Lane), w.Device) is null) continue;
+            if (ChainEndpoints.There(p, w.Lane, w.Device) is null) continue;
             restored.Add($"{DeviceName(p, w.Lane, w.Device)} {(Plugins.Settings.SavedAt(w.Place.Key) is { } at ? $"from {at.ToLocalTime():HH:mm:ss}" : "as it was opened")}");
             if (!open) continue;
             _reopened = DateTime.UtcNow;

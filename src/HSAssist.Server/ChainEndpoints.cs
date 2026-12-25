@@ -110,6 +110,11 @@ public static class ChainEndpoints
     public static ChainDevice? Find(LaneChain chain, string id) =>
         chain.Devices.FirstOrDefault(d => d.Id == id) ?? (chain.Instrument?.Id == id ? chain.Instrument : null);
 
+    /// <summary>A device as the project has it. Null: it is gone, also when its track is (whose devices stay saved, <see cref="TrackLeftovers"/>).</summary>
+    public static ChainDevice? There(ProjectSession p, string lane, string id) =>
+        lane == Playback.MainTrack.Id || p.Instruments.Contains(lane) || MidiTracks.Read(p).Tracks.Any(t => t.Lane == lane) || TrackGroups.Load(p).Any(g => g.Key == lane)
+            ? Find(Read(p).Of(lane), id) : null;
+
     /// <inheritdoc cref="SetStates"/>
     public static void SetState(string outDir, string lane, string id, string state) => SetStates(outDir, [new(lane, id, null, state)]);
 
@@ -391,7 +396,7 @@ public static class Chains
         var opened = await plugins.Host.CallAsync<EditorInfo>(Ops.OpenEditor,
             new OpenEditorArgs(key, device.Path, device.ClassId, device.State, $"{device.Name} · {TrackNames.Of(p, lane)}", plugins.Owner, lane, id,
                                back, plugins.AskedAtEnd(device.Path)), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-        plugins.EditorOpened(key, new(key, opened.X, opened.Y));
+        plugins.EditorOpened(key, device.ClassId, new(key, opened.X, opened.Y));
     }
 
     public static Task CloseEditor(ProjectSession p, PluginService plugins, string lane, string id) =>

@@ -18,8 +18,9 @@ public sealed class PluginService : IDisposable
     private readonly CancellationTokenSource _closing = new();
     private ScanProgress? _progress;
     private string? _scanError;
-    /// <summary>A plug-in's window: which project, lane and device it edits, and where it is.</summary>
-    public sealed record Window(string OutDir, string Lane, string Device, EditorPlace Place, DateTime Opened);
+    /// <summary>A plug-in's window: which project, lane and device it edits, the plug-in, and where it is.</summary>
+    /// <param name="Going">It was asked to close.</param>
+    public sealed record Window(string OutDir, string Lane, string Device, string ClassId, EditorPlace Place, DateTime Opened, bool Going = false);
 
     /// <summary>The open ones, by key.</summary>
     private readonly ConcurrentDictionary<string, Window> _editors = new();
@@ -67,10 +68,10 @@ public sealed class PluginService : IDisposable
         return first < last ? (key[..first], key[(first + 1)..last], key[(last + 1)..]) : throw new ArgumentException($"No device is called {key}.");
     }
 
-    public void EditorOpened(string key, EditorPlace place)
+    public void EditorOpened(string key, string classId, EditorPlace place)
     {
         var (folder, lane, device) = PartsOf(key);
-        _editors[key] = new(folder, lane, device, place, DateTime.UtcNow);
+        _editors[key] = new(folder, lane, device, classId, place, DateTime.UtcNow);
     }
 
     private void Stopped()
@@ -202,6 +203,24 @@ public sealed class PluginService : IDisposable
 
     /// <summary>Closes the windows of every project but this one, for as long as there is time: what was changed in them is in those projects then.</summary>
     public bool CloseOthers(string outDir, TimeSpan wait) => Tell([.. _editors.Where(e => e.Value.OutDir != outDir).Select(e => (Ops.CloseEditor, (object)new EditorKey(e.Key)))], wait);
+
+    /// <summary>
+    /// Closes the windows of devices the project no longer has: they were deleted, or hold another plug-in now. The host does that for the
+    /// plug-ins playback has, but a window on a frozen track has one of its own. Returns at once: a plug-in may have a menu open.
+    /// </summary>
+    internal void CloseGone(ProjectSession p)
+    {
+        foreach (var (key, w) in _editors)
+        {
+            if (w.OutDir != p.OutDir || w.Going || ChainEndpoints.There(p, w.Lane, w.Device)?.ClassId == w.ClassId) continue;
+            if (!Host.Running || !_editors.TryUpdate(key, w with { Going = true }, w)) continue;
+            _ = Task.Run(async () =>
+            {
+                try { await Host.CallAsync(Ops.CloseEditor, new EditorKey(key), TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
+                catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or ObjectDisposedException) { /* the host or the app ends */ }
+            });
+        }
+    }
 
     private bool Tell(IReadOnlyList<(string Op, object Args)> calls, TimeSpan wait)
     {

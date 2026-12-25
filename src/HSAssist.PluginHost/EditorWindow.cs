@@ -19,6 +19,8 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     private bool _resizing;
 
     public string Key { get; }
+    /// <summary>What it was opened with.</summary>
+    public OpenEditorArgs Args { get; }
     private readonly string _lane, _device;
     public LoadedPlugin Loaded { get; }
     public Vst3Plugin Plugin => Loaded.Plugin;
@@ -52,11 +54,15 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     /// <summary>It is to be closed as soon as that can be done.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public bool Going { get; set; }
+    /// <summary>Another one for the same device takes its place at once.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public bool GoesOver { get; set; }
     /// <summary>It was put somewhere else on the screen.</summary>
     public event Action<EditorWindow>? Placed;
 
     public EditorWindow(OpenEditorArgs args, LoadedPlugin? live = null)
     {
+        Args = args;
         Key = args.Key;
         (_lane, _device) = (args.Lane ?? "", args.Device ?? "");
         _owner = args.Owner;
@@ -386,6 +392,9 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         if (!Shared) Loaded.Dispose();
     }
 
+    /// <summary>Its top left corner on the screen, also while it is minimised.</summary>
+    public EditorPlace Place => WindowState == FormWindowState.Normal ? new(Key, Left, Top) : new(Key, RestoreBounds.Left, RestoreBounds.Top);
+
     private void TakeApart()
     {
         // Again before it is through: a plug-in lets messages in meanwhile.
@@ -423,7 +432,8 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
-        if (!_apart && e.CloseReason == CloseReason.UserClosing && Asked is { } asked)
+        // Its X or Alt+F4, or another program asks for it (which WinForms takes for the Task Manager).
+        if (!_apart && e.CloseReason != CloseReason.WindowsShutDown && Asked is { } asked)
         {
             e.Cancel = true;
             asked(this);

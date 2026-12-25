@@ -29,6 +29,20 @@ public sealed class PluginWindowTests : IDisposable
 
     private void Window(string device, bool live = true) => Rig.Done(_rig.Open(device, live: live), "the window");
 
+    /// <summary>What a window can be closed by.</summary>
+    public enum By { ItsX, TheApp, AnotherProgram }
+
+    private void Close(string device, int number, By by)
+    {
+        if (by == By.TheApp) _rig.Get(Ops.CloseEditor, new EditorKey($"key/{device}"));
+        else if (by == By.ItsX) Rig.PressX(One(number));
+        else Rig.Message(One(number).Holder, 0x0010);               // WM_CLOSE
+    }
+
+    /// <summary>The settings told, in order.</summary>
+    private List<string> Settings() =>
+        [.. _rig.Events.Where(e => (string?)e["event"] == Ops.SettingsChanged).Select(e => Encoding.ASCII.GetString(Convert.FromBase64String((string)e["state"]!)))];
+
     private static StandInView MenuOpens(int number)
     {
         var view = One(number).View!;
@@ -38,12 +52,13 @@ public sealed class PluginWindowTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_window_is_taken_apart_from_the_inside(bool byItsX)
+    [InlineData(By.ItsX)]
+    [InlineData(By.TheApp)]
+    [InlineData(By.AnotherProgram)]
+    public void A_window_is_taken_apart_from_the_inside(By by)
     {
         Window("a", live: false);
-        if (byItsX) Rig.PressX(One(1)); else _rig.Get(Ops.CloseEditor, new EditorKey("key/a"));
+        Close("a", 1, by);
         Rig.Until(() => _rig.Told(Ops.EditorClosed) == 1 && Log.Contains("gone"), "the window closes");
         Assert.Equal("1 window taken; 1 window through; 1 gone", After("1 window opened"));
         Assert.False(IsWindow(One(1).Holder));
@@ -84,14 +99,15 @@ public sealed class PluginWindowTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void A_window_closed_while_its_menu_is_open_goes_once_that_is_closed(bool byItsX)
+    [InlineData(By.ItsX)]
+    [InlineData(By.TheApp)]
+    [InlineData(By.AnotherProgram)]
+    public void A_window_closed_while_its_menu_is_open_goes_once_that_is_closed(By by)
     {
         Live(_rig.Device("a", ""));
         Window("a");
         var view = MenuOpens(1);
-        if (byItsX) Rig.PressX(One(1)); else _rig.Get(Ops.CloseEditor, new EditorKey("key/a"));      // the app does not wait for the menu
+        Close("a", 1, by);                          // the app does not wait for the menu
         Thread.Sleep(300);
         Assert.DoesNotContain("taken", Log);
         Assert.Equal(0, _rig.Told(Ops.EditorClosed));
@@ -197,16 +213,64 @@ public sealed class PluginWindowTests : IDisposable
         One(1).View!.Clicked = () => One(1).Turn(0.25);
         Rig.Message(One(1).View!.Handle, StandInView.Click, 1);
         Rig.Until(() => _rig.Told(Ops.SettingsChanged) == 1, "its settings");
-        Assert.Contains("0.25", Settings(0));
+        Assert.Contains("0.25", Settings()[0]);
         One(1).View!.Clicked = () => One(1).Turn(0.75);
         Rig.Message(One(1).View!.Handle, StandInView.Click, 1);
         Rig.PressX(One(1));
         Rig.Until(() => _rig.Told(Ops.EditorClosed) == 1, "it closes");
-        Assert.Contains("0.75", Settings(1));
+        Assert.Contains("0.75", Settings()[1]);
         // Told before the window is said to be closed: the app knows whose they are.
         Assert.True(_rig.Events.ToList().FindLastIndex(e => (string?)e["event"] == Ops.SettingsChanged) < _rig.Events.ToList().FindIndex(e => (string?)e["event"] == Ops.EditorClosed));
+    }
 
-        string Settings(int which) => Encoding.ASCII.GetString(Convert.FromBase64String((string)_rig.Events.Where(e => (string?)e["event"] == Ops.SettingsChanged).ElementAt(which)["state"]!));
+    [Fact]
+    public void A_window_opened_before_playback_has_its_device_goes_over_to_playbacks_plug_in()
+    {
+        Live();
+        Window("a");                                        // on a plug-in of its own
+        One(1).View!.Clicked = () => One(1).Turn(0.25);
+        Rig.Message(One(1).View!.Handle, StandInView.Click, 1);
+        Rig.Until(() => One(1).Value == 0.25, "the click");
+        Rig.Done(_rig.Load(_rig.Device("b")), "an arrangement without it");
+        Assert.False(Said("1 gone"));
+        Rig.Done(_rig.Load(_rig.Device("a"), _rig.Device("b")), "one that has it");
+        Rig.Until(() => Said("3 window opened"), "the window on playback's");
+        Assert.Equal("1 window taken; 1 window through; 1 gone; 3 asked for a window; 3 window opened", After("3 created"));
+        Assert.Equal(["0.25"], Settings().Select(s => s[^8..^4]));      // turned a moment before: the app gives it to playback's
+        Assert.Equal(0, _rig.Told(Ops.EditorClosed));               // for the app it stayed open
+        Rig.Done(_rig.Load(_rig.Device("a"), _rig.Device("b")), "the next one");
+        Assert.Equal(1, StandIn.Log.Count(l => l == "3 window opened"));
+        Rig.Done(_rig.Load(_rig.Device("b")), "the device is removed");
+        Rig.Until(() => Said("3 gone"), "it goes, with its window");
+        Assert.Equal(1, _rig.Told(Ops.EditorClosed));
+    }
+
+    [Fact]
+    public void A_window_that_does_not_open_again_on_playbacks_plug_in_is_told_to_be_closed()
+    {
+        Live();
+        Window("a");
+        StandIn.HasWindow = false;
+        Rig.Done(_rig.Load(_rig.Device("a")), "the arrangement comes all the same");
+        Rig.Until(() => _rig.Told(Ops.EditorClosed) > 0, "the app is told");
+        Assert.False(_rig.Plugins.Live.InstanceOf("lane", "a")!.Plugin.Watched);
+        StandIn.HasWindow = true;
+        Window("a");
+        Assert.True(Said("2 window opened"));
+    }
+
+    [Fact]
+    public void A_window_that_is_about_to_close_does_not_go_over()
+    {
+        Live();
+        Window("a");
+        var view = MenuOpens(1);
+        _rig.Get(Ops.CloseEditor, new EditorKey("key/a"));
+        Rig.Done(_rig.Load(_rig.Device("a")), "the arrangement, whatever the menu does");
+        view.MenuClosed = true;
+        Rig.Until(() => _rig.Told(Ops.EditorClosed) == 1 && Said("1 gone"), "it closes");
+        Thread.Sleep(200);
+        Assert.False(Said("2 asked for a window"));
     }
 
     [Fact]

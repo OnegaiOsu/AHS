@@ -52,6 +52,35 @@ internal sealed class Plugins : IDisposable
         _thread.WhenFree(() => { if (editor.Going) editor.Shut(); });
     }
 
+    private object? LoadLive(LiveArrangement arrangement)
+    {
+        var loaded = Live.Load(arrangement);
+        foreach (var own in _editors.Values.Where(e => !e.Shared && Playbacks(e) is not null).ToList()) _thread.WhenFree(() => GoOver(own));
+        return loaded;
+    }
+
+    /// <summary>Playback's plug-in for a window's device (null: playback does not have it, or another one in its place).</summary>
+    private LoadedPlugin? Playbacks(EditorWindow window) =>
+        window.Args is { Lane: { } lane, Device: { } device } && Live.InstanceOf(lane, device) is { } live && live.Class.ClassId.ToString() == window.Args.ClassId ? live : null;
+
+    /// <summary>
+    /// A window opened while playback did not have its device (its track was frozen, or an arrangement could not be loaded) has a plug-in
+    /// of its own. Now playback has it: the window opens again where it is, on the one that is heard.
+    /// </summary>
+    private void GoOver(EditorWindow own)
+    {
+        if (own.Going || _editors.GetValueOrDefault(own.Key) != own || Playbacks(own) is null) return;
+        var place = own.Place;
+        own.GoesOver = true;
+        own.Shut();                         // tells its last settings, which playback's plug-in then gets from the app
+        try { OpenEditor(own.Args with { Back = place }); }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            HostLog.Line($"'{own.Text}' did not open again on playback's plug-in: {e.Message}");
+            Send(Protocol.Event(Ops.EditorClosed, new EditorKey(own.Key)));
+        }
+    }
+
     /// <summary>Sends a line to the app (an event); set by the pipe.</summary>
     public Action<string> Send
     {
@@ -107,7 +136,7 @@ internal sealed class Plugins : IDisposable
         Ops.AsioPanel => Live.AsioPanel(Parse<AsioArgs>(args).Driver),
         Ops.LiveClose => CloseLive(),
         Ops.LiveRelease => Live.ReleaseOutput(),
-        Ops.LiveLoad => Live.Load(Parse<LiveArrangement>(args)),
+        Ops.LiveLoad => LoadLive(Parse<LiveArrangement>(args)),
         Ops.LivePlay => Live.Play(Parse<LivePlayArgs>(args)),
         Ops.LiveAt => Live.RestAt(Parse<LivePlayArgs>(args).From),
         Ops.LiveStop => Live.Stop(),
@@ -263,7 +292,7 @@ internal sealed class Plugins : IDisposable
         {
             window.Plugin.RestartRequested -= Restart;
             _editors.Remove(window.Key);
-            Send(Protocol.Event(Ops.EditorClosed, new EditorKey(window.Key)));
+            if (!window.GoesOver) Send(Protocol.Event(Ops.EditorClosed, new EditorKey(window.Key)));
         };
         // From here on, so that a plug-in that has one window only is not asked for another while this one opens.
         _editors[args.Key] = editor;

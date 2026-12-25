@@ -68,8 +68,9 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         }
         SongFile = song;
         Midi(lanes, hits, stems);
-        var buses = _groups.Where(g => lanes.Any(l => l.Group == g.Key))
-            .Select(g => new LiveGroup(g.Key, [.. chains.Of(g.Key).Devices.Where(LaneChain.Installed).Select(Live)], Curves(g.Key, chains.Of(g.Key)))).ToList();
+        // A group with nothing playing in it too, when it has devices: their windows are to show the plug-ins that will be heard.
+        var buses = _groups.Select(g => new LiveGroup(g.Key, [.. chains.Of(g.Key).Devices.Where(LaneChain.Installed).Select(Live)], Curves(g.Key, chains.Of(g.Key))))
+            .Where(b => b.Devices.Count > 0 || lanes.Any(l => l.Group == b.Id)).ToList();
         return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses,
                                    new LiveGroup(MainTrack.Id, Solo is null ? [.. _main.Devices.Where(LaneChain.Installed).Select(Live)] : [], Solo is null ? Curves(MainTrack.Id, _main) : null), Settings: Settings);
     }
@@ -221,9 +222,12 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
                 // Its audio is gone: the instrument plays.
             }
             var lane = Describe(track.Lane, lanes.Count);
-            if (lane.Chain.Instrument is not { } instrument || !LaneChain.Installed(instrument)) continue;
-            lanes.Add(new LiveLane(track.Lane, [.. lane.Chain.Devices.Where(LaneChain.Installed).Select(Live)], Live(instrument), Group: lane.Bus, Curves: Curves(track.Lane, lane.Chain)));
-            if (track.Muted) continue;
+            var instrument = lane.Chain.Instrument is { } i && LaneChain.Installed(i) ? Live(i) : null;
+            List<LiveDevice> devices = [.. lane.Chain.Devices.Where(LaneChain.Installed).Select(Live)];
+            // Without an instrument nothing plays there, but its devices are playback's all the same, as a lane's without a hit.
+            if (instrument is null && (devices.Count == 0 || Solo is not null)) continue;
+            lanes.Add(new LiveLane(track.Lane, devices, instrument, Group: lane.Bus, Curves: Curves(track.Lane, lane.Chain)));
+            if (instrument is null || track.Muted) continue;
             foreach (var n in MidiTracks.Played(track))
             {
                 // The track's automation as a lane's: volume and pan after its devices, and pitch in whole semitones; Main's on top.
