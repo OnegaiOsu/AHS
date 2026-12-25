@@ -25,6 +25,7 @@ internal static class Ui
         Environment.SetEnvironmentVariable("HSASSIST_SETTINGS_DIR", Path.Combine(Root, "settings"));
         Environment.SetEnvironmentVariable("HSASSIST_PROJECTS_DIR", Path.Combine(Root, "projects"));
         Environment.SetEnvironmentVariable("HSASSIST_CPU", "1");
+        HSAssist.Osu.OsuInstall.OpensBeatmaps = () => [];
         var thread = new Thread(() =>
         {
             AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();

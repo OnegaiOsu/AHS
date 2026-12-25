@@ -47,6 +47,7 @@ public sealed class App : Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            bool first = !File.Exists(HSAssist.Server.AppSettings.FilePath);
             var studio = new Studio();
             // A UI action that throws must not take the app (and the user's unsaved edits) down:
             // it is written to crash.log and shown in the status bar.
@@ -77,7 +78,12 @@ public sealed class App : Avalonia.Application
                 window.Position = new PixelPoint(-2400, 40);
                 Smoke.Run(studio, window, folder, log);
             }
-            else _ = studio.Updates.AtStart();
+            else
+            {
+                if (first) window.Opened += (_, _) => _ = FirstStart.Show(studio, window);
+                studio.Downloads.AtStart();
+                _ = studio.Updates.AtStart();
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }

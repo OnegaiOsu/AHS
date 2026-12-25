@@ -157,7 +157,7 @@ public sealed class SettingsDialog : Window
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();
         DialogKeys.Attach(this, enter: save);
-        var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = @"D:\Games\osu!\Songs" };
+        var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = HSAssist.Osu.OsuInstall.SongsFolder() ?? "Not found" };
         var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
         var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
         var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
@@ -178,8 +178,8 @@ public sealed class SettingsDialog : Window
             foreach (var (field, page) in new[] { (songsField, "Folders"), (samplesField, "Folders"), (vst3Field, "Plug-ins") })
                 if (!field.Check()) wrong ??= page;
             if (wrong is not null) { ShowPage!(wrong); return; }
-            bool libraryChanged = !Lines(samples.Text).SequenceEqual(settings.SampleFolders);
-            (settings with
+            // Over the settings as they are now: a download that was started meanwhile is in them.
+            (AppSettings.Load() with
             {
                 AudioDriver = Drivers[driver.SelectedIndex].Id, AudioDevice = chosen, AudioBufferFrames = BufferPicked() ?? (asio ? wantBuffer : bufferNow),
                 AudioSampleRate = asio ? RatePicked() ?? wantRate : settings.AudioSampleRate, Playback = "native",
@@ -187,7 +187,8 @@ public sealed class SettingsDialog : Window
                 SampleFolders = Lines(samples.Text), Vst3Folders = Lines(vst3.Text), TailCapSeconds = (double)(tail.Value ?? 5), RecordOffsetMs = (double)(offset.Value ?? 0),
                 Theme = Palette.All[Math.Max(0, theme.SelectedIndex)].Id, CheckUpdates = checkUpdates.IsChecked == true,
             }).Save();
-            bool restart = libraryChanged || Palette.All[Math.Max(0, theme.SelectedIndex)] != Look.Theme;
+            studio.UseSampleFolders(Lines(samples.Text));
+            bool restart = Palette.All[Math.Max(0, theme.SelectedIndex)] != Look.Theme;
             // The new output now, not at the next Play (what plays goes on).
             studio.Background(studio.Engine.ReopenOutput, "Audio output");
             studio.Say(restart ? "Saved. Restart AHS to apply." : "Saved.", info: true);
@@ -205,7 +206,7 @@ public sealed class SettingsDialog : Window
         {
             ("Audio", Page(Heading("Live playback output"), Row("Driver", driver), Row("Device", device), Row("Buffer size", buffer), asioRow)),
             ("Plug-ins", Page(Heading("Plug-ins"), Row("VST3 folders", vst3Field, "The standard VST3 folder is always searched."), Row("Tail limit (s)", tail, "How long a render may ring after the sample."))),
-            ("Folders", Page(Heading("Folders"), Row("osu! Songs", songsField), Row("Sample folders", samplesField, "Read when AHS starts."))),
+            ("Folders", Page(Heading("Folders"), Row("osu! Songs", songsField), Row("Sample folders", samplesField))),
             ("Recording", Page(Heading("Recording"), Row("Tap offset (ms)", offset, "Taps land this much earlier."))),
             ("Look", Page(Heading("Look"), Row("Theme", theme, "Applies on restart."))),
             ("Components", ComponentsPage.Build(studio)),
@@ -277,7 +278,7 @@ public sealed class SettingsDialog : Window
             if (!lines.Contains(folder, StringComparer.OrdinalIgnoreCase)) _text.Text = string.Join(Environment.NewLine, [.. lines, folder]);
         }
 
-        private List<string> Lines() => [.. (_text.Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
+        internal List<string> Lines() => [.. (_text.Text ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)];
 
         /// <summary>Whether every folder in it is there; says which are not.</summary>
         internal bool Check()
@@ -290,16 +291,16 @@ public sealed class SettingsDialog : Window
     }
 
     /// <summary>A page's title.</summary>
-    private static TextBlock Heading(string text) => new() { Text = text, FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+    internal static TextBlock Heading(string text) => new() { Text = text, FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
 
     /// <summary>One setting: its name in a fixed column, the control beside it, and an optional short note under the control.</summary>
-    private static Control Row(string label, Control control, string? note = null)
+    internal static Control Row(string label, Control control, string? note = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("140,*") };
         var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = 12, VerticalAlignment = note is not null || control is TextBox { AcceptsReturn: true } or FolderField ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, note is not null || control is TextBox { AcceptsReturn: true } ? 8 : 0, 8, 0) };
         grid.Children.Add(name);
         Control right = control;
-        if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush } } };
+        if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap } } };
         Grid.SetColumn(right, 1);
         grid.Children.Add(right);
         return grid;

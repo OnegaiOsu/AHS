@@ -18,7 +18,11 @@ public sealed record PackProgress(
     double BytesPerSecond = 0, TimeSpan? Remaining = null, string? Note = null);
 
 /// <summary>No source (mirror) gave a file whose size and SHA-256 match.</summary>
-public sealed class PackDownloadException(string message) : IOException(message);
+public sealed class PackDownloadException(string message, bool mayPass = false) : IOException(message)
+{
+    /// <summary>It failed by the connection, or a server that was busy: another try later may go through.</summary>
+    public bool MayPass { get; } = mayPass;
+}
 
 /// <summary>The pack has no cleared source yet (see <see cref="PackInfo.Disabled"/>).</summary>
 public sealed class PackUnavailableException(string message) : InvalidOperationException(message);
@@ -34,6 +38,13 @@ public sealed record PackDownloadOptions
 
     /// <summary>A transfer that delivers no data for this long counts as failed (and is retried, resuming).</summary>
     public TimeSpan StallTimeout { get; init; } = TimeSpan.FromSeconds(45);
+
+    /// <summary>How much room there is where a folder is, in bytes; null when that is not known (a folder on another computer).</summary>
+    public Func<string, long?> FreeSpace { get; init; } = folder =>
+    {
+        try { return Path.GetPathRoot(Path.GetFullPath(folder)) is { Length: > 0 } root ? new DriveInfo(root).AvailableFreeSpace : null; }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return null; }
+    };
 }
 
 /// <summary>
@@ -64,6 +75,10 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
         foreach (var (archive, _) in archives)
             if (archive.Sources.Count == 0) throw new PackDownloadException($"{archive.Id} has no source to download from.");
         long total = plain.Sum(f => f.Size) + archives.Sum(a => a.Archive.Sources[0].Size);
+        // Each archive goes once its files are unpacked: the largest is what they need room beside them for.
+        long room = missing.Sum(f => f.Size) + archives.Select(a => a.Archive.Sources[0].Size).DefaultIfEmpty().Max();
+        if (_options.FreeSpace(targetRoot) is { } free && free < room - Begun(targetRoot, plain, archives.Select(a => a.Archive)))
+            throw new PackDownloadException($"{pack.Title} needs {Gigabytes(room)} GB on {Path.GetPathRoot(Path.GetFullPath(targetRoot))}, which has {Gigabytes(free)} GB left.");
         var tracker = new Tracker(total, progress);
 
         foreach (var file in plain)
@@ -77,6 +92,14 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
             await InstallArchiveAsync(archive, files, targetRoot, tracker, cancel).ConfigureAwait(false);
     }
 
+    private static string Gigabytes(long bytes) => (bytes / (double)(1L << 30)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>What an earlier run has left of the downloads: it takes its place already.</summary>
+    private static long Begun(string root, IEnumerable<PackFile> plain, IEnumerable<PackArchive> archives) =>
+        plain.Select(f => DestOf(root, f) + ".part").Concat(archives.Select(a => PartOf(root, a))).Select(part => new FileInfo(part)).Where(part => part.Exists).Sum(part => part.Length);
+
+    private static string PartOf(string root, PackArchive archive) => Path.Combine(root, ArchiveFolder, archive.Id + ".zip.part");
+
     private static string DestOf(string root, PackFile file) => Path.Combine(root, file.Path.Replace('/', Path.DirectorySeparatorChar));
 
     private static bool IsInstalled(PackFile file, string dest) =>
@@ -88,7 +111,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
     {
         string folder = Path.Combine(targetRoot, ArchiveFolder);
         Directory.CreateDirectory(folder);
-        string part = Path.Combine(folder, archive.Id + ".zip.part");
+        string part = PartOf(targetRoot, archive);
         var used = await FetchAsync(archive.Id, part, archive.Sources.Select(s => new Candidate(s.Url, s.Size, s.Sha256)).ToList(), tracker, cancel).ConfigureAwait(false);
         var source = archive.Sources.First(s => s.Url == used.Url);
 
@@ -135,6 +158,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
         if (candidates.Count == 0) throw new PackDownloadException($"{label} has no source to download from.");
         Directory.CreateDirectory(Path.GetDirectoryName(part)!);
         var errors = new List<string>();
+        bool mayPass = false;
         foreach (var candidate in candidates)
         {
             string host = Host(candidate.Url);
@@ -166,7 +190,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
                 {
                     failure = e is OperationCanceledException or TimeoutException ? $"no data for {_options.StallTimeout.TotalSeconds:0} s" : e.Message;
                     retry = attempt < _options.Attempts;
-                    if (!retry) errors.Add($"{host}: {failure} (tried {attempt} times)");
+                    if (!retry) { errors.Add($"{host}: {failure} (tried {attempt} times)"); mayPass = true; }
                 }
                 if (!retry) break;
                 var wait = _options.RetryDelay * Math.Pow(2, attempt - 1);
@@ -174,7 +198,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
                 await Task.Delay(wait, cancel).ConfigureAwait(false);
             }
         }
-        throw new PackDownloadException($"Could not download {label} from any source. {string.Join("; ", errors)}. Check the internet connection and try again; the download continues from where it stopped.");
+        throw new PackDownloadException($"Could not download {label} from any source. {string.Join("; ", errors)}. Check the internet connection and try again; the download continues from where it stopped.", mayPass);
     }
 
     private async Task DownloadAsync(Candidate candidate, string label, string part, Tracker tracker, CancellationToken cancel)

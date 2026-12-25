@@ -19,6 +19,8 @@ public static class SoundProximity
     private static readonly string[] DrumTags = ["kick", "snare", "clap", "hat", "openhat", "tom", "crash", "ride", "perc"];
     private static readonly object Gate = new();
     private static List<SampleShape>? _library;
+    /// <summary>The library that is described: with other sample folders it is another one.</summary>
+    private static SampleLibrary? _of;
     private static readonly Dictionary<string, List<SampleShape>> CandidatesByType = new(StringComparer.OrdinalIgnoreCase);
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ProjectSession, Dictionary<string, (string Key, float[]? Shape)>> Targets = new();
 
@@ -30,8 +32,18 @@ public static class SoundProximity
     public static IReadOnlyList<SampleShape> Library(AppState s)
     {
         lock (Gate)
+        {
+            Of(s.Library);
             return _library ??= SampleShapes.Index(s.Library.Entries.Select(e => e.Path), maxSeconds: CymbalMaxSeconds,
                                                    cachePath: Path.Combine(s.OutputRoot, "sample_shapes.json"));
+        }
+    }
+
+    private static void Of(SampleLibrary library)
+    {
+        if (ReferenceEquals(_of, library)) return;
+        (_of, _library) = (library, null);
+        CandidatesByType.Clear();
     }
 
     /// <summary>One-shots for a lane type: those tagged for it, else any drum one-shot, else all; no loops.</summary>
@@ -39,6 +51,7 @@ public static class SoundProximity
     {
         lock (Gate)
         {
+            Of(s.Library);
             if (CandidatesByType.TryGetValue(type, out var cached)) return cached;
             double maxSeconds = Cymbals.Contains(type) ? CymbalMaxSeconds : OneShotMaxSeconds;
             var shapes = Library(s).Where(x => x.Seconds <= maxSeconds).ToList();

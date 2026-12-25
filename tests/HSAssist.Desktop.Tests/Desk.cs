@@ -22,9 +22,11 @@ internal sealed class Desk : Hand, IDisposable
     private static int _made;
 
     /// <param name="host">The program plug-ins run in; null: the one for the tests, which loads none.</param>
-    public Desk(double width = 1500, double height = 900, int midiTracks = 0, Action<RefineFile>? project = null, string? host = null)
+    /// <param name="components">What AHS offers for download.</param>
+    public Desk(double width = 1500, double height = 900, int midiTracks = 0, Action<RefineFile>? project = null, string? host = null, HSAssist.Core.Packs.PackManifest? components = null)
     {
         string home = Path.Combine(Ui.Root, $"desk{++_made}");
+        if (components is not null) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(home, "program")).FullName, HSAssist.Core.Packs.PackManifest.FileName), components.ToJson());
         Folder = Path.Combine(home, "projects", "Song");
         Studio = new Studio(AppPaths.ForInstall(Path.Combine(home, "program"), Path.Combine(home, "local"), Path.Combine(home, "documents")) with { ProjectsDir = Path.Combine(home, "projects") },
                             new PluginService { HostExe = host ?? Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe") });

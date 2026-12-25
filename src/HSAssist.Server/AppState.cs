@@ -76,7 +76,18 @@ public sealed class AppState
     public ModelCatalog Models { get; }
     /// <summary>Where derived files that can be rebuilt live (stems, sample shapes).</summary>
     public string OutputRoot { get; }
-    public SampleLibrary Library { get; }
+    /// <summary>The samples in the folders of the settings: another one when other folders are picked.</summary>
+    public SampleLibrary Library { get; private set; }
+
+    /// <summary>Other sample folders. False: they are the same ones.</summary>
+    public bool UseSampleFolders(IReadOnlyList<string> folders)
+    {
+        var library = new SampleLibrary(folders);
+        if (library.Roots.SequenceEqual(Library.Roots, StringComparer.OrdinalIgnoreCase)) return false;
+        Library = library;
+        return true;
+    }
+
     public StemCache Stems { get; }
     public ProjectSession? Session { get; internal set; }
     public OpenJob? Job { get; private set; }

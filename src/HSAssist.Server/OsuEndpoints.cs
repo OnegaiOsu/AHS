@@ -356,8 +356,7 @@ public static class OsuEndpoints
         if (settings.SongsFolder is { } own && Directory.Exists(own)) return own;
         if (AppSettings.Load().OsuSongsFolder is { } global && Directory.Exists(global)) return global;
         if (SuggestedMapset(p) is { } mapset) return Path.GetDirectoryName(mapset);
-        string local = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu!", "Songs");
-        return Directory.Exists(local) ? local : null;
+        return OsuInstall.SongsFolder();
     }
 
     private static SlotEntry SlotOf(ProjectSession p, OsuSettings settings, string lane)

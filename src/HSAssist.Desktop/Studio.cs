@@ -35,6 +35,7 @@ public sealed class Studio : IDisposable
         };
         Plugins.Settings.Failed += why => Say(why is null ? "The plug-in settings are saved now." : $"The plug-in settings are not saved yet: {why}", info: why is null);
         Updates = new Updater(this);
+        Downloads = new PackDownloads(this);
         Plugins.Crashed += Crashed;
         _ = Task.Run(PollEngine);
     }
@@ -107,6 +108,19 @@ public sealed class Studio : IDisposable
     public ProjectHistory History { get; }
     /// <summary>Newer releases of the app: looking, downloading, installing.</summary>
     public Updater Updates { get; }
+    /// <summary>The components being downloaded.</summary>
+    public PackDownloads Downloads { get; }
+    /// <summary>Whether the GPU pack runs on this PC (asked for off the UI thread).</summary>
+    internal Func<HSAssist.Core.Inference.Gpu.Fit> GraphicsCard { get; set; } = HSAssist.Core.Inference.Gpu.FitNow;
+
+    /// <summary>Other sample folders were picked: what lists samples has theirs now.</summary>
+    public event Action? LibraryChanged;
+
+    public void UseSampleFolders(IReadOnlyList<string> folders)
+    {
+        if (State.UseSampleFolders(folders)) LibraryChanged?.Invoke();
+    }
+
     /// <summary>The plug-in parameters read so far (the device cards, the automation choosers).</summary>
     public ParameterShelf Parameters { get; }
     public EngineStatus? Status => _status;

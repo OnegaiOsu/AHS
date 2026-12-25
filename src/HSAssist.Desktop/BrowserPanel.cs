@@ -220,6 +220,8 @@ public sealed class BrowserPanel : DockPanel
         _pluginSearch.TextChanged += (_, _) => ShowPlugins();
         EnterUses(_plugins, () => { AddSelectedPlugin(); return true; });
         _scan.Click += (_, _) => { studio.Plugins.StartScan(full: false); WatchScan(); };
+        AttachedToVisualTree += (_, _) => studio.LibraryChanged += Search;
+        DetachedFromVisualTree += (_, _) => studio.LibraryChanged -= Search;
         ToolTip.SetTip(_scan, "Rescan VST3 plug-ins");
         Search();
         UpdateHint();

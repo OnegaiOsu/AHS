@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
+using HSAssist.Core.Inference;
 using HSAssist.Core.Packs;
 
 namespace HSAssist.Tests.Packs;
@@ -255,6 +256,44 @@ public sealed class PackDownloaderTests : IDisposable
         Assert.Contains("127.0.0.1:1", e.Message);
         Assert.Contains("from where it stopped", e.Message);
     }
+
+    /// <summary>A lost connection comes back; a wrong file or one that is not there stays so.</summary>
+    [Fact]
+    public async Task Only_a_failure_of_the_connection_is_one_that_may_pass()
+    {
+        async Task<bool> MayPass(params string[] urls) => (await Assert.ThrowsAsync<PackDownloadException>(() => Fast().InstallAsync(Pack(urls), Target))).MayPass;
+        Assert.True(await MayPass("http://127.0.0.1:1/dead.bin"));
+        Assert.True(await MayPass("missing.bin", "http://127.0.0.1:1/dead.bin"));
+        Assert.False(await MayPass("missing.bin", "corrupt.bin"));
+    }
+
+    [Fact]
+    public async Task A_disk_without_the_room_is_said_before_anything_is_fetched()
+    {
+        PackDownloader With(long? free) => new(options: new PackDownloadOptions { FreeSpace = _ => free });
+        long room = _dllA.Length + _dllB.Length + _zip.Length;
+        var e = await Assert.ThrowsAsync<PackDownloadException>(() => With(room - 1).InstallAsync(ZipPack("pack.zip"), Target));
+        Assert.Matches(@"^Zip pack needs 0\.0 GB on [A-Z]:\\, which has 0\.0 GB left\.$", e.Message);
+        Assert.False(e.MayPass);
+        lock (_log) Assert.Empty(_log);
+        // What an earlier run left is there already.
+        string part = Path.Combine(Directory.CreateDirectory(Path.Combine(Target, PackDownloader.ArchiveFolder)).FullName, "z.zip.part");
+        await File.WriteAllBytesAsync(part, _zip[..1000]);
+        await With(room - 1000).InstallAsync(ZipPack("pack.zip"), Target);
+        await With(null).InstallAsync(Pack("good.bin"), Target);
+        Assert.Equal(_good, await File.ReadAllBytesAsync(Dest));
+    }
+
+    [Theory]
+    [InlineData("581.29, 8.9", Gpu.Fit.Fits)]
+    [InlineData("621.24, 12.0", Gpu.Fit.Fits)]
+    [InlineData("580.88, 7.5", Gpu.Fit.Fits)]
+    [InlineData("576.80, 8.6", Gpu.Fit.OldDriver)]
+    [InlineData("581.29, 6.1", Gpu.Fit.OldCard)]
+    [InlineData("Field \"compute_cap\" is not a valid field to query.", Gpu.Fit.OldDriver)]
+    [InlineData("NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver.", Gpu.Fit.NoCard)]
+    [InlineData("", Gpu.Fit.NoCard)]
+    public void The_GPU_pack_is_for_cards_and_drivers_that_run_its_CUDA(string said, Gpu.Fit fit) => Assert.Equal(fit, Gpu.FitOf(said));
 
     [Fact]
     public async Task Files_are_unpacked_from_an_archive_and_each_checked_and_the_archive_is_removed()

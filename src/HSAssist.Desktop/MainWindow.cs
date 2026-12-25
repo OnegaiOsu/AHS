@@ -63,6 +63,8 @@ public sealed class MainWindow : Window
         _status.CancelClicked += studio.CancelJob;
         studio.Updates.Changed += () => _status.ShowUpdate(studio.Updates.Update, studio.Updates.State);
         _status.UpdateClicked += () => ShowSettings("Updates");
+        studio.Downloads.Changed += () => _status.ShowDownload(studio.Downloads);
+        _status.DownloadClicked += () => ShowSettings("Components");
         studio.StatusChanged += s =>
         {
             if (!s.Playing && _wasPlaying)
@@ -830,6 +832,9 @@ public sealed class StatusBar : Border
     private readonly Button _update = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
     /// <summary>The newer release was clicked: open Settings > Updates.</summary>
     public event Action? UpdateClicked;
+    /// <summary>The component being downloaded (hidden while there is none), and that it was clicked: open Settings > Components.</summary>
+    private readonly Button _download = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
+    public event Action? DownloadClicked;
     /// <summary>The export count was clicked: open the export.</summary>
     public event Action? ExportClicked;
     private readonly Button _reveal = new() { Content = "Show in folder", FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
@@ -874,6 +879,10 @@ public sealed class StatusBar : Border
         DockPanel.SetDock(_update, Dock.Right);
         bar.Children.Add(_update);
         _update.Click += (_, _) => UpdateClicked?.Invoke();
+        DockPanel.SetDock(_download, Dock.Right);
+        bar.Children.Add(_download);
+        _download.Click += (_, _) => DownloadClicked?.Invoke();
+        ToolTip.SetTip(_download, "Goes on while you work (click: Components)");
         DockPanel.SetDock(_reveal, Dock.Right);
         bar.Children.Add(_reveal);
         _job.Children.Add(_jobText);
@@ -891,6 +900,15 @@ public sealed class StatusBar : Border
             var g = HSAssist.Core.Inference.Gpu.Query();
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
+    }
+
+    /// <summary>The component being downloaded, and how far it is.</summary>
+    public void ShowDownload(PackDownloads downloads)
+    {
+        _download.IsVisible = downloads.Current is not null;
+        if (downloads.Current is not { } pack) return;
+        string name = pack.Title.Split(" (")[0];
+        _download.Content = downloads.Lost is not null ? $"{name}: no connection" : downloads.Progress is { PackSize: > 0 } p ? $"{name} {100.0 * p.TotalBytes / p.PackSize:0} %" : name;
     }
 
     /// <summary>The newer release found, and how far it is.</summary>

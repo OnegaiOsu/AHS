@@ -5,7 +5,6 @@ namespace HSAssist.Server;
 /// <summary>
 /// The app's own settings (Settings dialog), kept in %LocalAppData%\HSAssist\settings.json:
 /// the osu! Songs folder, the sample folders, the VST3 folders and the render tail cap.
-/// The sample folders are read when the app starts.
 /// </summary>
 public sealed record AppSettings
 {
@@ -37,6 +36,8 @@ public sealed record AppSettings
     public string Theme { get; init; } = "graphite";
     /// <summary>Look for a newer release on GitHub when the app starts (nothing is downloaded without a click).</summary>
     public bool CheckUpdates { get; init; } = true;
+    /// <summary>The components that were asked for and are not there yet, by their ids: their downloads go on when the app starts.</summary>
+    public List<string> Downloads { get; init; } = [];
 
     /// <summary>%LocalAppData%\HSAssist, or HSASSIST_SETTINGS_DIR (a test instance's own settings and caches).</summary>
     public static string Folder => Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own

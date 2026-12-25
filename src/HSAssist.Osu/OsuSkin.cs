@@ -12,20 +12,16 @@ namespace HSAssist.Osu;
 /// </summary>
 public static class OsuSkin
 {
-    private sealed record Choice(string Skin, bool Samples);
-
-    private static readonly FileCache<Choice> Configs = new(Read);
     private static readonly ConcurrentDictionary<string, string?> Defaults = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The order osu! looks for a sound's file in.</summary>
     private static readonly string[] Formats = [".wav", ".ogg", ".mp3"];
 
-    /// <summary>The folder osu! is in: the one its Songs folder is in, or the usual one. Null when it is in neither.</summary>
+    /// <summary>The folder osu! is in: the one its Songs folder is in, else where it is installed. Null when there is none.</summary>
     public static string? FolderOf(string? songs)
     {
         string? around = songs is null ? null : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(songs));
-        string usual = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "osu!");
-        return new[] { around, usual }.FirstOrDefault(folder => folder is not null && File.Exists(Path.Combine(folder, "osu!.exe")));
+        return OsuInstall.Folders().Prepend(around).FirstOrDefault(folder => folder is not null && File.Exists(Path.Combine(folder, "osu!.exe")));
     }
 
     /// <summary>The file of a sample set's hitnormal, null when there is none.</summary>
@@ -35,7 +31,7 @@ public static class OsuSkin
     public static string? Hitnormal(string osu, string set, string keep)
     {
         string name = $"{set}-hitnormal";
-        if (ChoiceIn(osu) is { Samples: true, Skin.Length: > 0 } own)
+        if (OsuInstall.SettingsIn(osu) is { SkinSamples: true, Skin.Length: > 0 } own)
         {
             string folder = Path.Combine(osu, "Skins", own.Skin);
             if (Formats.Select(ending => Path.Combine(folder, name + ending)).FirstOrDefault(File.Exists) is { } file) return file;
@@ -45,33 +41,6 @@ public static class OsuSkin
         string copy = Path.Combine(keep, $"{name}-{File.GetLastWriteTimeUtc(dll).Ticks:x}.wav");
         if (File.Exists(copy)) return copy;
         return Defaults.GetOrAdd(copy, _ => Extract(dll, name, copy)) is { } made && File.Exists(made) ? made : null;
-    }
-
-    private static Choice ChoiceIn(string osu)
-    {
-        try
-        {
-            string config = Path.Combine(osu, $"osu!.{Environment.UserName}.cfg");
-            if (!File.Exists(config)) config = Directory.EnumerateFiles(osu, "osu!.*.cfg").MaxBy(File.GetLastWriteTimeUtc) ?? config;
-            if (File.Exists(config)) return Configs.Get(config);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        return new("", false);
-    }
-
-    /// <summary>Which skin is on, and whether its sounds are. Nothing else of the file is kept: the player's login is in it too.</summary>
-    private static Choice Read(string config)
-    {
-        string skin = "";
-        bool samples = true;
-        using var lines = new StreamReader(new FileStream(config, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete));
-        while (lines.ReadLine() is { } line)
-        {
-            if (!line.StartsWith("Skin", StringComparison.Ordinal) || line.Split('=', 2) is not [var key, var value]) continue;
-            if (key.Trim() == "Skin") skin = value.Trim();
-            else if (key.Trim() == "SkinSamples") samples = value.Trim() != "0";
-        }
-        return new(skin, samples);
     }
 
     private static bool Holds(ResourceReader all, string name)

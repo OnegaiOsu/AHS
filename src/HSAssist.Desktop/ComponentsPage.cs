@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using HSAssist.Core.Inference;
 using HSAssist.Core.Packs;
 
 namespace HSAssist.Desktop;
@@ -51,61 +52,57 @@ public static class ComponentsPage
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, IsVisible = false, Height = 6 };
         var detail = new TextBlock { FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = TextWrapping.Wrap };
         var tick = Icons.Get("check", 13, Look.PositiveBrush);
-        CancellationTokenSource? cancel = null;
+        var head = new DockPanel { MinHeight = 28 };
+        var downloads = studio.Downloads;
+        PackStatus? status = null;
+        bool asked = false;
+        Gpu.Fit card = Gpu.Fit.Fits;
 
-        void Refresh()
+        void Show()
         {
-            var status = PackStore.Status(pack, PackStore.RootsOf(pack, studio.State.Paths));
-            state.Text = status.State switch
+            // What is on disk is looked at once, and again when a download has ended.
+            bool now = downloads.Asked(pack), runs = downloads.Current == pack;
+            if (status is null || asked && !now) status = PackStore.Status(pack, PackStore.RootsOf(pack, studio.State.Paths));
+            asked = now;
+            state.Text = runs ? "Downloading" : now ? "Waits for the other one" : status.State switch
             {
                 PackState.Installed => $"Installed · {Size(pack.TotalBytes)}",
                 PackState.Partial => $"Partly installed · {Size(status.BytesMissing)} left",
                 PackState.Unavailable => "Not available",
                 _ => $"{Size(pack.TotalDownloadBytes)} to download",
             };
-            state.Foreground = status.State == PackState.Installed ? Look.PositiveBrush : Look.MutedBrush;
-            tick.IsVisible = status.State == PackState.Installed;
-            button.IsVisible = status.State is PackState.Missing or PackState.Partial;
-            detail.Text = status.State == PackState.Unavailable ? pack.Disabled : null;
+            tick.IsVisible = !now && status.State == PackState.Installed;
+            state.Foreground = tick.IsVisible ? Look.PositiveBrush : Look.MutedBrush;
+            button.Content = now ? "Cancel" : "Download";
+            button.IsVisible = now || status.State is PackState.Missing or PackState.Partial;
+            bar.IsVisible = runs;
+            bar.Value = runs && downloads.Progress is { PackSize: > 0 } p ? (double)p.TotalBytes / p.PackSize : 0;
+            string? error = now ? null : downloads.ErrorOf(pack);
+            detail.Text = error ?? (runs ? downloads.Lost ?? (downloads.Progress is { } got ? Describe(got) : null)
+                : status.State == PackState.Unavailable ? pack.Disabled
+                : status.State == PackState.Installed ? null
+                : card switch
+                {
+                    Gpu.Fit.NoCard => "Needs an NVIDIA graphics card, which this PC does not have.",
+                    Gpu.Fit.OldCard => "Needs a GTX 16 or RTX card. This PC's is older.",
+                    Gpu.Fit.OldDriver => $"Needs NVIDIA driver {Gpu.Driver} or newer, so update yours too.",
+                    _ => null,
+                });
+            detail.Foreground = error is null ? Look.FaintBrush : Look.ErrorBrush;
             detail.IsVisible = detail.Text is not null;
         }
-        Refresh();
-
-        button.Click += async (_, _) =>
+        Show();
+        // Settings is built anew each time it opens: listen only while the page is shown.
+        head.AttachedToVisualTree += (_, _) =>
         {
-            if (cancel is not null) { cancel.Cancel(); return; }
-            cancel = new CancellationTokenSource();
-            button.Content = "Cancel";
-            bar.IsVisible = true;
-            bar.Value = 0;
-            detail.IsVisible = true;
-            try
-            {
-                var progress = new Progress<PackProgress>(p =>
-                {
-                    bar.Value = p.PackSize == 0 ? 0 : (double)p.TotalBytes / p.PackSize;
-                    detail.Text = Describe(p);
-                });
-                await Task.Run(() => new PackDownloader().InstallAsync(pack, PackStore.TargetOf(pack, studio.State.Paths), progress, cancel.Token));
-                studio.Say(pack.Kind == PackInfo.Gpu ? $"{pack.Title} installed. Restart AHS to use it." : $"{pack.Title} installed.", info: true);
-            }
-            catch (OperationCanceledException) { studio.Say($"{pack.Title}: download stopped (it resumes next time).", info: true); }
-            catch (Exception e) when (e is PackDownloadException or PackUnavailableException or IOException or UnauthorizedAccessException)
-            {
-                studio.Say($"{pack.Title}: {e.Message}");
-            }
-            finally
-            {
-                cancel.Dispose();
-                cancel = null;
-                button.Content = "Download";
-                bar.IsVisible = false;
-                Refresh();
-            }
+            downloads.Changed += Show;
+            Show();
+            _ = Task.Run(() => { var fit = studio.GraphicsCard(); Dispatcher.UIThread.Post(() => { card = fit; Show(); }); });
         };
+        head.DetachedFromVisualTree += (_, _) => downloads.Changed -= Show;
+        button.Click += (_, _) => { if (downloads.Asked(pack)) downloads.Stop(pack); else downloads.Start(pack); };
 
         // The pack's name on the left; its state and the download button on the right of the same line.
-        var head = new DockPanel { MinHeight = 28 };
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { tick, state, button } };
         DockPanel.SetDock(right, Dock.Right);
         head.Children.Add(right);
