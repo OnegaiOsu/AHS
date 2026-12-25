@@ -25,6 +25,9 @@ public sealed partial class ProjectSession
 
     public string TypeOf(string id) => Entry(id).Type;
 
+    /// <summary>Whether a lane was added with the default osu! slots of now; one from an older project keeps the ones of then.</summary>
+    internal bool HasNewSlots(string id) => Entry(id).Slots is >= InstrumentEntry.NewSlots;
+
     private static DrumLane DrumLaneOfType(string type) => type == Perc ? DrumLane.MidTom : LaneTypes.DrumLanesOf(type)[0];
 
     /// <summary>The first lane of a type: the one the transcription's hits and sound groups of that type go to.</summary>
@@ -58,7 +61,7 @@ public sealed partial class ProjectSession
             string id = First(i => left.Contains(i) || Lanes.Any(l => l.Id.Equals(i, StringComparison.OrdinalIgnoreCase)));
             string shown = First(i => Lanes.Any(l => TrackNames.Of(l).Equals(TrackNames.OfId(i), StringComparison.OrdinalIgnoreCase)));
             name = !string.IsNullOrWhiteSpace(name) ? name.Trim() : shown == id ? null : TrackNames.OfId(shown);
-            var entry = new InstrumentEntry { Id = id, Type = type, Name = name, Note = note, Colour = colour };
+            var entry = new InstrumentEntry { Id = id, Type = type, Name = name, Note = note, Colour = colour, Slots = InstrumentEntry.NewSlots };
             Edit(id == type ? $"Add {type}" : $"Add {name ?? id}", () =>
             {
                 Refine.InstrumentLanes = [.. Lanes, entry];
@@ -95,7 +98,7 @@ public sealed partial class ProjectSession
             for (int n = 2; left.Contains(copy) || Lanes.Any(l => l.Id.Equals(copy, StringComparison.OrdinalIgnoreCase)); n++) copy = $"{type}-{n}";
             string label = entry.Name ?? TrackNames.OfId(type);
             int count = Lanes.Count(l => l.Type == type) + 1;
-            var added = new InstrumentEntry { Id = copy, Type = type, Name = $"{label} {count}", Note = entry.Note, Colour = entry.Colour };
+            var added = entry with { Id = copy, Name = $"{label} {count}" };
             Edit($"Duplicate {label}", () =>
             {
                 var lanes = Lanes.ToList();
@@ -119,8 +122,7 @@ public sealed partial class ProjectSession
         if (colour is not null && !System.Text.RegularExpressions.Regex.IsMatch(colour, "^#[0-9A-Fa-f]{6}$")) throw new ArgumentException("A colour is #RRGGBB.");
         Edit($"Colour {entry.Name ?? id}", () =>
         {
-            Refine.InstrumentLanes = Lanes.Select(l => l.Id != entry.Id ? l
-                : new InstrumentEntry { Id = l.Id, Type = l.Type, Name = l.Name, Note = l.Note, Colour = colour }).ToList();
+            Refine.InstrumentLanes = Lanes.Select(l => l.Id != entry.Id ? l : l with { Colour = colour }).ToList();
             Refine.Instruments = null;
         });
     }
@@ -132,8 +134,7 @@ public sealed partial class ProjectSession
         if (note is < 0 or > 127) throw new ArgumentException("A MIDI note is 0 to 127.");
         Edit($"Change {entry.Name ?? id}", () =>
         {
-            Refine.InstrumentLanes = Lanes.Select(l => l.Id != entry.Id ? l
-                : new InstrumentEntry { Id = l.Id, Type = l.Type, Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Note = note, Colour = l.Colour }).ToList();
+            Refine.InstrumentLanes = Lanes.Select(l => l.Id != entry.Id ? l : l with { Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim(), Note = note }).ToList();
             Refine.Instruments = null;
         });
     }

@@ -2,7 +2,8 @@ namespace HSAssist.Server;
 
 /// <summary>
 /// What a duplicated track takes along from the files beside refine.json: its devices (chains.json),
-/// its automation and pan (automation.json), its sample trim (clips.json), and its place in a group.
+/// its automation and pan (automation.json), its sample trim (clips.json), its place in a group, and the
+/// osu! sample set and sound chosen for it (osu/settings.json).
 /// Works for sample lanes and MIDI tracks ("midi:m1") alike.
 /// </summary>
 public static class LaneCopy
@@ -29,5 +30,8 @@ public static class LaneCopy
 
         var groups = TrackGroups.Load(p);
         if (TrackGroups.Of(groups, from) is { } group) TrackGroups.Save(p, TrackGroups.Add(groups, to, group.Id));
+
+        var export = OsuEndpoints.SettingsOf(p);
+        if (export.Slots.TryGetValue(from, out var slot)) OsuEndpoints.SetSettings(p, export with { Slots = new(export.Slots) { [to] = slot } });
     }
 }

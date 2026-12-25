@@ -44,18 +44,26 @@ public static class OsuEndpoints
         public bool TrimLatePeaks { get; init; } = true;
     }
 
-    // The feature doc's example slot table, extended to every lane type.
+    // The sample set and sound a lane of each type starts with.
     private static readonly Dictionary<string, SlotEntry> DefaultSlots = new(StringComparer.OrdinalIgnoreCase)
     {
         ["kick"] = new(OsuSampleSet.Drum, OsuHitsound.Normal),
-        ["snare"] = new(OsuSampleSet.Normal, OsuHitsound.Clap),
+        ["snare"] = new(OsuSampleSet.Soft, OsuHitsound.Clap),
         ["clap"] = new(OsuSampleSet.Normal, OsuHitsound.Clap),
         ["hat"] = new(OsuSampleSet.Soft, OsuHitsound.Whistle),
-        ["openhat"] = new(OsuSampleSet.Soft, OsuHitsound.Finish),
-        ["tom"] = new(OsuSampleSet.Drum, OsuHitsound.Whistle),
+        ["openhat"] = new(OsuSampleSet.Drum, OsuHitsound.Whistle),
+        ["tom"] = new(OsuSampleSet.Drum, OsuHitsound.Clap),
         ["crash"] = new(OsuSampleSet.Soft, OsuHitsound.Finish),
         ["ride"] = new(OsuSampleSet.Soft, OsuHitsound.Whistle),
         ["perc"] = new(OsuSampleSet.Normal, OsuHitsound.Whistle),
+    };
+
+    // What was different before 0.2.1. Lanes from then keep it: their mapsets were exported with it.
+    private static readonly Dictionary<string, SlotEntry> SlotsBefore = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["snare"] = new(OsuSampleSet.Normal, OsuHitsound.Clap),
+        ["openhat"] = new(OsuSampleSet.Soft, OsuHitsound.Finish),
+        ["tom"] = new(OsuSampleSet.Drum, OsuHitsound.Whistle),
     };
 
     /// <summary>The lanes switched off (a group's members when the group is), and whether some track is soloed (a way of listening: the export ignores it, and says so).</summary>
@@ -276,11 +284,13 @@ public static class OsuEndpoints
         return Directory.Exists(local) ? local : null;
     }
 
-    private static SlotEntry SlotOf(ProjectSession p, OsuSettings settings, string lane) =>
-        settings.Slots.TryGetValue(lane, out var own) ? own
-        : lane.StartsWith("midi:", StringComparison.Ordinal) ? DefaultSlots["perc"]       // a MIDI track has no lane type
-        : DefaultSlots.TryGetValue(p.TypeOf(lane), out var slot) ? slot
-        : DefaultSlots["perc"];
+    private static SlotEntry SlotOf(ProjectSession p, OsuSettings settings, string lane)
+    {
+        if (settings.Slots.TryGetValue(lane, out var own)) return own;
+        string type = TrackOrder.IsMidi(lane) ? ProjectSession.Perc : p.TypeOf(lane);       // a MIDI track has no lane type
+        if (!TrackOrder.IsMidi(lane) && !p.HasNewSlots(lane) && SlotsBefore.TryGetValue(type, out var before)) return before;
+        return DefaultSlots.TryGetValue(type, out var slot) ? slot : DefaultSlots[ProjectSession.Perc];
+    }
 
     /// <summary>
     /// The project's hits as layers: one per lane, sound and volume. A hit's sound is its sample

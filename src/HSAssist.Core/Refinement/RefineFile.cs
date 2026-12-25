@@ -28,7 +28,7 @@ public sealed record AutofillHit(
 /// One lane of the project: its id (kick, or kick-2 for a second kick lane), its sound type (one of the
 /// sample lanes, or perc for any other sound), and optionally its own name and MIDI note.
 /// </summary>
-public sealed class InstrumentEntry
+public sealed record InstrumentEntry
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("type")] public string Type { get; set; } = "";
@@ -36,6 +36,13 @@ public sealed class InstrumentEntry
     [JsonPropertyName("note")] public int? Note { get; set; }
     /// <summary>The lane's own colour (#RRGGBB), else its type's.</summary>
     [JsonPropertyName("colour")] public string? Colour { get; set; }
+    /// <summary>
+    /// Which default osu! sample sets and sounds the lane was added with: <see cref="NewSlots"/>, or null for the ones of before
+    /// 0.2.1, which a lane from then keeps.
+    /// </summary>
+    [JsonPropertyName("slots"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? Slots { get; set; }
+
+    public const int NewSlots = 1;
 }
 
 public sealed class SectionEntry
