@@ -125,7 +125,7 @@ public sealed partial class ProjectSession
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
         progress.Report(new PipelineProgress("Project", 0));
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
-        session.OpenNotes = session.Carried?.Note is { } carried ? [.. notes, carried] : notes;
+        session.OpenNotes = [.. notes, .. new[] { session.Carried?.Note, session.CarriedVolumes?.Note }.OfType<string>()];
         session.SaveFiles();
         progress.Report(new PipelineProgress("Project", 1));
         return session;
@@ -214,7 +214,9 @@ public sealed partial class ProjectSession
             KeptSamples.Mend(OutDir, Refine);
             Timing = LoadTiming();
             Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
-            if (Refine.FormatVersion < 2) CarryPlayedTimes();       // the files of a backup from before
+            // The files of a backup from before.
+            if (Refine.FormatVersion < 2) CarryPlayedTimes();
+            if (Refine.FormatVersion < 3) CarryPlayedVolumes();
             Recompute();
             Refine.Save(RefinePath);
             HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);

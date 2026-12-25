@@ -88,7 +88,7 @@ internal sealed class BusSums
         if (moment is not null) yield return moment;
     }
 
-    /// <summary>One sound of a moment: its level as it leaves its lane (dB, in the export's level steps) and when it starts after the moment's first.</summary>
+    /// <summary>One sound of a moment: its level as it leaves its lane (dB, in the export's level steps; with what osu! plays its slot at against a hitnormal) and when it starts after the moment's first.</summary>
     private sealed record Part(OsuEndpoints.LanePlaced Sound, string? Group, double Db, double GroupGain, double OffsetMs)
     {
         /// <summary>Its level behind its group's fader.</summary>
@@ -102,12 +102,12 @@ internal sealed class BusSums
         var parts = new List<Part>();
         foreach (var x in moment.OrderBy(x => x.Lane, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.OwnFile, StringComparer.OrdinalIgnoreCase))
         {
-            double amplitude = OsuEndpoints.LaneAmplitude(_p, _sounds.Automation, x.Lane, x.Time);
+            double amplitude = OsuEndpoints.LaneAmplitude(_p, _sounds.Automation, x.Lane, x.Time), slot = x.Slot.Sound.Level() / OsuVolume.Normal;
             string? group = TrackGroups.Of(_groups, x.Lane)?.Key;
             double groupGain = group is null ? 1 : OsuEndpoints.Fader(_p, group);
-            loudest = Math.Max(loudest, amplitude * groupGain);
+            loudest = Math.Max(loudest, amplitude * slot * groupGain);
             if (amplitude <= 1e-5) continue;
-            parts.Add(new(x, group, Math.Round(20 * Math.Log10(amplitude) / step) * step, groupGain, Math.Round(x.Ms - moment[0].Ms)));
+            parts.Add(new(x, group, Math.Round(20 * Math.Log10(amplitude) / step) * step + 20 * Math.Log10(slot), groupGain, Math.Round(x.Ms - moment[0].Ms)));
         }
         if (parts.Count == 0 || loudest <= 1e-5) return null;
         string path = PathOf(bus, parts, time), apart = path + ".apart";
@@ -124,12 +124,12 @@ internal sealed class BusSums
             Directory.CreateDirectory(_sounds.Folder);
             SampleBouncer.Save(path, together);
         }
-        // One sound now: it plays where the moment's hitnormal did, or else its first lane's sound.
-        var lead = moment.OrderBy(x => x.Slot.Sound == OsuHitsound.Normal ? 0 : 1).ThenBy(x => x.Priority).First();
+        // One sound now: it plays where the moment's hitnormal did, or else its loudest sound, at the volume that one had.
+        var lead = parts.OrderBy(x => x.Sound.Slot.Sound == OsuHitsound.Normal ? 0 : 1).ThenByDescending(x => Math.Round(x.Level, 6)).ThenBy(x => x.Sound.Priority).First().Sound;
         return lead with
         {
             Lane = bus, Name = bus == MainTrack.Id ? "Main" : _groups.First(g => g.Key == bus).Name, File = path, OwnFile = null,
-            Time = time, Ms = moment[0].Ms, Volume = OsuEndpoints.GreenLine(loudest * OsuEndpoints.Fader(_p, MainTrack.Id)),
+            Time = time, Ms = moment[0].Ms, Volume = OsuEndpoints.GreenLine(loudest * OsuVolume.Normal / lead.Slot.Sound.Level() * OsuEndpoints.Fader(_p, MainTrack.Id)),
             Of = [.. parts.Select(x => (x.Sound.Lane, x.OffsetMs / 1000))],
         };
     }

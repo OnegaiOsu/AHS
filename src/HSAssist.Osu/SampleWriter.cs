@@ -1,5 +1,4 @@
 using HSAssist.Core.Audio;
-using Mapping_Tools.Core.Audio;
 using Mapping_Tools.Core.HitsoundStuff;
 using NAudio.Wave;
 
@@ -127,7 +126,7 @@ internal static class SampleWriter
         if (sources.Any(s => Math.Abs(s.Panning) > 1e-12 || Math.Abs(s.PitchShift) > 1e-12 || s.UsesSoundFont))
             throw new NotSupportedException("Pan, pitch and SoundFonts are baked into AHS's own renders, not applied at export.");
 
-        var clips = sources.Select(s => (Audio: AudioFile.Read(s.Path), Gain: (float)AudioVolume.ToAmplitude(s.Volume))).ToList();
+        var clips = sources.Select(s => (Audio: AudioFile.Read(s.Path), Gain: (float)s.Volume)).ToList();
         int rate = clips.Max(c => c.Audio.SampleRate);
         int channels = Math.Min(2, clips.Max(c => c.Audio.ChannelCount));
         var prepared = clips.Select(c =>

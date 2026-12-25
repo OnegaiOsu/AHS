@@ -1,6 +1,7 @@
 using System.Text;
 using HSAssist.Core.Automation;
 using HSAssist.Core.IO;
+using HSAssist.Osu;
 using HSAssist.Plugins;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
@@ -576,6 +577,7 @@ public sealed class NativeEngine : IDisposable
         foreach (string name in (string[])[AutomationFile.DefaultName, ChainFile.DefaultName, ClipEndpoints.FileName, TrackGroups.FileName, MidiTracks.FileName, "timing.json"])
             File(Path.Combine(p.OutDir, name));
         File(Path.Combine(OsuEndpoints.WorkFolder(p), "settings.json"));
+        if (OsuEndpoints.BaseMapOf(p) is { } map) File(map);        // the sample sets it is on, for the skin's hitnormals
         text.Append("|chains").Append(ChainFile.Saves(ChainEndpoints.PathOf(p)));
         foreach (string lane in p.Instruments) text.Append('|').Append(lane).Append('=').AppendJoin(';', p.LaneSamples(lane).Files);
         foreach (var track in MidiTracks.Read(p).Tracks) if (track.Frozen) File(MidiTracks.FrozenPath(p, track.Id));
@@ -600,9 +602,10 @@ public sealed class NativeEngine : IDisposable
         {
             stems = new(mix.Stems, StringComparer.OrdinalIgnoreCase);
             var groups = TrackGroups.Load(p);
+            var settings = OsuEndpoints.SettingsOf(p);
             foreach (var track in old)
                 stems[$"frozen:{track.Id}"] = track.Muted || mix.MutedLanes.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) ? 0
-                    : mix.Lanes.GetValueOrDefault(track.Lane, 1) * (TrackGroups.Of(groups, track.Lane) is { } own ? mix.Lanes.GetValueOrDefault(own.Key, 1) : 1) * mix.Pattern;
+                    : OsuEndpoints.SlotFor(p, settings, track.Lane).Sound.Level() * mix.Lanes.GetValueOrDefault(track.Lane, 1) * (TrackGroups.Of(groups, track.Lane) is { } own ? mix.Lanes.GetValueOrDefault(own.Key, 1) : 1) * mix.Pattern;
         }
         return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans, limit, Fill: !mix.Soloed);
     }

@@ -118,6 +118,8 @@ internal sealed class LiveLaneState
     public float[] L = [], R = [];
     /// <summary>The lane's group (index in <see cref="LivePrepared.Groups"/>), or -1.</summary>
     public int Group = -1;
+    /// <summary>How loud osu! plays its kind of sound against a hitnormal, over the level its fader has.</summary>
+    public float Level { get; init; } = 1;
     /// <summary>The level after the chain: the latest hit's (osu! volume), glided to over 2 ms.</summary>
     public float PostGain { get => Carry.PostGain; set => Carry.PostGain = value; }
     public float PostTarget { get => Carry.PostTarget; set => Carry.PostTarget = value; }
@@ -159,12 +161,16 @@ internal sealed class LiveGroupState
 internal sealed record LiveHitState(long Frame, int Lane, float[][]? Data, int Start, int End, float Left, float Right, double Step, float Velocity,
                                     int Note = -1, int NoteFrames = 0, float PostGain = 1, float PanL = 1, float PanR = 1, int FadeIn = 0, int FadeOut = 0);
 
+internal sealed record LiveFillSource(float[][] Data, int Start = 0, int FadeIn = 0);
+
 /// <summary>The hitnormals added where a moment has none (<see cref="HSAssist.Plugins.LiveFill"/>), ready for the audio thread.</summary>
 internal sealed class LiveFillState
 {
-    public required float[][] Data { get; init; }
-    public int Start { get; init; }
-    public int FadeIn { get; init; }
+    public required LiveFillSource[] Sounds { get; init; }
+    /// <summary>For each moment its sound.</summary>
+    public required int[] Which { get; init; }
+    /// <summary>The skin's: no quieter than osu!'s quietest line.</summary>
+    public bool Skin { get; init; }
     public float Level { get; init; } = 1;
     public float UnderSynths { get; init; }
     /// <summary>By lane: it plays as the hitnormal, it is a synth.</summary>
@@ -203,6 +209,8 @@ internal sealed class LivePrepared
     public LiveGroupState? Main { get; init; }
     public LiveHitState[] Hits { get; init; } = [];
     public LiveFillState? Fill { get; init; }
+    /// <summary>What the lanes' sum is turned down to after Main: how loud osu! plays a hitnormal.</summary>
+    public float Level { get; init; } = 1;
     public (long Frame, bool Downbeat)[] Clicks { get; init; } = [];
     public long SongFrames => Song?[0].Length ?? (long)(SongSeconds * Rate);
     public double SongSeconds { get; init; }
@@ -712,8 +720,9 @@ internal sealed class LiveMixer : ISampleProvider
                     while (_fillCursor < fill.Frames.Length && fill.Frames[_fillCursor] <= heard)
                     {
                         int at = _fillCursor++;
-                        if (fill.Frames[at] >= heard - Rate / 20 && FillLevel(p, g, fill, at) is > 0 and var level)
-                            Take().Set(fill.Data, fill.Start, fill.Data[0].Length, level, level, 1, Filled, i, direct: false, fill.FadeIn);
+                        var sound = fill.Sounds[fill.Which[at]];
+                        if (fill.Frames[at] >= heard - Rate / 20 && sound.Start < sound.Data[0].Length && FillLevel(p, g, fill, at) is > 0 and var level)
+                            Take().Set(sound.Data, sound.Start, sound.Data[0].Length, level, level, 1, Filled, i, direct: false, sound.FadeIn);
                     }
                 if (heard >= 0)
                 {
@@ -774,7 +783,7 @@ internal sealed class LiveMixer : ISampleProvider
             // devices); else its group's level is over its own. All of it then goes to Main's sum.
             var group = lane.Group >= 0 && lane.Group < p.Groups.Length ? p.Groups[lane.Group] : null;
             float groupGain = group is not null && lane.Group < g.Groups.Length ? g.Groups[lane.Group] : 1;
-            float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * (group is { Bus: true } ? 1 : groupGain);
+            float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * lane.Level * (group is { Bus: true } ? 1 : groupGain);
             var toL = group is { Bus: true } ? group.L : _patL;
             var toR = group is { Bus: true } ? group.R : _patR;
             float glide = 1f / (0.002f * Rate);
@@ -833,10 +842,10 @@ internal sealed class LiveMixer : ISampleProvider
         // Main, as in a DAW: its devices on everything summed, then its level (the pattern bus), into the mix.
         if (p.Main is { } main)
             foreach (var device in main.Devices) RunDevice(device, _patL, _patR, n, instrumentOnly: false);
-        float mainMeter = 0;
+        float mainMeter = 0, pattern = g.Pattern * p.Level;
         for (int i = 0; i < n; i++)
         {
-            float left = _patL[i] * g.Pattern, right = _patR[i] * g.Pattern;
+            float left = _patL[i] * pattern, right = _patR[i] * pattern;
             _busL[i] += left; _busR[i] += right;
             float level = Math.Max(Math.Abs(left), Math.Abs(right));
             if (level > mainMeter) mainMeter = level;
@@ -922,7 +931,10 @@ internal sealed class LiveMixer : ISampleProvider
             if (level > loudest) loudest = level;
         }
         float share = !heard ? 0 : !normal ? fill.Level : synths ? fill.UnderSynths : 0;
-        return share <= 0 ? 0 : share * (float)HSAssist.Core.Audio.LineBoost.Line(loudest * g.Pattern);
+        if (share <= 0) return 0;
+        // Under the quietest line the export makes the project's own one quieter in its file; the skin's stays at the line.
+        double played = loudest * g.Pattern, line = HSAssist.Core.Audio.LineBoost.Line(played);
+        return share * (float)(fill.Skin ? line : Math.Min(played, line));
     }
 
     /// <summary>The next click and added hitnormal, from the frame that is heard.</summary>

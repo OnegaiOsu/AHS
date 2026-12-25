@@ -510,7 +510,7 @@ public sealed class ExportDialog : Window
         bool there = file is not null && File.Exists(file);
         var name = new TextBlock { Text = file is null ? "Pick a sample…" : Path.GetFileName(file), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 };
         var pick = new Button { Content = name };
-        ToolTip.SetTip(pick, "Plays under hits that have no hitnormal, such as a lone snare or clap. Without one the player's skin's plays");
+        ToolTip.SetTip(pick, "Plays under hits that have no hitnormal, such as a lone snare or clap. Without one the player's skin's plays; here you hear yours");
         pick.Click += async (_, _) =>
         {
             if (await SamplePicking.Pick(this, _studio, "Default hitnormal") is { } path && !_busy) Update(OsuEndpoints.WithHitnormal(P, Settings, path));

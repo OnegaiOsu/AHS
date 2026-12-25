@@ -827,7 +827,6 @@ public static class Smoke
                 string gl = p.Instruments[0];
                 var autoNow = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
                 double t0 = 30;
-                double Amp(double v) => Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(v);
                 double glPlain = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
                 double laneLevel = studio.LevelOf(gl, 1), mainLevel = studio.LevelOf(HSAssist.Server.Playback.MainTrack.Id, 1);
                 studio.SetLevel(gl, laneLevel * DragBox.LevelOf(-6));
@@ -838,7 +837,7 @@ public static class Smoke
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(6));
                 double over = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
                 studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, mainLevel);
-                double Db(double a, double b) => 20 * Math.Log10(Amp(a) / Amp(b));
+                double Db(double a, double b) => 20 * Math.Log10(a / b);
                 Check($"green-line volume on {gl}: {glPlain * 100:0}%; its box -6 dB -> {laneDown * 100:0}% ({Db(laneDown, glPlain):0.0} dB), Main -6 dB -> {mainDown * 100:0}% ({Db(mainDown, glPlain):0.0} dB), Main +6 dB -> {over * 100:0}% ({Db(over, glPlain):0.0} dB)",
                       Math.Abs(Db(laneDown, glPlain) + 6) < 0.3 && Math.Abs(Db(mainDown, glPlain) + 6) < 0.3 && Math.Abs(Db(over, glPlain) - 6) < 0.3);
             }
@@ -1404,7 +1403,7 @@ public static class Smoke
                 studio.Engine.SetMix(p, studio.Mix());
                 string wav2 = Path.ChangeExtension(wav, ".vol50.wav");
                 studio.Engine.Bounce(start - 0.25, 16 * beat + 0.5, wav2);
-                double expected = 20 * Math.Log10(0.995 * Math.Pow(0.5, 1.5) + 0.005);
+                double expected = 20 * Math.Log10(0.5);
                 line($"  volume curve 50 %: peak {20 * Math.Log10(Peak(wav)):0.0} -> {20 * Math.Log10(Peak(wav2)):0.0} dBFS (expected {expected:0.0} dB)");
                 auto.Set(lane, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([], 0));
                 auto.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));

@@ -15,8 +15,9 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- One pan law, one reading of an automation curve and one of osu!'s loudest line for playback and the export; the host does not need the rest of the core. -->
+    <!-- One pan law, one reading of an automation curve and one of osu!'s volume line for playback and the export; the host does not need the rest of the core. -->
     <Compile Include="..\HSAssist.Core\Audio\PanLaw.cs" Link="Live\PanLaw.cs" />
+    <Compile Include="..\HSAssist.Core\Audio\OsuVolume.cs" Link="Live\OsuVolume.cs" />
     <Compile Include="..\HSAssist.Core\Audio\LineBoost.cs" Link="Live\LineBoost.cs" />
     <Compile Include="..\HSAssist.Core\Automation\AutomationCurve.cs" Link="Live\AutomationCurve.cs" />
   </ItemGroup>

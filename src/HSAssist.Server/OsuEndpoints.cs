@@ -351,7 +351,7 @@ public static class OsuEndpoints
         return folder is not null && Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.osu").Any() ? folder : null;
     }
 
-    private static string? SongsFolder(ProjectSession p, OsuSettings settings)
+    internal static string? SongsFolder(ProjectSession p, OsuSettings settings)
     {
         if (settings.SongsFolder is { } own && Directory.Exists(own)) return own;
         if (AppSettings.Load().OsuSongsFolder is { } global && Directory.Exists(global)) return global;
@@ -416,7 +416,7 @@ public static class OsuEndpoints
             GreenLineVolume(p, sounds.Automation, lane, x.Time, groups), Ms(p, x.Time)) { OwnFile = alone?[i].File })];
     }
 
-    private static double Ms(ProjectSession p, double time) => p.Timing?.ToOsuMs(time) ?? time * 1000;
+    internal static double Ms(ProjectSession p, double time) => p.Timing?.ToOsuMs(time) ?? time * 1000;
 
     /// <summary>
     /// A sound of a lane where the export places it: the slot it plays as, its file with every device baked in, its volume on
@@ -557,7 +557,7 @@ public static class OsuEndpoints
     /// moment sets the line; quieter ones sharing it are baked relative to it): the lane's volume
     /// automation, Main's volume automation, and the lane's and Main's faders, as
     /// heard. The Global box is a listening level and stays out. Over 1 when the boxes are above 0 dB: a green line
-    /// ends at 100 %, so the export bakes the rest into the files (StandardExport.AboveTheCeiling); 5 % is osu!'s floor.
+    /// ends at 100 %, and osu! plays none quieter than 8 %, so the export bakes the rest into the files (LineBoost).
     /// </summary>
     public static double GreenLineVolume(ProjectSession p, AutomationFile automation, string lane, double time, IReadOnlyList<TrackGroup>? groups = null)
     {
@@ -572,18 +572,29 @@ public static class OsuEndpoints
     internal static double LaneAmplitude(ProjectSession p, AutomationFile automation, string lane, double time)
     {
         double automated = automation.At(lane, time).Volume / 100 * automation.At(Playback.MainTrack.Id, time).Volume / 100;
-        return Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(Math.Clamp(automated, 0, 1)) * Fader(p, lane);
+        return Math.Clamp(automated, 0, 1) * Fader(p, lane);
     }
 
-    /// <summary>An amplitude on osu!'s volume scale (below 5 % the export bakes the rest: StandardExport.BelowTheFloor).</summary>
-    internal static double GreenLine(double amplitude) =>
-        Math.Round(Math.Clamp(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(amplitude), 0.005, OsuLayer.MaxVolume), 4);
+    /// <summary>An amplitude as a volume the export takes: osu! plays its lines in a straight line, so it is the same number.</summary>
+    internal static double GreenLine(double amplitude) => Math.Round(Math.Clamp(amplitude, 0.005, OsuLayer.MaxVolume), 4);
 
     /// <summary>The project's saved osu! export settings.</summary>
     public static OsuSettings SettingsOf(ProjectSession p) => Load(p);
     public static string? SongsFolderOf(ProjectSession p) => SongsFolder(p, Load(p));
     public static string? SuggestedMapsetOf(ProjectSession p) => SuggestedMapset(p);
     public static SlotEntry SlotFor(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane);
+
+    /// <summary>How loud osu! plays a lane's slot against a hitnormal: 1 for one, a little more for the additions.</summary>
+    internal static double SlotLevel(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane).Sound.Level() / HSAssist.Core.Audio.OsuVolume.Normal;
+
+    private static readonly HSAssist.Core.IO.FileCache<OsuSettings> Saved = new(path => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? new());
+
+    /// <summary>As <see cref="BaseMapOf(OsuSettings)"/>, by the settings as they are saved (playback asks several times a second).</summary>
+    internal static string? BaseMapOf(ProjectSession p) => BaseMapOf(Saved.Get(SettingsPath(p)));
+
+    /// <summary>The difficulty whose timing and sample sets the export goes by (null: none is picked).</summary>
+    internal static string? BaseMapOf(OsuSettings settings) =>
+        settings.MapsetFolder is { } mapset && (settings.BaseDifficulty ?? settings.Difficulties.FirstOrDefault()) is { } difficulty ? Path.Combine(mapset, difficulty) : null;
 }
 
 /// <summary>

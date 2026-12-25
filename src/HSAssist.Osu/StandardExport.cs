@@ -1,6 +1,5 @@
 using System.Globalization;
 using HSAssist.Core.Audio;
-using Mapping_Tools.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.HitsoundStuff;
 using Mapping_Tools.Core.Tools.HitsoundStudio;
@@ -147,7 +146,7 @@ public static class StandardExport
         RoundLevels(packages, options.LevelStepDb);
         var defaults = own is null ? [] : PutDefault(packages, onlySynths, own);
         // The green lines carry the sounds' own volumes on a 100 % scale (see WriteBeatmap).
-        BelowTheFloor(packages, _ => 100);
+        BelowTheFloor(packages);
         AboveTheCeiling(packages);
         RoomForPeaks(packages, PeaksOf(packages, options.RenderFolder));
 
@@ -224,7 +223,7 @@ public static class StandardExport
             {
                 bool under = onlySynths.Contains(package);
                 double level = own.At(under);
-                sample.SampleArgs = new SampleGeneratingArgs(own.Path) { Volume = level >= 1 ? 1 : Math.Round(AudioVolume.FromAmplitude(level), 4) };
+                sample.SampleArgs = new SampleGeneratingArgs(own.Path) { Volume = Kept(level) };
                 if (!under) filled.Add(package);
             }
         return filled;
@@ -376,7 +375,7 @@ public static class StandardExport
         KeepSkinPlain(packages);
         RoundLevels(packages, levelStepDb);
         if (defaultHitnormal is not null) PutDefault(packages, onlySynths, defaultHitnormal);
-        BelowTheFloor(packages, _ => 100);
+        BelowTheFloor(packages);
         AboveTheCeiling(packages);
         var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);      // the skin's stand-in counts as a requirement
         int files = standard.Schema.Count(entry => entry.Value.Any(s => !string.IsNullOrWhiteSpace(s.Path) && s.Path != SkinHitnormal));
@@ -400,25 +399,31 @@ public static class StandardExport
         return borrowed;
     }
 
-    /// <summary>osu!'s quietest green line, in percent.</summary>
-    public const double FloorPercent = 5;
+    /// <summary>
+    /// A level (amplitude) as the plan of the files keeps it: a whole number of decibels exactly, so that the same one reached in two
+    /// ways is the same file.
+    /// </summary>
+    internal static double Kept(double level)
+    {
+        if (level <= 0) return 0;
+        double db = 20 * Math.Log10(level), whole = Math.Round(db);
+        return Math.Round(Math.Abs(db - whole) < 0.03 ? Math.Pow(10, whole / 20) : level, 4);
+    }
 
     /// <summary>
-    /// A moment quieter than osu!'s 5 % floor: the green line stays at 5 % and the rest of the cut is
-    /// baked into its sounds, the one case a moment's own level has to go into the files.
+    /// A moment quieter than osu!'s quietest line: its sounds' files are made quieter by whole steps and the green line has the rest
+    /// (<see cref="LineBoost"/>). The project's default hitnormal goes down with them; the skin's cannot.
     /// </summary>
-    internal static void BelowTheFloor(IEnumerable<SamplePackage> packages, Func<double, double> mapVolumeAt)
+    internal static void BelowTheFloor(IEnumerable<SamplePackage> packages)
     {
         foreach (var package in packages)
         {
             double line = package.Samples.Count == 0 ? 1 : package.MaxOutsideVolume;
-            double floor = Math.Min(1, FloorPercent / Math.Max(1, mapVolumeAt(package.Time)));
-            if (line >= floor || line <= 0) continue;
-            double ratio = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(line) / Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(floor);
-            foreach (var sample in package.Samples)
-                sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
-                    Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * ratio), 4);
-            package.SetAllOutsideVolume(floor);
+            if (line is <= 0 or >= OsuVolume.Floor) continue;
+            double down = LineBoost.Of(line);
+            foreach (var sample in package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal))
+                sample.SampleArgs.Volume = Kept(sample.SampleArgs.Volume * down);
+            package.SetAllOutsideVolume(LineBoost.Line(line));
         }
     }
 
@@ -429,11 +434,9 @@ public static class StandardExport
         foreach (var package in packages)
             foreach (var sample in package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal && s.SampleArgs.Volume > 0))
             {
-                double db = 20 * Math.Log10(Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume));
-                double rounded = Math.Round(db / stepDb, MidpointRounding.AwayFromZero) * stepDb;
-                // Under what a file can carry (a step below osu!'s smallest amplitude): left as it is.
-                double volume = rounded == 0 ? 1 : Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(Math.Pow(10, rounded / 20));
-                if (volume > 0) sample.SampleArgs.Volume = Math.Round(volume, 4);
+                double db = 20 * Math.Log10(sample.SampleArgs.Volume);
+                double level = Kept(Math.Pow(10, Math.Round(db / stepDb, MidpointRounding.AwayFromZero) * stepDb / 20));
+                if (level > 0) sample.SampleArgs.Volume = level;        // under -80 dB: left as it is
             }
     }
 
@@ -467,16 +470,13 @@ public static class StandardExport
             var real = package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal).ToList();
             double line = real.Count == 0 ? 1 : package.MaxOutsideVolume;
             if (line is >= 1 or <= 0) continue;
-            double amplitude = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(line);
-            double over = real.Max(s => peaks.GetValueOrDefault(s.SampleArgs.Path) * Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(s.SampleArgs.Volume));
+            double over = real.Max(s => peaks.GetValueOrDefault(s.SampleArgs.Path) * s.SampleArgs.Volume);
             if (over <= 1) continue;
-            int steps = Math.Min((int)Math.Ceiling(20 * Math.Log10(over) / LineBoost.StepDb - 0.02), (int)Math.Floor(-20 * Math.Log10(amplitude) / LineBoost.StepDb + 1e-6));
+            int steps = Math.Min((int)Math.Ceiling(20 * Math.Log10(over) / LineBoost.StepDb - 0.02), (int)Math.Floor(-20 * Math.Log10(line) / LineBoost.StepDb + 1e-6));
             if (steps <= 0) continue;
             double down = Math.Pow(10, -steps * LineBoost.StepDb / 20);
-            foreach (var sample in real)
-                sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
-                    Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * down), 4);
-            package.SetAllOutsideVolume(Math.Min(1, Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(amplitude / down)));
+            foreach (var sample in real) sample.SampleArgs.Volume = Kept(sample.SampleArgs.Volume * down);
+            package.SetAllOutsideVolume(Math.Min(1, line / down));
         }
     }
 
@@ -491,10 +491,9 @@ public static class StandardExport
         {
             double line = package.Samples.Count == 0 ? 1 : package.MaxOutsideVolume;
             if (line <= 1) continue;
-            double over = AudioVolume.ToAmplitude(line), boost = LineBoost.Of(over);
-            foreach (var sample in package.Samples.Where(s => s.Priority != StandIn))
-                sample.SampleArgs.Volume = Math.Round(AudioVolume.FromAmplitude(AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * boost), 4);
-            package.SetAllOutsideVolume(Math.Min(1, AudioVolume.FromAmplitude(over / boost)));
+            double boost = LineBoost.Of(line);
+            foreach (var sample in package.Samples.Where(s => s.Priority != StandIn)) sample.SampleArgs.Volume = Kept(sample.SampleArgs.Volume * boost);
+            package.SetAllOutsideVolume(LineBoost.Line(line));
         }
     }
 

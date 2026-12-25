@@ -28,6 +28,7 @@ public sealed partial class ProjectSession
         if (Refine.FormatVersion >= ProjectFormat.Current) return;
         if (Refine.FormatVersion < 1) UpgradeToPlacedHits();     // migration 1
         if (Refine.FormatVersion < 2) CarryPlayedTimes();        // migration 2
+        if (Refine.FormatVersion < 3) CarryPlayedVolumes();      // migration 3
         Refine.FormatVersion = ProjectFormat.Current;
         SaveFiles();
     }
@@ -104,6 +105,21 @@ public sealed partial class ProjectSession
     {
         Carried = PlayedTimes.Carry(Refine.Corrections, Lanes.Select(l => l.Id), Grid);
         Refine.FormatVersion = 2;
+    }
+
+    // ---- Migration 3: projects whose volume boxes were on another scale than osu!'s ---------------------------
+
+    /// <summary>What opening an older project did to its volume boxes; null when it was not needed.</summary>
+    public PlayedVolumes? CarriedVolumes { get; private set; }
+
+    /// <summary>
+    /// Once per project: a track turned down came out louder in osu! than the box said and playback had it. The boxes are set to what
+    /// osu! played, so the map keeps its volumes and playback plays them too.
+    /// </summary>
+    private void CarryPlayedVolumes()
+    {
+        CarriedVolumes = PlayedVolumes.Carry(this);
+        Refine.FormatVersion = 3;
     }
 
     public List<SectionPlan> Plan() => Refine.ToPlan(Grid, Mix.DurationSeconds);

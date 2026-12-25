@@ -95,10 +95,12 @@ public sealed class ArrangementDeltaTests
     [Fact]
     public void The_added_hitnormals_travel_only_when_they_changed()
     {
-        static LiveFill Fill(string sample = "own.wav", int start = 0, float level = 1, float under = 0, int normal = 0, int synth = 2, double time = 1.5, int lane = 1, float loud = 0.5f) =>
-            new(sample, start, 0, level, under, [normal], [synth], [1, time], [[0], [lane]], [[1], [loud]]);
+        static LiveFill Fill(string sample = "own.wav", int start = 0, float level = 1, float under = 0, int normal = 0, int synth = 2, double time = 1.5, int lane = 1, float loud = 0.5f,
+                             bool skin = false, int which = 0) =>
+            new([new(sample, start), new("soft.wav")], skin, level, under, [normal], [synth], [1, time], [0, which], [[0], [lane]], [[1], [loud]]);
         LiveArrangement With(LiveFill? fill, float kickGain = 1) => Arrangement(kickGain) with { Fill = fill };
-        LiveFill?[] others = [null, Fill(), Fill("b.wav"), Fill(start: 3), Fill(level: 0.5f), Fill(under: 0.25f), Fill(normal: 1), Fill(synth: 1), Fill(time: 1.6), Fill(lane: 2), Fill(loud: 0.6f)];
+        LiveFill?[] others = [null, Fill(), Fill("b.wav"), Fill(start: 3), Fill(level: 0.5f), Fill(under: 0.25f), Fill(normal: 1), Fill(synth: 1), Fill(time: 1.6), Fill(lane: 2), Fill(loud: 0.6f),
+                              Fill(skin: true), Fill(which: 1)];
         Assert.Equal(others.Length, others.Select(f => ArrangementDelta.FillStamp(With(f))).Distinct().Count());
 
         LiveArrangement? Patch(LiveArrangement from, LiveArrangement to)

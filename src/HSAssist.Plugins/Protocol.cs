@@ -252,8 +252,9 @@ public sealed record LiveDevice(string Id, string Path, string ClassId, string S
 public sealed record LiveCurve(string Device, uint Parameter, double[] Times, double[] Values, int[] Holds, double Step);
 
 /// <summary>A lane: its effects in order, and an instrument that plays its note instead of samples (null: samples).</summary>
+/// <param name="Level">How loud osu! plays the lane's kind of sound against a hitnormal. It comes after the lane's devices, before its group's.</param>
 public sealed record LiveLane(string Id, List<LiveDevice> Devices, LiveDevice? Instrument = null, int Note = 60, double NoteSeconds = 0.25, string? Group = null, string? Audio = null,
-                              List<LiveCurve>? Curves = null);
+                              List<LiveCurve>? Curves = null, float Level = 1);
 
 /// <summary>
 /// A group of lanes (its id is "group:" and the group's): with devices it is a bus (its lanes' output is summed, the
@@ -277,19 +278,24 @@ public sealed record LiveHit(double Time, int Lane, string? Sample, int Start, i
 public sealed record LiveTrack(string Name, string Path);
 
 /// <summary>
-/// The hitnormal that is added where a moment has none: the project's default one. Which moments those are is decided as each
-/// comes, by what is heard then, as mutes and faders move while it plays. It is as loud as osu!'s volume line there (the moment's
-/// loudest sound, up to 100 %), and no device works on it: in osu! it is a file of its own.
+/// The hitnormal that is added where a moment has none: the project's default one, or the one of the player's skin. Which moments
+/// those are is decided as each comes, by what is heard then, as mutes and faders move while it plays. It is as loud as osu!'s
+/// volume line there (the moment's loudest sound, up to 100 %), and no device works on it: in osu! it is a file of its own.
 /// </summary>
-/// <param name="Sample">Its sound, a float WAV at the engine's rate; it starts at frame <paramref name="Start"/>, faded in over <paramref name="FadeIn"/>.</param>
+/// <param name="Sounds">Its sounds: the skin has one for each sample set.</param>
+/// <param name="Skin">It is the skin's, which only the line turns down: never under osu!'s quietest one.</param>
 /// <param name="Level">Its level where no hitnormal is heard.</param>
 /// <param name="UnderSynths">Its level where only synths are heard, one of them as the hitnormal (0: not there).</param>
 /// <param name="Normals">The lanes that play as hitnormals (indices into the lanes).</param>
 /// <param name="Synths">The lanes that are synths.</param>
 /// <param name="Times">The moments, in seconds and in order.</param>
+/// <param name="Which">For each moment its sound (an index into the sounds).</param>
 /// <param name="Lanes">For each moment the lanes that sound there.</param>
 /// <param name="Levels">For each of those how loud, before the lane's fader, its group's and Main's.</param>
-public sealed record LiveFill(string Sample, int Start, int FadeIn, float Level, float UnderSynths, int[] Normals, int[] Synths, double[] Times, int[][] Lanes, float[][] Levels);
+public sealed record LiveFill(LiveFillSound[] Sounds, bool Skin, float Level, float UnderSynths, int[] Normals, int[] Synths, double[] Times, int[] Which, int[][] Lanes, float[][] Levels);
+
+/// <summary>A sound of <see cref="LiveFill"/>: a float WAV at the engine's rate that starts at frame <paramref name="Start"/>, faded in over <paramref name="FadeIn"/>.</summary>
+public sealed record LiveFillSound(string Sample, int Start = 0, int FadeIn = 0);
 
 /// <summary>
 /// Everything a play needs; audio files are float WAV at the engine's rate. A patch (<see cref="KeepLanes"/>, <see cref="KeepGroups"/>
@@ -300,10 +306,11 @@ public sealed record LiveFill(string Sample, int Start, int FadeIn, float Level,
 /// The latest <see cref="DeviceSettings.At"/> that is in it. A plug-in whose settings were told after that keeps them: the ones here are
 /// from before, and the next arrangement has them.
 /// </param>
+/// <param name="Level">How loud osu! plays a hitnormal: what the lanes' sum is turned down to, after Main.</param>
 public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<LiveLane> Lanes, List<LiveHit> Hits,
                                      List<double> Beats, int BeatsPerBar, double SongSeconds, List<LiveGroup>? Groups = null, LiveGroup? Main = null,
                                      List<string>? KeepLanes = null, bool KeepGroups = false, int BaseRevision = 0, long Settings = 0,
-                                     LiveFill? Fill = null, bool KeepFill = false);
+                                     LiveFill? Fill = null, bool KeepFill = false, float Level = 1);
 
 /// <summary>What the host answers to a loaded arrangement: which revision it now holds (a patch names the one it builds on).</summary>
 public sealed record LiveLoadResult(int Revision = 0);

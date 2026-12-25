@@ -10,9 +10,18 @@ namespace HSAssist.Osu;
 /// </summary>
 internal static class SchemaFile
 {
-    private sealed record Source(string Path, double Volume);
+    /// <param name="Level">How loud it is in the file (amplitude).</param>
+    /// <param name="Volume">The same as it was kept up to 0.2.0, on Mapping Tools' curve.</param>
+    private sealed record Source(string Path, double? Level = null, double? Volume = null)
+    {
+        public double Amplitude => Level ?? StandardExport.Kept(Volume is { } v ? 0.995 * Math.Pow(Math.Max(0, v), 1.5) + 0.005 : 1);
+    }
 
-    private static readonly JsonSerializerOptions Json = new() { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase, DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+        IgnoreReadOnlyProperties = true,
+    };
 
     public static void Write(string path, SampleSchema schema)
     {
@@ -41,7 +50,7 @@ internal static class SchemaFile
                    ?? throw new InvalidDataException($"Empty sample schema: {path}");
         var schema = new SampleSchema();
         foreach ((string key, var sources) in data.Where(entry => keep is null || keep.Contains(IndexOf(entry.Key))))
-            schema[key] = sources.Select(s => new SampleGeneratingArgs(s.Path) { Volume = s.Volume }).ToList();
+            schema[key] = sources.Select(s => new SampleGeneratingArgs(s.Path) { Volume = s.Amplitude }).ToList();
         return schema;
     }
 }

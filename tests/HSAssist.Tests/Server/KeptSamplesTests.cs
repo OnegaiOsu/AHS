@@ -193,7 +193,7 @@ public sealed class KeptSamplesTests : IDisposable
         var x = AudioFile.Read(file!).Channels[0];
         double volume = double.Parse(line[5]) / 100;
         int turns = x.Take(Rate / 10).Zip(x.Skip(1).Take(Rate / 10)).Count(z => z.First < 0 != z.Second < 0);
-        return (20 * Math.Log10(x.Max(Math.Abs) * Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(volume)), turns * 5.0);
+        return (20 * Math.Log10(x.Max(Math.Abs) * volume), turns * 5.0);
     }
 
     private void Hears(int ms, double db, double hz, bool under = false)

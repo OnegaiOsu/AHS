@@ -1,3 +1,5 @@
+using HSAssist.Core.Audio;
+
 namespace HSAssist.Osu;
 
 /// <summary>An osu! sample set (the bank a hitsound file name starts with).</summary>
@@ -15,6 +17,15 @@ public enum OsuHitsound
     Whistle,
     Finish,
     Clap,
+}
+
+public static class OsuHitsounds
+{
+    /// <summary>What osu! plays the slot's files at on a 100 % line (amplitude).</summary>
+    public static double Level(this OsuHitsound slot) => slot switch
+    {
+        OsuHitsound.Whistle => OsuVolume.Whistle, OsuHitsound.Finish => OsuVolume.Finish, OsuHitsound.Clap => OsuVolume.Clap, _ => OsuVolume.Normal,
+    };
 }
 
 /// <summary>
@@ -40,7 +51,7 @@ public sealed record OsuLayer(
     public int Priority { get; init; } = int.MaxValue;
 
     /// <summary>
-    /// Level on osu!'s volume scale (1 = the file as rendered). The loudest sound of each
+    /// Level as an amplitude, which is osu!'s volume scale (1 = the file as rendered, a 100 % line). The loudest sound of each
     /// moment moves into the green line and the others are mixed relative to it, so a single sound
     /// at any level up to 1 costs no extra file. Over 1 (a track turned up above 0 dB) the boost goes into the file.
     /// </summary>
@@ -56,5 +67,5 @@ public sealed record OsuLayer(
     public string? Uncut { get; init; }
 
     /// <summary>The highest <see cref="Volume"/> (+18 dB: a track, its group and Main all the way up).</summary>
-    public const double MaxVolume = 4;
+    public const double MaxVolume = 8;
 }

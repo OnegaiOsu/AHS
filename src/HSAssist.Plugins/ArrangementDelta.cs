@@ -58,7 +58,7 @@ public static class ArrangementDelta
     public static long LaneStamp(LiveLane lane, IEnumerable<LiveHit> hits)
     {
         var h = new Fnv();
-        h.Add(lane.Id); h.Add(lane.Note); h.Add(lane.NoteSeconds); h.Add(lane.Group); h.Add(lane.Audio);
+        h.Add(lane.Id); h.Add(lane.Note); h.Add(lane.NoteSeconds); h.Add(lane.Group); h.Add(lane.Audio); h.Add(lane.Level);
         AddDevice(ref h, lane.Instrument);
         h.Add((long)lane.Devices.Count);
         foreach (var d in lane.Devices) AddDevice(ref h, d);
@@ -94,12 +94,13 @@ public static class ArrangementDelta
     {
         if (a.Fill is not { } f) return 0;
         var h = new Fnv();
-        h.Add(f.Sample); h.Add((long)f.Start); h.Add((long)f.FadeIn); h.Add(f.Level); h.Add(f.UnderSynths);
+        foreach (var s in f.Sounds) { h.Add(s.Sample); h.Add((long)s.Start); h.Add((long)s.FadeIn); }
+        h.Add(f.Skin ? 1L : 0L); h.Add(f.Level); h.Add(f.UnderSynths);
         h.Add((long)f.Normals.Length); foreach (int l in f.Normals) h.Add((long)l);
         h.Add((long)f.Synths.Length); foreach (int l in f.Synths) h.Add((long)l);
         for (int i = 0; i < f.Times.Length; i++)
         {
-            h.Add(f.Times[i]); h.Add((long)f.Lanes[i].Length);
+            h.Add(f.Times[i]); h.Add((long)f.Which[i]); h.Add((long)f.Lanes[i].Length);
             foreach (int l in f.Lanes[i]) h.Add((long)l);
             foreach (float level in f.Levels[i]) h.Add(level);
         }

@@ -173,12 +173,14 @@ public sealed class LiveMixerTests
     }
 
     /// <summary>A kick (0, the hitnormal), a snare (1), a bass (2, a synth with the hitnormal) and a lead (3, a synth); the kick and the snare in a group.</summary>
-    private static LivePrepared Filled(params (long Frame, int[] Lanes, float[] Levels)[] moments) => new()
+    private static LivePrepared Filled(params (long Frame, int[] Lanes, float[] Levels)[] moments) => Filled(false, null, moments);
+
+    private static LivePrepared Filled(bool skin, int[]? which, params (long Frame, int[] Lanes, float[] Levels)[] moments) => new()
     {
         Rate = Rate, SongSeconds = 10, Lanes = [GroupedLane("kick"), GroupedLane("snare"), GroupedLane("bass"), GroupedLane("lead")], Groups = [Group()],
         Fill = new()
         {
-            Data = Impulse(10, 0.4f), Level = 0.5f, UnderSynths = 0.25f, Normal = [true, false, true, false], Synth = [false, false, true, true],
+            Sounds = [new(Impulse(10, 0.4f)), new(Impulse(10, 0.2f)), new([[], []])], Which = which ?? new int[moments.Length], Skin = skin, Level = 0.5f, UnderSynths = 0.25f, Normal = [true, false, true, false], Synth = [false, false, true, true],
             Frames = [.. moments.Select(m => m.Frame)], Lanes = [.. moments.Select(m => m.Lanes)], Levels = [.. moments.Select(m => m.Levels)],
         },
     };
@@ -223,13 +225,41 @@ public sealed class LiveMixerTests
         var prepared = new LivePrepared
         {
             Rate = Rate, SongSeconds = 10, Lanes = [Lane()], Main = main, MaxLatency = main.Latency, Hits = [Hit(1000, Impulse(10, 0.9f))],
-            Fill = new() { Data = Impulse(10, 0.4f), Normal = [false], Synth = [false], Frames = [1000], Lanes = [[0]], Levels = [[1]] },
+            Fill = new() { Sounds = [new(Impulse(10, 0.4f))], Which = [0], Normal = [false], Synth = [false], Frames = [1000], Lanes = [[0]], Levels = [[1]] },
         };
         Assert.True(main.Latency > 0);
         output = Read(Start(prepared, Mix() with { Limit = false }), 1920);
         int at = Enumerable.Range(0, 1920).MaxBy(i => output[2 * i]);
         Assert.Equal(1000 + main.Latency, at);
         Assert.Equal(0.4f + 0.1f, output[2 * at], 2);
+    }
+
+    [Fact]
+    public void The_skins_hitnormal_is_the_one_of_the_moments_set_and_no_quieter_than_osus_quietest_line()
+    {
+        // The snare alone at 50 %, at 2 %, at 150 %, and where the skin's file for the set is empty.
+        var skin = Filled(true, [0, 1, 0, 2], (100, [1], [0.5f]), (200, [1], [0.02f]), (300, [1], [1.5f]), (400, [1], [1]));
+        var output = Read(Start(skin, FillMix()), 960);
+        Assert.Equal(0.4f * 0.5f * 0.5f, output[200], 5);
+        Assert.Equal(0.2f * 0.5f * 0.08f, output[400], 5);
+        Assert.Equal(0.4f * 0.5f * (float)HSAssist.Core.Audio.LineBoost.Line(1.5), output[600], 5);
+        Assert.Equal(0, output[800]);
+    }
+
+    [Fact]
+    public void A_lanes_slot_and_the_hitnormals_level_come_after_its_devices_before_and_after_Main()
+    {
+        // The lane's level reaches its group's limiter, the one of all the lanes comes after Main's.
+        LivePrepared Prepared(float slot, float all) => new()
+        {
+            Rate = Rate, SongSeconds = 10, Lanes = [new() { Id = "kick", Devices = [], L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk], Level = slot }],
+            Main = new() { Id = "main", Devices = [MainLimiter(-6)] }, MaxLatency = 72, Hits = [Hit(1000, Impulse(10, 0.4f))], Level = all,
+        };
+        float Peak(float slot, float all) => Read(Start(Prepared(slot, all), Mix() with { Limit = false }), 1920).Max(Math.Abs);
+        Assert.Equal(0.4f, Peak(1, 1), 3);
+        Assert.Equal(0.4f * 0.8f, Peak(1, 0.8f), 3);
+        Assert.Equal(0.4f * 1.25f * 0.8f, Peak(1.25f, 0.8f), 3);
+        Assert.Equal(0.501f * 0.8f, Peak(2, 0.8f), 2);          // held at -6 dB, then turned down
     }
 
     [Fact]

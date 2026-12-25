@@ -11,12 +11,13 @@ namespace HSAssist.Server;
 /// <list type="bullet">
 /// <item>1: every hit is a placed hit (the one-time upgrade of projects that still showed transcribed hits).</item>
 /// <item>2: a hit plays exactly where it is kept (before, it was pulled onto the grid as it played: <see cref="PlayedTimes"/>).</item>
+/// <item>3: the volume boxes say what osu! plays (before, playback and the export went by a curve osu! does not have: <see cref="PlayedVolumes"/>).</item>
 /// </list>
 /// </summary>
 public static class ProjectFormat
 {
     /// <summary>The version this build reads and writes.</summary>
-    public const int Current = 2;
+    public const int Current = 3;
 
     public const string BackupsFolder = "backups";
 

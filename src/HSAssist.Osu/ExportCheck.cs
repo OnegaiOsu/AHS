@@ -1,3 +1,4 @@
+using HSAssist.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper.Serialization;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
@@ -13,7 +14,7 @@ namespace HSAssist.Osu;
 /// <param name="UnusedFiles">Exported sample files no object asks for.</param>
 /// <param name="MinVolume">Lowest green-line volume at an object, in percent.</param>
 /// <param name="MaxIndex">Highest custom index at an object.</param>
-/// <param name="LowVolumeObjects">Objects whose green-line volume is 5 % or less.</param>
+/// <param name="LowVolumeObjects">Objects on a green line under osu!'s quietest (<see cref="OsuVolume.Floor"/>).</param>
 /// <param name="RoundTrip">The exported file decoded and encoded again by Mapping Tools.</param>
 public sealed record ExportCheckResult(
     int Objects,
@@ -63,7 +64,7 @@ public static class ExportCheck
             int index = o.CustomIndex != 0 ? o.CustomIndex : point.SampleIndex;
             double volume = o.SampleVolume != 0 ? o.SampleVolume : point.Volume;
             minVolume = Math.Min(minVolume, volume);
-            if (volume <= 5) lowVolume++;
+            if (volume < OsuVolume.Floor * 100 - 1e-6) lowVolume++;
             maxIndex = Math.Max(maxIndex, index);
 
             var normalSet = o.SampleSet != MtSampleSet.None ? o.SampleSet : point.SampleSet;

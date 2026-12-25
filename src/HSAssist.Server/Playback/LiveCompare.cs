@@ -6,8 +6,8 @@ using HSAssist.Plugins;
 namespace HSAssist.Server.Playback;
 
 /// <summary>
-/// The live versus export check: one stretch of the song, track by track, played the live way (the arrangement playback
-/// is sent, that track alone, in the host's offline engine) and the export way (each hit's own rendered file, as osu!
+/// The live versus export check, for the tests: one stretch of the song, track by track, played the live way (the arrangement
+/// playback is sent, that track alone, in the host's offline engine) and the export way (each hit's own rendered file, as osu!
 /// plays it), each with its own faders. Reports each track's level both ways and how far apart they are
 /// (the difference signal, in dB under the export's level).
 /// </summary>
@@ -57,7 +57,7 @@ public static class LiveCompare
                     if (settings.TrimLatePeaks && SampleChecks.LateCut(audio) > 0) audio = SampleChecks.TrimToPeak(audio);
                     files[x.File] = audio = Resampler.Resample(audio, rate).ToStereo();
                 }
-                float gain = (float)Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(x.Volume);
+                float gain = (float)(x.Volume * x.Slot.Sound.Level());
                 int at = (int)Math.Round((x.Time - start) * rate);
                 for (int i = Math.Max(0, -at); i < audio.Length && at + i < frames; i++)
                 {

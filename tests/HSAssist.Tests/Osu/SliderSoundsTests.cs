@@ -133,7 +133,8 @@ public sealed class SliderSoundsTests : IDisposable
         Assert.Null(InSlider(2750));
         Assert.Null(InSlider(3000));
         string hat = plan.Export.SampleFiles.Single(f => f.StartsWith("soft-hitwhistle", StringComparison.Ordinal));
-        Assert.Equal(0.501, Peak(SliderFiles[0]) / Peak(hat), format == "wav" ? 0.001 : 0.05);
+        // osu! plays a whistle at 85 % of its line and a tick at all of it: the file has that difference too.
+        Assert.Equal(0.501 * 0.85, Peak(SliderFiles[0]) / Peak(hat), format == "wav" ? 0.001 : 0.05);
     }
 
     [Fact]
@@ -147,7 +148,7 @@ public sealed class SliderSoundsTests : IDisposable
         var plan = Export(layers, Options with { DefaultHitnormal = new(own) });
         Assert.Equal(1, plan.Difficulties[0].OnTicks);
         Assert.Equal("hat", OnTick(2500));
-        Assert.Equal(0.6 * Math.Pow(10, SliderSounds.TickDb / 20), Peak(InSlider(2500)!), 0.02);
+        Assert.Equal(0.6 * 0.85 * Math.Pow(10, SliderSounds.TickDb / 20), Peak(InSlider(2500)!), 0.02);
         var last = Line(8000);
         Assert.Equal(0.9, Peak($"soft-hitnormal{(last.Number == 1 ? "" : last.Number)}.wav"), 0.01);
     }

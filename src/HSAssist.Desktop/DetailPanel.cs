@@ -424,17 +424,6 @@ public sealed class DeviceView : ScrollViewer
             ToolTip.SetTip(hear, "Hear the sample through the devices");
             hear.Click += (_, _) => Run(async () => { var notes = await Chains.Audition(p, studio.Plugins, studio.Engine, lane); if (notes.Count > 0) studio.Say(string.Join(" ", notes)); });
             actions.Children.Add(hear);
-            var compare = new Button { Content = "Compare with export" };
-            ToolTip.SetTip(compare, "Plays nothing: renders 8 s from the start point as you hear it and as the export writes it, and says how far apart they are");
-            compare.Click += (_, _) => Run(async () =>
-            {
-                double start = Math.Max(0, _timeline().StartPoint() - 1);
-                var rows = await Task.Run(() => HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, start, 8, lane));
-                var row = rows.FirstOrDefault(r => string.Equals(r.Lane, lane, StringComparison.OrdinalIgnoreCase));
-                studio.Say(row is null ? $"{studio.NameOf(lane)} has no hits there."
-                    : $"Playback against export: {row.LevelDifferenceDb:+0.0;-0.0} dB level, difference {row.ResidualDb:0.0} dB{(row.ResidualDb > -20 ? " (audible)" : row.ResidualDb > -40 ? " (slight)" : " (same)")}.", info: true);
-            });
-            actions.Children.Add(compare);
             var reroll = new Button { Content = "Render anew" };
             ToolTip.SetTip(reroll, "The next export renders these sounds again (a plug-in with chance in it comes out different)");
             reroll.Click += (_, _) => Run(() => { Chains.Reroll(p, lane); studio.Say($"The next export renders {studio.NameOf(lane)} anew.", info: true); return Task.CompletedTask; });

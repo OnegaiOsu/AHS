@@ -108,7 +108,7 @@ public sealed class ParityTests : IDisposable
             var audio = AudioFile.Read(x.File).ToStereo();
             if (trimPeaks && SampleChecks.LateCut(audio) > 0) audio = SampleChecks.TrimToPeak(audio);
             double volume = OsuEndpoints.GreenLineVolume(p, sounds.Automation, lane, x.Time);
-            float gain = (float)Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(volume);
+            float gain = (float)volume;
             int at = (int)Math.Round(x.Time * Rate);
             for (int i = 0; i < audio.Length && at + i < n; i++)
             {
@@ -232,12 +232,13 @@ public sealed class ParityTests : IDisposable
         OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { Hitnormal = new(own, level, underSynths) });
         var a = Live(p).Arrangement;
         var fill = a.Fill!;
-        Assert.Equal(level, fill.Level, 1e-6);
-        Assert.Equal(underSynths ? level * Math.Pow(10, DefaultHitnormal.UnderSynthsDb / 20) : 0, fill.UnderSynths, 1e-6);
+        Assert.False(fill.Skin);
+        Assert.Equal(level * OsuVolume.Normal, fill.Level, 1e-6);
+        Assert.Equal(underSynths ? level * OsuVolume.Normal * Math.Pow(10, DefaultHitnormal.UnderSynthsDb / 20) : 0, fill.UnderSynths, 1e-6);
         Assert.Equal([a.Lanes.FindIndex(l => l.Id == "kick")], fill.Normals);
         Assert.Empty(fill.Synths);
         // The late peak is cut as in the file the export writes.
-        Assert.InRange(fill.Start, 1, 0.02 * Rate);
+        Assert.InRange(Assert.Single(fill.Sounds).Start, 1, 0.02 * Rate);
         // Each moment of the export's, with the volume its line gets.
         var settings = OsuEndpoints.SettingsOf(p);
         var layers = OsuEndpoints.Layers(p, settings, render: true);
@@ -250,11 +251,74 @@ public sealed class ParityTests : IDisposable
             int at = Array.FindIndex(fill.Times, t => Math.Abs(t - time) < 0.002);
             Assert.Equal([hat], fill.Lanes[at]);
             double written = OsuEndpoints.GreenLineVolume(p, AutomationEndpoints.Read(p), "hat", time);
-            Assert.Equal(Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(written), Assert.Single(fill.Levels[at]), 0.01);
+            Assert.Equal(written, Assert.Single(fill.Levels[at]), 0.01);
         }
         // Nothing to play without its file, nor for a track that is frozen.
         File.Delete(own);
         Assert.Null(Live(p).Arrangement.Fill);
+    }
+
+    [Fact]
+    public void Where_the_project_has_no_hitnormal_the_players_skins_plays_as_in_osu()
+    {
+        // The map is on soft to 2.5 s, on drum to 3.5 s, then on normal. The skin has a soft one, an empty file for drum, and nothing for normal: the game's own.
+        string osu = Path.Combine(_folder, "osu!"), mapset = Path.Combine(osu, "Songs", "1 Made up"), skin = Path.Combine(osu, "Skins", "Mine");
+        foreach (string folder in new[] { mapset, skin }) Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(osu, "osu!.exe"), "");
+        File.WriteAllText(Path.Combine(osu, $"osu!.{Environment.UserName}.cfg"), "Skin = Mine\r\nSkinSamples = 1\r\n");
+        AudioFile.WriteWav(Path.Combine(skin, "soft-hitnormal.wav"), Burst(300, 0.1, 0.7, silence: 0.02));
+        File.WriteAllBytes(Path.Combine(skin, "drum-hitnormal.wav"), []);
+        AudioFile.WriteWav(Path.Combine(_folder, "normal.wav"), Burst(400, 0.1, 0.6));
+        Osu.OsuSkinTests.Game(osu, ("normal-hitnormal", File.ReadAllBytes(Path.Combine(_folder, "normal.wav"))));
+        File.WriteAllText(Path.Combine(mapset, "A - T (c) [Normal].osu"), """
+            osu file format v14
+
+            [General]
+            AudioFilename: audio.mp3
+            SampleSet: Soft
+
+            [Metadata]
+            Version:Normal
+
+            [Difficulty]
+            SliderMultiplier:1.4
+            SliderTickRate:1
+
+            [TimingPoints]
+            0,500,4,2,0,100,1,0
+            2500,-100,4,3,0,100,0,0
+            3500,-100,4,1,0,100,0,0
+
+            [HitObjects]
+            256,192,1000,1,0,0:0:0:0:
+            """.ReplaceLineEndings("\r\n"));
+        var p = Open();
+        p.AddHits("kick", [1]);
+        p.AddHits("hat", [2, 3, 4]);
+        Assert.Null(Live(p).Arrangement.Fill);          // where osu! is, is not known
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { SongsFolder = Path.GetDirectoryName(mapset), MapsetFolder = mapset, Difficulties = ["A - T (c) [Normal].osu"] });
+        var fill = Live(p).Arrangement.Fill!;
+        Assert.True(fill.Skin);
+        Assert.Equal(((float)OsuVolume.Normal, 0f), (fill.Level, fill.UnderSynths));
+        Assert.Equal([1, 2, 4], fill.Times);            // the mixer leaves out what has a hitnormal; the empty one is silent
+        Assert.Equal([0, 0, 1], fill.Which);
+        Assert.Equal([0.7, 0.6], fill.Sounds.Select(s => (double)AudioFile.Read(s.Sample).Channels[0].Max()), new Near());
+        Assert.All(fill.Sounds, s => Assert.Equal((0, 0), (s.Start, s.FadeIn)));         // as it is, its late peak too
+        // The project's own one plays instead, everywhere.
+        string own = Path.Combine(_folder, "own.wav");
+        AudioFile.WriteWav(own, Burst(300, 0.1, 0.7));
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { Hitnormal = new(own, 1) });
+        fill = Live(p).Arrangement.Fill!;
+        Assert.False(fill.Skin);
+        Assert.Equal([1, 2, 3, 4], fill.Times);
+        File.Delete(own);
+        Assert.True(Live(p).Arrangement.Fill!.Skin);
+    }
+
+    private sealed class Near : IEqualityComparer<double>
+    {
+        public bool Equals(double a, double b) => Math.Abs(a - b) < 0.02;
+        public int GetHashCode(double x) => 0;
     }
 
     private static ChainDevice BuiltIn(string id, string path, bool bypass = false) => new(id, path, "", NativeDevices.NameOf(path), "HSAssist", NativeDevices.DefaultState(path), bypass);
@@ -402,7 +466,7 @@ public sealed class ParityTests : IDisposable
         var second = layers.Single(l => l.TimesMs.Any(t => Math.Abs(t - 300) < 1));
         Assert.Equal(0.3, AudioFile.Read(first.SamplePath).DurationSeconds, 3);
         Assert.Equal(1, AudioFile.Read(second.SamplePath).DurationSeconds, 3);
-        Assert.All(layers, l => Assert.Equal(6, 20 * Math.Log10(Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(l.Volume)), 2));
+        Assert.All(layers, l => Assert.Equal(6, 20 * Math.Log10(l.Volume), 2));
     }
 
     [Fact]

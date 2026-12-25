@@ -1,3 +1,4 @@
+using HSAssist.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 
 namespace HSAssist.Osu;
@@ -15,6 +16,15 @@ internal static class SliderSounds
 
     /// <summary>How much quieter than the hit itself a tick plays it.</summary>
     public const double TickDb = -6;
+
+    /// <summary>What a hit's file (its name tells the slot, and so how loud osu! plays it) is turned down to in a tick's.</summary>
+    public static double TickLevel(string file)
+    {
+        string name = Path.GetFileNameWithoutExtension(file);
+        bool Is(string sound) => name.Contains(sound, StringComparison.OrdinalIgnoreCase);
+        var slot = Is("-hitwhistle") ? OsuHitsound.Whistle : Is("-hitfinish") ? OsuHitsound.Finish : Is("-hitclap") ? OsuHitsound.Clap : OsuHitsound.Normal;
+        return Math.Round(slot.Level() / OsuVolume.Tick * Math.Pow(10, TickDb / 20), 4);
+    }
 
     /// <summary>The files in a mapset, by name: with a sound in them, made there by the app and not changed since.</summary>
     public static HashSet<string> Old(ExportLedger ledger, string mapset)

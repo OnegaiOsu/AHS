@@ -1,18 +1,19 @@
+using HSAssist.Core.Audio;
 using HSAssist.Core.Automation;
 using HSAssist.Core.Drums;
 using HSAssist.Core.Refinement;
 using HSAssist.Osu;
 using HSAssist.Plugins;
-using Mapping_Tools.Core.Audio;
 
 namespace HSAssist.Server.Playback;
 
 /// <summary>
 /// Turns the project into the arrangement the plug-in host plays. What a hit sounds like follows the osu! export,
 /// which is the reference: its sample cut to its box (2 ms fade at a cut end), pitched, through the lane's devices,
-/// then its pan and its volume (the automation on osu!'s volume curve; a drum hit has no velocity). The lane's
-/// group and Main follow on the sum, as in a DAW (the export runs their devices on each sound by itself). The devices'
-/// automated parameters go along as curves: they move all the time, not only where a hit starts.
+/// then its pan and its volume (the automation in a straight line, as osu! plays its volume lines; a drum hit has no velocity). The
+/// lane's group and Main follow on the sum, as in a DAW (the export runs their devices on each sound by itself), and the level osu!
+/// plays the lane's slot at (<see cref="OsuVolume"/>). The devices' automated parameters go along as curves: they move all the
+/// time, not only where a hit starts.
 /// </summary>
 internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rate, ChainFile chains, AutomationFile automation)
 {
@@ -32,8 +33,10 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     public sealed record MissingNote(string Lane, double? Time, string File);
     /// <summary>The notes missing (the instrument's own pitch plays until they are there).</summary>
     public List<MissingNote> MissingNotes { get; } = [];
-    /// <summary>The project's own hitnormal, when it plays: then what sounds is noted for <see cref="Fill"/>.</summary>
+    /// <summary>What plays where no hitnormal is heard: the project's own one, or else the one of the player's skin at a time. With either, what sounds is noted for <see cref="Fill"/>.</summary>
     private DefaultHitnormal? _own;
+    private Func<double, string?>? _skin;
+    private bool Fills => _own is not null || _skin is not null;
     private readonly List<(double Time, int Lane, float Level)> _sounds = [];
     /// <summary>Moments that have a hitnormal nobody can switch off here.</summary>
     private readonly List<double> _taken = [];
@@ -65,7 +68,11 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         var hits = new List<LiveHit>();
         var stems = new List<LiveTrack>();
         string? song = null;
-        _own = Solo is null && mix.Mode != "original" && OsuEndpoints.HitnormalOf(p, settings) is { } own && Exists(own.Path) ? own : null;
+        if (Solo is null && mix.Mode != "original")
+        {
+            _own = OsuEndpoints.HitnormalOf(p, settings) is { } own && Exists(own.Path) ? own : null;
+            if (_own is null) _skin = SkinHitnormals.Of(p, settings);
+        }
         if (Solo is null)
         {
             song = mix.Mode == "pattern" ? null : LiveAudioCache.Song(p, mix.Mode == "replaced" ? "nodrums" : "song", rate);
@@ -79,22 +86,14 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         var buses = _groups.Select(g => new LiveGroup(g.Key, [.. chains.Of(g.Key).Devices.Where(LaneChain.Installed).Select(Live)], Curves(g.Key, chains.Of(g.Key))))
             .Where(b => b.Devices.Count > 0 || lanes.Any(l => l.Group == b.Id)).ToList();
         return new LiveArrangement(song, stems, lanes, hits, [.. p.Grid.BeatTimes], p.Grid.BeatsPerBar, p.Mix.DurationSeconds, buses,
-                                   new LiveGroup(MainTrack.Id, Solo is null ? [.. _main.Devices.Where(LaneChain.Installed).Select(Live)] : [], Solo is null ? Curves(MainTrack.Id, _main) : null), Settings: Settings, Fill: Fill(lanes, settings));
+                                   new LiveGroup(MainTrack.Id, Solo is null ? [.. _main.Devices.Where(LaneChain.Installed).Select(Live)] : [], Solo is null ? Curves(MainTrack.Id, _main) : null), Settings: Settings, Fill: Fill(lanes, settings),
+                                   Level: Solo is null ? (float)OsuVolume.Normal : 1);
     }
 
-    /// <summary>The moments (as the export groups them) and what sounds there, for the project's own hitnormal under those without one.</summary>
+    /// <summary>The moments (as the export groups them) and what sounds there, for the hitnormal under those without one.</summary>
     private LiveFill? Fill(List<LiveLane> lanes, OsuEndpoints.OsuSettings settings)
     {
-        if (_own is not { } own || _sounds.Count == 0) return null;
-        string sample;
-        int cut;
-        try
-        {
-            sample = Decoded(own.Path, 1);
-            cut = settings.TrimLatePeaks ? LiveAudioCache.LateCut(sample, 0, 0) : 0;
-        }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or FormatException
-                                   or System.Runtime.InteropServices.COMException) { return null; }
+        if (!Fills || _sounds.Count == 0) return null;
         const double together = 0.015;
         var moments = new List<(double Time, Dictionary<int, float> Lanes)>();
         foreach (var (time, lane, level) in _sounds.OrderBy(s => s.Time))
@@ -104,11 +103,35 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             there[lane] = Math.Max(level, there.GetValueOrDefault(lane));
         }
         moments.RemoveAll(m => _taken.Any(t => t >= m.Time - 1e-9 && t - m.Time <= together + 1e-9));
+        var sounds = new List<LiveFillSound>();
+        var known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        int SoundAt(double time)
+        {
+            if ((_own is not null ? _own.Path : _skin!(time)) is not { } file) return -1;
+            if (known.TryGetValue(file, out int at)) return at;
+            try
+            {
+                string sample = Decoded(file, 1);
+                // The export writes the project's one like its other files; the skin's plays as it is.
+                int cut = _own is not null && settings.TrimLatePeaks ? LiveAudioCache.LateCut(sample, 0, 0) : 0;
+                sounds.Add(new(sample, cut, cut > 0 ? Math.Max(1, rate / 2000) : 0));
+                return known[file] = sounds.Count - 1;
+            }
+            // A skin's silent one can be a file without anything in it.
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or FormatException
+                                       or System.Runtime.InteropServices.COMException) { return known[file] = -1; }
+        }
+        var filled = moments.Select(m => (m.Time, m.Lanes, Sound: SoundAt(m.Time))).Where(m => m.Sound >= 0).ToList();
+        if (filled.Count == 0) return null;
         int[] Those(Func<LiveLane, bool> which) => [.. lanes.Select((l, at) => (l, at)).Where(x => which(x.l)).Select(x => x.at)];
-        return new(sample, cut, cut > 0 ? Math.Max(1, rate / 2000) : 0, (float)own.At(underSynths: false), own.UnderSynths ? (float)own.At(underSynths: true) : 0,
+        float Level(double level) => (float)(level * OsuVolume.Normal);
+        return new([.. sounds], _own is null, Level(_own?.At(underSynths: false) ?? 1), _own is { UnderSynths: true } own ? Level(own.At(underSynths: true)) : 0,
             Those(l => OsuEndpoints.SlotFor(p, settings, l.Id).Sound == OsuHitsound.Normal), Those(l => TrackOrder.IsMidi(l.Id)),
-            [.. moments.Select(m => m.Time)], [.. moments.Select(m => m.Lanes.Keys.ToArray())], [.. moments.Select(m => m.Lanes.Values.ToArray())]);
+            [.. filled.Select(m => m.Time)], [.. filled.Select(m => m.Sound)], [.. filled.Select(m => m.Lanes.Keys.ToArray())], [.. filled.Select(m => m.Lanes.Values.ToArray())]);
     }
+
+    /// <summary>What osu! plays a lane's slot at against a hitnormal. A frozen track's audio is without it: it comes when that plays.</summary>
+    private float SlotLevel(OsuEndpoints.OsuSettings settings, string lane) => Solo is null ? (float)OsuEndpoints.SlotLevel(p, settings, lane) : 1;
 
     private static LiveDevice Live(ChainDevice d) => new(d.Id, d.Path, d.ClassId, d.State, d.Bypass);
 
@@ -134,9 +157,8 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         return curves.Count > 0 ? curves : null;
     }
 
-    /// <summary>A hit's level: the lane's and Main's volume automation, on osu!'s volume curve (as the export's green lines carry it).</summary>
-    internal static float Amplitude(double laneVolume, double mainVolume) =>
-        (float)AudioVolume.ToAmplitude(Math.Clamp(laneVolume / 100 * mainVolume / 100, 0, 1));
+    /// <summary>A hit's level: the lane's and Main's volume automation (as the export's green lines carry it).</summary>
+    internal static float Amplitude(double laneVolume, double mainVolume) => (float)Math.Clamp(laneVolume / 100 * mainVolume / 100, 0, 1);
 
     private void Drums(List<LiveLane> lanes, List<LiveHit> hits, Dictionary<string, SampleTrim> clips, OsuEndpoints.OsuSettings settings)
     {
@@ -147,7 +169,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             known.TryAdd(id, lane);
             lanes.Add(new LiveLane(id, [.. lane.Chain.Devices.Where(LaneChain.Installed).Select(Live)],
                                    lane.Chain.Instrument is { } i && LaneChain.Installed(i) ? Live(i) : null, lane.Chain.Note, lane.Chain.LengthSeconds, lane.Bus,
-                                   Curves: Curves(id, lane.Chain)));
+                                   Curves: Curves(id, lane.Chain), Level: SlotLevel(settings, id)));
         }
         if (mix.Mode == "original") return;
         var laneFiles = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
@@ -175,7 +197,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             {
                 hits.Add(new(time, lane.Index, sample, start, end, voiceL * level, voiceR * level, step, (float)(lane.Instrument ? lane.Chain.Velocity : 1),
                              PostGain: post, PanL: panL, PanR: panR, FadeIn: fadeIn, FadeOut: fadeOut));
-                if (_own is not null) _sounds.Add((time, lane.Index, volume));
+                if (Fills) _sounds.Add((time, lane.Index, volume));
             }
 
             IReadOnlyList<string> files;
@@ -254,12 +276,12 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             if (track.Frozen && Solo is null)
             {
                 string frozen = MidiTracks.FrozenPath(p, track.Id), old = MidiTracks.OldFrozenPath(p, track.Id);
-                if (File.Exists(frozen)) { Frozen(track, frozen, lanes, hits); continue; }
+                if (File.Exists(frozen)) { Frozen(track, frozen, lanes, hits, settings); continue; }
                 // Frozen before its fader, group and Main stayed live: that audio has Main in it, so it joins after Main.
                 if (File.Exists(old))
                 {
                     stems.Add(new LiveTrack($"frozen:{track.Id}", Decoded(old, 1)));
-                    if (_own is not null && !track.Muted && OsuEndpoints.SlotFor(p, settings, track.Lane).Sound == OsuHitsound.Normal) _taken.AddRange(MidiTracks.Played(track).Select(n => n.Time));
+                    if (Fills && !track.Muted && OsuEndpoints.SlotFor(p, settings, track.Lane).Sound == OsuHitsound.Normal) _taken.AddRange(MidiTracks.Played(track).Select(n => n.Time));
                     continue;
                 }
                 // Its audio is gone: the instrument plays.
@@ -269,7 +291,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             List<LiveDevice> devices = [.. lane.Chain.Devices.Where(LaneChain.Installed).Select(Live)];
             // Without an instrument nothing plays there, but its devices are playback's all the same, as a lane's without a hit.
             if (instrument is null && (devices.Count == 0 || Solo is not null)) continue;
-            lanes.Add(new LiveLane(track.Lane, devices, instrument, Group: lane.Bus, Curves: Curves(track.Lane, lane.Chain)));
+            lanes.Add(new LiveLane(track.Lane, devices, instrument, Group: lane.Bus, Curves: Curves(track.Lane, lane.Chain), Level: SlotLevel(settings, track.Lane)));
             if (instrument is null || track.Muted) continue;
             foreach (var n in MidiTracks.Played(track))
             {
@@ -280,7 +302,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
                 int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
                 hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, (float)n.Velocity, pitch, n.Length,
                              PostGain: Amplitude(own.Volume, Solo is null ? main.Volume : 100), PanL: left, PanR: right));
-                if (_own is not null) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume)));
+                if (Fills) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume)));
             }
         }
     }
@@ -289,19 +311,19 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     /// A frozen track: its audio on its lane, so its fader, its group's devices and Main work on it as on the instrument.
     /// Main's volume and pan automation still follow its notes.
     /// </summary>
-    private void Frozen(MidiTrack track, string file, List<LiveLane> lanes, List<LiveHit> hits)
+    private void Frozen(MidiTrack track, string file, List<LiveLane> lanes, List<LiveHit> hits, OsuEndpoints.OsuSettings settings)
     {
         var lane = Describe(track.Lane, lanes.Count);
-        lanes.Add(new LiveLane(track.Lane, [], Group: lane.Bus, Audio: track.Muted ? null : Decoded(file, 1)));
+        lanes.Add(new LiveLane(track.Lane, [], Group: lane.Bus, Audio: track.Muted ? null : Decoded(file, 1), Level: SlotLevel(settings, track.Lane)));
         bool moves = automation.Lanes.ContainsKey(MainTrack.Id) || automation.Pans.ContainsKey(MainTrack.Id);
-        if (track.Muted || !moves && _own is null) return;
+        if (track.Muted || !moves && !Fills) return;
         foreach (var n in MidiTracks.Played(track))
         {
             AutomationValues own = automation.At(track.Lane, n.Time), main = automation.At(MainTrack.Id, n.Time);
-            if (_own is not null) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume)));
+            if (Fills) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume)));
             if (!moves) continue;
             var (left, right) = HSAssist.Core.Audio.PanLaw.Gains(main.Pan);
-            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, PostGain: Amplitude(own.Volume, main.Volume) / Amplitude(own.Volume, 100), PanL: left, PanR: right));
+            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, PostGain: Amplitude(100, main.Volume), PanL: left, PanR: right));
         }
     }
 

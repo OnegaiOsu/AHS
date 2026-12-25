@@ -82,11 +82,12 @@ public sealed class BusSumsTests : IDisposable
 
     private static List<OsuLayer> At(List<OsuLayer> layers, double ms) => [.. layers.Where(l => l.TimesMs.Any(t => Math.Abs(t - ms) < 1))];
 
-    /// <summary>What osu! plays at a time: the files there, at their volumes.</summary>
+    /// <summary>What osu! plays at a time, against a hitnormal at 100 %: the files there, at their volumes and their slots' levels.</summary>
     private static AudioBuffer Heard(List<OsuLayer> layers, double ms) =>
-        BusSums.Mix([.. At(layers, ms).Select(l => (AudioFile.Read(l.SamplePath), AudioVolume.ToAmplitude(l.Volume), 0.0))]);
+        BusSums.Mix([.. At(layers, ms).Select(l => (AudioFile.Read(l.SamplePath), l.Volume * l.Hitsound.Level() / OsuVolume.Normal, 0.0))]);
 
-    private AudioBuffer Sum(double kick, double hat) => BusSums.Mix([(AudioFile.Read(_kick), kick, 0), (AudioFile.Read(_hat), hat, 0)]);
+    /// <summary>The two sounds together, the hat with what osu! plays its slot, a whistle or a clap, at.</summary>
+    private AudioBuffer Sum(double kick, double hat) => BusSums.Mix([(AudioFile.Read(_kick), kick, 0), (AudioFile.Read(_hat), hat * OsuVolume.Clap / OsuVolume.Normal, 0)]);
 
     [Fact]
     public void Sounds_that_Mains_limiter_meets_together_become_one_file_and_the_others_stay_as_they_were()

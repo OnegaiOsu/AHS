@@ -867,7 +867,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             var values = f.At(lane, t);
             return parameter == AutomationParameter.Volume
-                ? DragBox.DbOf(_studio.LevelOf(lane)) + 20 * Math.Log10(0.995 * Math.Pow(values.Volume / 100, 1.5) + 0.005)
+                ? DragBox.DbOf(_studio.LevelOf(lane)) + 20 * Math.Log10(values.Volume / 100)
                 : values.Pan * 50;
         });
     }

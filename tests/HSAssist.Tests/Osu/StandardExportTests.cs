@@ -184,7 +184,7 @@ public sealed class StandardExportTests : IDisposable
     {
         var map = OsuFiles.Decode(File.ReadAllText(export.BeatmapPath)).Beatmap!;
         string file = Path.Combine(Path.GetDirectoryName(export.BeatmapPath)!, Played(export)[time][0] + ".wav");
-        return File.Exists(file) ? AudioFile.Read(file).Channels[0].Max(Math.Abs) * AudioVolume.ToAmplitude(map.BeatmapTiming.GetTimingPointAtTime(time + 5).Volume / 100) : 0;
+        return File.Exists(file) ? AudioFile.Read(file).Channels[0].Max(Math.Abs) * (map.BeatmapTiming.GetTimingPointAtTime(time + 5).Volume / 100) : 0;
     }
 
     private static void Near(double expected, double heard, double db = 0.2) =>
@@ -215,8 +215,8 @@ public sealed class StandardExportTests : IDisposable
         Near(0.8, HitnormalAt(export, 1500));                               // the kick's, nothing added
         Assert.All([2000, 2500, 3000], time => Assert.StartsWith("soft-hitnormal", played[time][0]));      // of the map's set
         Near(0.6 * level, HitnormalAt(export, 2000));
-        Near(0.6 * level * AudioVolume.ToAmplitude(0.5), HitnormalAt(export, 2500));
-        Near(0.6 * level * AudioVolume.ToAmplitude(0.02), HitnormalAt(export, 3000), 0.3);
+        Near(0.6 * level * 0.5, HitnormalAt(export, 2500));
+        Near(0.6 * level * 0.02, HitnormalAt(export, 3000), 0.3);
         Assert.Equal(played[2000][0], played[2500][0]);                     // the line carries the volume: one file for both
         Assert.Equal([.. new[] { played[2000][0], played[3000][0] }.Order()], export.Defaults.Order());
         Assert.Empty(export.OnlySynths);
@@ -235,7 +235,7 @@ public sealed class StandardExportTests : IDisposable
         foreach (double db in new[] { 0.0, 2, 3, 4, 6 })
         {
             double loudest = Math.Pow(10, db / 20);
-            var layers = new[] { new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Whistle, synth, [1000]) { Volume = AudioVolume.FromAmplitude(loudest), Synth = true } };
+            var layers = new[] { new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Whistle, synth, [1000]) { Volume = loudest, Synth = true } };
             var export = StandardExport.Run(layers, Options(Path.Combine(_folder, $"over{db}")) with { SchemaPath = null, DefaultHitnormal = new(own, 0.5) });
             Assert.Empty(export.Warnings);
             Near(0.3 * LineBoost.Line(loudest), HitnormalAt(export, 1000));
@@ -313,7 +313,7 @@ public sealed class StandardExportTests : IDisposable
         // The hat at 0 dB; the synth (peaking at 0.2) at +6 dB alone, then at +6 dB with the hat, then +4 dB alone.
         string synth = Path.Combine(_folder, "synth.wav");
         AudioFile.WriteWav(synth, Burst(44100, 2, 300, 0.2f));
-        double plus6 = AudioVolume.FromAmplitude(Math.Pow(1.4125375446227544, 2)), plus4 = AudioVolume.FromAmplitude(Math.Pow(10, 4 / 20.0));
+        double plus6 = Math.Pow(1.4125375446227544, 2), plus4 = Math.Pow(10, 4 / 20.0);
         var layers = new[]
         {
             new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Whistle, synth, [1000, 1500]) { Priority = 0, Volume = plus6 },
@@ -329,7 +329,7 @@ public sealed class StandardExportTests : IDisposable
         {
             var line = lines.Last(l => l.Time <= time);
             string file = Path.Combine(output, $"drum-{slot}{(line.Index == 1 ? "" : line.Index.ToString())}.wav");
-            return AudioFile.Read(file).Channels[0].Max(Math.Abs) * AudioVolume.ToAmplitude(line.Volume / 100.0);
+            return AudioFile.Read(file).Channels[0].Max(Math.Abs) * (line.Volume / 100.0);
         }
         static void Same(double expected, double heard) => Assert.InRange(20 * Math.Log10(heard / expected), -0.15, 0.15);
         Same(0.5, Heard(500, "hitfinish"));
@@ -340,7 +340,7 @@ public sealed class StandardExportTests : IDisposable
         Assert.Equal(StandardExport.Estimate(layers).SampleFiles, result.SampleFiles.Count);
 
         // Up so far that the file is over full scale: limited, and said so.
-        var tooLoud = StandardExport.Run([new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1000]) { Volume = AudioVolume.FromAmplitude(4) }],
+        var tooLoud = StandardExport.Run([new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1000]) { Volume = 4 }],
                                          Options(Path.Combine(_folder, "too-loud")) with { SchemaPath = null });
         Assert.Contains(tooLoud.Warnings, w => w.Contains("over full scale"));
         Assert.InRange(AudioFile.Read(Path.Combine(_folder, "too-loud", tooLoud.SampleFiles[0])).Channels[0].Max(Math.Abs), 0.8, 1);
@@ -377,7 +377,7 @@ public sealed class StandardExportTests : IDisposable
             Assert.Equal(2, reader.WaveFormat.Channels);
         }
         float peak = AudioFile.Read(Path.Combine(output, "normal-hitclap.wav")).Channels[0].Max(Math.Abs);
-        Assert.Equal(0.5 * AudioVolume.ToAmplitude(0.5), peak, 3);
+        Assert.Equal(0.5 * 0.5, peak, 3);
 
         var check = ExportCheck.Run(result, layers);
         Assert.Equal(5, check.Hits);
@@ -492,15 +492,21 @@ public sealed class StandardExportTests : IDisposable
             string folder = Path.Combine(_folder, $"level{volume * 100:0}");
             StandardExport.Run([layers[0], layers[1] with { Volume = volume }], Options(folder) with { LevelStepDb = 1, SchemaPath = null });
             float heard = AudioFile.Read(Path.Combine(folder, "normal-hitclap.wav")).Channels[0].Max(Math.Abs);
-            Assert.InRange(20 * Math.Log10(heard / whole / AudioVolume.ToAmplitude(volume)), -0.55, 0.55);
+            Assert.InRange(20 * Math.Log10(heard / whole / volume), -0.55, 0.55);
         }
-        // A moment below osu!'s 5 % floor: the green line stays at 5 % and the file carries the rest.
+        // A moment under osu!'s quietest line, 8 %: the green line stays there and the file carries the rest.
         var quiet = new[] { new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Volume = 0.02 } };
         var low = StandardExport.Run(quiet, Options(Path.Combine(_folder, "low")) with { SchemaPath = null });
         var timing = File.ReadLines(low.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).ToList();
-        Assert.All(timing, l => Assert.Equal("5", l.Split(',')[5]));
+        Assert.All(timing, l => Assert.Equal("8", l.Split(',')[5]));
         float peak = AudioFile.Read(Path.Combine(_folder, "low", "drum-hitnormal.wav")).Channels[0].Max(Math.Abs);
-        Assert.True(peak < 0.8f * 0.7f, $"the file should carry the cut below 5 % (peak {peak})");
+        Near(0.8 * 0.02, peak * 0.08, 0.05);
+        // Whole steps go into the files and the lines have the rest, so a curve down there makes few of them.
+        double[] volumes = [0.078, 0.07, 0.065, 0.06, 0.055, 0.05, 0.045, 0.041];
+        var curve = StandardExport.Run([.. volumes.Select((v, i) => new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000 + 500 * i]) { Volume = v })],
+                                       Options(Path.Combine(_folder, "curve")) with { SchemaPath = null });
+        Assert.Equal(2, curve.SampleFiles.Count);
+        for (int i = 0; i < volumes.Length; i++) Near(0.8 * volumes[i], HitnormalAt(curve, 1000 + 500 * i), 0.6);       // a line is a whole percent
     }
 
     [Fact]
@@ -511,7 +517,7 @@ public sealed class StandardExportTests : IDisposable
         Directory.CreateDirectory(renders);
         string loud = Path.Combine(renders, "loud.wav");
         AudioFile.WriteWav(loud, new AudioBuffer(44100, [Enumerable.Range(0, 4410).Select(i => (float)(1.4 * Math.Cos(i * 0.05) * Math.Exp(-i / 900.0))).ToArray()]));
-        double half = AudioVolume.FromAmplitude(0.5);
+        double half = 0.5;
         var layer = new OsuLayer("loud", OsuSampleSet.Drum, OsuHitsound.Normal, loud, [1000]);
         var options = Options(Path.Combine(_folder, "room")) with { SchemaPath = null, RenderFolder = renders };
         var result = StandardExport.Run([layer with { Volume = half }], options);
@@ -519,7 +525,7 @@ public sealed class StandardExportTests : IDisposable
         double line = double.Parse(File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).Last().Split(',')[5], System.Globalization.CultureInfo.InvariantCulture) / 100;
         float peak = AudioFile.Read(Path.Combine(_folder, "room", "drum-hitnormal.wav")).Channels[0].Max(Math.Abs);
         Assert.InRange(peak, 0.9, 1);
-        Assert.Equal(0.7, peak * AudioVolume.ToAmplitude(line), 1);
+        Assert.Equal(0.7, peak * line, 1);
         // At full volume there is no room left: held under the ceiling, and said.
         var full = StandardExport.Run([layer], options with { OutputFolder = Path.Combine(_folder, "full") });
         Assert.Contains(full.Warnings, w => w.Contains("over full scale"));

@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using HSAssist.Core.Audio;
-using Mapping_Tools.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.BeatmapHelper.BeatDivisors;
 using Mapping_Tools.Core.HitsoundStuff;
@@ -338,8 +337,6 @@ public static class MapsetApply
 
         // Asked once for each hit that finds a slider tick instead of an object.
         int onTicks = 0;
-        double quieter = AudioVolume.FromAmplitude(Math.Pow(10, SliderSounds.TickDb / 20));
-        SampleGeneratingArgs Quieter(string file) => new(file) { Volume = quieter };
         HitsoundSampleAssignment? Assign(HitsoundSampleAssignmentRequest request)
         {
             var sources = new List<SampleGeneratingArgs>();
@@ -349,8 +346,8 @@ public static class MapsetApply
                 if (export.Defaults.Contains(Path.GetFileNameWithoutExtension(filename))) continue;
                 string file = Path.IsPathRooted(filename) ? filename : Path.Combine(hitsoundFolder, filename);
                 string key = Path.Combine(Path.GetDirectoryName(file) ?? hitsoundFolder, Path.GetFileNameWithoutExtension(file));
-                if (sourceSamples.TryGetValue(key, out string? canonical)) sources.Add(Quieter(canonical));
-                else if (File.Exists(file)) sources.Add(Quieter(file));
+                if (sourceSamples.TryGetValue(key, out string? canonical) || File.Exists(file))
+                    sources.Add(new(canonical ?? file) { Volume = SliderSounds.TickLevel(filename) });
             }
             if (sources.Count == 0) return null;
             onTicks++;
@@ -619,7 +616,7 @@ public static class MapsetApply
             warnings.Add(new("F3", $"The mapset has its own difficulty called {PreviewExport.DefaultDifficultyName}, so the preview is not written. Rename yours to get one"));
 
         if (check.LowVolumeObjects > 0)
-            warnings.Add(new("H3", $"{check.LowVolumeObjects} hitsound objects have a green-line volume of 5 % or less, which osu! barely plays"));
+            warnings.Add(new("H3", $"{check.LowVolumeObjects} hitsound objects are on a volume line under {OsuVolume.Floor * 100:0} %. osu! plays them as if it were {OsuVolume.Floor * 100:0} %, louder than they are set"));
 
         foreach (var d in difficulties)
         {
