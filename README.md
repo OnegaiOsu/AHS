@@ -4,6 +4,8 @@ AHS is a Windows app for hitsounding osu! maps. It started as a way to make hits
 
 **Shoutout to the goat [OliBomby](https://github.com/OliBomby).** AHS reads, writes and exports osu! hitsounds with the core library of [Mapping Tools](https://github.com/OliBomby/Mapping_Tools).
 
+If you need any help using the app, or just want to talk, message me on [my osu! profile](https://osu.ppy.sh/users/11849100).
+
 <img src="readme-images/main-window.png" alt="The AHS main window with a hitsounded song open, showing the plug-in browser, the lanes and a MIDI clip" width="830">
 
 *A hitsounded song in AHS: the browser on the left, the lanes in the middle and a MIDI clip below.*
