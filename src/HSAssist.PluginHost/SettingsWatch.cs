@@ -184,7 +184,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         _left = false;
         if (Ask(_turned) is not { } now) { Again(); return; }
-        if (!_turned && !PluginState.Same(_known!, now))
+        // Very large ones are asked for once: they cannot be looked into for what moves by itself.
+        if (!_turned && !StateStore.IsKept(now) && !PluginState.Same(_known!, now))
         {
             // It said nothing of a value. What is another in two answers one after the other, or was with nothing done, changes by itself.
             if (Ask(surely: false) is not { } next) { Again(); return; }

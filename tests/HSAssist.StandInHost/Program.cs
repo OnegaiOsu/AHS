@@ -17,6 +17,7 @@ pipe.Connect(10_000);
 var utf8 = new UTF8Encoding(false);
 using var reader = new StreamReader(pipe, utf8);
 using var writer = new StreamWriter(pipe, utf8) { AutoFlush = true, NewLine = "\n" };
+if (Array.IndexOf(args, "--states") is >= 0 and var states) StateStore.Folder = args[states + 1];
 int place = Array.IndexOf(args, "--record");
 var record = place >= 0 ? HostRecord.Create(args[place + 1]) : HostRecord.InMemory();
 var recorded = new Dictionary<string, int>();
@@ -98,6 +99,12 @@ object? Do(string op, JsonNode? sent)
         case Ops.LiveLoad:
             held = ArrangementDelta.Resolve(held, revision, Of<LiveArrangement>());
             Record();
+            // It goes down as it is loaded a second time.
+            foreach (var (_, d) in Devices().Where(x => Path.GetFileName(x.Device.Path).StartsWith("Heavy", StringComparison.Ordinal)))
+            {
+                if (File.Exists(d.Path + ".loaded")) Environment.Exit(6);
+                File.WriteAllText(d.Path + ".loaded", "");
+            }
             if (held.Settings > 0) Log($"settings {held.Settings}");
             var holds = Holds().ToList();
             Log($"load {string.Join(' ', holds.Select(h => h.Text))}|{(held.Song is null ? "no song" : "song")}", holds.Select(h => h.Path).FirstOrDefault());
@@ -111,6 +118,7 @@ object? Do(string op, JsonNode? sent)
             (from, since, speed) = (Place(), Stopwatch.GetTimestamp(), goes);
             Log($"speed {speed.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
             return null;
+        case "lengthOf": return StateStore.Bytes(Of<StateBlob>().State).Length;
         case Ops.LiveRelease: Log("release"); return null;
         case Ops.LiveState: return new LiveState(true, playing, Place(), 0, 0, 8000, 0, 0, "stand-in", null, false, []);
         case Ops.OpenEditor:

@@ -15,6 +15,8 @@ public static class PluginState
     {
         if (a == b) return true;
         if (a.Length == 0 || b.Length == 0) return false;
+        // Very large ones have a name of their content, and are not unpacked to look for more.
+        if (StateStore.IsKept(a) || StateStore.IsKept(b)) return false;
         try
         {
             var (one, two) = (Parts(Convert.FromBase64String(a)), Parts(Convert.FromBase64String(b)));
@@ -36,7 +38,7 @@ public static class PluginState
     {
         var places = new HashSet<string>(StringComparer.Ordinal);
         if (a == b) return places;
-        if (a.Length == 0 || b.Length == 0) return null;
+        if (a.Length == 0 || b.Length == 0 || StateStore.IsKept(a) || StateStore.IsKept(b)) return null;
         byte[] all, other;
         try { (all, other) = (Convert.FromBase64String(a), Convert.FromBase64String(b)); }
         catch (FormatException) { return null; }
@@ -57,6 +59,7 @@ public static class PluginState
     public static bool IsEmpty(string state, bool whole = false)
     {
         if (state.Length == 0) return true;
+        if (StateStore.IsKept(state)) return false;
         Span<byte> head = stackalloc byte[18];
         int length = Math.Min(state.Length, 24);
         return Convert.TryFromBase64Chars(state.AsSpan(0, length), head, out int read) && read >= 12 && head.StartsWith("V3ST"u8)

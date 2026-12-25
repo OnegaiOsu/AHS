@@ -1,14 +1,15 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace HSAssist.Plugins;
 
 /// <summary>
 /// One plug-in on a lane: which plug-in (module path and class), its saved state (base64, as the
-/// plug-in saves it) and whether it is bypassed. <see cref="Id"/> is the device's own, stable id.
+/// plug-in saves it; very large ones are a name, <see cref="StateStore"/>) and whether it is bypassed. <see cref="Id"/> is the device's own, stable id.
 /// </summary>
-public sealed record ChainDevice(string Id, string Path, string ClassId, string Name, string Vendor, string State, bool Bypass = false);
+public sealed record ChainDevice(string Id, string Path, string ClassId, string Name, string Vendor, [property: JsonConverter(typeof(StateStore.InFile))] string State, bool Bypass = false);
 
 /// <summary>
 /// A lane's devices in order: the lane's sample goes through each one before it is exported.
@@ -82,7 +83,7 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     // A state is up to megabytes of text and names every sound it makes: hashed once, for as long as the string lives.
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<string, string> Digests = new();
     /// <summary>A device's saved state as a short name.</summary>
-    public static string StateDigest(string state) => Digests.GetValue(state, static s => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))));
+    public static string StateDigest(string state) => StateStore.IsKept(state) ? StateStore.DigestOf(state) : Digests.GetValue(state, static s => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(s))));
 
     public const string DefaultName = "chains.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
@@ -95,7 +96,7 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     public static ChainFile Load(string path)
     {
         if (!Exists(path)) return Empty();
-        var file = JsonSerializer.Deserialize<ChainFile>(ReadText(path), Json) ?? throw new JsonException("The file holds nothing.");
+        var file = JsonSerializer.Deserialize<ChainFile>(Text(ReadFile(path)), Json) ?? throw new JsonException("The file holds nothing.");
         return new ChainFile(new Dictionary<string, LaneChain>(file.Lanes ?? [], StringComparer.OrdinalIgnoreCase));
     }
 
@@ -106,12 +107,15 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
         lock (SaveTurn) return File.Exists(path);
     }
 
-    /// <summary>The file's text, waited for when it is being replaced this very moment.</summary>
-    private static string ReadText(string path)
+    /// <summary>Without the mark some editors put before UTF-8.</summary>
+    private static ReadOnlySpan<byte> Text(byte[] file) => file.AsSpan().StartsWith("\uFEFF"u8) ? file.AsSpan(3) : file;
+
+    /// <summary>The file, waited for when it is being replaced this very moment.</summary>
+    private static byte[] ReadFile(string path)
     {
         for (int attempt = 0; ; attempt++)
         {
-            try { return File.ReadAllText(path); }
+            try { return File.ReadAllBytes(path); }
             catch (FileNotFoundException) when (attempt < 40 && Exists(path)) { /* there again */ }
             catch (Exception e) when (e is IOException and not FileNotFoundException or UnauthorizedAccessException && attempt < 40) { Thread.Sleep(Random.Shared.Next(1, 8)); }
         }
@@ -132,7 +136,8 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
         {
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                JsonSerializer.Serialize(file, this, Json);
+                // Straight to the file: through a stream of its own the serializer would hold very large settings in memory first.
+                using (var writer = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true })) JsonSerializer.Serialize(writer, this, Json);
                 file.Flush(flushToDisk: toDisk);
             }
             // Windows does not replace a file while it is open, not even for reading: many short looks for a free moment.

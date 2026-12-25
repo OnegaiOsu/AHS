@@ -47,14 +47,21 @@ internal sealed class LoadedPlugin : IDisposable
     /// <summary>Gives it saved settings.</summary>
     public void LoadState(string state)
     {
-        using (Trail.Record.Do(HostStep.SettingsIn, Number)) Plugin.LoadState(Convert.FromBase64String(state));
+        using (Trail.Record.Do(HostStep.SettingsIn, Number)) Plugin.LoadState(StateStore.Bytes(state));
+        if (StateStore.IsKept(state)) Tidy();
     }
 
     /// <summary>Its settings now.</summary>
     public string SaveState()
     {
-        using (Trail.Record.Do(HostStep.SettingsOut, Number)) return Convert.ToBase64String(Plugin.SaveState());
+        string state;
+        using (Trail.Record.Do(HostStep.SettingsOut, Number)) state = StateStore.Keep(Plugin.SaveState());
+        if (StateStore.IsKept(state)) Tidy();
+        return state;
     }
+
+    /// <summary>The copies made on the way are hundreds of megabytes, which .NET would leave lying about. In the background: playback goes on.</summary>
+    private static void Tidy() => GC.Collect(2, GCCollectionMode.Forced, blocking: false);
 
     /// <summary>One block of sound outside of playback.</summary>
     public void Render(ReadOnlySpan<float> input, Span<float> output, int frames)

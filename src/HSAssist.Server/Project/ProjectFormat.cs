@@ -128,7 +128,7 @@ public static class ProjectFormat
         string chains = Path.Combine(projectFolder, "chains.json");
         if (File.Exists(chains))
         {
-            try { using var doc = JsonDocument.Parse(File.ReadAllText(chains)); CollectPlugins(doc.RootElement, plugins); }
+            try { using var file = File.OpenRead(chains); using var doc = JsonDocument.Parse(file); CollectPlugins(doc.RootElement, plugins); }
             catch (JsonException) { /* see DamagedParts */ }
         }
         var missingPlugins = plugins.Where(p => !File.Exists(p) && !Directory.Exists(p)).ToList();

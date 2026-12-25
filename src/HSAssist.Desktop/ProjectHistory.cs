@@ -36,23 +36,27 @@ public sealed class ProjectHistory
 
     /// <summary>
     /// A file's text in pieces. A plug-in's saved state is one long line of chains.json (up to megabytes), and a step
-    /// that turns one knob changes one of them: the others are the same strings as in the step before, not copies.
+    /// that turns one knob changes one of them: the others are the same strings as in the step before, not copies. A very large one (a synth's
+    /// samples) is no string but a file of the app's own (<see cref="HistoryFiles"/>).
     /// </summary>
     internal sealed class FileText
     {
         private const int Long = 1024;
-        private readonly string[] _pieces;
+        /// <summary>Pieces from this length on are files.</summary>
+        internal const int Large = StateStore.Large;
+        /// <summary>Strings, and <see cref="HistoryFiles.Kept"/> for the large ones.</summary>
+        private readonly object[] _pieces;
 
-        private FileText(string[] pieces) => _pieces = pieces;
+        private FileText(object[] pieces) => _pieces = pieces;
 
         public static FileText Of(string text, FileText? earlier)
         {
-            var known = new HashSet<string>(earlier?._pieces ?? [], StringComparer.Ordinal);
-            var pieces = new List<string>();
+            var known = new HashSet<object>(earlier?._pieces ?? []);
+            var pieces = new List<object>();
             void Add(int from, int to)
             {
                 if (to <= from) return;
-                string piece = text[from..to];
+                object piece = to - from >= Large && HistoryFiles.Keep(text.AsSpan(from, to - from)) is { } kept ? kept : text[from..to];
                 pieces.Add(known.TryGetValue(piece, out var same) ? same : piece);
             }
             int start = 0, line = 0;
@@ -66,13 +70,19 @@ public sealed class ProjectHistory
             return new FileText([.. pieces]);
         }
 
-        public override string ToString() => string.Concat(_pieces);
+        public override string ToString() => string.Concat(_pieces.Select(p => p is HistoryFiles.Kept kept ? HistoryFiles.Text(kept) : (string)p));
 
-        public bool Same(FileText? other) => other is not null && _pieces.AsSpan().SequenceEqual(other._pieces);
+        public bool Same(FileText? other) => other is not null && _pieces.SequenceEqual(other._pieces);
 
         /// <summary>How many pieces are the very same strings as another's (the checks).</summary>
         internal int SharedWith(FileText other) => _pieces.Count(p => other._pieces.Any(o => ReferenceEquals(o, p)));
         internal int Pieces => _pieces.Length;
+        internal IEnumerable<HistoryFiles.Kept> Kept => _pieces.OfType<HistoryFiles.Kept>();
+
+        /// <summary>What it takes that the texts looked at before do not have, bytes: in memory, or on the disk for the large ones.</summary>
+        /// <param name="seen">The pieces of those; its own are added.</param>
+        internal long Adds(HashSet<object> seen) =>
+            _pieces.Where(seen.Add).Sum(p => p is HistoryFiles.Kept kept ? kept.Bytes : ((string)p).Length * 2L);
     }
 
     /// <summary>Something to undo (an edit not taken in yet counts), or to redo.</summary>
@@ -102,11 +112,13 @@ public sealed class ProjectHistory
     {
         if (_studio.Project is { } open) { open.BeforeEdit -= Commit; open.BeforeEdit += Commit; }
         _undo.Clear(); _redo.Clear();
+        _settled = null;
         _pending = false;
         _folder = _studio.Project?.OutDir;
         _stamps = _folder is null ? [] : Stamps(_folder);
         _settled = _folder is null ? null : Read(_folder, null, Files) ?? new State([]);
         _settledStamps = _stamps;
+        Limit();
     }
 
     /// <summary>Takes in an edit just made, at once (the watch would a moment later).</summary>
@@ -140,6 +152,7 @@ public sealed class ProjectHistory
                 {
                     _settledStamps = _stamps = Stamps(_folder);
                     _settled = Read(_folder, _settled, Files) ?? _settled;
+                    Limit();
                 }
             }
         }
@@ -174,6 +187,8 @@ public sealed class ProjectHistory
             if (folder != _folder || folder != _studio.Project?.OutDir) { ChainEndpoints.SetStates(folder, all); return; }
             foreach (var kept in all)
                 if (kept.ByApp) ChainEndpoints.SetStates(folder, [kept]); else KeepStep(folder, kept);
+            // Not each of them made a step.
+            Limit();
         }
     }
 
@@ -232,6 +247,8 @@ public sealed class ProjectHistory
         if (from.Count == 0 || _settled is null) return false;
         var target = from[^1];
         from.RemoveAt(from.Count - 1);
+        // Its files went (cleared away by hand): the project stays as it is.
+        if (target.Texts.Values.OfType<FileText>().SelectMany(t => t.Kept).Any(k => !HistoryFiles.Has(k))) return false;
         to.Add(_settled);
         Steps++;
         Write(_folder, target, _settled);
@@ -281,6 +298,24 @@ public sealed class ProjectHistory
         if (_undo.Count > Max) _undo.RemoveAt(0);
         _redo.Clear();
         _settled = now;
+        Limit();
+    }
+
+    /// <summary>All the steps together take no more than this, bytes: the oldest go, but the last one always stays.</summary>
+    internal static long MostBytes { get; set; } = 2L << 30;
+
+    private void Limit()
+    {
+        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        long Adds(State? state) => state?.Texts.Values.Sum(t => t?.Adds(seen) ?? 0) ?? 0;
+        long all = Adds(_settled) + _redo.Sum(Adds);
+        int keep = 0;
+        for (int i = _undo.Count - 1; i >= 0; i--, keep++)
+            if ((all += Adds(_undo[i])) > MostBytes && keep > 0) break;
+        if (keep < _undo.Count) _undo.RemoveRange(0, _undo.Count - keep);
+        // Files that belong to no step any more.
+        if (HistoryFiles.Any)
+            HistoryFiles.KeepOnly(_undo.Concat(_redo).Append(_settled).OfType<State>().SelectMany(s => s.Texts.Values).OfType<FileText>().SelectMany(t => t.Kept));
     }
 
     /// <summary>The files' texts: those in <paramref name="changed"/> read now, the rest the earlier step's own. Null when one could not be read yet.</summary>

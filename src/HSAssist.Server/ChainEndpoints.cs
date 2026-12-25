@@ -22,7 +22,13 @@ public static class ChainEndpoints
     private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(Load, version: ChainFile.Saves);
 
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
-    public static ChainFile Read(ProjectSession p) => Files.Get(PathOf(p));
+    public static ChainFile Read(ProjectSession p)
+    {
+        var chains = Files.Get(PathOf(p));
+        // Very large settings that were cleared away meanwhile are in the project's file: reading it puts them back.
+        if (chains.Lanes.Values.Any(c => c.Devices.Any(d => !StateStore.Has(d.State)) || c.Instrument is { } i && !StateStore.Has(i.State))) Load(p);
+        return chains;
+    }
     /// <summary>How renders end, and the rate plug-ins run at: the one playback last ran at.</summary>
     public static RenderRules Rules()
     {
