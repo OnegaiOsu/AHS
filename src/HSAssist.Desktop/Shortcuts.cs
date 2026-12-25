@@ -26,6 +26,7 @@ public static class Shortcuts
             E("Home", "Back to the start", "case Key.Home when _studio.Project is not null"),
             E("Esc", "Clear the selection; with none, stop playing", "case Key.Escape when _studio.Project is not null && _studio.PlayingOrStarting", "case Avalonia.Input.Key.Escape: Editing.Select(null, null)"),
             E("O", "Metronome on or off", "case Key.O when !ctrl && _studio.Project is not null"),
+            E("T", "Play slower at the song's own pitch, or at full speed again (the speed is picked beside the tempo, down to 50 %)", "case Key.T when e.KeyModifiers == KeyModifiers.None && _studio.Project is not null"),
             E("F", "Follow the playhead", "case Avalonia.Input.Key.F when !ctrl"),
             E("Ctrl+L", "Loop the selection (with none: loop on or off)", "case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection"),
             E("Ctrl+Shift+L", "Select what the loop brace holds", "case Avalonia.Input.Key.L when ctrl && shift"),

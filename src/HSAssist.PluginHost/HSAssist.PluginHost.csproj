@@ -19,6 +19,8 @@
     <Compile Include="..\HSAssist.Core\Audio\PanLaw.cs" Link="Live\PanLaw.cs" />
     <Compile Include="..\HSAssist.Core\Audio\OsuVolume.cs" Link="Live\OsuVolume.cs" />
     <Compile Include="..\HSAssist.Core\Audio\LineBoost.cs" Link="Live\LineBoost.cs" />
+    <Compile Include="..\HSAssist.Core\Audio\TimeStretch.cs" Link="Live\TimeStretch.cs" />
+    <Compile Include="..\HSAssist.Core\Dsp\Fft.cs" Link="Live\Fft.cs" />
     <Compile Include="..\HSAssist.Core\Automation\AutomationCurve.cs" Link="Live\AutomationCurve.cs" />
   </ItemGroup>
 

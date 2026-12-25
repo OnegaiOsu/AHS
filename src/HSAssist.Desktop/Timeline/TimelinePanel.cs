@@ -1639,8 +1639,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void RecordLane(string lane)
     {
         if (_studio.Project is not { } p) return;
-        // Where it is heard now, less the tap offset in Settings (the key's and your own delay).
-        double t = Math.Max(0, PlayheadTime() - _studio.RecordOffsetMs / 1000);
+        // Where it is heard now, less the tap offset in Settings (the key's and your own delay, in which a slower song gets less far).
+        double t = Math.Max(0, PlayheadTime() - _studio.RecordOffsetMs / 1000 * _studio.Speed);
         if (!Editing.Take.TryGetValue(lane, out var taps)) Editing.Take[lane] = taps = [];
         taps.Add(t);
         // The lane's sound, at once, so the tap is heard (as Live plays an armed track's input).
@@ -1955,7 +1955,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     internal double PlayheadTime()
     {
         if (!_clock.Playing) return _cursor();
-        double t = _clock.Position + Stopwatch.GetElapsedTime(_clock.At).TotalSeconds;
+        double t = _clock.Position + Stopwatch.GetElapsedTime(_clock.At).TotalSeconds * _studio.Speed;
         // While looping the engine jumps back at the loop's end: between its reports the playhead does too.
         if (Editing.LoopOn && Editing.Loop is { } l && t >= l.End) t = l.Start + (t - l.Start) % Math.Max(0.05, l.Length);
         return t;
@@ -1973,7 +1973,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (!_animating && _meters.Values.Any(m => !m.Quiet)) Animate();
         if (_simulated) return;
         bool was = _clock.Playing;
-        _clock = (s.Position, Stopwatch.GetTimestamp(), s.Playing);
+        _clock = (s.Position, s.At, s.Playing);          // not from now: a busy window hears of it late, and a tap would land early
         if (s.Playing && !_animating) Animate();
         if (was && !s.Playing) { _playhead.InvalidateVisual(); CommitTake(); }
     }

@@ -17,6 +17,8 @@ public sealed record MixState(
 {
     /// <summary>Some track is soloed: it is heard alone, without the default hitnormal under it.</summary>
     public bool Soloed { get; init; }
+    /// <summary>How fast the song plays: 1, or slower at its own pitch. A render never is.</summary>
+    public double Speed { get; init; } = 1;
     private static long _stamps;
     /// <summary>A number that goes up: of two mixes on their way to the engine, the later one is what the screen shows.</summary>
     public long Stamp { get; init; } = Interlocked.Increment(ref _stamps);
@@ -26,6 +28,8 @@ public sealed record MixState(
 public sealed record EngineStatus(bool Playing, double Position, string? Now, string? NowTag, EngineOutput Output,
                                   double PluginLatencyMs, double Cpu, double CpuPeak, Dictionary<string, double> DeviceCpu, string? Error)
 {
+    /// <summary>When the song was at Position (of the Stopwatch). Whoever hears of it later counts on from here.</summary>
+    public long At { get; init; }
     /// <summary>Each lane's peak since the last status (linear; lane id, or midi:id for a MIDI track).</summary>
     public Dictionary<string, double> Meters { get; init; } = [];
     /// <summary>Dropouts since the output opened: late callbacks (and the longest gap, ms), callbacks over their time; the host's garbage collections.</summary>
@@ -189,6 +193,7 @@ public sealed class NativeEngine : IDisposable
         LiveState? state = null;
         try { if (Host.Running) state = Call<LiveState>(Ops.LiveState, null); }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* reported below */ }
+        long at = System.Diagnostics.Stopwatch.GetTimestamp();
         string? now, tag;
         double last;
         LiveState? s;
@@ -226,7 +231,7 @@ public sealed class NativeEngine : IDisposable
             DeviceCpu: s?.DeviceCpu ?? [],
             Error: Error ?? s?.Error)
         {
-            Meters = state?.Meters ?? [], Late = state?.Late ?? 0, Overrun = state?.Overrun ?? 0, MaxGapMs = state?.MaxGapMs ?? 0,
+            At = at, Meters = state?.Meters ?? [], Late = state?.Late ?? 0, Overrun = state?.Overrun ?? 0, MaxGapMs = state?.MaxGapMs ?? 0,
             Gc0 = state?.Gc0 ?? 0, Gc2 = state?.Gc2 ?? 0,
         };
     }
@@ -607,7 +612,7 @@ public sealed class NativeEngine : IDisposable
                 stems[$"frozen:{track.Id}"] = track.Muted || mix.MutedLanes.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) ? 0
                     : OsuEndpoints.SlotFor(p, settings, track.Lane).Sound.Level() * mix.Lanes.GetValueOrDefault(track.Lane, 1) * (TrackGroups.Of(groups, track.Lane) is { } own ? mix.Lanes.GetValueOrDefault(own.Key, 1) : 1) * mix.Pattern;
         }
-        return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans, limit, Fill: !mix.Soloed);
+        return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans, limit, Fill: !mix.Soloed, Speed: mix.Speed);
     }
 
     /// <summary>
@@ -859,7 +864,7 @@ public sealed class NativeEngine : IDisposable
         _plugins.KeepSettings();            // as open plug-in windows have them now
         int rate = SaneRate(AppSettings.Load().EngineRate);
         double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
-        var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false }, limit: false);
+        var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false, Speed = 1 }, limit: false);
         LiveArrangement? own = null;
         lock (_gate)
         {

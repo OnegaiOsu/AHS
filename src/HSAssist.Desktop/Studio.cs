@@ -405,8 +405,29 @@ public sealed class Studio : IDisposable
         foreach (var g in groups) lanes[g.Key] = Gain(Level(g.Key, 1));
         // The global volume is the master (the song, the stems and Main); Main's volume is every lane's (the pattern bus).
         return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), SongMuted ? 0 : Gain(Level("song", 1)), Gain(Level(MainTrack.Id, 1)),
-                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans()) { Soloed = Mutes.Soloed };
+                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans()) { Soloed = Mutes.Soloed, Speed = Speed };
     }
+
+    /// <summary>The speeds to pick from.</summary>
+    public static readonly double[] Speeds = [1, 0.9, 0.75, 0.6, 0.5];
+    /// <summary>How fast the song plays: 1, or slower at its own pitch. AHS always starts at full speed.</summary>
+    public double Speed { get; private set; } = 1;
+    private double _slower = 0.75;
+    public event Action? SpeedChanged;
+
+    /// <summary>Another speed; the song goes on from where it is.</summary>
+    public void SetSpeed(double speed)
+    {
+        speed = Math.Clamp(speed, HSAssist.Core.Audio.TimeStretch.Slowest, 1);
+        if (speed == Speed) return;
+        Speed = speed;
+        if (speed < 1) _slower = speed;
+        ApplyMix();
+        SpeedChanged?.Invoke();
+    }
+
+    /// <summary>Slower, as it was picked last, or back to full speed.</summary>
+    public void SwitchSpeed() => SetSpeed(Speed < 1 ? 1 : _slower);
 
     /// <summary>Count-in (the transport's switch): with a lane armed, Play starts a bar early with the click.</summary>
     public bool CountIn { get; set; }

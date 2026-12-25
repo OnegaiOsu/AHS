@@ -495,6 +495,7 @@ public sealed class MainWindow : Window
             case Key.R when ctrl && shift: _ = ExportOsu(); break;
             case Key.OemQuestion when shift && !ctrl: _ = Shortcuts.Show(this); break;
             case Key.O when !ctrl && _studio.Project is not null: _transport.ToggleClick(); break;
+            case Key.T when e.KeyModifiers == KeyModifiers.None && _studio.Project is not null: _studio.SwitchSpeed(); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
             case Key.OemPlus or Key.Add when ctrl: StepScale(1); break;
             case Key.OemMinus or Key.Subtract when ctrl: StepScale(-1); break;
@@ -530,6 +531,8 @@ public sealed class TransportBar : Border
     private readonly TextBlock _clock = new() { FontFamily = Look.Mono, FontSize = 12, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _tempo = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly TextBlock _meter = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    /// <summary>How fast the song plays: lit while it is slowed down.</summary>
+    private readonly Button _speed = new() { FontFamily = Look.Mono, FontSize = 12, Padding = new Thickness(6, 0), MinWidth = 50, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = Tool("loop", "solid"), _follow = Tool("follow", on: true), _draw = Tool("draw"), _click = Tool("metronome"),
         _countIn = Tool("count-in"), _waves = Tool("waveform", on: true), _rec = Tool("record", "rec"), _recQuantise = Tool("quantise");
 
@@ -584,6 +587,9 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_draw, "Draw hits and notes with a click (B)");
         _draw.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) e.DrawMode = _draw.IsChecked == true; ShowSwitches(); };
         ToolTip.SetTip(_click, "Metronome (O)");
+        ToolTip.SetTip(_speed, "Playback speed (T: slower / full)");
+        _speed.Click += (_, _) => SpeedMenu().Open(_speed);
+        studio.SpeedChanged += ShowSpeed;
         ToolTip.SetTip(_countIn, "Count-in");
         _countIn.Click += (_, _) => studio.CountIn = _countIn.IsChecked == true;
         ToolTip.SetTip(_rec, "Record");
@@ -622,17 +628,18 @@ public sealed class TransportBar : Border
         // turn (see Fit), so the groups never overlap.
         Control[][] groups =
         [
-            [home, Gap(16), _tempo, _bpmLabel, Gap(6), _meter, Gap(12), _click, _countIn],
+            [home, Gap(16), _tempo, _bpmLabel, Gap(6), _meter, Gap(6), _speed, Gap(12), _click, _countIn],
             [toStart, _play, _rec, _recQuantise, Gap(12), _position, Gap(8), _clock, Gap(16), _loop, _follow, _draw],
             [_waves, _reenable, Gap(12), _live, Gap(12), _masterLabel, _masterBox, Gap(12), export, gear],
         ];
         foreach (var g in groups) { _layout.Children.Add(Group(g)); _parts.Add(g); }
-        foreach (var (c, step) in new (Control, int)[] { (_live, 1), (_clock, 2), (_masterLabel, 2), (_bpmLabel, 2), (_countIn, 3), (_recQuantise, 3), (_meter, 3), (_tempo, 5), (_click, 5) })
+        foreach (var (c, step) in new (Control, int)[] { (_live, 1), (_clock, 2), (_masterLabel, 2), (_bpmLabel, 2), (_countIn, 3), (_recQuantise, 3), (_meter, 3), (_speed, 3), (_tempo, 5), (_click, 5) })
             _dropAt[c] = step;
         Child = _layout;
         // The bar fits what it shows to its width whenever the width, or the width of something in it, changes.
         SizeChanged += (_, _) => FitSoon();
         foreach (var c in groups.SelectMany(g => g)) c.SizeChanged += (_, _) => FitSoon();
+        ShowSpeed();
         Refresh();
     }
 
@@ -647,14 +654,38 @@ public sealed class TransportBar : Border
 
     /// <summary>
     /// What drops out as the bar narrows, in turn: the status readout; the seconds clock, the Global label and the
-    /// BPM label; count-in, record-quantise and the meter; the Export label (the button stays); the tempo and the
-    /// metronome (their keys and the Timing view stay). The menus, transport, position, loop, Follow, Draw, the waveform
+    /// BPM label; count-in, record-quantise, the meter and the speed (it stays while the song is slowed down); the Export label
+    /// (the button stays); the tempo and the metronome (their keys and the Timing view stay). The menus, transport, position, loop, Follow, Draw, the waveform
     /// switch, the global volume, Export and Settings always stay.
     /// </summary>
     private void Drop(int step)
     {
-        foreach (var (c, at) in _dropAt) c.IsVisible = step < at;
+        foreach (var (c, at) in _dropAt) c.IsVisible = step < at || Stays(c);
         _exportLabel.IsVisible = step < 4;
+    }
+
+    private bool Stays(Control c) => c == _speed && _studio.Speed < 1;
+
+    /// <summary>The speeds to pick from, the one that is on ticked.</summary>
+    internal ContextMenu SpeedMenu() => new()
+    {
+        Classes = { "compact" }, Placement = PlacementMode.Bottom,
+        ItemsSource = Studio.Speeds.Select(s =>
+        {
+            var item = new MenuItem { Header = $"{s * 100:0} %", Icon = s == _studio.Speed ? Icons.Get("check", 12) : null };
+            item.Click += (_, _) => _studio.SetSpeed(s);
+            return item;
+        }).ToList(),
+    };
+
+    private void ShowSpeed()
+    {
+        bool slow = _studio.Speed < 1;
+        _speed.Content = $"{_studio.Speed * 100:0} %";
+        if (slow) { _speed.Background = Look.AccentBrush; _speed.Foreground = Look.OnAccentBrush; }
+        else { _speed.ClearValue(Button.BackgroundProperty); _speed.ClearValue(Button.ForegroundProperty); }
+        _step = -1;          // it may have to come back, or may go
+        FitSoon();
     }
 
     private readonly List<Control[]> _parts = [];
@@ -682,7 +713,7 @@ public sealed class TransportBar : Border
             int shown = 0;
             foreach (var c in group)
             {
-                if (_dropAt.TryGetValue(c, out int at) && step >= at) continue;
+                if (_dropAt.TryGetValue(c, out int at) && step >= at && !Stays(c)) continue;
                 if (c == _reenable && !c.IsVisible) continue;
                 width += _natural.GetValueOrDefault(c);
                 shown++;

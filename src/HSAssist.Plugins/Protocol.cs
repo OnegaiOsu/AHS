@@ -317,10 +317,11 @@ public sealed record LiveLoadResult(int Revision = 0);
 
 /// <summary>
 /// Gains (linear, squared from the sliders), lane mutes, the loop and the click. Without <see cref="Limit"/> nothing holds the output
-/// under full scale (a render limited later); without <see cref="Fill"/> only the lanes are heard (one is soloed).
+/// under full scale (a render limited later); without <see cref="Fill"/> only the lanes are heard (one is soloed). At a
+/// <see cref="Speed"/> under 1 the finished mix is played slower, at its own pitch (never in a render).
 /// </summary>
 public sealed record LiveMix(double Master, double Song, double Pattern, Dictionary<string, double> Stems, Dictionary<string, double> Lanes,
-                             List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null, bool Limit = true, bool Fill = true);
+                             List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null, bool Limit = true, bool Fill = true, double Speed = 1);
 
 public sealed record LivePlayArgs(double From);
 

@@ -23,6 +23,10 @@ var recorded = new Dictionary<string, int>();
 LiveArrangement? held = null;
 int revision = 0;
 bool playing = false;
+// The song's clock: where it was at a moment, and how fast it goes from there.
+double from = 0, speed = 1;
+long since = 0;
+double Place() => playing ? from + Stopwatch.GetElapsedTime(since).TotalSeconds * speed : from;
 string? log = null;
 var waiting = new List<string>();
 var windows = new Dictionary<string, Window>();
@@ -99,10 +103,16 @@ object? Do(string op, JsonNode? sent)
             Log($"load {string.Join(' ', holds.Select(h => h.Text))}|{(held.Song is null ? "no song" : "song")}", holds.Select(h => h.Path).FirstOrDefault());
             return new LiveLoadResult(++revision);
         case Ops.LiveAt: Log($"at {Of<LivePlayArgs>().From}"); return null;
-        case Ops.LivePlay: playing = true; Log("play"); return null;
-        case Ops.LiveStop: playing = false; Log("stop"); return null;
+        case Ops.LivePlay: (from, since, playing) = (Of<LivePlayArgs>().From, Stopwatch.GetTimestamp(), true); Log("play"); return null;
+        case Ops.LiveStop: (from, playing) = (Place(), false); Log("stop"); return null;
+        case Ops.LiveMix:
+            double goes = Of<LiveMix>().Speed;
+            if (goes == speed) return null;
+            (from, since, speed) = (Place(), Stopwatch.GetTimestamp(), goes);
+            Log($"speed {speed.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+            return null;
         case Ops.LiveRelease: Log("release"); return null;
-        case Ops.LiveState: return new LiveState(true, playing, 0, 0, 0, 8000, 0, 0, "stand-in", null, false, []);
+        case Ops.LiveState: return new LiveState(true, playing, Place(), 0, 0, 8000, 0, 0, "stand-in", null, false, []);
         case Ops.OpenEditor:
             var open = Of<OpenEditorArgs>();
             if (open.Title.StartsWith("Falls", StringComparison.Ordinal) && open.Back is not null) Environment.Exit(4);
