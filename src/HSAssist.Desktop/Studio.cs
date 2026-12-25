@@ -714,6 +714,16 @@ public sealed class Studio : IDisposable
         return false;
     }
 
+    /// <summary>
+    /// Before tracks are deleted: what was changed in the windows of their plug-ins is a step before the deletion, not one after it
+    /// that undo would take back first. The windows close with the tracks.
+    /// </summary>
+    internal void KeepSettingsOf(IReadOnlyCollection<string> lanes)
+    {
+        if (Project is { } p && Plugins.Windows(p.OutDir).Any(w => lanes.Contains(w.Lane, StringComparer.OrdinalIgnoreCase)))
+            Plugins.TryKeepSettings(TimeSpan.FromSeconds(1.5), surely: false);
+    }
+
     /// <summary>After an edit of the open project.</summary>
     public void Changed()
     {

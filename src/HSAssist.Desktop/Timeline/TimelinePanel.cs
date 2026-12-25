@@ -232,8 +232,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         var known = new HashSet<string>(p.Instruments.Concat(_studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))), StringComparer.OrdinalIgnoreCase);
         if (groups.Any(g => g.Members.Any(m => !known.Contains(m))))
         {
+            // Not an edit: as a step of its own it would come back after every undo, and what is before it never would.
             groups = HSAssist.Server.TrackGroups.Without(groups, known);
-            HSAssist.Server.TrackGroups.Save(p, groups);
+            _studio.History.Aside(() => { HSAssist.Server.TrackGroups.Save(p, groups); return true; });
         }
         // A deleted track's mute, solo and arm count no more (a solo left behind would silence every other track).
         var present = new HashSet<string>(known.Concat(groups.Select(g => g.Key)), StringComparer.OrdinalIgnoreCase);
@@ -1402,9 +1403,14 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (groups.Count + lanes.Count + midi.Count == 0) return;
         var gone = lanes.Select(_studio.NameOf).Concat(midi.Select(t => t.Name)).ToList();
         _headPressed = false;
+        // The deleted tracks leave their groups in the same step; a group with none left goes, with its devices.
+        var deleted = lanes.Concat(midi.Select(t => t.Lane)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var old = HSAssist.Server.TrackGroups.Load(p);
+        var left = HSAssist.Server.TrackGroups.Without(old.Where(g => groups.All(x => x.Id != g.Id)), _studio.TrackOrder().Where(t => !deleted.Contains(t)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        _studio.KeepSettingsOf([.. deleted, .. old.Select(g => g.Key).Except(left.Select(g => g.Key))]);
         _studio.History.Join(() =>
         {
-            if (groups.Count > 0) HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Where(g => groups.All(x => x.Id != g.Id))]);
+            if (left.Sum(g => g.Members.Count) != old.Sum(g => g.Members.Count)) HSAssist.Server.TrackGroups.Save(p, left);
             foreach (string lane in lanes) p.RemoveInstrument(lane);
             foreach (var track in midi) _studio.Midi.Remove(track.Id);
         });

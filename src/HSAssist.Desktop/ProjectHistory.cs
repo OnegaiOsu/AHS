@@ -189,6 +189,8 @@ public sealed class ProjectHistory
         if (_settled is null || stamp == _stamps[file] || Read(folder, _settled, [file]) is not { } now) return;
         _stamps = new(_stamps) { [file] = stamp };
         _settledStamps = new(_settledStamps) { [file] = stamp };
+        // Its track was deleted, and its window closed after that: undo brings the track back, and not these settings alone.
+        if (_studio.Project is { } p && ChainEndpoints.There(p, kept.Lane, kept.Device) is null) { _settled = now; return; }
         if (!Fits(_along, kept.Lane, kept.Device, After)) { AddStep(now); _kept = new(kept.Lane, kept.Device, now, DateTime.UtcNow); }
         else { _redo.Clear(); _settled = now; }
         _along = null;
