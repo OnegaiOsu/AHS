@@ -51,6 +51,17 @@ public sealed class OsuTimingSourceTests : IDisposable
         Assert.Equal(40, OsuTimingSource.ObjectTimes(found[0].Path).Count);
     }
 
+    [Fact]
+    public async Task A_tempo_no_song_has_ends_all_the_same()
+    {
+        // As in a map that is out there: 1E-298 ms per beat for an effect.
+        Write("a [Hard].osu", "audio.mp3", "Hard", 10, "1000,500,4,2,0,60,1,0\n61686,1E-298,4,2,0,60,1,0\n61878,1E+300,4,2,0,60,1,0\n63000,500,4,2,0,60,1,0");
+        var timing = OsuTimingSource.Lift(Path.Combine(_folder, "a [Hard].osu"));
+        var grid = await Task.Run(() => timing.ToBeatGrid(200)).WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.InRange(grid.BeatTimes.Count, 100, 1000);
+        Assert.Equal(63.5, grid.TimeAt(Math.Round(grid.BeatPosition(63.5))), 6);
+    }
+
     [Theory]
     [InlineData("[Editor]\nBookmarks: 100,2000,30000", new[] { 100.0, 2000, 30000 })]
     [InlineData("[Editor]\nDistanceSpacing: 1.2\nBookmarks:100, 2000,,x,\n", new[] { 100.0, 2000 })]

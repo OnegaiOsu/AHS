@@ -75,6 +75,9 @@ public static class OsuTimingSource
     private sealed record Parsed(string? AudioFilename, string? Version, int Mode, int AudioLeadIn, List<RedLine> RedLines, List<double> ObjectTimes,
         List<double> Bookmarks, string? Artist = null, string? Title = null, string? Creator = null);
 
+    // osu!'s own limits for a beat. A map can say anything, 1E-298 ms too, and a grid of such beats would never end.
+    private const double ShortestBeatMs = 6, LongestBeatMs = 60000;
+
     private static Parsed Parse(string[] lines)
     {
         string section = "";
@@ -113,7 +116,7 @@ public static class OsuTimingSource
                     bool uninherited = f.Length > 6 ? f[6].Trim() == "1" : beatLength > 0;
                     if (!uninherited || beatLength <= 0) break;
                     int meter = f.Length > 2 && int.TryParse(f[2], CultureInfo.InvariantCulture, out int m) && m > 0 ? m : 4;
-                    red.Add(new RedLine(offset, beatLength, meter));
+                    red.Add(new RedLine(offset, Math.Clamp(beatLength, ShortestBeatMs, LongestBeatMs), meter));
                     break;
                 case "[HitObjects]":
                     var o = line.Split(',');
