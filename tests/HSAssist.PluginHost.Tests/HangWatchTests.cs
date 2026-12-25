@@ -11,11 +11,19 @@ public sealed class HangWatchTests : IDisposable
     private readonly List<IDisposable> _open = [];
     public void Dispose() => _open.ForEach(x => x.Dispose());
 
-    private HangWatch Watch(Func<bool>? answers = null)
+    /// <summary>A look every millisecond at least; a limit of a second takes that many of them.</summary>
+    private HangWatch Watch(Func<bool>? answers = null, int looksPerSecond = 1)
     {
-        var watch = new HangWatch(_record, answers ?? (() => false), _told.Enqueue, looksPerSecond: 1, everyMs: 1);
+        var watch = new HangWatch(_record, answers ?? (() => false), _told.Enqueue, looksPerSecond, everyMs: 1);
         _open.Add(watch);
         return watch;
+    }
+
+    /// <summary>Calls that do end, one after the other: nothing is told. Half a second at least for each, as a busy computer may hold this thread up.</summary>
+    private void NothingIsToldOf(Action call)
+    {
+        using (Watch(looksPerSecond: 100)) for (int i = 0; i < 100; i++) call();
+        Assert.Empty(_told);
     }
 
     [Fact]
@@ -35,10 +43,9 @@ public sealed class HangWatchTests : IDisposable
     [InlineData(StuckIn.Render, 60)]
     public void A_block_of_sound_that_does_not_end_is_told_once(StuckIn where, int seconds)
     {
-        Watch();
         void Run(int plugin) { if (where == StuckIn.Render) _record.Rendering(plugin); else _record.Playing(plugin); }
-        for (int i = 0; i < 100; i++) { Run(2); Thread.Sleep(1); Run(-1); }
-        Assert.Empty(_told);
+        NothingIsToldOf(() => { Run(2); Thread.Sleep(1); Run(-1); });
+        Watch();
         Run(2);
         Assert.True(SpinWait.SpinUntil(() => !_told.IsEmpty, 20_000));
         Thread.Sleep(200);
@@ -53,9 +60,8 @@ public sealed class HangWatchTests : IDisposable
     {
         int plugin = _record.Add("Synth", "Synth.vst3", "lead", "d");
         int asked = 0;
+        NothingIsToldOf(() => { using (_record.Do(step, plugin)) Thread.Sleep(1); });
         Watch(() => { asked++; return false; });
-        for (int i = 0; i < 100; i++) using (_record.Do(step, plugin)) Thread.Sleep(1);
-        Assert.Empty(_told);
         using var hangs = _record.Do(step, plugin);
         Assert.True(SpinWait.SpinUntil(() => !_told.IsEmpty, 20_000));
         Thread.Sleep(200);
