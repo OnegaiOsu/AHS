@@ -98,6 +98,12 @@ public sealed record DifficultyPlan(
     /// <summary>Hits that are not heard in it.</summary>
     public int Dropped => Unmatched - OnTicks;
 
+    /// <summary>When something in it has to be clicked, in osu! milliseconds: circles, slider heads and the heads of held notes.</summary>
+    public IReadOnlyList<double> Clicks { get; init; } = [];
+
+    /// <summary>Those of them no hit lands on: they keep the sound the map has there.</summary>
+    public IReadOnlyList<double> SilentClicks { get; init; } = [];
+
     /// <summary>Written only when it can be read, its timing survives, and something changes.</summary>
     public bool WillWrite => Error is null && TimingSafe && ChangedLines.Count > 0;
 }
@@ -129,6 +135,9 @@ public sealed record ApplyPlan(
 
     /// <summary>The hitsound files it writes, with the tracks that are in each.</summary>
     public IReadOnlyList<ExportedSound> Sounds { get; init; } = [];
+
+    /// <summary>The difficulties and storyboards of the mapset as they were read for this (<see cref="MapsetApply.MapsOf"/>).</summary>
+    internal IReadOnlyDictionary<string, (long Bytes, DateTime Time)>? Maps { get; init; }
 }
 
 /// <summary>A finished write, and where its backup is.</summary>
@@ -192,6 +201,7 @@ public static class MapsetApply
         if (options.HitsOnNoObject && options.Mode != CopyMode.Smart)
             throw new ArgumentException("Hits on no object play on slider ticks only in smart mode (a Mapping Tools rule).", nameof(options));
 
+        var read = MapsOf(options.MapsetFolder);
         string staging = Path.Combine(options.WorkFolder, "staging");
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         string hitsoundFolder = Path.Combine(staging, "hitsounds");
@@ -268,7 +278,10 @@ public static class MapsetApply
         MapsetSize? size = null;
         try { size = MapsetSize.Of(options.MapsetFolder, files); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* not worth failing for: the window says nothing of it */ }
-        return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count) { Size = size, Sounds = SoundsIn(files, stagedSchema, tickSchema, layers, Path.Combine(options.WorkFolder, SampleBouncer.Folder)) };
+        return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count)
+        {
+            Size = size, Sounds = SoundsIn(files, stagedSchema, tickSchema, layers, Path.Combine(options.WorkFolder, SampleBouncer.Folder)), Maps = read,
+        };
     }
 
     /// <summary>The hitsound files, and whose sounds are in each.</summary>
@@ -381,9 +394,40 @@ public static class MapsetApply
             File.WriteAllText(Path.Combine(difficultyFolder, name), written);
 
         int sourceHits = source.HitObjects.Count;
+        var clicks = ClicksOf(reread);
         return new DifficultyPlan(name, version, null, notes, sourceHits, result.MatchedHitsoundCount,
-            Math.Max(0, sourceHits - result.MatchedHitsoundCount), onTicks, changed, cleared, ownChanged, timingSafe, bySection, preview);
+            Math.Max(0, sourceHits - result.MatchedHitsoundCount), onTicks, changed, cleared, ownChanged, timingSafe, bySection, preview)
+        { Clicks = clicks, SilentClicks = Without(clicks, source.HitObjects.Select(o => o.Time), options.LeniencyMs) };
     }
+
+    /// <summary>The moments something in a map has to be clicked, in osu! milliseconds (a spinner is not clicked on a beat).</summary>
+    internal static List<double> ClicksOf(Beatmap map) => [.. map.HitObjects.Where(o => !o.IsSpinner).Select(o => o.Time).Distinct().Order()];
+
+    /// <summary>The clicks of a difficulty as it is in the mapset now. Null: it is not there any more, or cannot be read.</summary>
+    public static IReadOnlyList<double>? ClicksOf(string mapset, string difficulty)
+    {
+        try { return OsuFiles.Decode(File.ReadAllText(Path.Combine(mapset, difficulty))).Beatmap is { } map ? ClicksOf(map) : null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    /// <summary>The clicks that none of the project's moments lands on (all in osu! milliseconds).</summary>
+    public static List<double> Without(IEnumerable<double> clicks, IEnumerable<double> moments, double leniencyMs)
+    {
+        double[] sorted = [.. moments.Order()];
+        return [.. clicks.Where(t => Array.BinarySearch(sorted, t - leniencyMs) is var at && (at >= 0 ? at : ~at) is var next && (next == sorted.Length || sorted[next] > t + leniencyMs))];
+    }
+
+    /// <summary>The difficulties and storyboards of a mapset, with what tells whether they changed.</summary>
+    private static Dictionary<string, (long Bytes, DateTime Time)> MapsOf(string mapset) =>
+        new DirectoryInfo(mapset).EnumerateFiles().Where(f => f.Extension.ToLowerInvariant() is ".osu" or ".osb").ToDictionary(f => f.Name, f => (f.Length, f.LastWriteTimeUtc), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The mapset's difficulties and storyboards in one text: another one once any of them was changed, added or removed.</summary>
+    public static string MapsText(string mapset) => Directory.Exists(mapset) ? TextOf(MapsOf(mapset)) : "";
+    private static string TextOf(IEnumerable<KeyValuePair<string, (long Bytes, DateTime Time)>> maps) =>
+        string.Join('\n', maps.OrderBy(m => m.Key, StringComparer.OrdinalIgnoreCase).Select(m => FormattableString.Invariant($"{m.Key} {m.Value.Bytes} {m.Value.Time.Ticks}")));
+
+    /// <summary>Whether the mapset's maps are others since a dry run read them: writing it would undo that.</summary>
+    public static bool MapsChanged(ApplyPlan plan) => plan.Maps is { } then && MapsText(plan.Options.MapsetFolder) is { Length: > 0 } now && now != TextOf(then);
 
     private static DifficultyPlan Failed(string name, string error) =>
         new(name, name, error, [], 0, 0, 0, 0, 0, 0, 0, false, new Dictionary<string, int[]>(), []);
@@ -600,6 +644,7 @@ public static class MapsetApply
         foreach (var file in plan.Files.Where(f => f.Source is not null && !File.Exists(f.Source)))
             throw new FileNotFoundException("A staged file is missing; run the dry run again.", file.Source);
         if (plan.Files.Count == 0) throw new InvalidOperationException("Nothing to write.");
+        if (MapsChanged(plan)) throw new InvalidOperationException("The map was changed since the dry run: run it again.");
         // The old samples as they are now: one that was changed or came into use since the dry run stays.
         var ledger = ExportLedger.Of(plan.Options.WorkFolder, mapset);
         var old = OldSamples(plan.Options, [.. plan.Files.Where(f => f.Kind != "old sample")], plan.Difficulties).ToHashSet(StringComparer.OrdinalIgnoreCase);

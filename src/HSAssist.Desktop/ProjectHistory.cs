@@ -315,6 +315,9 @@ public sealed class ProjectHistory
 
     private static Dictionary<string, (DateTime, long, long)> Stamps(string folder) => Files.ToDictionary(n => n, n => StampOf(folder, n));
 
+    /// <summary>The project's files in one text: another one once any of them was written.</summary>
+    internal static string StampsOf(string folder) => string.Join('|', Files.Select(n => { var (time, size, saves) = StampOf(folder, n); return FormattableString.Invariant($"{time.Ticks} {size} {saves}"); }));
+
     /// <summary>A file's time, its size and how many times this program wrote it (chains.json is counted for itself).</summary>
     private static (DateTime, long, long) StampOf(string folder, string name)
     {

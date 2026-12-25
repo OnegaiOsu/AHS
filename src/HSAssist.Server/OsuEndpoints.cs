@@ -194,6 +194,26 @@ public static class OsuEndpoints
         RenderCache.AskedBy(() => Layers(p, Load(p), render: false, kept: null, everything: true));
 
     /// <summary>The project's export settings (saved; a saved dry run no longer matches and is dropped).</summary>
+    /// <summary>Whether this is the dry run <see cref="Write"/> would write.</summary>
+    public static bool CanWrite(ProjectSession p, ApplyPlan plan) { lock (Gate) return LastPlans.TryGetValue(p.OutDir, out var last) && ReferenceEquals(last, plan); }
+
+    /// <summary>How many clicks a difficulty has, and those no hit of the project's lands on (osu! milliseconds).</summary>
+    public sealed record Unheard(int Clicks, IReadOnlyList<double> Silent);
+
+    /// <summary>The clicks without a sound in a dry run's difficulties (by file name), of the maps and the project as they are now.</summary>
+    public static Dictionary<string, Unheard> ClicksWithoutSound(ProjectSession p, ApplyPlan plan, ExportMutes? mutes = null)
+    {
+        double[] moments = [.. StandardExport.MomentsOf(Layers(p, Load(p), render: false, mutes: mutes)).Select(m => m.Time)];
+        var found = new Dictionary<string, Unheard>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in plan.Difficulties)
+            if (MapsetApply.ClicksOf(plan.Options.MapsetFolder, d.FileName) is { } clicks)
+                found[d.FileName] = new(clicks.Count, MapsetApply.Without(clicks, moments, plan.Options.LeniencyMs));
+        return found;
+    }
+
+    /// <summary>The settings as they are saved: the same text, the same settings.</summary>
+    public static string TextOf(OsuSettings settings) => JsonSerializer.Serialize(settings, Json);
+
     /// <summary>Puts a backup of the mapset back. The last dry run was made for the mapset as it was before: it cannot be written now.</summary>
     public static void Restore(ProjectSession p, string backupFolder)
     {
@@ -287,7 +307,7 @@ public static class OsuEndpoints
     private static void Save(ProjectSession p, OsuSettings settings)
     {
         Directory.CreateDirectory(WorkFolder(p));
-        HSAssist.Core.IO.AtomicFile.WriteAllText(SettingsPath(p), JsonSerializer.Serialize(settings, Json));
+        HSAssist.Core.IO.AtomicFile.WriteAllText(SettingsPath(p), TextOf(settings));
     }
 
     /// <summary>The mapset the song was imported from, when it came from an osu! mapset.</summary>

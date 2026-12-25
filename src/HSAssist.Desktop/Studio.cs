@@ -334,6 +334,8 @@ public sealed class Studio : IDisposable
     public List<string> Silenced { get; set; } = [];
     /// <summary>The switched-off tracks and whether any is soloed, for the export (it leaves out the first and ignores the second).</summary>
     public OsuEndpoints.ExportMutes Mutes { get; set; } = new([], false);
+    /// <summary>The last dry run of each project, by its folder.</summary>
+    internal Dictionary<string, KeptDryRun> DryRuns { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The Song track plays the song with its drum stem taken out (its [Stem] switch).</summary>
     public bool SongWithoutDrums { get; set; }
 

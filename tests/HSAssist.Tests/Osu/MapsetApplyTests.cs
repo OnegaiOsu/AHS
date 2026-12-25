@@ -149,6 +149,69 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_work, "sample-schema.json")));   // saved only by a write
     }
 
+    /// <summary>What has to be clicked: circles and the starts of sliders, not their ends or a spinner. Two objects at one time are one click.</summary>
+    [Fact]
+    public void The_clicks_that_no_hit_lands_on_are_listed()
+    {
+        File.WriteAllText(Path.Combine(_mapset, Normal), Map("Normal", "14", true, """
+            256,192,1000,1,0,0:0:0:0:
+            256,192,1504,1,0,0:0:0:0:
+            256,192,1800,1,0,0:0:0:0:
+            100,192,1900,1,0,0:0:0:0:
+            300,192,1900,1,0,0:0:0:0:
+            256,192,2000,2,0,L|356:192,1,140
+            256,192,2600,2,0,L|356:192,1,140
+            256,192,3000,1,2,0:0:0:0:
+            256,192,3500,12,0,4500,0:0:0:0:
+            256,192,5006,1,0,0:0:0:0:
+            """).ReplaceLineEndings("\r\n"));
+        var layers = new[] { new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 1499.6, 2000, 2850, 3600, 5000]) };
+        var plan = MapsetApply.Plan(layers, Options() with { Difficulties = [Normal] });
+        var d = Assert.Single(plan.Difficulties);
+        Assert.Equal([1000, 1504, 1800, 1900, 2000, 2600, 3000, 5006], d.Clicks);
+        Assert.Equal([1800, 1900, 2600, 3000, 5006], d.SilentClicks);
+        // As near as a hit may be to land on it, on either side.
+        Assert.Equal([994, 1006], MapsetApply.Without([994, 995, 1000, 1005, 1006], [1000], 5));
+        Assert.Equal([1, 2], MapsetApply.Without([1, 2], [], 5));
+
+        // Sounds up to 15 ms apart are one moment, where the first track that has one there plays.
+        OsuLayer snare = new("snare", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1010, 1980, 2000.4]), kick = layers[0];
+        var moments = StandardExport.MomentsOf([kick, snare]);
+        Assert.Equal([1000, 1500, 1980, 2000, 2850, 3600, 5000], moments.Select(m => m.Time));
+        Assert.Equal([[kick, snare], [kick], [snare], [kick, snare]], moments.Take(4).Select(m => m.Layers));
+        Assert.Equal([1010, 1980, 2000], StandardExport.MomentsOf([snare, kick]).Where(m => m.Layers.Contains(snare)).Select(m => m.Time));
+    }
+
+    /// <summary>What was planned is the map as the dry run read it: written over a map that was changed in osu! since, it would take the change back.</summary>
+    [Fact]
+    public void A_map_that_was_changed_since_the_dry_run_is_not_written()
+    {
+        string file = Path.Combine(_mapset, Normal), more = Path.Combine(_mapset, "HSAssist - Test (tester) [More].osu");
+        var plan = MapsetApply.Plan(Layers(), Options());
+        // A sound that is added says nothing about the maps.
+        File.WriteAllBytes(Path.Combine(_mapset, "own.wav"), [1]);
+        Assert.False(MapsetApply.MapsChanged(plan));
+        var (text, time) = (File.ReadAllText(file), File.GetLastWriteTimeUtc(file));
+
+        void Refused(Action change, Action back)
+        {
+            change();
+            var before = Snapshot();
+            Assert.True(MapsetApply.MapsChanged(plan));
+            Assert.Equal("The map was changed since the dry run: run it again.", Assert.Throws<InvalidOperationException>(() => MapsetApply.Write(plan)).Message);
+            Assert.Equal(before.Keys.Order(), Snapshot().Keys.Order());
+            Assert.All(before, kv => Assert.Equal(kv.Value, Snapshot()[kv.Key]));
+            Assert.Empty(MapsetApply.Backups(_work));
+            back();
+        }
+        Refused(() => File.AppendAllText(file, "256,192,4000,1,0,0:0:0:0:\r\n"), () => { File.WriteAllText(file, text); File.SetLastWriteTimeUtc(file, time); });
+        Refused(() => File.Copy(file, more), () => File.Delete(more));
+        Refused(() => File.Move(file, more), () => File.Move(more, file));
+        MapsetApply.Write(plan);
+        Assert.Contains("0:0:0:0:", File.ReadAllText(file));
+        Assert.Single(MapsetApply.Backups(_work));
+    }
+
     [Theory]
     [InlineData(CopyMode.Smart)]
     [InlineData(CopyMode.OverwriteEverything)]

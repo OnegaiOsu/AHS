@@ -39,7 +39,7 @@ public sealed class ExportDialogTests
     }
 
     /// <summary>A mapset with one difficulty, picked and ticked. Its last object ends at 60 s: osu! allows it 14.5 MB.</summary>
-    private static string Mapset(Desk d, int songBytes = 2 * 1024 * 1024)
+    private static string Mapset(Desk d, int songBytes = 2 * 1024 * 1024, params int[] circles)
     {
         string mapset = Path.Combine(d.Project.OutDir, "made up mapset"), map = Path.Combine(mapset, "a - b (c) [hs].osu");
         Directory.CreateDirectory(mapset);
@@ -67,11 +67,8 @@ public sealed class ExportDialogTests
             0,500,4,3,1,100,1,0
 
             [HitObjects]
-            256,192,1000,1,0,0:0:0:0:
-            256,192,2500,1,0,0:0:0:0:
-            256,192,60000,1,0,0:0:0:0:
 
-            """.ReplaceLineEndings("\r\n"));
+            """.ReplaceLineEndings("\r\n") + string.Concat((circles.Length > 0 ? circles : [1000, 2500, 60000]).Select(ms => $"256,192,{ms},1,0,0:0:0:0:\r\n")));
         foreach (var (name, bytes) in new[] { ("audio.mp3", songBytes), ("bg.jpg", 300 * 1024) })
         {
             var data = new byte[bytes];
@@ -160,6 +157,89 @@ public sealed class ExportDialogTests
         Ui.Pump(200);
         Assert.Equal("", Figure(h));
         h.Window.Close();
+    });
+
+    private static string[] Times(Hand h) => [.. h.Seen<Button>().Select(b => b.Content as string ?? "").Where(t => t.Length == 9 && t[2] == ':' && t[5] == ':')];
+
+    /// <summary>
+    /// The clicks no hit lands on, each a button that shows it in the timeline. The list is there again when the window opens
+    /// again, less what got a hit; the dry run can still be written as long as nothing changed.
+    /// </summary>
+    [Fact]
+    public void A_click_without_a_sound_is_a_button_that_goes_there() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        // Hits are on every quarter of a second, the last at 59.75.
+        string mapset = Mapset(d, circles: [1000, 1060, 2500, 42610, 60000]);
+        var h = Open(d);
+        Assert.Empty(Times(h));
+        DryRun(h);
+        Assert.Equal(["00:01:060", "00:42:610", "01:00:000"], Times(h));
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "3 of 5");
+        Picture(h, "export 7 clicks");
+        h.Window.Close();
+
+        // From the main window, as the user does it: the timeline shows the place, and hits land there.
+        d.Timeline.View.ZoomBy(30, 0);
+        d.Press(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Hand Opened() { Ui.Until(() => d.Window.OwnedWindows.Count == 1, "the export window"); return new Hand(d.Window.OwnedWindows[0]); }
+        h = Opened();
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "Dry run done");
+        var go = Button(h, "00:42:610");
+        h.Click(go, go.Bounds.Width / 2, go.Bounds.Height / 2);
+        Ui.Until(() => d.Window.OwnedWindows.Count == 0, "the window to close");
+        Ui.Pump(50);
+        Assert.Equal(42.61, d.Timeline.StartPoint(), 6);
+        Assert.InRange(d.Timeline.View.X(42.61), 0, d.Timeline.View.Width);
+
+        // Nothing changed: it can be written, and the click is marked.
+        d.Press(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift);
+        h = Opened();
+        Assert.NotNull(Button(h, "Write "));
+        Assert.Equal((Look.AccentSoftBrush, true), (Button(h, "00:42:610").Background, Button(h, "00:01:060").Background != Look.AccentSoftBrush));
+        h.Press(Key.Escape);
+
+        // It got a hit.
+        d.Project.AddHits("kick", [42.612]);
+        d.Studio.Changed();
+        d.Press(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift);
+        h = Opened();
+        Ui.Until(() => Times(h).Length == 2, "the list without it");
+        Assert.Equal(["00:01:060", "01:00:000"], Times(h));
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "2 of 5");
+        Assert.DoesNotContain(h.Seen<TextBlock>(), t => t.Text == "Dry run done");
+        Assert.DoesNotContain(h.Seen<Button>(), b => b is not CheckBox && (b.Content as string)?.StartsWith("Write ", StringComparison.Ordinal) == true);
+        h.Press(Key.Escape);
+
+        // The map got two more circles in osu!, one of them on a hit.
+        File.AppendAllText(Directory.EnumerateFiles(mapset, "*.osu").Single(), "256,192,61000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n");
+        d.Press(Key.R, RawInputModifiers.Control | RawInputModifiers.Shift);
+        h = Opened();
+        Ui.Until(() => Times(h).Length == 3, "the map as it is now");
+        Assert.Equal(["00:01:060", "01:00:000", "01:01:000"], Times(h));
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "3 of 7");
+        // Only of difficulties that are ticked.
+        var tick = h.Seen<CheckBox>().Single(b => (b.Content as string)?.StartsWith("hs ", StringComparison.Ordinal) == true);
+        h.Click(tick, 8, tick.Bounds.Height / 2);
+        Assert.Empty(Times(h));
+        h.Press(Key.Escape);
+    });
+
+    [Fact]
+    public void Of_many_clicks_without_a_sound_the_first_show_until_all_are_asked_for() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        Mapset(d, circles: [.. Enumerable.Range(0, 40).Select(i => 1060 + 1000 * i)]);
+        var h = Open(d);
+        DryRun(h);
+        Assert.Equal(12, Times(h).Length);
+        h.Click(Button(h, "Show all 40"), 5, 5);
+        Assert.Equal(40, Times(h).Length);
+        Picture(h, "export 8 all clicks");
+        h.Click(Button(h, "Show fewer"), 5, 5);
+        Assert.Equal(12, Times(h).Length);
+        h.Window.Close();
+        Assert.Equal(["00:00:000", "00:59:999", "01:00:000", "12:34:567", "-00:00:250"], new double[] { -0.3, 59999.4, 59999.5, 754567, -250 }.Select(ExportDialog.OsuTime));
     });
 
     [Fact]

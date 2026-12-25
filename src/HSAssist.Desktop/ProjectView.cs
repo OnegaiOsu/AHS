@@ -17,6 +17,14 @@ public sealed class ProjectView : Grid, IDisposable
     public const double MinimumWidth = 270 + 4 + ArrangementMinimumWidth;
     public const double MinimumHeight = ArrangementMinimumHeight + 4 + DetailDefault;
 
+    /// <summary>Puts the start point at a time and shows it.</summary>
+    public void GoTo(double time)
+    {
+        Timeline.View.Reveal(time);
+        Timeline.SeekTo(time);
+        Timeline.Redraw();
+    }
+
     public ProjectView(Studio studio, Func<double> cursor, Action<double> setCursor)
     {
         ColumnDefinitions = new ColumnDefinitions("270,4,*");

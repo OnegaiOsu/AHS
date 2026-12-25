@@ -166,6 +166,15 @@ public static class StandardExport
         return packages;
     }
 
+    /// <summary>The layers that sound at each moment, as <see cref="Run"/> groups them, by the moment's time (whole milliseconds).</summary>
+    public static List<(double Time, List<OsuLayer> Layers)> MomentsOf(IReadOnlyList<OsuLayer> layers, double leniencyMs = 15)
+    {
+        // Their places in the list go along as priorities: a moment's samples tell by them which layers they are of.
+        var studio = layers.Select((layer, at) => ToStudioLayer(layer with { Priority = at }, [], checkFile: false));
+        return [.. new HitsoundStudioEngine().ZipLayers(studio, new Sample(), leniencyMs, needNormalSample: false)
+            .Select(moment => (moment.Time, moment.Samples.Select(s => layers[s.Priority]).ToList()))];
+    }
+
     /// <summary>
     /// Gives every moment a custom index. A saved plan keeps its numbers and what they hold: only a moment that none of them
     /// fits adds to it, in an index with room or in a new one, so the same hits get the same files again. (Mapping Tools'

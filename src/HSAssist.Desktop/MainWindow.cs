@@ -363,7 +363,9 @@ public sealed class MainWindow : Window
     {
         if (_studio.Project is null) return;
         if (_studio.Status?.Playing == true) _studio.Stop();
-        await new ExportDialog(_studio, ProjectView?.Follower).Scaled(this).ShowDialog(this);
+        var export = new ExportDialog(_studio, ProjectView?.Follower);
+        await export.Scaled(this).ShowDialog(this);
+        if (export.GoTo is { } time) ProjectView?.GoTo(time);
     }
 
     /// <summary>A .mid onto the selected MIDI track; with none selected, onto a new one.</summary>

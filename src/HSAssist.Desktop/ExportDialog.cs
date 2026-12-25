@@ -64,7 +64,22 @@ public sealed class ExportDialog : Window
             if (e.Key == Avalonia.Input.Key.Enter && e.Source is Button { Tag: ChangesMapset }) e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Closed += (_, _) => { _readings++; _measures++; };       // one that is still going on stops
+        _kept = _studio.DryRuns.GetValueOrDefault(P.OutDir);
+        if (_kept?.Current(_studio, P) == true) (_result, _plan, _summary) = (Result.Ready, _kept.Plan, _kept.Summary);
         Build();
+        LookAgain();
+    }
+
+    /// <summary>The project's last dry run, this window's or an earlier one's.</summary>
+    private KeptDryRun? _kept;
+    /// <summary>The time (seconds) the timeline is to show when the window has closed.</summary>
+    public double? GoTo { get; private set; }
+
+    /// <summary>The project may have got hits since the dry run: which clicks still have none is looked up beside the window.</summary>
+    private async void LookAgain()
+    {
+        try { if (_kept is { } kept && await kept.LookAgain(_studio, P) && !_busy && IsVisible) Build(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) { /* the dry run's own list stays */ }
     }
 
     private ProjectSession P => _studio.Project!;
@@ -482,8 +497,60 @@ public sealed class ExportDialog : Window
             }
             _root.Children.Add(Card("Backups", null, [.. backupRows]));
         }
+        BuildSilent(s);
         BuildResult();
         Measure(p, s with { MapsetFolder = mapset });
+    }
+
+    // ---- Clicks without a sound ----------------------------------------------------------------
+
+    private const int FewClicks = 12, MostClicks = 400;
+
+    /// <summary>A card with the clicks nothing of the project plays on, each a button that goes there: shown from the first dry run on.</summary>
+    private void BuildSilent(OsuEndpoints.OsuSettings s)
+    {
+        if (_kept is not { } kept || _busy || !string.Equals(kept.Plan.Options.MapsetFolder, s.MapsetFolder, StringComparison.OrdinalIgnoreCase)) return;
+        var rows = new List<Control>();
+        foreach (var d in kept.Plan.Difficulties.Where(d => s.Difficulties.Contains(d.FileName, StringComparer.OrdinalIgnoreCase)))
+        {
+            if (kept.Clicks.GetValueOrDefault(d.FileName) is not { Silent: { Count: > 0 } silent } found) continue;
+            bool whole = kept.Whole.Contains(d.FileName) || silent.Count <= FewClicks + 2;
+            var times = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 4, LineSpacing = 4 };
+            static Button Small(string text) => new() { Content = text, FontSize = 11, Padding = new Thickness(7, 2), MinHeight = 0, MinWidth = 0 };
+            foreach (double ms in silent.Take(whole ? MostClicks : FewClicks))
+            {
+                var go = Small(OsuTime(ms));
+                if (kept.Visited == (d.FileName, ms)) (go.Background, go.BorderBrush) = (Look.AccentSoftBrush, Look.AccentBrush);
+                go.Click += (_, _) =>
+                {
+                    kept.Visited = (d.FileName, ms);
+                    GoTo = P.Timing?.ToAudioSeconds(ms) ?? ms / 1000;
+                    Close();
+                };
+                times.Children.Add(go);
+            }
+            if (silent.Count > FewClicks + 2)
+            {
+                var more = Small(whole ? "Show fewer" : $"Show all {silent.Count:N0}");
+                more.Click += (_, _) => { if (!kept.Whole.Remove(d.FileName)) kept.Whole.Add(d.FileName); Build(); };
+                if (whole && silent.Count > MostClicks) times.Children.Add(Look.Dim($"and {silent.Count - MostClicks:N0} more", 11));
+                times.Children.Add(more);
+            }
+            var name = new TextBlock { Text = d.Version, FontSize = 12, Foreground = Look.InkBrush, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 8, 0) };
+            ToolTip.SetTip(name, d.Version);
+            var count = new TextBlock { Text = $"{silent.Count:N0} of {found.Clicks:N0}", FontSize = 12, Foreground = Look.MutedBrush, Margin = new Thickness(0, 3, 0, 0) };
+            Grid.SetColumn(count, 1);
+            Grid.SetColumn(times, 2);
+            rows.Add(new Grid { ColumnDefinitions = new("150,108,*"), Children = { name, count, times } });
+        }
+        if (rows.Count > 0) _root.Children.Insert(0, Card("Clicks without a sound of yours", "A time shows it in the timeline", [.. rows]));
+    }
+
+    /// <summary>A moment as the osu! editor writes it: "01:23:456".</summary>
+    internal static string OsuTime(double ms)
+    {
+        int t = (int)Math.Round(Math.Abs(ms));
+        return FormattableString.Invariant($"{(ms < 0 && t > 0 ? "-" : "")}{t / 60000:00}:{t / 1000 % 60:00}:{t % 1000:000}");
     }
 
     // ---- The result: a strip over the settings ---------------------------------------------
@@ -644,11 +711,14 @@ public sealed class ExportDialog : Window
         {
             var mutes = _studio.Mutes;
             string? error = null;
+            string state = "";
             var result = await _studio.RunJob("osu! dry run", (progress, cancel) =>
             {
                 try
                 {
                     using var room = _studio.Engine.MakeRoom(p, () => ReferenceEquals(_studio.Project, p));
+                    _studio.Plugins.KeepSettings();         // what open plug-in windows show now belongs to it
+                    state = KeptDryRun.StateOf(_studio, p);
                     var (plan, _) = OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel, mutes);
                     return ((ApplyPlan Plan, ExportSummary Summary)?)(plan, ExportSummary.Of(plan));
                 }
@@ -656,7 +726,7 @@ public sealed class ExportDialog : Window
             });
             _studio.JobChanged -= Moved;
             _busy = false;
-            if (result is { } r) (_plan, _summary) = (r.Plan, r.Summary);
+            if (result is { } r) (_plan, _summary, _kept) = (r.Plan, r.Summary, _studio.DryRuns[p.OutDir] = new KeptDryRun(r.Plan, r.Summary, state));
             else _stopped = cancelled ? "Dry run cancelled. Nothing was changed." : $"The dry run failed: {error ?? "try again"}";
             ShowResult(result is null ? Result.Stopped : Result.Ready);
             Shell.Flash(this);

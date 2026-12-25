@@ -20,7 +20,7 @@ public sealed class PluginWindowsTests
         Assert.True(Open(desk, lane));
         change();
         Ui.Until(() => !Open(desk, lane), "the window closes");
-        Assert.Contains($"closed {lane}/d1", desk.HostLog());
+        Ui.Until(() => desk.HostLog().Contains($"closed {lane}/d1"), "the plug-in host to hear of it");
     }
 
     private static bool Open(Desk desk, string lane) => desk.Studio.Plugins.IsOpen(PluginService.EditorKey(desk.Folder, lane, "d1"));
