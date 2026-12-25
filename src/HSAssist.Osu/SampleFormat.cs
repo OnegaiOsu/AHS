@@ -34,13 +34,17 @@ public sealed record SampleFormat(string Kind = "wav", int SampleRate = 0, bool 
         int rate = SampleRate > 0 ? SampleRate : sourceRate;
         if (Kind == "ogg")
         {
-            // Measured on hitsounds (short, decaying: fewer bits than the nominal rate): mono kbps at
-            // 44.1 kHz by quality; stereo takes about 1.8 times that, a lower rate proportionally
-            // fewer; every file carries ~4 KB of headers (its codebooks).
-            double kbps = Interpolate(OggQuality, [(0, 31), (0.2, 45), (0.4, 59), (0.6, 78), (0.8, 97), (1.0, 150)])
-                          * (channels == 1 ? 1 : 1.8) * Math.Min(1, rate / 44100.0);
+            // Measured on 900 hitsounds of four mapsets (short, dying away: fewer bits than the nominal rate), in kbps at
+            // 44.1 kHz by quality. A lower rate takes proportionally fewer; every file carries ~4 KB of headers (its codebooks).
+            double kbps = Math.Min(1, rate / 44100.0) * (channels == 1
+                ? Interpolate(OggQuality, [(0, 30), (0.2, 47), (0.4, 60), (0.6, 76), (0.8, 94), (1.0, 166)])
+                : Interpolate(OggQuality, [(0, 41), (0.2, 73), (0.4, 106), (0.6, 153), (0.8, 195), (1.0, 357)]));
             return (long)(kbps * 1000 / 8.0 * seconds) + 4200;
         }
         return 44 + (long)(seconds * rate) * channels * 2;
     }
+
+    /// <summary>About how many of them are left in a .osz: a Vorbis file loses half its headers there, a WAV of a sound that dies away 40 % (in mono 45 %).</summary>
+    public long EstimatePacked(double seconds, int sourceRate, int sourceChannels) =>
+        EstimateBytes(seconds, sourceRate, sourceChannels) is var bytes && Kind == "ogg" ? bytes - 1900 : (long)(bytes * (Mono || sourceChannels == 1 ? 0.55 : 0.6));
 }

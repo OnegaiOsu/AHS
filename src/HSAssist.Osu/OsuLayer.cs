@@ -46,6 +46,12 @@ public sealed record OsuLayer(
     /// </summary>
     public double Volume { get; init; } = 1;
 
+    /// <summary>The tracks whose sound it is, by key (several: the devices of a group or Main made one sound of theirs).</summary>
+    public IReadOnlyList<string> Tracks { get; init; } = [];
+
+    /// <summary>The file it is without the tracks' length limits, when they cut it (null: they do not).</summary>
+    public string? Uncut { get; init; }
+
     /// <summary>The highest <see cref="Volume"/> (+18 dB: a track, its group and Main all the way up).</summary>
     public const double MaxVolume = 4;
 }

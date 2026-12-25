@@ -20,7 +20,9 @@ public static class TrackLeftovers
         keys.UnionWith(p.Refine.LaneSamples.Keys);
         keys.UnionWith(p.Refine.AutoSamples.Keys);
         keys.UnionWith(ClipEndpoints.Load(p).Keys);
-        keys.UnionWith(OsuEndpoints.SettingsOf(p).Slots.Keys);
+        var export = OsuEndpoints.SettingsOf(p);
+        keys.UnionWith(export.Slots.Keys);
+        keys.UnionWith(export.Limits.Keys);
         // A frozen track's audio is a file by its id; undo can bring back a track that plays it.
         string frozen = Path.GetDirectoryName(MidiTracks.FrozenPath(p, "m1"))!;
         if (Directory.Exists(frozen)) keys.UnionWith(Directory.EnumerateFiles(frozen, "*.wav").Select(f => $"midi:{Path.GetFileName(f).Split('.')[0]}"));

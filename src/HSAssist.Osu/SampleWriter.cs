@@ -67,7 +67,7 @@ internal static class SampleWriter
             File.Delete(Path.Combine(folder, key + extension));
 
         double? late = trimLatePeaks ? LatePeakMs(valid) : null;
-        if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && AsItIs(valid[0].Path) && !Rendered(valid[0].Path, renderFolder))
+        if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && AsItIs(valid[0].Path, renderFolder))
         {
             string name = key + valid[0].GetExtension().ToLowerInvariant();
             File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
@@ -104,11 +104,11 @@ internal static class SampleWriter
     }
 
     /// <summary>
-    /// Whether a source can go into a mapset as it is: a plain WAV or an OGG under its own name. An MP3 can't: the ranking
-    /// criteria want .wav or .ogg, and osu! would play the silence encoders put in front.
+    /// Whether a source can go into a mapset as it is: a file of the user's that is a plain WAV or an OGG under its own name. An
+    /// MP3 can't: the ranking criteria want .wav or .ogg, and osu! would play the silence encoders put in front.
     /// </summary>
-    private static bool AsItIs(string path) =>
-        (Path.GetExtension(path).ToLowerInvariant(), SoundHeader.Of(path)) is (".wav", { Kind: SoundKind.Wav }) or (".ogg", { Kind: SoundKind.Ogg, At: 0 });
+    internal static bool AsItIs(string path, string? renderFolder) => !Rendered(path, renderFolder)
+        && (Path.GetExtension(path).ToLowerInvariant(), SoundHeader.Of(path)) is (".wav", { Kind: SoundKind.Wav }) or (".ogg", { Kind: SoundKind.Ogg, At: 0 });
 
     private static bool Rendered(string path, string? folder) =>
         folder is not null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);

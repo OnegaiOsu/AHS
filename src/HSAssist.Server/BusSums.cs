@@ -130,6 +130,7 @@ internal sealed class BusSums
         {
             Lane = bus, Name = bus == MainTrack.Id ? "Main" : _groups.First(g => g.Key == bus).Name, File = path, OwnFile = null,
             Time = time, Ms = moment[0].Ms, Volume = OsuEndpoints.GreenLine(loudest * OsuEndpoints.Fader(_p, MainTrack.Id)),
+            Of = [.. parts.Select(x => (x.Sound.Lane, x.OffsetMs / 1000))],
         };
     }
 

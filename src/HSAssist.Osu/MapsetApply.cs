@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using HSAssist.Core.Audio;
 using Mapping_Tools.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.BeatmapHelper.BeatDivisors;
@@ -121,7 +122,14 @@ public sealed record ApplyPlan(
     IReadOnlyList<DifficultyPlan> Difficulties,
     IReadOnlyList<PlannedFile> Files,
     IReadOnlyList<ApplyWarning> Warnings,
-    int TickSamples);
+    int TickSamples)
+{
+    /// <summary>What the mapset takes of osu!'s limit once this is written (null: some file of it could not be read).</summary>
+    public MapsetSize? Size { get; init; }
+
+    /// <summary>The hitsound files it writes, with the tracks that are in each.</summary>
+    public IReadOnlyList<ExportedSound> Sounds { get; init; } = [];
+}
 
 /// <summary>A finished write, and where its backup is.</summary>
 public sealed record WriteResult(string BackupFolder, int Created, int Replaced, int Removed);
@@ -257,7 +265,40 @@ public static class MapsetApply
         files.AddRange(OldSamples(options, files, difficulties).Select(name => new PlannedFile(name, "remove", "old sample", null)));
         var allWarnings = Warn(options, export, check, difficulties, files, warnings, preview is not null && PreviewNameTaken(options.MapsetFolder, preview));
         cancel.ThrowIfCancellationRequested();
-        return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
+        MapsetSize? size = null;
+        try { size = MapsetSize.Of(options.MapsetFolder, files); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* not worth failing for: the window says nothing of it */ }
+        return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count) { Size = size, Sounds = SoundsIn(files, stagedSchema, tickSchema, layers, Path.Combine(options.WorkFolder, SampleBouncer.Folder)) };
+    }
+
+    /// <summary>The hitsound files, and whose sounds are in each.</summary>
+    private static List<ExportedSound> SoundsIn(IReadOnlyList<PlannedFile> files, string schemaPath, SampleSchema ticks, IReadOnlyList<OsuLayer> layers, string renderFolder)
+    {
+        var headers = new Dictionary<string, SoundHeader?>(StringComparer.OrdinalIgnoreCase);
+        SoundHeader? Header(string path) => headers.TryGetValue(path, out var known) ? known : headers[path] = SoundHeader.Of(path);
+        double Length(string path) => Header(path)?.Seconds ?? 0;
+        var parts = layers.GroupBy(l => l.SamplePath, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g =>
+            (List<SoundPart>)[.. g.DistinctBy(l => string.Join('|', l.Tracks), StringComparer.OrdinalIgnoreCase).Select(l => new SoundPart(l.Tracks, Length(l.Uncut ?? l.SamplePath), Length(l.SamplePath)))], StringComparer.OrdinalIgnoreCase);
+        var uncut = layers.Where(l => l.Uncut is not null).DistinctBy(l => l.SamplePath, StringComparer.OrdinalIgnoreCase).ToDictionary(l => l.SamplePath, l => l.Uncut!, StringComparer.OrdinalIgnoreCase);
+        // One of an earlier export that some difficulty still plays belongs to no track of now: it stays as it is.
+        List<SoundPart> Part(string path) => parts.GetValueOrDefault(path) ?? [new([], Length(path), Length(path))];
+        var schema = SchemaFile.Read(schemaPath);
+        IEnumerable<string> Sources(string key) => (schema.GetValueOrDefault(key) ?? []).Select(s => s.Path).Where(path => path != StandardExport.SkinHitnormal);
+        var sounds = new List<ExportedSound>();
+        foreach (var file in files.Where(f => f.Source is not null && f.Kind is "sample" or "tick sample"))
+        {
+            if (SoundHeader.Of(file.Source!) is not { } sound) continue;
+            string key = Path.GetFileNameWithoutExtension(file.Name);
+            // A tick's file is mixed from the hitsound files.
+            List<string> from = file.Kind == "sample" ? [.. Sources(key)] : [.. (ticks.GetValueOrDefault(key) ?? []).SelectMany(s => Sources(Path.GetFileNameWithoutExtension(s.Path)))];
+            var known = from.Select(Header).OfType<SoundHeader>().DefaultIfEmpty(sound).ToList();
+            string? own = file.Kind == "sample" && schema.GetValueOrDefault(key) is [{ CanCopyPaste: true } only] ? uncut.GetValueOrDefault(only.Path, only.Path) : null;
+            sounds.Add(new(sound.Seconds, known.Max(h => h.Rate), known.Max(h => h.Channels), sound.Kind == SoundKind.Ogg, new FileInfo(file.Source!).Length, MapsetSize.Packed(file.Source!, file.Name), [.. from.SelectMany(Part)])
+            {
+                AsItIs = own is not null && SampleWriter.AsItIs(own, renderFolder) ? MapsetSize.Packed(own, file.Name) : 0,
+            });
+        }
+        return sounds;
     }
 
     private static DifficultyPlan PlanDifficulty(string name, ApplyOptions options, string sourcePath,

@@ -42,6 +42,8 @@ public static class OsuEndpoints
         public double LevelStepDb { get; init; } = 1;
         /// <summary>Hitsound files whose first peak is later than 5 ms are trimmed.</summary>
         public bool TrimLatePeaks { get; init; } = true;
+        /// <summary>The longest a track's sounds may be in the mapset, in seconds, by track (<see cref="LengthLimit"/>). None: they stay whole.</summary>
+        public Dictionary<string, double> Limits { get; init; } = [];
     }
 
     // The sample set and sound a lane of each type starts with.
@@ -139,6 +141,7 @@ public static class OsuEndpoints
             TrimLatePeaks = settings.TrimLatePeaks,
         }, share => progress?.Report(0.9 + 0.1 * share), cancel);
         if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
+        ExportSize.Keep(p, settings, plan);
         progress?.Report(1);
         lock (Gate) LastPlans[p.OutDir] = plan;
         return (plan, layers);
@@ -150,7 +153,9 @@ public static class OsuEndpoints
         ApplyPlan? plan;
         lock (Gate) LastPlans.Remove(p.OutDir, out plan);
         if (plan is null) throw new InvalidOperationException("Run a dry run first; only what it showed is written.");
-        return KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan));
+        var written = KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan));
+        ExportSize.Written(p, plan.Options.MapsetFolder);
+        return written;
     }
 
     /// <summary>What went after a write: old backups and rendered sounds, and the space they and the staged copies took.</summary>
@@ -189,6 +194,14 @@ public static class OsuEndpoints
         RenderCache.AskedBy(() => Layers(p, Load(p), render: false, kept: null, everything: true));
 
     /// <summary>The project's export settings (saved; a saved dry run no longer matches and is dropped).</summary>
+    /// <summary>Puts a backup of the mapset back. The last dry run was made for the mapset as it was before: it cannot be written now.</summary>
+    public static void Restore(ProjectSession p, string backupFolder)
+    {
+        string mapset = MapsetApply.Restore(backupFolder).MapsetFolder;
+        lock (Gate) LastPlans.Remove(p.OutDir);
+        ExportSize.Restored(p, mapset);
+    }
+
     public static void SetSettings(ProjectSession p, OsuSettings settings)
     {
         Save(p, settings);
@@ -264,7 +277,7 @@ public static class OsuEndpoints
     internal static OsuSettings Read(string json)
     {
         var settings = JsonSerializer.Deserialize<OsuSettings>(json, Json) ?? throw new JsonException("The file holds nothing.");
-        settings = settings with { Format = (settings.Format ?? SampleFormat.Default).WithoutMp3() };
+        settings = settings with { Format = (settings.Format ?? SampleFormat.Default).WithoutMp3(), Limits = settings.Limits ?? [] };
         using var saved = JsonDocument.Parse(json);
         if (saved.RootElement.ValueKind != JsonValueKind.Object || saved.RootElement.TryGetProperty("levelStepDb", out _)
             || !saved.RootElement.TryGetProperty("volumeTolerance", out var old) || !old.TryGetDouble(out double share)) return settings;
@@ -334,7 +347,8 @@ public static class OsuEndpoints
         }
         all.AddRange(MidiPlaced(p, settings, sounds, render, plugins, notes, Priority, step, mutes, sums, everything));
         moreSteps?.Invoke(sums.Steps(all));
-        return ToLayers(sums.Combine(all, step));
+        // Last, so that a group's or Main's devices have met the sounds whole, as in playback.
+        return ToLayers(LengthLimit.Apply(p, settings.Limits, sums.Combine(all, step), render));
     }
 
     /// <summary>A lane's sounds as placed ones, with their files of only the lane's own devices where a bus works on the sum.</summary>
@@ -357,6 +371,16 @@ public static class OsuEndpoints
     internal sealed record LanePlaced(string Lane, string Name, SlotEntry Slot, int Priority, string File, double Time, double Volume, double Ms)
     {
         public string? OwnFile { get; init; }
+
+        /// <summary>The tracks it is of, and how long after its start (seconds) each comes in: its lane, or those a bus made one sound of.</summary>
+        public IReadOnlyList<(string Track, double After)> Of { get; init; } = [(Lane, 0)];
+
+        /// <summary>The whole file, when a limit cut it (<see cref="LengthLimit"/>).</summary>
+        public string? Uncut { get; init; }
+
+        /// <summary>Where the tracks' limits end it, in seconds. Null when one of them has none: that one is to be heard whole.</summary>
+        public double? Limit(IReadOnlyDictionary<string, double> limits) =>
+            limits.Count > 0 && Of.All(x => limits.TryGetValue(x.Track, out double most) && most > 0) ? Of.Max(x => x.After + limits[x.Track]) : null;
     }
 
     /// <summary>Placed sounds as layers: one for each of a lane's files and volumes, with its times.</summary>
@@ -370,6 +394,8 @@ public static class OsuEndpoints
                 {
                     Priority = group.Key.Priority,
                     Volume = group.Key.Volume,
+                    Tracks = [.. group.First().Of.Select(x => x.Track).Distinct(StringComparer.OrdinalIgnoreCase)],
+                    Uncut = group.First().Uncut,
                 });
         return layers;
     }

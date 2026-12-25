@@ -20,7 +20,7 @@ namespace HSAssist.Desktop;
 public sealed class ExportDialog : Window
 {
     /// <summary>A muted count or range in a fixed column, so the rows' controls line up.</summary>
-    private static TextBlock Column(string text) => new() { Text = text, FontSize = 12, Foreground = Look.MutedBrush, Width = 84, VerticalAlignment = VerticalAlignment.Center };
+    private static TextBlock Column(string text) => new() { Text = text, FontSize = 12, Foreground = Look.MutedBrush, Width = 76, VerticalAlignment = VerticalAlignment.Center };
 
     private readonly Studio _studio;
     private readonly StackPanel _root = new() { Spacing = 12, Margin = new Thickness(16) };
@@ -47,7 +47,7 @@ public sealed class ExportDialog : Window
         Title = "Export to osu!";
         Width = 900;
         Height = 820;
-        MinWidth = 640;       // the lane columns and the footer need this much; narrower scrolls
+        MinWidth = 740;       // the lane columns and the footer need this much; narrower scrolls
         MinHeight = 480;
         Background = Look.BgBrush;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
@@ -63,7 +63,7 @@ public sealed class ExportDialog : Window
         {
             if (e.Key == Avalonia.Input.Key.Enter && e.Source is Button { Tag: ChangesMapset }) e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        Closed += (_, _) => _estimates++;       // one that is still being read stops
+        Closed += (_, _) => { _readings++; _measures++; };       // one that is still going on stops
         Build();
     }
 
@@ -92,8 +92,8 @@ public sealed class ExportDialog : Window
         return new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 12), Child = body };
     }
 
-    /// <summary>The lanes table's columns: name, count, sample set, sound, what plays.</summary>
-    private const string LaneColumns = "170,80,128,128,*";
+    /// <summary>The lanes table's columns: name, count, sample set, sound, length, what plays.</summary>
+    private const string LaneColumns = "150,76,108,108,172,*";
 
     /// <summary>A table row on <see cref="LaneColumns"/>.</summary>
     private static Grid TableRow(params Control[] cells)
@@ -122,39 +122,61 @@ public sealed class ExportDialog : Window
         grid.Children.Add(control);
         return grid;
     }
-    // ---- The size estimate: the last dry run's files, read once (the folder's time says when they changed) ----
 
-    /// <summary>What each file says of itself, and its size.</summary>
-    private sealed record Staged(string Folder, DateTime Time, List<(SoundHeader Sound, long Bytes)> Files);
+    // ---- The mapset's size, and what length limits save -------------------------------------------
+
+    private readonly SizeGauge _gauge = new();
+    /// <summary>The lengths a track's sounds can be held to, in seconds.</summary>
+    private static readonly double[] Lengths = [5, 3, 2, 1.5, 1, 0.5, 0.25];
+    /// <summary>The rows' length lists, by track, and what they offer (0: whole).</summary>
+    private readonly Dictionary<string, (ComboBox Box, double[] Choices)> _lengths = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, ExportSize.Savings> _savings = [];
+    private int _measures;
+
+    /// <summary>Beside the window: it reads and packs the mapset's files. Until then the window shows what it last knew.</summary>
+    private async void Measure(ProjectSession p, OsuEndpoints.OsuSettings settings)
+    {
+        int mine = ++_measures;
+        if (_busy) return;          // the dry run is making the files anew
+        var plan = _result == Result.Ready ? _plan : null;
+        double[] asked = [.. Lengths, .. settings.Limits.Values];
+        var (size, savings) = await Task.Run(() => (ExportSize.Of(p, settings, plan), ExportSize.SavingsOf(p, settings, asked)));
+        if (mine != _measures) return;
+        _gauge.Show(size);
+        _savings = savings;
+        foreach (var (key, (box, choices)) in _lengths)
+        {
+            if (box.IsDropDownOpen) continue;
+            int at = box.SelectedIndex;
+            box.ItemsSource = choices.Select(c => LengthText(key, c)).ToList();
+            box.SelectedIndex = at;
+        }
+    }
+
+    /// <summary>"Whole (4.9 s)" with the track's longest sound, "Up to 2 s (−1.2 MB)" with what that takes off the mapset, as far as a dry run has shown it.</summary>
+    private string LengthText(string key, double seconds)
+    {
+        var known = _savings.GetValueOrDefault(key);
+        if (seconds <= 0) return known is null ? "Whole" : $"Whole ({SoundHeader.Text(known.Longest)})";
+        long saved = known?.Saved.GetValueOrDefault(seconds) ?? 0;
+        return FormattableString.Invariant($"Up to {seconds:0.##} s") + (Math.Abs(saved) < 512 ? "" : $" ({(saved > 0 ? "−" : "+")}{ExportSummary.Size(Math.Abs(saved))})");
+    }
+
+    // ---- What Mono centres: the last dry run's files, read once (the folder's time says when they changed) ----
+
     /// <summary>How many are panned or wide.</summary>
     private sealed record Wide(string Folder, DateTime Time, int Panned, int Total, bool WasMono);
 
-    private static Staged? _staged;
     private static Wide? _wide;
-    /// <summary>Which estimate was asked for last: an older one that is still being read stops.</summary>
-    private int _estimates;
+    /// <summary>Which reading was asked for last: an older one that is still going on stops.</summary>
+    private int _readings;
 
     private static string StagedSounds(ProjectSession p) => Path.Combine(OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
 
-    /// <summary>Null: there is no dry run, or there are files to look into and <paramref name="goOn"/> says no.</summary>
-    private static Staged? ReadStaged(string folder, Func<bool> goOn)
-    {
-        // A write empties the folder: what was in it still counts.
-        if (!Directory.Exists(folder)) return _staged is { } last && last.Folder == folder ? last : null;
-        var time = Directory.GetLastWriteTimeUtc(folder);
-        if (_staged is { } known && known.Folder == folder && known.Time == time) return known;
-        var files = new List<(SoundHeader, long)>();
-        foreach (string file in Directory.EnumerateFiles(folder).Where(SampleFiles.Is))
-        {
-            if (!goOn()) return null;
-            if (SoundHeader.Of(file) is { } sound) files.Add((sound, new FileInfo(file).Length));
-        }
-        return _staged = new(folder, time, files);
-    }
-
-    /// <summary>As <see cref="ReadStaged"/>, but every file has to be decoded for it: only when Mono asks.</summary>
+    /// <summary>Null: there is no dry run, or there are files to look into and <paramref name="goOn"/> says no. Every file has to be decoded for it: only when Mono asks.</summary>
     private static Wide? ReadWide(string folder, Func<bool> goOn)
     {
+        // A write empties the folder: what was in it still counts.
         if (!Directory.Exists(folder)) return _wide is { } last && last.Folder == folder ? last : null;
         var time = Directory.GetLastWriteTimeUtc(folder);
         if (_wide is { } known && known.Folder == folder && known.Time == time) return known;
@@ -174,23 +196,21 @@ public sealed class ExportDialog : Window
         return _wide = new(folder, time, panned, total, total > 0 && stereo == 0);
     }
 
-    /// <summary>What the last dry run's files would take as <paramref name="picked"/>, and what mono would centre. Null: files have to be read for it, and <paramref name="goOn"/> says no.</summary>
-    private static string? EstimateText(string folder, SampleFormat picked, Func<bool> goOn)
+    /// <summary>
+    /// What mono would centre: what the last dry run has panned or wide is lost (osu! still pans each hitsound by the object's
+    /// place on the playfield, in mono and stereo alike). Null: files have to be read for it, and <paramref name="goOn"/> says no.
+    /// </summary>
+    private static string? MonoText(string folder, Func<bool> goOn)
     {
+        const string unknown = "Mono centres files that are panned or wide: a dry run shows how many.";
         try
         {
-            if (ReadStaged(folder, goOn) is not { } staged) return Directory.Exists(folder) ? null : "Estimated size: after a dry run";
-            double then = staged.Files.Sum(f => (double)picked.EstimateBytes(f.Sound.Seconds, f.Sound.Rate, f.Sound.Channels));
-            string text = $"About {then / 1048576.0:0.0} MB in {staged.Files.Count} files (last dry run: {staged.Files.Sum(f => f.Bytes) / 1048576.0:0.0} MB)";
-            // Mono centres every file: what the last dry run has panned or wide is lost (osu! still
-            // pans each hitsound by the object's place on the playfield, in mono and stereo alike).
-            if (!picked.Mono) return text;
-            if (ReadWide(folder, goOn) is not { } wide) return Directory.Exists(folder) ? null : text + "\nMono centres files that are panned or wide: a dry run shows how many.";
-            if (wide.WasMono) return text + "\nMono: the last dry run was mono, so its pans can't be checked; dry run in stereo to see what mono would centre.";
-            if (wide.Panned > 0) return text + $"\nMono centres {wide.Panned} of {wide.Total} files that are panned or wide (lane pan, pan automation, stereo devices or samples). Untick Mono to keep them.";
-            return text + "\nMono loses nothing here: no file of the last dry run is panned or wide.";
+            if (ReadWide(folder, goOn) is not { } wide) return Directory.Exists(folder) ? null : unknown;
+            if (wide.WasMono) return "The last dry run was mono, so its pans can't be checked. A dry run in stereo shows what mono would centre.";
+            return wide.Panned > 0 ? $"Mono centres {wide.Panned} of {wide.Total} files that are panned or wide (lane pan, pan automation, stereo devices or samples)."
+                                   : "Mono loses nothing here: no file of the last dry run is panned or wide.";
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return "Estimated size: the last dry run's files can't be read"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return unknown; }
     }
 
     private static StackPanel Row(params Control[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; foreach (var i in items) r.Children.Add(i); return r; }
@@ -205,7 +225,7 @@ public sealed class ExportDialog : Window
         string? songs = OsuEndpoints.SongsFolderOf(p);
         string? mapset = s.MapsetFolder ?? OsuEndpoints.SuggestedMapsetOf(p);
         var search = new TextBox { PlaceholderText = "Search mapsets (artist, title, id)", Width = 260, InnerLeftContent = new Border { Padding = new Thickness(8, 0, 0, 0), Child = Icons.Get("search", 13, Look.FaintBrush) } };
-        var mapsets = new ComboBox { MinWidth = 520, MaxDropDownHeight = 420 };
+        var mapsets = new ComboBox { MaxDropDownHeight = 420, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(8, 0, 0, 0) };
         var searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         int searches = 0;
         // The list: the chosen mapset when nothing is typed; while typing, the matches, opened under the box
@@ -241,7 +261,8 @@ public sealed class ExportDialog : Window
             string chosen = found[mapsets.SelectedIndex];
             if (!string.Equals(chosen, s.MapsetFolder, StringComparison.OrdinalIgnoreCase)) Dispatcher.UIThread.Post(() => Update(s with { MapsetFolder = chosen, Difficulties = [], BaseDifficulty = null }));
         };
-        var mapsetRows = new List<Control> { Row(search, mapsets) };
+        var mapsetRow = new DockPanel { MaxWidth = 788, HorizontalAlignment = HorizontalAlignment.Left, Children = { search, mapsets } };
+        var mapsetRows = new List<Control> { mapsetRow };
 
         // ---- Difficulties: the ones that get the hitsounds ----
         if (mapset is not null && Directory.Exists(mapset))
@@ -270,20 +291,38 @@ public sealed class ExportDialog : Window
         static TextBlock Header(string text) => new() { Text = text, FontSize = 11, Foreground = Look.FaintBrush };
         string[] keys = [.. p.Lanes.Select(l => l.Id), .. MidiTracks.Read(p).Tracks.Select(m => m.Lane)];
         _picked.IntersectWith(keys);
-        // The two lists of a row; with several rows picked, a change in one of them goes to all of them.
+        _lengths.Clear();
+        // A row's lists; with several rows picked, a change in one of them goes to all of them.
+        string[] Meant(string key) => _picked.Contains(key) ? [.. _picked] : [key];
         (ComboBox Set, ComboBox Sound) Slot(string key, OsuEndpoints.SlotEntry slot)
         {
-            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 120 };
-            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 120 };
+            var set = new ComboBox { ItemsSource = Enum.GetNames<OsuSampleSet>(), SelectedIndex = (int)slot.Set, Width = 100 };
+            var sound = new ComboBox { ItemsSource = Enum.GetNames<OsuHitsound>(), SelectedIndex = (int)slot.Sound, Width = 100 };
             void Save(Func<OsuEndpoints.SlotEntry, OsuEndpoints.SlotEntry> with)
             {
                 var slots = new Dictionary<string, OsuEndpoints.SlotEntry>(s.Slots);
-                foreach (string k in _picked.Contains(key) ? [.. _picked] : new[] { key }) slots[k] = with(OsuEndpoints.SlotFor(p, s, k));
+                foreach (string k in Meant(key)) slots[k] = with(OsuEndpoints.SlotFor(p, s, k));
                 Update(s with { Slots = new(slots) });
             }
             set.SelectionChanged += (_, _) => { if (set.SelectedIndex >= 0 && set.SelectedIndex != (int)slot.Set) Save(x => x with { Set = (OsuSampleSet)set.SelectedIndex }); };
             sound.SelectionChanged += (_, _) => { if (sound.SelectedIndex >= 0 && sound.SelectedIndex != (int)slot.Sound) Save(x => x with { Sound = (OsuHitsound)sound.SelectedIndex }); };
             return (set, sound);
+        }
+        ComboBox Length(string key)
+        {
+            double now = Math.Max(0, s.Limits.GetValueOrDefault(key));
+            double[] choices = [0, .. Lengths.Append(now).Where(x => x > 0).Distinct().OrderDescending()];
+            var box = new ComboBox { ItemsSource = choices.Select(c => LengthText(key, c)).ToList(), SelectedIndex = Array.IndexOf(choices, now), Width = 164 };
+            ToolTip.SetTip(box, "Longer sounds end there with a short fade. Only in the mapset: AHS plays them whole");
+            box.SelectionChanged += (_, _) =>
+            {
+                if (box.SelectedIndex < 0 || choices[box.SelectedIndex] == now) return;
+                var limits = new Dictionary<string, double>(s.Limits);
+                foreach (string k in Meant(key)) if (choices[box.SelectedIndex] is > 0 and var limit) limits[k] = limit; else limits.Remove(k);
+                Update(s with { Limits = limits });
+            };
+            _lengths[key] = (box, choices);
+            return box;
         }
         // A row picked by a click outside its lists: Ctrl adds one, Shift all up to it, as the track heads do.
         var rows = new Dictionary<string, Grid>();
@@ -293,7 +332,7 @@ public sealed class ExportDialog : Window
             rows[key] = row;
             row.PointerPressed += (_, e) =>
             {
-                // Its two lists are not the row, neither closed nor open: a choice in them is for every row picked.
+                // Its lists are not the row, neither closed nor open: a choice in them is for every row picked.
                 if (!e.IsIn(row) || (e.Source as Visual)?.FindAncestorOfType<ComboBox>(includeSelf: true) is not null || !e.GetCurrentPoint(row).Properties.IsLeftButtonPressed) return;
                 bool ctrl = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift);
                 int from = Array.IndexOf(keys, _pickedLast ?? key), to = Array.IndexOf(keys, key);
@@ -306,7 +345,7 @@ public sealed class ExportDialog : Window
             };
             return row;
         }
-        var laneRows = new List<Control> { TableRow(Header("Track"), Header("Hits"), Header("Sample set"), Header("Sound"), Header("Plays")) };
+        var laneRows = new List<Control> { TableRow(Header("Track"), Header("Hits"), Header("Sample set"), Header("Sound"), Header("Length"), Header("Plays")) };
         foreach (var lane in p.Lanes)
         {
             var slot = OsuEndpoints.SlotFor(p, s, lane.Id);
@@ -315,7 +354,7 @@ public sealed class ExportDialog : Window
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
             if (_studio.Mutes.Muted.Contains(lane.Id)) sample = "muted (skipped)";
             var sk = Timeline.Paints.Of(lane);
-            laneRows.Add(Pick(lane.Id, TableRow(Named(TrackNames.Of(lane), Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound,
+            laneRows.Add(Pick(lane.Id, TableRow(Named(TrackNames.Of(lane), Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{hits}"), set, sound, Length(lane.Id),
                                   new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = 11, Foreground = sample.Length == 0 ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis })));
         }
 
@@ -326,7 +365,7 @@ public sealed class ExportDialog : Window
             var (set, sound) = Slot(track.Lane, slot);
             var instrument = Chains.Read(p).Of(track.Lane).Instrument;
             string what = track.Muted || _studio.Mutes.Muted.Contains(track.Lane) ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
-            laneRows.Add(Pick(track.Lane, TableRow(Named(track.Name, Look.MidiDefault), Column($"{MidiTracks.Played(track).Count} notes"), set, sound,
+            laneRows.Add(Pick(track.Lane, TableRow(Named(track.Name, Look.MidiDefault), Column($"{MidiTracks.Played(track).Count} notes"), set, sound, Length(track.Lane),
                                   new TextBlock { Text = what, FontSize = 11, Foreground = instrument is null || track.Muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis })));
         }
         _root.Children.Add(Card("Tracks", "Hits at one moment are mixed into one file. Higher tracks pick the sample set.", [.. laneRows]));
@@ -380,45 +419,56 @@ public sealed class ExportDialog : Window
             SelectedIndex = Math.Max(0, Array.FindIndex(qualities, q => Math.Abs(q - f.OggQuality) < 0.05)), IsVisible = f.Kind == "ogg",
         };
         ToolTip.SetTip(quality, "Vorbis quality (stereo at 44.1 kHz; mono takes less)");
-        var estimate = new TextBlock { FontSize = 11, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap };
+        var centres = new TextBlock { FontSize = 11, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap };
+        var monoRow = Option("", centres);
         SampleFormat Picked()
         {
             var k = kinds[Math.Max(0, kind.SelectedIndex)];
             return new(k.Kind, k.Rate, mono.IsChecked == true, qualities[Math.Max(0, quality.SelectedIndex)]);
         }
-        async void Estimate()
+        async void SayMono()
         {
             var picked = Picked();
             quality.IsVisible = picked.Kind == "ogg";
-            int mine = ++_estimates;
+            monoRow.IsVisible = picked.Mono;
+            int mine = ++_readings;
+            // A dry run that is running writes the files again.
+            if (!picked.Mono || _busy || _studio.Job?.What == "osu! dry run") { centres.Text = "Mono centres files that are panned or wide."; return; }
             string staged = StagedSounds(p);
-            // A dry run that is running writes them again.
-            if (_busy || _studio.Job?.What == "osu! dry run") { estimate.Text = "Estimated size: after a dry run"; return; }
-            if (EstimateText(staged, picked, () => false) is { } known) { estimate.Text = known; return; }
+            if (MonoText(staged, () => false) is { } known) { centres.Text = known; return; }
             // There may be thousands, so not on this thread.
-            estimate.Text = "Estimated size: reading the last dry run…";
-            string? text = await Task.Run(() => EstimateText(staged, picked, () => mine == Volatile.Read(ref _estimates)));
-            if (text is not null && mine == _estimates) estimate.Text = text;
+            centres.Text = "Mono centres files that are panned or wide: looking for them…";
+            string? text = await Task.Run(() => MonoText(staged, () => mine == Volatile.Read(ref _readings)));
+            if (text is not null && mine == _readings) centres.Text = text;
         }
-        void SaveFormat() { Estimate(); if (Picked() != s.Format) Update(s with { Format = Picked() }); }
+        void SaveFormat() { SayMono(); if (Picked() != s.Format) Update(s with { Format = Picked() }); }
         kind.SelectionChanged += (_, _) => SaveFormat();
         mono.IsCheckedChanged += (_, _) => SaveFormat();
         quality.SelectionChanged += (_, _) => SaveFormat();
-        Estimate();
+        SayMono();
         var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, muteSlides, trimPeaks, preview } };
         _root.Children.Add(Card("Options", null,
             Option("Objects", mode), Option("", ticks), Option("Volume", tolerance),
-            Option("Files", Row(kind, mono, quality)), Option("", estimate)));
+            Option("Files", Row(kind, mono, quality)), monoRow));
 
         // ---- Dry run, write, backups ----
         var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
         // One gold button at a time: Write, while there is a result to write.
         if (_result is not (Result.Ready or Result.Written or Result.Asking)) dryRun.Classes.Add("primary");
+        ToolTip.SetTip(dryRun, "Works on copies: the mapset is not changed");
         dryRun.Click += (_, _) => DryRun();
+        dryRun.Margin = new Thickness(16, 0, 0, 0);
         var footer = new DockPanel();
         DockPanel.SetDock(dryRun, Dock.Right);
         footer.Children.Add(dryRun);
-        footer.Children.Add(new TextBlock { Text = mapset is null ? "Pick a mapset" : s.Difficulties.Count == 0 ? "Tick a difficulty" : "Dry run works on copies: the mapset is not changed.", FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center });
+        if (mapset is null || s.Difficulties.Count == 0)
+        {
+            var missing = new TextBlock { Text = mapset is null ? "Pick a mapset" : "Tick a difficulty", FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            DockPanel.SetDock(missing, Dock.Right);
+            footer.Children.Add(missing);
+        }
+        (_gauge.Parent as Panel)?.Children.Remove(_gauge);
+        footer.Children.Add(_gauge);
         _footer.Child = footer;
         var backups = MapsetApply.Backups(OsuEndpoints.WorkFolder(p));
         if (backups.Count > 0)
@@ -433,6 +483,7 @@ public sealed class ExportDialog : Window
             _root.Children.Add(Card("Backups", null, [.. backupRows]));
         }
         BuildResult();
+        Measure(p, s with { MapsetFolder = mapset });
     }
 
     // ---- The result: a strip over the settings ---------------------------------------------
@@ -538,7 +589,7 @@ public sealed class ExportDialog : Window
 
     private void Restore(string backup)
     {
-        try { MapsetApply.Restore(backup); _studio.Say("Mapset restored from the backup.", info: true); OsuEndpoints.SetSettings(P, Settings); Outdate(); Build(); }
+        try { OsuEndpoints.Restore(P, backup); _studio.Say("Mapset restored from the backup.", info: true); Outdate(); Build(); }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _studio.Say(e.Message); }
     }
 

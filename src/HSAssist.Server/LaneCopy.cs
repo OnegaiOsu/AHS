@@ -32,6 +32,9 @@ public static class LaneCopy
         if (TrackGroups.Of(groups, from) is { } group) TrackGroups.Save(p, TrackGroups.Add(groups, to, group.Id));
 
         var export = OsuEndpoints.SettingsOf(p);
-        if (export.Slots.TryGetValue(from, out var slot)) OsuEndpoints.SetSettings(p, export with { Slots = new(export.Slots) { [to] = slot } });
+        var next = export;
+        if (export.Slots.TryGetValue(from, out var slot)) next = next with { Slots = new(export.Slots) { [to] = slot } };
+        if (export.Limits.TryGetValue(from, out double limit)) next = next with { Limits = new(export.Limits) { [to] = limit } };
+        if (next != export) OsuEndpoints.SetSettings(p, next);
     }
 }
