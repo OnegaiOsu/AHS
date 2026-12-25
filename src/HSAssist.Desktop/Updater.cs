@@ -33,6 +33,9 @@ public sealed class Updater(Studio? studio)
     /// <summary>A build made for testing the updater reads its releases elsewhere (msbuild -p:UpdateTestFeed=...); a normal build has no such value.</summary>
     private static readonly string? TestFeed = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "UpdateTestFeed")?.Value;
 
+    /// <summary>The models Setup put beside this copy.</summary>
+    private static string? Models() => ModelMark.Of(Path.Combine(AppContext.BaseDirectory, "models"));
+
     private static UpdateFeed Feed() => TestFeed is { Length: > 0 } test ? new(releases: test + "releases.json", downloads: test) : new();
 
     private void Set(Step state, string? error = null)
@@ -49,7 +52,7 @@ public sealed class Updater(Studio? studio)
         Set(Step.Checking);
         try
         {
-            Update = await Task.Run(() => Feed().NewerAsync(Current));
+            Update = await Task.Run(() => Feed().NewerAsync(Current, Models()));
             Set(Update is null ? Step.UpToDate : Step.Available);
         }
         catch (UpdateCheckException e) { Set(Step.Idle, quiet ? null : e.Message); }
@@ -92,6 +95,7 @@ public sealed class Updater(Studio? studio)
             await Task.Run(() => Launch(update));
         }
         catch (PackDownloadException e) { Set(Step.Available, e.Message); return; }
+        catch (ModelsChangedException e) { Set(Step.Idle, e.Message); return; }          // the next look finds the whole installer
         catch (Win32Exception e) when (e.NativeErrorCode == 1223) { Set(Step.Ready, "Not installed: permission was not given."); return; }
         catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException) { Set(Step.Ready, e.Message); return; }
         (Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
@@ -120,9 +124,12 @@ public sealed class Updater(Studio? studio)
         return false;
     }
 
-    /// <summary>Checks the installer once more (it may have waited a while) and starts it.</summary>
+    private sealed class ModelsChangedException() : Exception("AHS's models are not what they were when the update was found. Check again.");
+
+    /// <summary>Checks the installer once more (it may have waited a while), a small one against the models that are here, and starts it.</summary>
     internal static void Launch(AppUpdate update)
     {
+        if (update.IsSmall && update.FileName != UpdateFeed.SmallName(update.Version, Models() ?? "none")) throw new ModelsChangedException();
         string setup = update.PathIn(Folder);
         // Held open so it can't be exchanged between the check and the start.
         using var hold = new FileStream(setup, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -150,8 +157,8 @@ public sealed class Updater(Studio? studio)
         void Line(string text) => File.AppendAllText(log, $"{DateTime.Now:HH:mm:ss.fff} {text}{Environment.NewLine}");
         try
         {
-            Line($"AHS {Current} (process {Environment.ProcessId}) in {AppContext.BaseDirectory}; releases from {TestFeed ?? UpdateFeed.GitHubReleases}");
-            var found = Feed().NewerAsync(Current).GetAwaiter().GetResult();
+            Line($"AHS {Current} (process {Environment.ProcessId}) in {AppContext.BaseDirectory}; releases from {TestFeed ?? UpdateFeed.GitHubReleases}, models {Models() ?? "none"}");
+            var found = Feed().NewerAsync(Current, Models()).GetAwaiter().GetResult();
             Line(found is null ? "no newer release" : $"newer: {found.Version} \"{found.Title}\", {found.FileName}, {found.Size} bytes, sha256 {found.Sha256}");
             if (found is null || !install) return 0;
             UpdateFolder.Clean(Folder, Current, keep: found.Version);

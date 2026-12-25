@@ -12,6 +12,9 @@ public sealed record AppUpdate(AppVersion Version, string Title, string Notes, s
     /// <summary>The installer as a one-file pack, so it downloads as the components do (resumed, retried, checked).</summary>
     public PackInfo AsPack() => new("update", $"AHS {Version}", "", PackInfo.Models, [new PackFile($"{Version}/{FileName}", Size, Sha256, [Url])]);
 
+    /// <summary>Without the models: only for a copy that has them.</summary>
+    public bool IsSmall => FileName.StartsWith($"AHS-{Version}-update-", StringComparison.Ordinal);
+
     /// <summary>Where the installer is kept inside the updates folder.</summary>
     public string PathIn(string folder) => Path.Combine(folder, Version.ToString(), FileName);
 }
@@ -21,7 +24,8 @@ public sealed class UpdateCheckException(string message) : IOException(message);
 
 /// <summary>
 /// Looks for a newer release on GitHub. Only a published release counts whose installer is fully uploaded, comes from
-/// this repository's own downloads and has a SHA-256; a pre-release only when the running version is one itself.
+/// this repository's own downloads and has a SHA-256; a pre-release only when the running version is one itself. A release has
+/// two of them: the whole one, and a smaller one without the models for a copy that has them (<see cref="ModelMark"/>).
 /// </summary>
 public sealed partial class UpdateFeed(HttpClient? client = null, string? releases = null, string? downloads = null)
 {
@@ -34,6 +38,9 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
 
     [GeneratedRegex(@"^AHS-[0-9A-Za-z.\-]{1,60}-setup\.exe$")]
     private static partial Regex InstallerName();
+
+    /// <summary>What the small installer of a version is called: not as the whole one, or a copy from before there was one would take it.</summary>
+    public static string SmallName(AppVersion version, string models) => $"AHS-{version}-update-{models}.exe";
 
     private sealed record Asset(
         [property: JsonPropertyName("name")] string? Name,
@@ -52,7 +59,8 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
         [property: JsonPropertyName("assets")] List<Asset>? Assets);
 
     /// <summary>The newest release after <paramref name="current"/>, or null when there is none.</summary>
-    public async Task<AppUpdate?> NewerAsync(AppVersion current, CancellationToken cancel = default)
+    /// <param name="models">The mark of the models this copy came with (null: it has none, and needs the whole installer).</param>
+    public async Task<AppUpdate?> NewerAsync(AppVersion current, string? models = null, CancellationToken cancel = default)
     {
         string json;
         try
@@ -68,11 +76,11 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
         }
         catch (HttpRequestException e) { throw new UpdateCheckException($"GitHub could not be reached: {e.Message}"); }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new UpdateCheckException("GitHub did not answer in time."); }
-        return Pick(json, current, _downloads);
+        return Pick(json, current, _downloads, models);
     }
 
     /// <summary>The newest usable release in GitHub's list after <paramref name="current"/>.</summary>
-    internal static AppUpdate? Pick(string json, AppVersion current, string downloads)
+    internal static AppUpdate? Pick(string json, AppVersion current, string downloads, string? models = null)
     {
         List<Release> list;
         try { list = JsonSerializer.Deserialize<List<Release>>(json) ?? []; }
@@ -83,7 +91,9 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
             if (r.Draft || AppVersion.TryParse(r.Tag) is not { } version || version.CompareTo(current) <= 0) continue;
             if ((r.PreRelease || version.IsPreRelease) && !current.IsPreRelease) continue;
             if (best is not null && version.CompareTo(best.Version) <= 0) continue;
-            if (r.Assets?.FirstOrDefault(a => Usable(a, downloads)) is not { } setup) continue;
+            var whole = r.Assets?.FirstOrDefault(a => a.Name is { } n && InstallerName().IsMatch(n) && Usable(a, downloads));
+            var small = models is null ? null : r.Assets?.FirstOrDefault(a => a.Name == SmallName(version, models) && Usable(a, downloads));
+            if ((small ?? whole) is not { } setup) continue;
             best = new(version, r.Name is { Length: > 0 } name ? name : $"AHS {version}", (r.Body ?? "").Trim(), r.Page ?? ReleasesPage,
                 setup.Name!, setup.Url!, setup.Size, setup.Digest!["sha256:".Length..].ToLowerInvariant());
         }
@@ -91,7 +101,7 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
     }
 
     private static bool Usable(Asset a, string downloads) =>
-        a.Name is { } name && InstallerName().IsMatch(name) && a.State == "uploaded" && a.Size > 0
+        a.State == "uploaded" && a.Size > 0
         && a.Url?.StartsWith(downloads, StringComparison.Ordinal) == true
         && a.Digest is { Length: 71 } digest && digest.StartsWith("sha256:", StringComparison.Ordinal) && digest[7..].All(char.IsAsciiHexDigit);
 }
@@ -109,7 +119,7 @@ public static class UpdateFolder
             if (keep is null ? version.CompareTo(current) > 0 : version.CompareTo(keep) == 0) continue;
             try
             {
-                foreach (string file in Directory.GetFiles(dir, "AHS-*-setup.exe*")) File.Delete(file);
+                foreach (string file in Directory.GetFiles(dir, "AHS-*.exe*")) File.Delete(file);
                 Directory.Delete(dir);           // only when nothing else is in it
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* in use: next time */ }

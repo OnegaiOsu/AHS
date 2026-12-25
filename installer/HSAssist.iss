@@ -1,5 +1,7 @@
 ; HSAssist installer (Inno Setup 6). Built by installer\build.ps1, which publishes the app first and passes
 ; the folders in with /D (Publish = the published app, Models = the models that ship, Out = where Setup goes).
+; With /DSmall=<the models' mark> and /DModelFiles=<path|size;...> it is the small update: without the models, only for
+; a copy that is installed already and has exactly those.
 #ifndef Version
   #error Version not given (run installer\build.ps1)
 #endif
@@ -23,8 +25,13 @@ AppVersion={#Version}
 AppVerName=AHS - Another Hitsound Software {#Version}
 AppPublisher=AHS
 DefaultDirName={autopf}\HSAssist
+#ifdef Small
+; It goes where AHS is.
+DisableDirPage=yes
+#else
 ; When AHS is installed already, FoundPage below asks first and this page comes only when it is to move.
 DisableDirPage=no
+#endif
 DefaultGroupName=HSAssist
 DisableProgramGroupPage=yes
 UninstallDisplayName=AHS - Another Hitsound Software
@@ -36,8 +43,12 @@ MinVersion=10.0.17763
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir={#Out}
-; The updater looks for this name in a release (UpdateFeed.InstallerName).
+; The updater looks for these names in a release (UpdateFeed.InstallerName and SmallName).
+#ifdef Small
+OutputBaseFilename=AHS-{#Version}-update-{#Small}
+#else
 OutputBaseFilename=AHS-{#Version}-setup
+#endif
 LicenseFile={#SourcePath}\..\LICENSE
 WizardStyle=modern
 CloseApplications=yes
@@ -52,10 +63,12 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription
 [Files]
 ; The app and the plug-in host (self-contained: no .NET install needed), without debug symbols.
 Source: "{#Publish}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+#ifndef Small
 ; Models that ship: the drum separator, the beat tracker and the DrumSep kit-split model (437.7 MB). The stem-cleaning and GPU packs are downloaded from Settings > Components.
 Source: "{#Models}\htdemucs_ft_drums\*"; DestDir: "{app}\models\htdemucs_ft_drums"; Flags: ignoreversion
 Source: "{#Models}\beat_this\*"; DestDir: "{app}\models\beat_this"; Flags: ignoreversion
 Source: "{#Models}\drumsep6\drumsep_mdx23c_6stem.onnx"; DestDir: "{app}\models\drumsep6"; Flags: ignoreversion
+#endif
 Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -120,6 +133,40 @@ begin
   end;
 end;
 
+#ifdef Small
+// The models are not in here: every one this update was made with has to be in the folder already, whole.
+function ModelMissing(Folder: String): Boolean;
+var
+  Left, One, Name: String;
+  Size: Integer;
+begin
+  Result := False;
+  Left := '{#ModelFiles}';
+  while (Left <> '') and not Result do
+  begin
+    One := Cut(Left, ';');
+    Name := Cut(One, '|');
+    Result := not FileSize(AddBackslash(Folder) + 'models\' + Name, Size) or (IntToStr(Size) <> One);
+  end;
+end;
+
+function NeedsWhole: String;
+begin
+  Result := 'This small update is only for an AHS that is installed already, with its models in place.' + #13#10#13#10
+    + 'Use AHS-{#Version}-setup.exe instead, which has everything. Projects, settings and downloaded components stay.';
+end;
+
+function InitializeSetup: Boolean;
+var
+  Folder: String;
+begin
+  Folder := RemoveBackslashUnlessRoot(Installed('Inno Setup: App Path'));
+  Result := (Folder <> '') and not ModelMissing(Folder);
+  if not Result then
+    SuppressibleMsgBox(NeedsWhole, mbCriticalError, MB_OK, IDOK);
+end;
+#endif
+
 // Dotted parts in order: numbers as numbers, a number before a word, fewer parts first.
 function ComparePartsOf(A, B: String): Integer;
 var
@@ -178,7 +225,9 @@ begin
   FoundPage := CreateInputOptionPage(wpWelcome, 'AHS is already installed', 'Version ' + FoundVersion + ' was found on this computer.',
     'It is in ' + FoundFolder + '.' + #13#10#13#10 + 'Projects, settings and downloaded components stay.', True, False);
   FoundPage.Add(Update);
+#ifndef Small
   FoundPage.Add('Move it to another folder');
+#endif
   FoundPage.SelectedValueIndex := 0;
 end;
 
@@ -275,6 +324,11 @@ begin
       CloseHandle(Handle);
     end;
   end;
+#ifdef Small
+  if (Result = '') and ModelMissing(WizardDirValue) then
+    Result := NeedsWhole;
+#else
   if (Result = '') and (MovingFrom <> '') then
     Result := RemoveOld(MovingFrom);
+#endif
 end;

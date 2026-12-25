@@ -1,6 +1,12 @@
 <#
-Builds the HSAssist installer: publishes the app and the plug-in host self-contained for win-x64 (no debug
-symbols), then runs Inno Setup. Nothing is written inside the repository; the output goes to -Out.
+Builds the two HSAssist installers of a version: publishes the app and the plug-in host self-contained for win-x64
+(no debug symbols), then runs Inno Setup. Nothing is written inside the repository; the output goes to -Out.
+
+  AHS-<version>-setup.exe            the whole one, for a new install and for copies from before there was a small one
+  AHS-<version>-update-<models>.exe  without the models that ship, for a copy that has the very same ones
+
+A release gets both, under these names: the updater of a copy looks for the small one with the mark of its own models
+(ModelMark.cs) and takes the whole one when there is none.
 
   powershell -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0-alpha.3]
 
@@ -40,8 +46,29 @@ Remove-Item (Join-Path $publish 'onnxruntime_providers_cuda.dll') -ErrorAction S
 Remove-Item (Join-Path $publish 'onnxruntime_providers_tensorrt.dll') -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $publish 'onnxruntime_providers_shared.lib'), (Join-Path $publish 'onnxruntime.lib') -ErrorAction SilentlyContinue
 
+# The models that ship, each with its size, and their mark: as ModelMark.cs works it out from an installed copy.
+$models = Join-Path $repo 'models'
+$shipped = @(Get-ChildItem (Join-Path $models 'htdemucs_ft_drums') -File) + @(Get-ChildItem (Join-Path $models 'beat_this') -File) + @(Get-Item (Join-Path $models 'drumsep6\drumsep_mdx23c_6stem.onnx'))
+$modelFiles = $shipped | ForEach-Object { '{0}|{1}' -f $_.FullName.Substring($models.Length + 1), $_.Length }
+$lines = [string[]]($modelFiles | ForEach-Object { $_.Replace('\', '/').ToLowerInvariant() })
+[Array]::Sort($lines, [StringComparer]::Ordinal)
+$hash = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($lines -join "`n"))
+$mark = -join ($hash[0..3] | ForEach-Object { $_.ToString('x2') })
+
+# Both at once: each packs on a core or two of its own.
 $setupOut = Join-Path $Out 'installer'
-& $iscc "/DVersion=$Version" "/DPublish=$publish" "/DModels=$(Join-Path $repo 'models')" "/DOut=$setupOut" (Join-Path $PSScriptRoot 'HSAssist.iss')
-if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
-$setup = Get-ChildItem $setupOut -Filter 'AHS-*-setup.exe' | Sort-Object LastWriteTime | Select-Object -Last 1
-'{0}: {1:N0} MB, built in {2:N0} s' -f $setup.FullName, ($setup.Length / 1MB), $timer.Elapsed.TotalSeconds
+New-Item -ItemType Directory -Force $setupOut | Out-Null
+function Start-Setup([string]$log, [string[]]$more) {
+    $given = @("/DVersion=$Version", "/DPublish=$publish", "/DModels=$models", "/DOut=$setupOut") + $more + (Join-Path $PSScriptRoot 'HSAssist.iss')
+    $process = Start-Process $iscc -ArgumentList ($given | ForEach-Object { '"' + $_ + '"' }) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $Out $log)
+    $null = $process.Handle          # without it the exit code is lost
+    $process
+}
+$runs = @((Start-Setup 'setup.log' @()), (Start-Setup 'update.log' @("/DSmall=$mark", "/DModelFiles=$($modelFiles -join ';')")))
+$runs | ForEach-Object { $_.WaitForExit() }
+if ($runs | Where-Object { $_.ExitCode }) { throw "Inno Setup failed: see setup.log and update.log in $Out." }
+foreach ($name in "AHS-$Version-setup.exe", "AHS-$Version-update-$mark.exe") {
+    $setup = Get-Item (Join-Path $setupOut $name)
+    '{0}: {1:N0} MB' -f $setup.FullName, ($setup.Length / 1MB)
+}
+'Built in {0:N0} s' -f $timer.Elapsed.TotalSeconds

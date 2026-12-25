@@ -16,7 +16,8 @@ public sealed class UpdateFeedTests
     private static object Release(string tag, bool pre = true, bool draft = false, params object[] assets) =>
         new { tag_name = tag, name = "AHS " + tag, body = "notes", html_url = UpdateFeed.ReleasesPage + "/tag/" + tag, draft, prerelease = pre, assets = assets.Length == 0 ? [Asset()] : assets };
 
-    private static AppUpdate? Pick(string current, params object[] releases) => UpdateFeed.Pick(JsonSerializer.Serialize(releases), V(current), UpdateFeed.GitHubDownloads);
+    private static AppUpdate? Pick(string current, params object[] releases) => PickWith(null, current, releases);
+    private static AppUpdate? PickWith(string? models, string current, params object[] releases) => UpdateFeed.Pick(JsonSerializer.Serialize(releases), V(current), UpdateFeed.GitHubDownloads, models);
 
     [Theory]
     [InlineData("0.1.0-alpha", "0.1.0-alpha.1")]
@@ -75,6 +76,43 @@ public sealed class UpdateFeedTests
         Assert.Equal("0.1.0-alpha.4", Pick("0.1.0-alpha.3", Release("v0.1.0-alpha.5", assets: Asset(state: "starter")), Release("v0.1.0-alpha.4"))!.Version.ToString());
     }
 
+    [Fact]
+    public void The_small_installer_is_for_a_copy_with_the_same_models()
+    {
+        object release = Release("v0.1.0-alpha.4", assets: [Asset("AHS-0.1.0-alpha.4-update-0a1b2c3d.exe", size: 2), Asset()]);
+        Assert.Equal(("AHS-0.1.0-alpha.4-update-0a1b2c3d.exe", 2), (PickWith("0a1b2c3d", "0.1.0-alpha.3", release)!.FileName, PickWith("0a1b2c3d", "0.1.0-alpha.3", release)!.Size));
+        // Other models, none at all, or a small one that cannot be used: the whole one.
+        Assert.All((string?[])["99999999", null], models => Assert.Equal("AHS-0.1.0-alpha.4-setup.exe", PickWith(models, "0.1.0-alpha.3", release)!.FileName));
+        Assert.Equal("AHS-0.1.0-alpha.4-setup.exe", PickWith("0a1b2c3d", "0.1.0-alpha.3", Release("v0.1.0-alpha.4", assets: [Asset("AHS-0.1.0-alpha.4-update-0a1b2c3d.exe", digest: null), Asset()]))!.FileName);
+        // Of another version it is not this release's.
+        Assert.Equal("AHS-0.1.0-alpha.4-setup.exe", PickWith("0a1b2c3d", "0.1.0-alpha.3", Release("v0.1.0-alpha.4", assets: [Asset("AHS-0.1.0-alpha.5-update-0a1b2c3d.exe"), Asset()]))!.FileName);
+        // Alone it is an update only for those it fits. A copy from before there was one never takes it for the whole one, by its name.
+        object alone = Release("v0.1.0-alpha.4", assets: Asset("AHS-0.1.0-alpha.4-update-0a1b2c3d.exe"));
+        Assert.NotNull(PickWith("0a1b2c3d", "0.1.0-alpha.3", alone));
+        Assert.Null(Pick("0.1.0-alpha.3", alone));
+        Assert.DoesNotMatch(@"^AHS-[0-9A-Za-z.\-]{1,60}-setup\.exe$", UpdateFeed.SmallName(V("0.1.0-alpha.4"), "0a1b2c3d"));
+    }
+
+    [Fact]
+    public void The_mark_says_which_models_are_there()
+    {
+        string folder = Directory.CreateTempSubdirectory("ahs-models-").FullName;
+        try
+        {
+            Assert.Null(ModelMark.Of(Path.Combine(folder, "none")));
+            Assert.Null(ModelMark.Of(folder));
+            Directory.CreateDirectory(Path.Combine(folder, "B_model"));
+            Directory.CreateDirectory(Path.Combine(folder, "a_model"));
+            File.WriteAllText(Path.Combine(folder, "a_model", "net.onnx"), "12345");
+            File.WriteAllText(Path.Combine(folder, "B_model", "config.json"), "{}");
+            File.WriteAllText(Path.Combine(folder, "B_model", "z.bin"), "");
+            Assert.Equal("f41932da", ModelMark.Of(folder));                // SHA-256 of "a_model/net.onnx|5", "b_model/config.json|2", "b_model/z.bin|0"
+            File.AppendAllText(Path.Combine(folder, "a_model", "net.onnx"), "6");
+            Assert.NotEqual("f41932da", ModelMark.Of(folder));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
     private sealed class Answer(Func<HttpResponseMessage> answer) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) => Task.FromResult(answer());
@@ -107,6 +145,7 @@ public sealed class UpdateFeedTests
             {
                 Directory.CreateDirectory(Path.Combine(folder, v));
                 File.WriteAllText(Path.Combine(folder, v, $"AHS-{v}-setup.exe"), "x");
+                if (v != "mine") File.WriteAllText(Path.Combine(folder, v, $"AHS-{v}-update-0a1b2c3d.exe.part"), "x");
             }
             File.WriteAllText(Path.Combine(folder, "0.1.0-alpha.4", "own.txt"), "x");
             UpdateFolder.Clean(folder, V("0.1.0-alpha.4"));
