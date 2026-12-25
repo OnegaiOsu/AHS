@@ -22,7 +22,6 @@ public sealed class PlacedHitsTests : IDisposable
     public PlacedHitsTests()
     {
         Directory.CreateDirectory(_folder);
-        LiveAudioCache.Folder = Path.Combine(_folder, "live-cache");
     }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);

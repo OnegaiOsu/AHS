@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
+    <Compile Include="..\HSAssist.Tests\OwnFolder.cs" Link="OwnFolder.cs" />
   </ItemGroup>
 
   <ItemGroup>

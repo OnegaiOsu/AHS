@@ -24,7 +24,6 @@ public sealed class ParityTests : IDisposable
     public ParityTests()
     {
         Directory.CreateDirectory(_folder);
-        LiveAudioCache.Folder = Path.Combine(_folder, "live-cache");
         _kick = Path.Combine(_folder, "kick.wav");
         _hat = Path.Combine(_folder, "hat.wav");
         AudioFile.WriteWav(_kick, Burst(90, 0.4, 0.8));

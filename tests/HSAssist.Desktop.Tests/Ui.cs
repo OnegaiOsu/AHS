@@ -13,15 +13,14 @@ namespace HSAssist.Desktop.Tests;
 /// </summary>
 internal static class Ui
 {
-    /// <summary>Everything the app writes meanwhile (settings, projects) is in here; it goes when the tests are over.</summary>
-    public static string Root { get; } = Path.Combine(Path.GetTempPath(), $"ahs-ui-{Guid.NewGuid():N}");
+    /// <summary>Everything the app writes meanwhile (settings, projects) is in here, in the tests' own folder.</summary>
+    public static string Root { get; } = Path.Combine(Path.GetTempPath(), "ui");
 
     private static readonly BlockingCollection<Action> Work = [];
 
     static Ui()
     {
         Directory.CreateDirectory(Root);
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { Directory.Delete(Root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } };
         // Never the user's own settings, projects or graphics card.
         Environment.SetEnvironmentVariable("HSASSIST_SETTINGS_DIR", Path.Combine(Root, "settings"));
         Environment.SetEnvironmentVariable("HSASSIST_PROJECTS_DIR", Path.Combine(Root, "projects"));
