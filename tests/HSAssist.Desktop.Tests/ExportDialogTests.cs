@@ -71,6 +71,39 @@ public sealed class ExportDialogTests
     });
 
     [Fact]
+    public void A_difficulty_renamed_in_osu_has_to_be_ticked_again_and_a_dry_run_says_so_at_once() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        string mapset = Path.Combine(d.Project.OutDir, "made up mapset");
+        Directory.CreateDirectory(mapset);
+        string Map(string name) => Path.Combine(mapset, $"a - b (c) [{name}].osu");
+        File.WriteAllText(Map("hs"), "osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.mp3\r\nMode: 0\r\n\r\n[Metadata]\r\nTitle:b\r\nArtist:a\r\nCreator:c\r\nVersion:hs\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,3,1,100,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n");
+        OsuEndpoints.SetSettings(d.Project, OsuEndpoints.SettingsOf(d.Project) with { MapsetFolder = mapset, Difficulties = [Path.GetFileName(Map("hs"))] });
+        d.Project.AddHits("kick", [1]);
+        static Button Run(Hand h) => h.Seen<Button>().Single(b => b.Content as string == "Dry run");
+        static bool? Ticked(Hand h) => h.Seen<CheckBox>().Single(b => (b.Content as string)?.StartsWith("hs", StringComparison.Ordinal) == true).IsChecked;
+        static bool Says(Hand h, string text) => h.Seen<TextBlock>().Any(t => t.Text == text);
+
+        var h = Open(d);
+        Assert.Equal((true, true), (Run(h).IsEffectivelyEnabled, Ticked(h)));
+        // Renamed while the window is open: the tick is gone with the first look at it.
+        File.Move(Map("hs"), Map("hs 2"));
+        h.Click(Run(h), 10, 10);
+        Ui.Until(() => Says(h, "The dry run failed: Tick a difficulty first."), "what the dry run says");
+        Assert.Equal((false, false), (Run(h).IsEffectivelyEnabled, Ticked(h)));
+        Assert.True(Says(h, "Tick a difficulty"));
+        h.Window.Close();
+
+        h = Open(d);
+        Assert.Equal((false, false), (Run(h).IsEffectivelyEnabled, Ticked(h)));
+        var box = h.Seen<CheckBox>().Single(b => (b.Content as string)?.StartsWith("hs", StringComparison.Ordinal) == true);
+        h.Click(box, 8, box.Bounds.Height / 2);
+        Assert.Equal((true, true), (Run(h).IsEffectivelyEnabled, Ticked(h)));
+        Assert.Equal([Path.GetFileName(Map("hs 2"))], OsuEndpoints.SettingsOf(d.Project).Difficulties);
+        h.Window.Close();
+    });
+
+    [Fact]
     public void A_sample_set_clicked_in_one_of_several_picked_rows_is_set_for_all_of_them() => Ui.Run(() =>
     {
         using var d = new Desk();

@@ -96,6 +96,10 @@ public static class OsuEndpoints
         cancel.ThrowIfCancellationRequested();
         lock (Gate) LastPlans.Remove(p.OutDir);          // its staged files are about to go
         var settings = Load(p);
+        // Said now: rendering every sound can take minutes.
+        if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
+        if (!Directory.Exists(settings.MapsetFolder)) throw new InvalidOperationException($"The mapset is not there any more: {settings.MapsetFolder}");
+        if (settings.Difficulties.Count == 0) throw new InvalidOperationException("Tick a difficulty first.");
         plugins.KeepSettings();     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
         var renderNotes = new List<ApplyWarning>();
@@ -118,7 +122,6 @@ public static class OsuEndpoints
         }
         progress?.Report(0.9);
         if (layers.Count == 0) throw new InvalidOperationException("No hits with a sample to export.");
-        if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
         var plan = MapsetApply.Plan(layers, new ApplyOptions
         {
             MapsetFolder = settings.MapsetFolder,
@@ -243,7 +246,11 @@ public static class OsuEndpoints
         var settings = HSAssist.Core.IO.DamagedFile.Read(SettingsPath(p), Parse) ?? new();
         if (settings.MapsetFolder is null && SuggestedMapset(p) is { } suggested)
             settings = settings with { MapsetFolder = suggested };
-        return settings;
+        // A difficulty deleted or renamed in osu! is not ticked any more. A folder that is not there now says nothing about its own.
+        if (settings.MapsetFolder is not { } folder || !Directory.Exists(folder)) return settings;
+        bool Gone(string difficulty) => !File.Exists(Path.Combine(folder, difficulty));
+        if (settings.Difficulties.Any(Gone)) settings = settings with { Difficulties = [.. settings.Difficulties.Where(d => !Gone(d))] };
+        return settings.BaseDifficulty is { } from && Gone(from) ? settings with { BaseDifficulty = null } : settings;
     }
 
     /// <summary>The settings in a file, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>

@@ -108,6 +108,35 @@ public sealed class KeptSamplesTests : IDisposable
     }
 
     [Fact]
+    public void A_dry_run_that_has_nowhere_to_go_says_so_before_it_renders_anything()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { BaseDifficulty = Difficulty });
+        string Says()
+        {
+            string said = Assert.Throws<InvalidOperationException>(() => DryRun(p)).Message;
+            Assert.False(Directory.Exists(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder)));
+            return said;
+        }
+        // Renamed in osu!: it is not ticked any more, and the new one is not either.
+        File.Move(In(Difficulty), In("A - T (c) [Hard].osu"));
+        Assert.Equal((0, null), (OsuEndpoints.SettingsOf(p).Difficulties.Count, OsuEndpoints.SettingsOf(p).BaseDifficulty));
+        Assert.Equal("Tick a difficulty first.", Says());
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { Difficulties = ["A - T (c) [Hard].osu"] });
+        Assert.NotEmpty(DryRun(p).Export.SampleFiles);
+        Directory.Delete(OsuEndpoints.WorkFolder(p), recursive: true);
+
+        // A mapset that is away for now keeps its ticks; without any there is none to pick.
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { MapsetFolder = Mapset, Difficulties = ["A - T (c) [Hard].osu"] });
+        Directory.Move(Mapset, Mapset + " away");
+        Assert.Equal(["A - T (c) [Hard].osu"], OsuEndpoints.SettingsOf(p).Difficulties);
+        Assert.StartsWith("The mapset is not there any more", Says());
+        Directory.Move(Mapset + " away", Mapset);
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { MapsetFolder = null });
+        Assert.Equal("Pick a mapset first.", Says());
+    }
+
+    [Fact]
     public void After_a_write_the_sounds_the_project_no_longer_uses_go_and_the_next_dry_run_still_has_its_own()
     {
         var p = Made("kick.wav", "snare.wav");
