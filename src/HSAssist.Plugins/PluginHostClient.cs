@@ -34,6 +34,8 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         public Process Process => process;
         public int Id { get; } = process.Id;
         public string? Record => record;
+        /// <summary>The most memory it may have (null: there is no limit).</summary>
+        public MemoryLimit? Memory { get; } = MemoryLimit.On(process);
         /// <summary>The app ends it because it did not answer: what, and for how long.</summary>
         public volatile string? NoAnswer;
         /// <summary>The app ends it because one of its plug-ins hangs.</summary>
@@ -348,7 +350,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                 if (!meant && HostCrashed is { } told && Examine(run, at, code) is { } crash) told(crash);
             }
             catch (Exception) { /* a handler's own failure */ }
-            finally { Remove(run.Record); }
+            finally { Remove(run.Record); run.Memory?.Dispose(); }
         });
     }
 
@@ -373,7 +375,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         if (record is { Ended: true } && code is null or 0) return null;
         // Windows writes down the ones that crashed (their exit codes are negative), not one that was ended or ended itself.
         var windows = run.NoAnswer is null && code < 0 ? WindowsCrash.Of(run.Id, TimeSpan.FromSeconds(3)) : null;
-        return new(at, code, run.NoAnswer, run.Errors, windows, record, run.Stuck);
+        return new(at, code, run.NoAnswer, run.Errors, windows, record, run.Stuck) { MemoryLimit = run.Memory is { Reached: true } memory ? memory.Bytes : 0 };
     }
 
     /// <summary>The name of a host's pipe and record: which app it belongs to, and one of its own.</summary>

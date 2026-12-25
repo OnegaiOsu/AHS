@@ -119,6 +119,13 @@ object? Do(string op, JsonNode? sent)
             Log($"speed {speed.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
             return null;
         case "lengthOf": return StateStore.Bytes(Of<StateBlob>().State).Length;
+        // Takes memory, then goes down as a plug-in does that got none, or for another reason.
+        case "allocate":
+            // As a plug-in takes it, not from .NET, which stops well before a limit of Windows.
+            try { for (int i = (int)sent!["megabytes"]!; i > 0; i--) System.Runtime.InteropServices.Marshal.AllocHGlobal(1 << 20); }
+            catch (OutOfMemoryException) { /* it goes down */ }
+            Environment.Exit(8);
+            return null;
         case Ops.LiveRelease: Log("release"); return null;
         case Ops.LiveState: return new LiveState(true, playing, Place(), 0, 0, 8000, 0, 0, "stand-in", null, false, []);
         case Ops.OpenEditor:
