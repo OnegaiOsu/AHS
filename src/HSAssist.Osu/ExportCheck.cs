@@ -1,4 +1,3 @@
-using HSAssist.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper.Serialization;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
@@ -14,7 +13,6 @@ namespace HSAssist.Osu;
 /// <param name="UnusedFiles">Exported sample files no object asks for.</param>
 /// <param name="MinVolume">Lowest green-line volume at an object, in percent.</param>
 /// <param name="MaxIndex">Highest custom index at an object.</param>
-/// <param name="LowVolumeObjects">Objects on a green line under osu!'s quietest (<see cref="OsuVolume.Floor"/>).</param>
 /// <param name="RoundTrip">The exported file decoded and encoded again by Mapping Tools.</param>
 public sealed record ExportCheckResult(
     int Objects,
@@ -26,7 +24,6 @@ public sealed record ExportCheckResult(
     IReadOnlyList<string> UnusedFiles,
     double MinVolume,
     int MaxIndex,
-    int LowVolumeObjects,
     RoundTripResult RoundTrip);
 
 /// <summary>
@@ -54,7 +51,7 @@ public static class ExportCheck
                 placed++;
         }
 
-        int lookups = 0, found = 0, maxIndex = 0, lowVolume = 0;
+        int lookups = 0, found = 0, maxIndex = 0;
         double minVolume = double.MaxValue;
         var missing = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -64,7 +61,6 @@ public static class ExportCheck
             int index = o.CustomIndex != 0 ? o.CustomIndex : point.SampleIndex;
             double volume = o.SampleVolume != 0 ? o.SampleVolume : point.Volume;
             minVolume = Math.Min(minVolume, volume);
-            if (volume < OsuVolume.Floor * 100 - 1e-6) lowVolume++;
             maxIndex = Math.Max(maxIndex, index);
 
             var normalSet = o.SampleSet != MtSampleSet.None ? o.SampleSet : point.SampleSet;
@@ -87,7 +83,7 @@ public static class ExportCheck
 
         var unused = export.SampleFiles.Where(f => !used.Contains(f)).ToList();
         return new ExportCheckResult(objects.Count, placed, hits, lookups, found, [.. missing], unused,
-            objects.Count == 0 ? 0 : minVolume, maxIndex, lowVolume, OsuRoundTrip.Check(export.BeatmapPath));
+            objects.Count == 0 ? 0 : minVolume, maxIndex, OsuRoundTrip.Check(export.BeatmapPath));
     }
 
     private static string Name(MtSampleSet set, string sound, int index)

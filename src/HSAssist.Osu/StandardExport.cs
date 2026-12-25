@@ -107,6 +107,9 @@ public sealed record StandardExportResult(
 
     /// <summary>The moments where only synths play, one of them as the hitnormal, and no default hitnormal under them, in osu! milliseconds.</summary>
     public IReadOnlyList<double> OnlySynths { get; init; } = [];
+
+    /// <summary>Moments whose loudest sound is under osu!'s quietest line, so that their files are quieter.</summary>
+    public int Quiet { get; init; }
 }
 
 /// <summary>
@@ -146,7 +149,7 @@ public static class StandardExport
         RoundLevels(packages, options.LevelStepDb);
         var defaults = own is null ? [] : PutDefault(packages, onlySynths, own);
         // The green lines carry the sounds' own volumes on a 100 % scale (see WriteBeatmap).
-        BelowTheFloor(packages);
+        int quiet = BelowTheFloor(packages);
         AboveTheCeiling(packages);
         RoomForPeaks(packages, PeaksOf(packages, options.RenderFolder));
 
@@ -178,6 +181,7 @@ public static class StandardExport
             BorrowedHitnormals = Borrowed(packages, standard, comparer),
             Defaults = FilesOf(packages, standard.Events, defaults),
             OnlySynths = own is { UnderSynths: true } ? [] : [.. onlySynths.Select(p => p.Time)],
+            Quiet = quiet,
         };
     }
 
@@ -414,8 +418,10 @@ public static class StandardExport
     /// A moment quieter than osu!'s quietest line: its sounds' files are made quieter by whole steps and the green line has the rest
     /// (<see cref="LineBoost"/>). The project's default hitnormal goes down with them; the skin's cannot.
     /// </summary>
-    internal static void BelowTheFloor(IEnumerable<SamplePackage> packages)
+    /// <returns>How many there are.</returns>
+    internal static int BelowTheFloor(IEnumerable<SamplePackage> packages)
     {
+        int quiet = 0;
         foreach (var package in packages)
         {
             double line = package.Samples.Count == 0 ? 1 : package.MaxOutsideVolume;
@@ -424,7 +430,9 @@ public static class StandardExport
             foreach (var sample in package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal))
                 sample.SampleArgs.Volume = Kept(sample.SampleArgs.Volume * down);
             package.SetAllOutsideVolume(LineBoost.Line(line));
+            quiet++;
         }
+        return quiet;
     }
 
     /// <summary>Each sound's level under its moment's loudest, rounded to whole steps of <paramref name="stepDb"/> (<see cref="StandardExportOptions.LevelStepDb"/>).</summary>

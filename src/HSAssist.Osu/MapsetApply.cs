@@ -106,6 +106,9 @@ public sealed record DifficultyPlan(
     /// <summary>Those of them no hit lands on: they keep the sound the map has there.</summary>
     public IReadOnlyList<double> SilentClicks { get; init; } = [];
 
+    /// <summary>Those of them with nothing but synths, which osu!'s ranking criteria do not count as a click's sound (in osu! and osu!catch).</summary>
+    public IReadOnlyList<double> SynthClicks { get; init; } = [];
+
     /// <summary>Written only when it can be read, its timing survives, and something changes.</summary>
     public bool WillWrite => Error is null && TimingSafe && ChangedLines.Count > 0;
 }
@@ -400,7 +403,10 @@ public static class MapsetApply
         var clicks = ClicksOf(reread);
         return new DifficultyPlan(name, version, null, notes, sourceHits, result.MatchedHitsoundCount,
             Math.Max(0, sourceHits - result.MatchedHitsoundCount), onTicks, changed, cleared, ownChanged, timingSafe, bySection, preview)
-        { Clicks = clicks, SilentClicks = Without(clicks, source.HitObjects.Select(o => o.Time), options.LeniencyMs) };
+        {
+            Clicks = clicks, SilentClicks = Without(clicks, source.HitObjects.Select(o => o.Time), options.LeniencyMs),
+            SynthClicks = SampleUse.ModeOf(target) is 0 or 2 ? On(clicks, source.HitObjects.Select(o => o.Time), export.OnlySynths, options.LeniencyMs) : [],
+        };
     }
 
     /// <summary>The moments something in a map has to be clicked, in osu! milliseconds (a spinner is not clicked on a beat).</summary>
@@ -418,6 +424,22 @@ public static class MapsetApply
     {
         double[] sorted = [.. moments.Order()];
         return [.. clicks.Where(t => Array.BinarySearch(sorted, t - leniencyMs) is var at && (at >= 0 ? at : ~at) is var next && (next == sorted.Length || sorted[next] > t + leniencyMs))];
+    }
+
+    /// <summary>The clicks whose moment, the nearest one within reach, is one of some.</summary>
+    internal static List<double> On(IEnumerable<double> clicks, IEnumerable<double> moments, IReadOnlyCollection<double> some, double leniencyMs)
+    {
+        if (some.Count == 0) return [];
+        var all = moments.Order().ToList();
+        return [.. clicks.Where(click =>
+        {
+            int at = all.BinarySearch(click);
+            if (at < 0) at = ~at;
+            var near = new[] { at - 1, at }.Where(i => i >= 0 && i < all.Count).Select(i => all[i]).Where(t => Math.Abs(t - click) <= leniencyMs).ToList();
+            if (near.Count == 0) return false;
+            double hit = near.MinBy(t => Math.Abs(t - click));
+            return some.Any(t => Math.Abs(t - hit) < 1);        // an object's time is a whole millisecond, a moment's is not
+        })];
     }
 
     /// <summary>The difficulties and storyboards of a mapset, with what tells whether they changed.</summary>
@@ -615,8 +637,8 @@ public static class MapsetApply
         if (previewTaken)
             warnings.Add(new("F3", $"The mapset has its own difficulty called {PreviewExport.DefaultDifficultyName}, so the preview is not written. Rename yours to get one"));
 
-        if (check.LowVolumeObjects > 0)
-            warnings.Add(new("H3", $"{check.LowVolumeObjects} hitsound objects are on a volume line under {OsuVolume.Floor * 100:0} %. osu! plays them as if it were {OsuVolume.Floor * 100:0} %, louder than they are set"));
+        if (export.Quiet > 0)
+            warnings.Add(new("H3", $"{export.Quiet} {(export.Quiet == 1 ? "hit is" : "hits are")} set under {OsuVolume.Floor * 100:0} %, osu!'s quietest volume line, so {(export.Quiet == 1 ? "its file is" : "their files are")} made quieter. The ranking criteria want every hitsound to be audible"));
 
         foreach (var d in difficulties)
         {
@@ -630,6 +652,10 @@ public static class MapsetApply
             if (d.Dropped > 0)
                 warnings.Add(new("E7", $"{d.Version}: {d.Dropped} of {d.SourceHits} hitsound moments land on no object{(options.HitsOnNoObject ? " or slider tick" : "")} and are dropped"));
         }
+
+        foreach (var d in difficulties.Where(d => d.SynthClicks.Count > 0))
+            warnings.Add(new("H6", $"{d.Version}: {d.SynthClicks.Count} of {d.Clicks.Count} clicks have only a synth on them. The ranking criteria want a sound of its own on every click, "
+                + $"apart from the song's notes: {(options.DefaultHitnormal is null ? "pick a default hitnormal in Options and" : "in Options,")} tick \"Also quietly under clicks with only a synth\""));
 
         if (check.MaxIndex >= 90)
             warnings.Add(new("H5", $"Custom indices reach {check.MaxIndex}; Mapping Tools starts slider tick and slide samples at 100"));

@@ -182,6 +182,46 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.Equal([1010, 1980, 2000], StandardExport.MomentsOf([snare, kick]).Where(m => m.Layers.Contains(snare)).Select(m => m.Time));
     }
 
+    /// <summary>A song's notes as the only sound of a click are not allowed in ranked maps of osu! and osu!catch, and are in osu!mania.</summary>
+    [Fact]
+    public void Clicks_with_only_a_synth_are_counted_and_the_default_hitnormal_under_them_ends_the_warning()
+    {
+        string file = Path.Combine(_mapset, Normal);
+        File.WriteAllText(file, Map("Normal", "14", true, string.Join("\n", new[] { 1000, 1502, 2000, 2500, 3000, 3500 }.Select(t => $"256,192,{t},1,0,0:0:0:0:"))).ReplaceLineEndings("\r\n"));
+        // The synth has the hitnormal: alone at 1000 and 1500 and on no object at 2250, with the clap at 2000. The kick is not one, and at 3000 a second synth has only a whistle: the skin's hitnormal rings with it.
+        var layers = new[]
+        {
+            new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 1500, 2000, 2250]) { Synth = true },
+            new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [2000]) { Priority = 1 },
+            new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [2500]) { Priority = 2 },
+            new OsuLayer("lead", OsuSampleSet.Drum, OsuHitsound.Whistle, _clap, [3000]) { Priority = 3, Synth = true },
+        };
+        var options = Options() with { Difficulties = [Normal] };
+        var plan = MapsetApply.Plan(layers, options);
+        Assert.Equal([1000, 1502], Assert.Single(plan.Difficulties).SynthClicks);
+        string said = Assert.Single(plan.Warnings, w => w.Code == "H6").Text;
+        Assert.StartsWith("Normal: 2 of 6 clicks have only a synth on them. The ranking criteria want", said);
+        Assert.Contains("pick a default hitnormal", said);
+        Assert.Contains(said, ExportSummary.Of(plan).Warnings);
+
+        plan = MapsetApply.Plan(layers, options with { DefaultHitnormal = new(_clap) });
+        Assert.DoesNotContain("pick a", Assert.Single(plan.Warnings, w => w.Code == "H6").Text);
+        plan = MapsetApply.Plan(layers, options with { DefaultHitnormal = new(_clap, UnderSynths: true) });
+        Assert.DoesNotContain(plan.Warnings, w => w.Code == "H6");
+        File.WriteAllText(file, File.ReadAllText(file).Replace("Mode: 0", "Mode: 3"));
+        Assert.Empty(Assert.Single(MapsetApply.Plan(layers, options).Difficulties).SynthClicks);
+    }
+
+    [Fact]
+    public void Hits_under_osus_quietest_line_are_said_to_be_hardly_heard()
+    {
+        List<string> Quiet(params double[] volumes) => [.. MapsetApply.Plan([.. volumes.Select((v, i) => new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000 + 500 * i]) { Volume = v })], Options())
+            .Warnings.Where(w => w.Code == "H3").Select(w => w.Text)];
+        Assert.Empty(Quiet(1, 0.08));
+        Assert.StartsWith("1 hit is set under 8 %, osu!'s quietest volume line, so its file is made quieter.", Assert.Single(Quiet(1, 0.05)));
+        Assert.StartsWith("2 hits are set under 8 %", Assert.Single(Quiet(0.02, 0.05, 0.3)));
+    }
+
     /// <summary>What was planned is the map as the dry run read it: written over a map that was changed in osu! since, it would take the change back.</summary>
     [Fact]
     public void A_map_that_was_changed_since_the_dry_run_is_not_written()

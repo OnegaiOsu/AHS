@@ -437,7 +437,7 @@ public static class Smoke
                             var moments = ls.SelectMany(l => l.TimesMs.Select(t => (T: Math.Round(t), l.SampleSet, l.Hitsound))).GroupBy(x => x.T).ToList();
                             int additionClash = moments.Count(g => g.Where(x => x.Hitsound != HSAssist.Osu.OsuHitsound.Normal).Select(x => x.SampleSet).Distinct().Count() > 1);
                             int normalClash = moments.Count(g => g.Where(x => x.Hitsound == HSAssist.Osu.OsuHitsound.Normal).Select(x => x.SampleSet).Distinct().Count() > 1);
-                            line($"    {label}: {pl.Export.Moments} moments, {pl.Export.CustomIndices} indices, {pl.Export.SampleFiles.Count} files, {pl.Export.IndexChanges} index changes; additions with two sets {additionClash}, hitnormals with two sets {normalClash}; low volume {pl.Check.LowVolumeObjects}; moments with no hitnormal hit that play a hitnormal file {pl.Export.BorrowedHitnormals}");
+                            line($"    {label}: {pl.Export.Moments} moments, {pl.Export.CustomIndices} indices, {pl.Export.SampleFiles.Count} files, {pl.Export.IndexChanges} index changes; additions with two sets {additionClash}, hitnormals with two sets {normalClash}; under osu!'s quietest line {pl.Export.Quiet}; moments with no hitnormal hit that play a hitnormal file {pl.Export.BorrowedHitnormals}");
                             foreach (var d in pl.Difficulties)
                                 line($"      {d.Version}: matched {d.Matched}/{d.SourceHits}, objects changed {d.ObjectsChanged}, own hitsounds changed {d.ObjectsWithOwnHitsoundsChanged}, cleared {d.ObjectsCleared}");
                         }
