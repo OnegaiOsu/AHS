@@ -339,7 +339,8 @@ public sealed class ExportDialog : Window
             SelectedIndex = s.Mode == CopyMode.Smart ? 0 : 1, MinWidth = 380,
         };
         mode.SelectionChanged += (_, _) => { var m = mode.SelectedIndex == 0 ? CopyMode.Smart : CopyMode.OverwriteEverything; if (m != s.Mode) Update(s with { Mode = m, HitsOnNoObject = m == CopyMode.Smart && s.HitsOnNoObject }); };
-        var noObject = new CheckBox { Content = "Hits off objects play on slider ticks and bodies", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
+        var noObject = new CheckBox { Content = "Hits off objects play on slider ticks", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
+        ToolTip.SetTip(noObject, "6 dB quieter than the hits. Without a tick at that moment they are dropped");
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
         // Volume: green lines carry it; a quieter sound sharing a moment has its level baked into its file, in these steps.
         double[] tolerances = [0, 0.5, 1, 2];
@@ -513,7 +514,7 @@ public sealed class ExportDialog : Window
         _report.Children.Add(body);
         foreach (string dropped in found.DroppedLines) body.Children.Add(Line(dropped, Look.FlagBrush, 13));
         if (_withoutTiming is not null) body.Children.Add(Line("The map's timing changed and the project still has the old one: hits off the new timing land on no object.", Look.FlagBrush));
-        body.Children.Add(Line($"{found.FilesText}  ·  {found.OnObjects:N0} hits on objects  ·  {found.Dropped:N0} dropped", Look.InkBrush, 13));
+        body.Children.Add(Line($"{found.FilesText}  ·  {found.HitsText}", Look.InkBrush, 13));
         foreach (var d in _plan!.Difficulties.Where(d => d.Error is null))
             body.Children.Add(Look.Dim(d.WillWrite ? $"{d.Version}: {d.ObjectsChanged:N0} objects change" : $"{d.Version}: not written ({(d.TimingSafe ? "nothing in it changes" : "its timing would change")})", 12));
         if (found.Warnings.Count == 0) return;
@@ -534,7 +535,7 @@ public sealed class ExportDialog : Window
         ToolTip.SetTip(back, "Puts the mapset back as it was before this write");
         back.Click += (_, _) => Restore(done.BackupFolder);
         _report.Children.Add(Head("Written", Look.InkBrush, show, back));
-        _report.Children.Add(Line($"{done.Created} new, {done.Replaced} replaced, {done.Removed} removed{(_summary is { } s ? $"  ·  {s.OnObjects:N0} hits on objects  ·  {s.Dropped:N0} dropped" : "")}", Look.InkBrush, 13));
+        _report.Children.Add(Line($"{done.Created} new, {done.Replaced} replaced, {done.Removed} removed{(_summary is { } s ? $"  ·  {s.HitsText}" : "")}", Look.InkBrush, 13));
         _report.Children.Add(Look.Dim("Reload the map in the osu! editor to hear it.", 12));
         if (_cleaned is not { } c) return;
         var went = new[] { (c.Sounds, "rendered sound"), (c.Backups, "older backup") }.Where(x => x.Item1 > 0).Select(x => $"{x.Item1:N0} {x.Item2}{(x.Item1 == 1 ? "" : "s")}");

@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Mapping_Tools.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.BeatmapHelper.BeatDivisors;
 using Mapping_Tools.Core.HitsoundStuff;
@@ -35,7 +36,10 @@ public sealed record ApplyOptions
 
     public CopyMode Mode { get; init; } = CopyMode.Smart;
 
-    /// <summary>Hits that land on no object sound through slider ticks and slider bodies (smart mode only). Off: they are dropped.</summary>
+    /// <summary>
+    /// Hits that land on no object play on a slider tick at that moment, a bit quieter (<see cref="SliderSounds.TickDb"/>; smart
+    /// mode only). Off, or without a tick there: they are dropped.
+    /// </summary>
     public bool HitsOnNoObject { get; init; }
 
     /// <summary>
@@ -72,6 +76,8 @@ public sealed record ApplyOptions
 
 
 /// <summary>What applying does to one difficulty.</summary>
+/// <param name="Unmatched">Hits that land on no object.</param>
+/// <param name="OnTicks">Those of them that play on a slider tick.</param>
 public sealed record DifficultyPlan(
     string FileName,
     string Version,
@@ -80,6 +86,7 @@ public sealed record DifficultyPlan(
     int SourceHits,
     int Matched,
     int Unmatched,
+    int OnTicks,
     int ObjectsChanged,
     int ObjectsCleared,
     int ObjectsWithOwnHitsoundsChanged,
@@ -87,6 +94,9 @@ public sealed record DifficultyPlan(
     IReadOnlyDictionary<string, int[]> ChangedLines,
     IReadOnlyList<string> DiffPreview)
 {
+    /// <summary>Hits that are not heard in it.</summary>
+    public int Dropped => Unmatched - OnTicks;
+
     /// <summary>Written only when it can be read, its timing survives, and something changes.</summary>
     public bool WillWrite => Error is null && TimingSafe && ChangedLines.Count > 0;
 }
@@ -172,7 +182,7 @@ public static class MapsetApply
         if (options.Difficulties.Count == 0)
             throw new ArgumentException("Tick at least one difficulty.", nameof(options));
         if (options.HitsOnNoObject && options.Mode != CopyMode.Smart)
-            throw new ArgumentException("Hits on no object sound through slider ticks and bodies only in smart mode (a Mapping Tools rule).", nameof(options));
+            throw new ArgumentException("Hits on no object play on slider ticks only in smart mode (a Mapping Tools rule).", nameof(options));
 
         string staging = Path.Combine(options.WorkFolder, "staging");
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
@@ -208,12 +218,13 @@ public static class MapsetApply
         var firstSamples = OsuFiles.FirstSamples(options.MapsetFolder);
         var sourceSamples = OsuFiles.FirstSamples(hitsoundFolder);
         var tickSchema = new SampleSchema();
+        var oldSounds = SliderSounds.Old(ExportLedger.Of(options.WorkFolder, options.MapsetFolder), options.MapsetFolder);
         var copier = new HitsoundCopierEngineOptions
         {
             CopyMode = options.Mode == CopyMode.Smart ? HitsoundCopierCopyMode.OverwriteOnlyDefined : HitsoundCopierCopyMode.OverwriteEverything,
             TemporalLeniency = options.LeniencyMs,
             CopyToSliderTicks = options.HitsOnNoObject,
-            CopyToSliderSlides = options.HitsOnNoObject,
+            StartIndex = SliderSounds.FirstFree(options.MapsetFolder, check.MaxIndex, SliderSounds.Unused(oldSounds, options.MapsetFolder, options.Difficulties)),
             // Every slider end without a hit, on any snap and of any length (Mapping Tools' muting
             // otherwise spares ends on whole beats and short sliders).
             MuteSliderends = options.MuteSliderEnds,
@@ -227,11 +238,11 @@ public static class MapsetApply
         {
             cancel.ThrowIfCancellationRequested();
             difficulties.Add(PlanDifficulty(name, options, export.BeatmapPath, copier, firstSamples, hitsoundFolder,
-                sourceSamples, tickSchema, difficultyFolder));
+                sourceSamples, tickSchema, difficultyFolder, oldSounds));
         }
 
         var warnings = new List<string>();
-        var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings, cancel: cancel);
+        var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings, format: options.Format, cancel: cancel);
         var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
         // The difficulties as they will be say which of the sounds are written.
@@ -241,9 +252,9 @@ public static class MapsetApply
         export = export with { SampleFiles = OnlyPlayed(use, export.SampleFiles, hitsoundFolder, stagedSchema, options, warnings, cancel) };
         tickFiles = Keep(use, tickFiles, tickFolder);
         List<PlannedFile> files = [.. maps, .. PlanSamples(options.MapsetFolder, export.SampleFiles, hitsoundFolder, "sample"), .. PlanSamples(options.MapsetFolder, tickFiles, tickFolder, "tick sample")];
-        if (options.MuteSliderSlides) files.AddRange(PlanSlides(options, difficulties, preview, changed, files, slideFolder, warnings));
+        if (options.MuteSliderSlides) files.AddRange(PlanSlides(options, difficulties, preview, changed, files, slideFolder, Gone(options, difficulties, oldSounds), warnings));
         files.AddRange(previews);
-        files.AddRange(OldSamples(options, files).Select(name => new PlannedFile(name, "remove", "old sample", null)));
+        files.AddRange(OldSamples(options, files, difficulties).Select(name => new PlannedFile(name, "remove", "old sample", null)));
         var allWarnings = Warn(options, export, check, difficulties, files, warnings, preview is not null && PreviewNameTaken(options.MapsetFolder, preview));
         cancel.ThrowIfCancellationRequested();
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count);
@@ -251,7 +262,7 @@ public static class MapsetApply
 
     private static DifficultyPlan PlanDifficulty(string name, ApplyOptions options, string sourcePath,
         HitsoundCopierEngineOptions copier, Dictionary<string, string> firstSamples, string hitsoundFolder,
-        Dictionary<string, string> sourceSamples, SampleSchema tickSchema, string difficultyFolder)
+        Dictionary<string, string> sourceSamples, SampleSchema tickSchema, string difficultyFolder, IReadOnlySet<string> oldSounds)
     {
         string path = Path.Combine(options.MapsetFolder, name);
         if (!File.Exists(path))
@@ -263,9 +274,14 @@ public static class MapsetApply
         string version = target.Metadata.TryGetValue("Version", out var v) ? v.Value : name;
 
         var before = Snapshot(target);
+        SliderSounds.TakeOut(target, oldSounds);
         var (source, sourceError, _) = OsuFiles.Decode(File.ReadAllText(sourcePath));   // a fresh copy: the Copier marks it
         if (source is null) throw new InvalidDataException($"The hitsound difficulty cannot be read back: {sourceError}");
 
+        // Asked once for each hit that finds a slider tick instead of an object.
+        int onTicks = 0;
+        double quieter = AudioVolume.FromAmplitude(Math.Pow(10, SliderSounds.TickDb / 20));
+        SampleGeneratingArgs Quieter(string file) => new(file) { Volume = quieter };
         HitsoundSampleAssignment? Assign(HitsoundSampleAssignmentRequest request)
         {
             var sources = new List<SampleGeneratingArgs>();
@@ -273,10 +289,11 @@ public static class MapsetApply
             {
                 string file = Path.IsPathRooted(filename) ? filename : Path.Combine(hitsoundFolder, filename);
                 string key = Path.Combine(Path.GetDirectoryName(file) ?? hitsoundFolder, Path.GetFileNameWithoutExtension(file));
-                if (sourceSamples.TryGetValue(key, out string? canonical)) sources.Add(new SampleGeneratingArgs(canonical));
-                else if (File.Exists(file)) sources.Add(new SampleGeneratingArgs(file));
+                if (sourceSamples.TryGetValue(key, out string? canonical)) sources.Add(Quieter(canonical));
+                else if (File.Exists(file)) sources.Add(Quieter(file));
             }
             if (sources.Count == 0) return null;
+            onTicks++;
             var existing = tickSchema.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase);
             bool added = tickSchema.AddHitsound(sources, request.Role, request.SampleSet, out int index, out var set, request.StartIndex);
             var addedSchema = new SampleSchema();
@@ -324,11 +341,11 @@ public static class MapsetApply
 
         int sourceHits = source.HitObjects.Count;
         return new DifficultyPlan(name, version, null, notes, sourceHits, result.MatchedHitsoundCount,
-            Math.Max(0, sourceHits - result.MatchedHitsoundCount), changed, cleared, ownChanged, timingSafe, bySection, preview);
+            Math.Max(0, sourceHits - result.MatchedHitsoundCount), onTicks, changed, cleared, ownChanged, timingSafe, bySection, preview);
     }
 
     private static DifficultyPlan Failed(string name, string error) =>
-        new(name, name, error, [], 0, 0, 0, 0, 0, 0, false, new Dictionary<string, int[]>(), []);
+        new(name, name, error, [], 0, 0, 0, 0, 0, 0, 0, false, new Dictionary<string, int[]>(), []);
 
     private sealed record ObjectState(string Key, bool HasOwn);
 
@@ -405,12 +422,16 @@ public static class MapsetApply
         return files;
     }
 
+    /// <summary>The slider sounds of earlier exports that go with this one: only the difficulties it writes played them.</summary>
+    private static HashSet<string> Gone(ApplyOptions options, IReadOnlyList<DifficultyPlan> difficulties, IReadOnlySet<string> oldSounds) =>
+        SliderSounds.Unused(oldSounds, options.MapsetFolder, difficulties.Where(d => d.Error is null && d.TimingSafe).Select(d => d.FileName));
+
     /// <summary>
-    /// The empty slides of the ticked difficulties and the preview that are not in the mapset yet. A slide sound that is there
-    /// stays, one of the mapset's own (said in a warning) as one that plays a hit.
+    /// The empty slides of the ticked difficulties and the preview that are not in the mapset yet. A slide sound of the mapset's
+    /// own stays (said in a warning), and one of an earlier export that another difficulty plays.
     /// </summary>
     private static List<PlannedFile> PlanSlides(ApplyOptions options, IReadOnlyList<DifficultyPlan> difficulties, PreviewExportResult? preview,
-        IReadOnlyDictionary<string, string?> changed, IReadOnlyList<PlannedFile> files, string folder, List<string> warnings)
+        IReadOnlyDictionary<string, string?> changed, IReadOnlyList<PlannedFile> files, string folder, IReadOnlySet<string> gone, List<string> warnings)
     {
         var sources = difficulties.Where(d => d.Error is null && d.TimingSafe).Select(d => changed.GetValueOrDefault(d.FileName) ?? Path.Combine(options.MapsetFolder, d.FileName)).ToList();
         if (preview is not null) sources.Add(preview.BeatmapPath);
@@ -420,14 +441,14 @@ public static class MapsetApply
         var own = new List<string>();
         foreach (string name in sources.SelectMany(SilentSlides.NamesFor).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !planned.Contains(n)).Order(StringComparer.OrdinalIgnoreCase))
         {
-            if (OsuFiles.SampleFormats.Select(e => Path.Combine(options.MapsetFolder, name + e)).FirstOrDefault(File.Exists) is { } there)
+            if (OsuFiles.SampleFormats.Select(e => Path.Combine(options.MapsetFolder, name + e)).FirstOrDefault(File.Exists) is { } there && !gone.Contains(Path.GetFileName(there)))
             {
                 if (!SilentSlides.Is(there) && !made.Contains(Path.GetFileName(there))) own.Add(Path.GetFileName(there));
                 continue;
             }
             string file = name + ".wav";
             SilentSlides.Write(Path.Combine(folder, file));
-            slides.Add(new PlannedFile(file, "new", "silent slide", Path.Combine(folder, file)));
+            slides.Add(new PlannedFile(file, File.Exists(Path.Combine(options.MapsetFolder, file)) ? "replace" : "new", "silent slide", Path.Combine(folder, file)));
         }
         if (own.Count > 0) warnings.Add($"The mapset has its own slider slide sounds, which stay: {string.Join(", ", own)}");
         return slides;
@@ -460,9 +481,10 @@ public static class MapsetApply
     /// <summary>
     /// Samples of earlier exports that nothing plays once <paramref name="files"/> are written: the app made them, they still
     /// have what it wrote, and no difficulty or storyboard of the mapset plays them. An empty slide goes when the option is off,
-    /// or no difficulty uses its sample set and number any more. When a file cannot be read, none.
+    /// or no difficulty uses its sample set and number any more; a sound for sliders when no other difficulty plays it, as the
+    /// written ones get theirs anew. When a file cannot be read, none.
     /// </summary>
-    private static List<string> OldSamples(ApplyOptions options, IReadOnlyList<PlannedFile> files)
+    private static List<string> OldSamples(ApplyOptions options, IReadOnlyList<PlannedFile> files, IReadOnlyList<DifficultyPlan> difficulties)
     {
         string mapset = options.MapsetFolder, workFolder = options.WorkFolder;
         try
@@ -475,7 +497,8 @@ public static class MapsetApply
             var use = SampleUse.Of(mapset, changed);
             var slides = options.MuteSliderSlides ? SampleUse.Maps(mapset, changed, ".osu").SelectMany(SilentSlides.NamesFor).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
             bool Stays(string name) => SilentSlides.Is(Path.Combine(mapset, name)) ? slides.Contains(Path.GetFileNameWithoutExtension(name)) : use.Uses(name);
-            return [.. candidates.Where(n => !Stays(n) && ledger.IsOurs(mapset, n)).Order(StringComparer.OrdinalIgnoreCase)];
+            var gone = Gone(options, difficulties, SliderSounds.Old(ledger, mapset));
+            return [.. candidates.Where(n => gone.Contains(n) || !Stays(n) && ledger.IsOurs(mapset, n)).Order(StringComparer.OrdinalIgnoreCase)];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
@@ -516,8 +539,8 @@ public static class MapsetApply
             if (d.ObjectsWithOwnHitsoundsChanged > 0)
                 warnings.Add(new("H4", $"{d.Version}: {d.ObjectsWithOwnHitsoundsChanged} objects that already had hitsounds change, " +
                                        $"{d.ObjectsCleared} of them lose all their own hitsounds"));
-            if (d.Unmatched > 0 && !options.HitsOnNoObject)
-                warnings.Add(new("E7", $"{d.Version}: {d.Unmatched} of {d.SourceHits} hitsound moments land on no object and are dropped"));
+            if (d.Dropped > 0)
+                warnings.Add(new("E7", $"{d.Version}: {d.Dropped} of {d.SourceHits} hitsound moments land on no object{(options.HitsOnNoObject ? " or slider tick" : "")} and are dropped"));
         }
 
         if (check.MaxIndex >= 90)
@@ -538,7 +561,7 @@ public static class MapsetApply
         if (plan.Files.Count == 0) throw new InvalidOperationException("Nothing to write.");
         // The old samples as they are now: one that was changed or came into use since the dry run stays.
         var ledger = ExportLedger.Of(plan.Options.WorkFolder, mapset);
-        var old = OldSamples(plan.Options, [.. plan.Files.Where(f => f.Kind != "old sample")]).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var old = OldSamples(plan.Options, [.. plan.Files.Where(f => f.Kind != "old sample")], plan.Difficulties).ToHashSet(StringComparer.OrdinalIgnoreCase);
         plan = plan with { Files = [.. plan.Files.Where(f => f.Kind != "old sample" || old.Contains(f.Name))] };
 
         string backup = NewBackupFolder(plan.Options.WorkFolder);

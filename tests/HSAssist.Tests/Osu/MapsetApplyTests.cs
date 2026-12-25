@@ -193,8 +193,8 @@ public sealed class MapsetApplyTests : IDisposable
         // The other warnings keep their text, without codes, and dropped hits are not said twice.
         Assert.Equal(plan.Warnings.Count - 2, found.Warnings.Count);
         Assert.DoesNotContain(found.Warnings, w => w.Contains("land on no object") || System.Text.RegularExpressions.Regex.IsMatch(w, "^[EFH][0-9]: "));
-        // Played by slider ticks and bodies instead: nothing is dropped.
-        Assert.Equal(0, ExportSummary.Of(MapsetApply.Plan(Layers(), Options() with { HitsOnNoObject = true })).Dropped);
+        // The slider has no tick there, so it changes nothing to ask for ticks.
+        Assert.Equal(2, ExportSummary.Of(MapsetApply.Plan(Layers(), Options() with { HitsOnNoObject = true })).Dropped);
     }
 
     [Theory]

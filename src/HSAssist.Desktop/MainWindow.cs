@@ -865,7 +865,7 @@ public sealed class StatusBar : Border
         {
             if (_counted is not { } b) return;
             var open = new Button { Content = "Open Export" };
-            var about = new Flyout { Placement = PlacementMode.TopEdgeAlignedRight, Content = Look.Explained(b.Broken is null ? "The map works" : "The map would not play right", b.Broken is not null, [.. BudgetLines(b)], open) };
+            var about = new Flyout { Placement = PlacementMode.TopEdgeAlignedRight, Content = Look.Explained("What the export needs", false, [.. BudgetLines(b)], open) };
             open.Click += (_, _) => { about.Hide(); ExportClicked?.Invoke(); };
             about.ShowAt(_budget);
         };
@@ -912,7 +912,7 @@ public sealed class StatusBar : Border
         if (b is null) return;
         static string N(int n, string one, string more) => $"{n} {(n == 1 ? one : more)}";
         _budget.Content = $"{N(b.Indices, "index", "indices")} · {N(b.SampleFiles, "file", "files")}{(b.Warnings.Count > 0 ? $" · {N(b.Warnings.Count, "warning", "warnings")}" : "")}";
-        _budget.Foreground = b.Broken is not null ? Look.ErrorBrush : Look.MutedBrush;
+        _budget.Foreground = Look.MutedBrush;
         ToolTip.SetTip(_budget, "What the osu! export needs (click: what it means)");
     }
 
@@ -921,7 +921,6 @@ public sealed class StatusBar : Border
     private static IEnumerable<string> BudgetLines(AutomationBudget b)
     {
         yield return $"The osu! export would write {b.SampleFiles} hitsound file{(b.SampleFiles == 1 ? "" : "s")} for {b.Moments:N0} moments, numbered with {b.Indices} custom {(b.Indices == 1 ? "index" : "indices")}. Fewer different sounds make a smaller mapset.";
-        if (b.Broken is { } broken) yield return broken;
         foreach (string w in b.Warnings) yield return w;
     }
 

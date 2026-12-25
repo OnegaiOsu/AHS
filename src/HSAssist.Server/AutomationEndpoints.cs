@@ -113,15 +113,11 @@ public static class AutomationEndpoints
         else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");
         foreach (var lane in lanes.Where(l => l.Sounds > 24))
             warnings.Add($"{TrackNames.Of(p, lane.Lane)}: {lane.Sounds} distinct sounds; a coarser pan, pitch or plug-in parameter step would need fewer files");
-        // Sounds on slider ticks and bodies take the indices from 100 on: a hitsound that has one of those too would play there.
-        string? broken = settings.HitsOnNoObject && indices >= 100
-            ? $"{indices} custom indices: the ones from 100 on are also used for the hits on slider ticks and bodies, so wrong sounds would play. Turn those off in Export, or use fewer different sounds."
-            : null;
-        return new AutomationBudget(lanes, moments, indices, sampleFiles, layers.Count, warnings, broken);
+        return new AutomationBudget(lanes, moments, indices, sampleFiles, layers.Count, warnings);
     }
 }
 
 /// <summary>One lane's share of the budget: hits, distinct sounds (files), distinct volumes.</summary>
 public sealed record LaneBudget(string Lane, int Hits, int Sounds, int Volumes);
-/// <summary>What the osu! export would need: hit moments, custom indices, sample files, layers; what is worth knowing; and why the map would not play right (null: it does).</summary>
-public sealed record AutomationBudget(List<LaneBudget> Lanes, int Moments, int Indices, int SampleFiles, int Layers, List<string> Warnings, string? Broken = null);
+/// <summary>What the osu! export would need: hit moments, custom indices, sample files, layers; and what is worth knowing.</summary>
+public sealed record AutomationBudget(List<LaneBudget> Lanes, int Moments, int Indices, int SampleFiles, int Layers, List<string> Warnings);

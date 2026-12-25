@@ -1,3 +1,5 @@
+using Mapping_Tools.Core.BeatmapHelper;
+
 namespace HSAssist.Osu;
 
 /// <summary>
@@ -22,8 +24,7 @@ internal static class SilentSlides
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var (map, _, _) = OsuFiles.Decode(File.ReadAllText(osuFile));
         if (map is null || SampleUse.ModeOf(map) != 0) return names;
-        // A line with no set of its own has the difficulty's.
-        string own = map.General.TryGetValue("SampleSet", out var set) && Sets.Contains(set.Value.Trim().ToLowerInvariant()) ? set.Value.Trim().ToLowerInvariant() : Sets[0];
+        string own = SetOf(map);
         void Add(string name) => names.Add(name.StartsWith("none-", StringComparison.OrdinalIgnoreCase) ? own + name[4..] : name);
         try
         {
@@ -33,11 +34,18 @@ internal static class SilentSlides
             // The line's own set too: a slider's body plays that one when its object has none.
             foreach (var o in map.GetTimeline().TimelineObjects)
                 if (map.BeatmapTiming.GetTimingPointAtTime(o.Time + 5) is { SampleIndex: > 0 } line)
-                    Add($"{line.SampleSet.ToString().ToLowerInvariant()}{Slide}{(line.SampleIndex == 1 ? "" : line.SampleIndex)}");
+                    names.Add($"{SetOf(line, own)}{Slide}{(line.SampleIndex == 1 ? "" : line.SampleIndex)}");
         }
         catch (Exception e) when (e is not OutOfMemoryException) { return []; }
         return names;
     }
+
+    /// <summary>The difficulty's own sample set, in small letters.</summary>
+    public static string SetOf(Beatmap map) =>
+        map.General.TryGetValue("SampleSet", out var set) && Sets.Contains(set.Value.Trim().ToLowerInvariant()) ? set.Value.Trim().ToLowerInvariant() : Sets[0];
+
+    /// <summary>A line's sample set: the difficulty's when it has none of its own.</summary>
+    public static string SetOf(TimingPoint line, string own) => line.SampleSet.ToString().ToLowerInvariant() is var set && Sets.Contains(set) ? set : own;
 
     public static void Write(string path) => File.WriteAllBytes(path, Empty);
 
