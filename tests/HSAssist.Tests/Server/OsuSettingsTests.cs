@@ -14,6 +14,11 @@ public sealed class OsuSettingsTests
     public void The_volume_choice_of_an_older_project_is_kept(string saved, double step) =>
         Assert.Equal(step, OsuEndpoints.Read(saved).LevelStepDb);
 
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{ "hitnormal": null }""")]
+    public void An_older_project_has_no_hitnormal_of_its_own(string saved) => Assert.Equal(new(), OsuEndpoints.Read(saved).Hitnormal);
+
     /// <summary>MP3 went after 0.2.0 (its files start with silence): such a project opens, and exports OGG.</summary>
     [Theory]
     [InlineData("""{ "format": { "kind": "mp3", "sampleRate": 0, "mono": true, "mp3Kbps": 128, "oggQuality": 0.6 } }""", "ogg", true, 0.6)]

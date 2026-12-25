@@ -159,6 +159,31 @@ internal sealed class LiveGroupState
 internal sealed record LiveHitState(long Frame, int Lane, float[][]? Data, int Start, int End, float Left, float Right, double Step, float Velocity,
                                     int Note = -1, int NoteFrames = 0, float PostGain = 1, float PanL = 1, float PanR = 1, int FadeIn = 0, int FadeOut = 0);
 
+/// <summary>The hitnormals added where a moment has none (<see cref="HSAssist.Plugins.LiveFill"/>), ready for the audio thread.</summary>
+internal sealed class LiveFillState
+{
+    public required float[][] Data { get; init; }
+    public int Start { get; init; }
+    public int FadeIn { get; init; }
+    public float Level { get; init; } = 1;
+    public float UnderSynths { get; init; }
+    /// <summary>By lane: it plays as the hitnormal, it is a synth.</summary>
+    public required bool[] Normal { get; init; }
+    public required bool[] Synth { get; init; }
+    /// <summary>The moments in order, and for each the lanes that sound there and how loud.</summary>
+    public required long[] Frames { get; init; }
+    public required int[][] Lanes { get; init; }
+    public required float[][] Levels { get; init; }
+
+    public int First(long frame)
+    {
+        int at = Array.BinarySearch(Frames, frame);
+        if (at < 0) return ~at;
+        while (at > 0 && Frames[at - 1] == frame) at--;
+        return at;
+    }
+}
+
 /// <summary>Everything one play needs, prepared on the UI thread and handed to the audio thread whole.</summary>
 internal sealed class LivePrepared
 {
@@ -177,6 +202,7 @@ internal sealed class LivePrepared
     /// <summary>Main: the devices on every lane and group summed (the pattern), then its level; its meter is the sum's.</summary>
     public LiveGroupState? Main { get; init; }
     public LiveHitState[] Hits { get; init; } = [];
+    public LiveFillState? Fill { get; init; }
     public (long Frame, bool Downbeat)[] Clicks { get; init; } = [];
     public long SongFrames => Song?[0].Length ?? (long)(SongSeconds * Rate);
     public double SongSeconds { get; init; }
@@ -226,6 +252,8 @@ internal sealed class LiveMixer : ISampleProvider
         public float[] StemL = [], StemR = [];
         /// <summary>The output's safety limiters (off for a render that is limited once, later, by whoever asked for it).</summary>
         public bool Limit = true;
+        /// <summary>Whether hitnormals are added where a moment has none.</summary>
+        public bool Fill = true;
     }
 
     /// <summary>
@@ -260,7 +288,9 @@ internal sealed class LiveMixer : ISampleProvider
     public long Rested;
     /// <summary>The musical time the plug-ins got with the last chunk (null: their default).</summary>
     internal Vst3MusicalContext? Context => _context;
-    private int _hitCursor, _clickCursor;
+    private int _hitCursor, _clickCursor, _fillCursor;
+    /// <summary>The lane of the voices of <see cref="LivePrepared.Fill"/>: they join the mix past every lane and device.</summary>
+    private const int Filled = -4;
     /// <summary>How far ahead of a hit a plug-in parameter that jumps there is sent, seconds (<see cref="LiveCurveState"/>).</summary>
     public const double ParameterLead = 0.3;
     /// <summary>Where to go at the next block, frames (-1: nowhere), taken in one step.</summary>
@@ -406,7 +436,7 @@ internal sealed class LiveMixer : ISampleProvider
             SongR = HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault("song") ?? 0).Right,
             StemL = (p?.Stems ?? []).Select(s => HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Left).ToArray(),
             StemR = (p?.Stems ?? []).Select(s => HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Right).ToArray(),
-            Limit = mix.Limit,
+            Limit = mix.Limit, Fill = mix.Fill,
         };
     }
 
@@ -598,7 +628,7 @@ internal sealed class LiveMixer : ISampleProvider
             Interlocked.Exchange(ref _heard, seek - p.MaxLatency);
             _hitCursor = FirstHit(p.Hits, seek);
             foreach (var curve in p.Curves) curve.Again();
-            _clickCursor = FirstClick(p.Clicks, seek - p.MaxLatency);
+            SetHeard(p, seek - p.MaxLatency);
             _cursorsFor = p;
             // What waits in the delays belongs to the place left.
             foreach (var lane in p.Lanes)
@@ -621,7 +651,7 @@ internal sealed class LiveMixer : ISampleProvider
             _hitCursor = FirstHit(p.Hits, _position);
             if (before is null || before.MaxLatency != p.MaxLatency)
                 Interlocked.Exchange(ref _heard, HeardFor(_position, p.MaxLatency, g.Loop));
-            _clickCursor = FirstClick(p.Clicks, _heard);
+            SetHeard(p, _heard);
             _cursorsFor = p;
             // New settings may have come with it.
             foreach (var lane in p.Lanes)
@@ -651,7 +681,7 @@ internal sealed class LiveMixer : ISampleProvider
                     if (heard != position - p.MaxLatency || heard >= loopEnd)
                     {
                         heard = HeardFor(loopStart, p.MaxLatency, g.Loop);
-                        _clickCursor = FirstClick(p.Clicks, heard);
+                        SetHeard(p, heard);
                     }
                     position = loopStart;
                     _hitCursor = FirstHit(p.Hits, position);
@@ -659,7 +689,7 @@ internal sealed class LiveMixer : ISampleProvider
                 if (g.Loop is [var hs, var he] && heard >= he)
                 {
                     heard = hs;
-                    _clickCursor = FirstClick(p.Clicks, heard);
+                    SetHeard(p, heard);
                 }
                 var hits = p.Hits;
                 while (_hitCursor < hits.Length && hits[_hitCursor].Frame <= position)
@@ -670,7 +700,7 @@ internal sealed class LiveMixer : ISampleProvider
                     if (h.Lane < g.Muted.Length && g.Muted[h.Lane]) continue;
                     Trigger(p, h, i);
                 }
-                // Song, stems and click are delayed by the slowest chain's latency, to meet the lanes.
+                // Song, stems, click and added hitnormals are delayed by the slowest chain's latency, to meet the lanes.
                 var clicks = p.Clicks;
                 while (_clickCursor < clicks.Length && clicks[_clickCursor].Frame <= heard)
                 {
@@ -678,6 +708,13 @@ internal sealed class LiveMixer : ISampleProvider
                     if (g.Metronome && c.Frame >= heard - Rate / 20)
                         Take().Set(c.Downbeat ? _clickHigh : _clickLow, 0, _clickHigh[0].Length, 0.35f, 0.35f, 1, -1, i, direct: true);
                 }
+                if (p.Fill is { } fill)
+                    while (_fillCursor < fill.Frames.Length && fill.Frames[_fillCursor] <= heard)
+                    {
+                        int at = _fillCursor++;
+                        if (fill.Frames[at] >= heard - Rate / 20 && FillLevel(p, g, fill, at) is > 0 and var level)
+                            Take().Set(fill.Data, fill.Start, fill.Data[0].Length, level, level, 1, Filled, i, direct: false, fill.FadeIn);
+                    }
                 if (heard >= 0)
                 {
                     if (p.Song is { } song && heard < song[0].Length)
@@ -867,6 +904,34 @@ internal sealed class LiveMixer : ISampleProvider
         }
     }
 
+    /// <summary>How loud the added hitnormal is at a moment, by what is heard there now (0: it has one, or nothing is heard).</summary>
+    private static float FillLevel(LivePrepared p, Gains g, LiveFillState fill, int at)
+    {
+        if (!g.Fill) return 0;
+        bool heard = false, normal = false, synths = true;
+        float loudest = 0;
+        for (int k = 0; k < fill.Lanes[at].Length; k++)
+        {
+            int l = fill.Lanes[at][k];
+            if (l >= p.Lanes.Length || (l < g.Muted.Length && g.Muted[l])) continue;
+            heard = true;
+            normal |= fill.Normal[l];
+            synths &= fill.Synth[l];
+            int group = p.Lanes[l].Group;
+            float level = fill.Levels[at][k] * (l < g.Lanes.Length ? g.Lanes[l] : 1) * (group >= 0 && group < g.Groups.Length ? g.Groups[group] : 1);
+            if (level > loudest) loudest = level;
+        }
+        float share = !heard ? 0 : !normal ? fill.Level : synths ? fill.UnderSynths : 0;
+        return share <= 0 ? 0 : share * (float)HSAssist.Core.Audio.LineBoost.Line(loudest * g.Pattern);
+    }
+
+    /// <summary>The next click and added hitnormal, from the frame that is heard.</summary>
+    private void SetHeard(LivePrepared p, long heard)
+    {
+        _clickCursor = FirstClick(p.Clicks, heard);
+        _fillCursor = p.Fill?.First(heard) ?? 0;
+    }
+
     private void RenderVoices(LivePrepared? p, int n)
     {
         int top = 0;
@@ -889,8 +954,8 @@ internal sealed class LiveMixer : ISampleProvider
         int i = Math.Min(n, v.Delay);
         v.Delay -= i;
         bool direct = p is null || v.Direct || v.Lane < 0 || v.Lane >= p.Lanes.Length;
-        float[] targetL = direct ? _directL : p!.Lanes[v.Lane].L;
-        float[] targetR = direct ? _directR : p!.Lanes[v.Lane].R;
+        float[] targetL = v.Lane == Filled ? _busL : direct ? _directL : p!.Lanes[v.Lane].L;
+        float[] targetR = v.Lane == Filled ? _busR : direct ? _directR : p!.Lanes[v.Lane].R;
         var l = v.Data[0]; var r = v.Data[1];
         int end = Math.Min(v.End, l.Length);
         if (v.Step == 1)

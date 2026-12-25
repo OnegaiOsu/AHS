@@ -705,6 +705,12 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             Song = a.Song is { } song && File.Exists(song) ? Audio(song) : null,
             Stems = a.Stems.Where(s => File.Exists(s.Path)).Select(s => (s.Name, Audio(s.Path))).ToArray(),
             Lanes = [.. lanes], Groups = [.. groups], Main = main, Hits = hits, Curves = [.. curves],
+            Fill = a.Fill is { } fill && File.Exists(fill.Sample) ? new()
+            {
+                Data = Audio(fill.Sample), Start = fill.Start, FadeIn = fill.FadeIn, Level = fill.Level, UnderSynths = fill.UnderSynths,
+                Normal = [.. lanes.Select((_, i) => fill.Normals.Contains(i))], Synth = [.. lanes.Select((_, i) => fill.Synths.Contains(i))],
+                Frames = [.. fill.Times.Select(t => (long)Math.Round(t * rate))], Lanes = fill.Lanes, Levels = fill.Levels,
+            } : null,
             Clicks = a.Beats.Select((t, i) => ((long)Math.Round(t * rate), i % perBar == 0)).ToArray(),
             SongSeconds = a.SongSeconds, MaxLatency = maxLatency, Tempo = LiveTempo.From(a.Beats, perBar),
         };
@@ -714,7 +720,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         _staleUntilSwap.Clear();
         // Long files this arrangement does not play (a song or stems from before a mode or stem change)
         // leave the cache: the arrangement before keeps its own until the audio thread lets it go.
-        var playing = new HashSet<string>(a.Stems.Select(s => s.Path).Append(a.Song ?? "").Concat(a.Lanes.Select(l => l.Audio ?? "")).Concat(a.Hits.Select(h => h.Sample ?? "")), StringComparer.OrdinalIgnoreCase);
+        var playing = new HashSet<string>(a.Stems.Select(s => s.Path).Append(a.Song ?? "").Concat(a.Lanes.Select(l => l.Audio ?? "")).Concat(a.Hits.Select(h => h.Sample ?? "")).Append(a.Fill?.Sample ?? ""), StringComparer.OrdinalIgnoreCase);
         lock (AudioLock)
         {
             foreach (var stale in _audio.Where(kv => !playing.Contains(kv.Key) && kv.Value.Data[0].Length > rate * 5).Select(kv => kv.Key).ToList())

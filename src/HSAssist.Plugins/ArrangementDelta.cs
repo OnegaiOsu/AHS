@@ -6,8 +6,8 @@ namespace HSAssist.Plugins;
 /// </summary>
 public static class ArrangementDelta
 {
-    /// <summary>What the host was last given: one stamp per lane, one for the groups and Main, and the revision it answered.</summary>
-    public sealed record Sent(Dictionary<string, long> Lanes, long Groups, int Revision, int HostGeneration);
+    /// <summary>What the host was last given: one stamp per lane, one for the groups and Main, one for the added hitnormals, and the revision it answered.</summary>
+    public sealed record Sent(Dictionary<string, long> Lanes, long Groups, int Revision, int HostGeneration, long Fill = 0);
 
     /// <summary>The message the host gives when it cannot rebuild a patch (it restarted, or something else loaded since).</summary>
     public const string NeedFull = "needs a full arrangement";
@@ -89,6 +89,23 @@ public static class ArrangementDelta
         return h.Value;
     }
 
+    /// <summary>0: there are none.</summary>
+    public static long FillStamp(LiveArrangement a)
+    {
+        if (a.Fill is not { } f) return 0;
+        var h = new Fnv();
+        h.Add(f.Sample); h.Add((long)f.Start); h.Add((long)f.FadeIn); h.Add(f.Level); h.Add(f.UnderSynths);
+        h.Add((long)f.Normals.Length); foreach (int l in f.Normals) h.Add((long)l);
+        h.Add((long)f.Synths.Length); foreach (int l in f.Synths) h.Add((long)l);
+        for (int i = 0; i < f.Times.Length; i++)
+        {
+            h.Add(f.Times[i]); h.Add((long)f.Lanes[i].Length);
+            foreach (int l in f.Lanes[i]) h.Add((long)l);
+            foreach (float level in f.Levels[i]) h.Add(level);
+        }
+        return h.Value == 0 ? 1 : h.Value;
+    }
+
     public static Dictionary<string, long> LaneStamps(LiveArrangement a)
     {
         var byLane = a.Hits.ToLookup(x => x.Lane);
@@ -101,12 +118,12 @@ public static class ArrangementDelta
     /// The arrangement as a patch on what the host holds, or null to send it whole (nothing to share, another host, or
     /// duplicate lane ids). Song, stems and the beats always go along (they are small).
     /// </summary>
-    public static LiveArrangement? MakePatch(LiveArrangement full, Dictionary<string, long> stamps, long groups, Sent? sent, int hostGeneration)
+    public static LiveArrangement? MakePatch(LiveArrangement full, Dictionary<string, long> stamps, long groups, Sent? sent, int hostGeneration, long fill = 0)
     {
         if (sent is null || sent.HostGeneration != hostGeneration) return null;
         if (full.Lanes.Select(l => l.Id).Distinct(StringComparer.Ordinal).Count() != full.Lanes.Count) return null;
         var keep = full.Lanes.Where(l => sent.Lanes.TryGetValue(l.Id, out long old) && old == stamps[l.Id]).Select(l => l.Id).ToHashSet(StringComparer.Ordinal);
-        bool keepGroups = sent.Groups == groups;
+        bool keepGroups = sent.Groups == groups, keepFill = fill != 0 && sent.Fill == fill;
         if (keep.Count == 0 && !keepGroups) return null;
         var kept = full.Lanes.Select((l, i) => (l, i)).Where(x => keep.Contains(x.l.Id)).Select(x => x.i).ToHashSet();
         return full with
@@ -117,6 +134,8 @@ public static class ArrangementDelta
             Main = keepGroups ? null : full.Main,
             KeepLanes = [.. keep],
             KeepGroups = keepGroups,
+            Fill = keepFill ? null : full.Fill,
+            KeepFill = keepFill,
             BaseRevision = sent.Revision,
         };
     }
@@ -124,7 +143,7 @@ public static class ArrangementDelta
     /// <summary>The host's side: the whole arrangement again from a patch and the one it holds (throws <see cref="NeedFull"/> when it cannot).</summary>
     public static LiveArrangement Resolve(LiveArrangement? held, int heldRevision, LiveArrangement patch)
     {
-        if (patch.KeepLanes is null && !patch.KeepGroups) return patch;
+        if (patch.KeepLanes is null && !patch.KeepGroups && !patch.KeepFill) return patch;
         if (held is null || heldRevision != patch.BaseRevision) throw new InvalidOperationException(NeedFull);
         var keep = (patch.KeepLanes ?? []).ToHashSet(StringComparer.Ordinal);
         var oldIndex = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -145,7 +164,8 @@ public static class ArrangementDelta
             Lanes = lanes, Hits = hits,
             Groups = patch.KeepGroups ? held.Groups : patch.Groups,
             Main = patch.KeepGroups ? held.Main : patch.Main,
-            KeepLanes = null, KeepGroups = false, BaseRevision = 0,
+            Fill = patch.KeepFill ? held.Fill : patch.Fill,
+            KeepLanes = null, KeepGroups = false, KeepFill = false, BaseRevision = 0,
         };
     }
 }

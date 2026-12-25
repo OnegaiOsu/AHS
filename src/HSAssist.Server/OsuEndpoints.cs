@@ -18,6 +18,12 @@ public static class OsuEndpoints
     /// <summary>A lane's osu! target: the sample set and slot it plays as.</summary>
     public sealed record SlotEntry(OsuSampleSet Set, OsuHitsound Sound);
 
+    /// <summary>The project's own hitnormal for its hits that have none (a lone snare or clap), where osu! would play the skin's.</summary>
+    /// <param name="Sample">Its file; one in the project's folder is written from there. Null: the skin's plays.</param>
+    /// <param name="Level">How loud, against the loudest sound of the moment (1: as loud).</param>
+    /// <param name="UnderSynths">Also, quieter, under the clicks that have only synths on them.</param>
+    public sealed record OwnHitnormal(string? Sample = null, double Level = 1, bool UnderSynths = false);
+
     /// <summary>The project's export settings, saved in its folder as osu/settings.json.</summary>
     public sealed record OsuSettings
     {
@@ -44,6 +50,8 @@ public static class OsuEndpoints
         public bool TrimLatePeaks { get; init; } = true;
         /// <summary>The longest a track's sounds may be in the mapset, in seconds, by track (<see cref="LengthLimit"/>). None: they stay whole.</summary>
         public Dictionary<string, double> Limits { get; init; } = [];
+        /// <summary>The hitnormal under hits that have none (<see cref="HitnormalOf"/>).</summary>
+        public OwnHitnormal Hitnormal { get; init; } = new();
     }
 
     // The sample set and sound a lane of each type starts with.
@@ -133,6 +141,7 @@ public static class OsuEndpoints
             Mode = settings.Mode,
             HitsOnNoObject = settings.HitsOnNoObject,
             StrictHitnormals = settings.StrictHitnormals,
+            DefaultHitnormal = HitnormalOf(p, settings, kept),
             PreviewDifficulty = settings.PreviewDifficulty,
             Format = settings.Format,
             MuteSliderEnds = settings.MuteSliderEnds,
@@ -175,7 +184,7 @@ public static class OsuEndpoints
             bool waiting;
             lock (Gate) waiting = LastPlans.ContainsKey(p.OutDir);
             if (waiting) return new(0, 0, 0);               // a new dry run's files are staged
-            var (backups, bytes) = MapsetApply.CleanUp(WorkFolder(p), mapset, p.SamplePaths());
+            var (backups, bytes) = MapsetApply.CleanUp(WorkFolder(p), mapset, KeptSamples.PathsOf(p));
             // A plug-in that is not here now could not make its sounds again: all of them stay.
             if (ChainEndpoints.Read(p).Lanes.Values.Any(c => c.Missing.Any())) return new(backups, 0, bytes);
             try
@@ -297,7 +306,7 @@ public static class OsuEndpoints
     internal static OsuSettings Read(string json)
     {
         var settings = JsonSerializer.Deserialize<OsuSettings>(json, Json) ?? throw new JsonException("The file holds nothing.");
-        settings = settings with { Format = (settings.Format ?? SampleFormat.Default).WithoutMp3(), Limits = settings.Limits ?? [] };
+        settings = settings with { Format = (settings.Format ?? SampleFormat.Default).WithoutMp3(), Limits = settings.Limits ?? [], Hitnormal = settings.Hitnormal ?? new() };
         using var saved = JsonDocument.Parse(json);
         if (saved.RootElement.ValueKind != JsonValueKind.Object || saved.RootElement.TryGetProperty("levelStepDb", out _)
             || !saved.RootElement.TryGetProperty("volumeTolerance", out var old) || !old.TryGetDouble(out double share)) return settings;
@@ -308,6 +317,31 @@ public static class OsuEndpoints
     {
         Directory.CreateDirectory(WorkFolder(p));
         HSAssist.Core.IO.AtomicFile.WriteAllText(SettingsPath(p), TextOf(settings));
+    }
+
+    /// <summary>The file of the project's own hitnormal (null: none is picked). It may not be there any more.</summary>
+    public static string? HitnormalFile(ProjectSession p, OsuSettings settings) =>
+        string.IsNullOrWhiteSpace(settings.Hitnormal.Sample) ? null : Path.GetFullPath(settings.Hitnormal.Sample, Path.GetFullPath(p.OutDir));
+
+    /// <summary>The project's own hitnormal as the export and playback take it.</summary>
+    /// <param name="kept">The project's copies of samples that lie in the mapset (<see cref="KeptSamples.Keep"/>).</param>
+    internal static DefaultHitnormal? HitnormalOf(ProjectSession p, OsuSettings settings, IReadOnlyDictionary<string, string>? kept = null) =>
+        HitnormalFile(p, settings) is { } file ? new(kept?.GetValueOrDefault(file, file) ?? file, settings.Hitnormal.Level, settings.Hitnormal.UnderSynths) : null;
+
+    /// <summary>The settings with this file as the project's own hitnormal (null: none; its level stays for the next one).</summary>
+    public static OsuSettings WithHitnormal(ProjectSession p, OsuSettings settings, string? file)
+    {
+        if (file is null) return settings with { Hitnormal = settings.Hitnormal with { Sample = null } };
+        string full = Path.GetFullPath(KeptSamples.Picked(p.OutDir, file)), inside = Path.GetFullPath(p.OutDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        // From the project's folder, so that a copy of the project plays its own.
+        return settings with { Hitnormal = settings.Hitnormal with { Sample = full.StartsWith(inside, StringComparison.OrdinalIgnoreCase) ? full[inside.Length..] : full } };
+    }
+
+    /// <summary>The project's own hitnormal is this copy from now on, when it is the file one was made of (<see cref="KeptSamples.Around"/>).</summary>
+    internal static void UseSamples(ProjectSession p, IReadOnlyDictionary<string, string> copies)
+    {
+        var settings = Load(p);
+        if (HitnormalFile(p, settings) is { } file && copies.TryGetValue(file, out string? copy)) Save(p, WithHitnormal(p, settings, copy));
     }
 
     /// <summary>The mapset the song was imported from, when it came from an osu! mapset.</summary>
@@ -415,6 +449,7 @@ public static class OsuEndpoints
                     Priority = group.Key.Priority,
                     Volume = group.Key.Volume,
                     Tracks = [.. group.First().Of.Select(x => x.Track).Distinct(StringComparer.OrdinalIgnoreCase)],
+                    Synth = group.First().Of.All(x => TrackOrder.IsMidi(x.Track)),
                     Uncut = group.First().Uncut,
                 });
         return layers;

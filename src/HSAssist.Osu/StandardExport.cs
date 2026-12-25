@@ -1,4 +1,6 @@
 using System.Globalization;
+using HSAssist.Core.Audio;
+using Mapping_Tools.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.HitsoundStuff;
 using Mapping_Tools.Core.Tools.HitsoundStudio;
@@ -55,6 +57,9 @@ public sealed record StandardExportOptions
     /// </summary>
     public bool StrictHitnormals { get; init; } = true;
 
+    /// <summary>The project's own hitnormal for the moments that have none (null: the player's skin plays its own there).</summary>
+    public DefaultHitnormal? DefaultHitnormal { get; init; }
+
     /// <summary>How the hitsound files are written (WAV or OGG, rate and mono).</summary>
     public SampleFormat Format { get; init; } = SampleFormat.Default;
 
@@ -62,6 +67,19 @@ public sealed record StandardExportOptions
     public bool TrimLatePeaks { get; init; } = true;
     /// <summary>Where the app keeps its own rendered sounds, as float WAV: they are written as 16-bit, never copied as they are (null: none).</summary>
     public string? RenderFolder { get; init; }
+}
+
+/// <summary>A hitnormal of the project's that plays where none of its tracks has one, in place of the player's skin's.</summary>
+/// <param name="Path">Its sound, played as it is: no device of a track, a group or Main works on it, as none does on the skin's.</param>
+/// <param name="Level">How loud, against the loudest sound of the moment (amplitude, up to 1).</param>
+/// <param name="UnderSynths">Also at the moments where only synths play and one of them has the hitnormal, <see cref="UnderSynthsDb"/> quieter.</param>
+public sealed record DefaultHitnormal(string Path, double Level = 1, bool UnderSynths = false)
+{
+    /// <summary>What it is turned down by under a synth's hitnormal: heard, but not in the way of the note.</summary>
+    public const double UnderSynthsDb = -12;
+
+    /// <summary>Its level at a moment (amplitude, against the loudest sound there).</summary>
+    public double At(bool underSynths) => Math.Clamp(Level, 0.01, 1) * (underSynths ? Math.Pow(10, UnderSynthsDb / 20) : 1);
 }
 
 /// <summary>What one export wrote.</summary>
@@ -84,6 +102,12 @@ public sealed record StandardExportResult(
     /// was shared with a moment that has one (Mapping Tools lets an empty hitnormal fit any index).
     /// </summary>
     public int BorrowedHitnormals { get; init; }
+
+    /// <summary>The files (without their endings) in which only the default hitnormal is, for a moment without one: a click's sound, not one of the project's hits.</summary>
+    public IReadOnlySet<string> Defaults { get; init; } = new HashSet<string>();
+
+    /// <summary>The moments where only synths play, one of them as the hitnormal, and no default hitnormal under them, in osu! milliseconds.</summary>
+    public IReadOnlyList<double> OnlySynths { get; init; } = [];
 }
 
 /// <summary>
@@ -111,14 +135,17 @@ public static class StandardExport
         if (beatmap is null) throw new InvalidDataException($"{Path.GetFileName(options.BaseBeatmapPath)}: {error}");
 
         var warnings = new List<string>();
-        var studioLayers = layers.Select(layer => ToStudioLayer(layer, warnings)).ToList();
         var comparer = new SampleGeneratingArgsComparer();
         var engine = new HitsoundStudioEngine();
+        var own = options.DefaultHitnormal is { } wanted && IsValidSource(new SampleGeneratingArgs(wanted.Path)) ? wanted : null;
+        if (own is null && options.DefaultHitnormal is { } lost)
+            warnings.Add($"Default hitnormal: {Path.GetFileName(lost.Path)} is not there any more, so the skin's plays ({lost.Path})");
 
-        var packages = Moments(engine, studioLayers, options.GroupingLeniencyMs, options.StrictHitnormals, new MapSampleSets(beatmap));
+        var (packages, onlySynths) = Moments(engine, layers, warnings, checkFiles: true, options.GroupingLeniencyMs, options.StrictHitnormals, new MapSampleSets(beatmap), own);
         engine.BalanceVolumes(packages, roughness: 0, alwaysFullVolume: false);
         KeepSkinPlain(packages);
         RoundLevels(packages, options.LevelStepDb);
+        var defaults = own is null ? [] : PutDefault(packages, onlySynths, own);
         // The green lines carry the sounds' own volumes on a 100 % scale (see WriteBeatmap).
         BelowTheFloor(packages, _ => 100);
         AboveTheCeiling(packages);
@@ -147,23 +174,69 @@ public static class StandardExport
             standard.Events.Count,
             played.Count(index => index > 0),
             CountIndexChanges(standard.Events),
-            warnings) { BorrowedHitnormals = Borrowed(packages, standard, comparer) };
+            warnings)
+        {
+            BorrowedHitnormals = Borrowed(packages, standard, comparer),
+            Defaults = FilesOf(packages, standard.Events, defaults),
+            OnlySynths = own is { UnderSynths: true } ? [] : [.. onlySynths.Select(p => p.Time)],
+        };
     }
 
     /// <summary>
     /// The sounds, by moment. One with no hitnormal of its own gets a stand-in without a file, so osu! plays the skin's: the one of
     /// the set the map is on there. (Left open, Mapping Tools takes the set of the sounds over it: a Normal/Clap snare alone on a
-    /// Soft map played the Normal hitnormal.)
+    /// Soft map played the Normal hitnormal.) <see cref="PutDefault"/> puts the project's own default in its place, when there is one.
     /// </summary>
-    private static List<SamplePackage> Moments(HitsoundStudioEngine engine, IEnumerable<HitsoundLayer> layers, double leniencyMs, bool strict, MapSampleSets? map)
+    /// <returns>The moments, and those of them where only synths play and one has the hitnormal.</returns>
+    private static (List<SamplePackage> Packages, HashSet<SamplePackage> OnlySynths) Moments(HitsoundStudioEngine engine, IReadOnlyList<OsuLayer> layers, List<string> warnings, bool checkFiles,
+        double leniencyMs, bool strict, MapSampleSets? map, DefaultHitnormal? own)
     {
-        var standIn = new Sample(MtSampleSet.None, MtHitsound.Normal, strict ? new SampleGeneratingArgs(SkinHitnormal) { Volume = -0.01 } : new SampleGeneratingArgs(), int.MaxValue, 1);
-        var packages = engine.ZipLayers(layers, standIn, leniencyMs).ToList();
+        // Numbered in the order of their tracks, each its own number: a moment's sounds tell by it which layers they are of.
+        var numbered = layers.Select((layer, at) => (Layer: layer, At: at)).OrderBy(x => x.Layer.Priority).ToList();
+        var number = new int[layers.Count];
+        for (int i = 0; i < numbered.Count; i++) number[numbered[i].At] = i;
+        var studio = layers.Select((layer, at) => ToStudioLayer(layer with { Priority = number[at] }, warnings, checkFiles)).ToList();
+
+        static SampleGeneratingArgs Skin() => new(SkinHitnormal) { Volume = -0.01 };       // a volume that does not count as the moment's loudest
+        var standIn = new Sample(MtSampleSet.None, MtHitsound.Normal, strict || own is not null ? Skin() : new SampleGeneratingArgs(), StandIn, 1);
+        var packages = engine.ZipLayers(studio, standIn, leniencyMs).ToList();
         if (map is not null)
             foreach (var package in packages)
-                foreach (var sample in package.Samples.Where(s => s.SampleSet == MtSampleSet.None && s.Hitsound == MtHitsound.Normal && s.Priority == int.MaxValue))
+                foreach (var sample in package.Samples.Where(s => s.Priority == StandIn))
                     sample.SampleSet = map.At(package.Time);
-        return packages;
+        // Without a stand-in: every one of these moments has a hitnormal.
+        var onlySynths = packages.Where(p => p.Samples.All(s => s.Priority != StandIn && numbered[s.Priority].Layer.Synth)).ToHashSet();
+        if (own is { UnderSynths: true })
+            foreach (var package in onlySynths) package.Samples.Add(new Sample(MtSampleSet.None, MtHitsound.Normal, Skin(), StandIn, 1));
+        return (packages, onlySynths);
+    }
+
+    /// <summary>
+    /// Puts the project's default hitnormal in the place of the skin's stand-ins, at its level against the moment's loudest sound.
+    /// Under osu!'s quietest line it goes down with the moment's sounds; over a 100 % line its file does not get louder with theirs.
+    /// </summary>
+    /// <returns>The moments that had no hitnormal.</returns>
+    private static HashSet<SamplePackage> PutDefault(IEnumerable<SamplePackage> packages, IReadOnlySet<SamplePackage> onlySynths, DefaultHitnormal own)
+    {
+        var filled = new HashSet<SamplePackage>();
+        foreach (var package in packages)
+            foreach (var sample in package.Samples.Where(s => s.SampleArgs.Path == SkinHitnormal))
+            {
+                bool under = onlySynths.Contains(package);
+                double level = own.At(under);
+                sample.SampleArgs = new SampleGeneratingArgs(own.Path) { Volume = level >= 1 ? 1 : Math.Round(AudioVolume.FromAmplitude(level), 4) };
+                if (!under) filled.Add(package);
+            }
+        return filled;
+    }
+
+    /// <summary>The hitnormal files of these moments, by name without the ending, that no other moment plays.</summary>
+    private static HashSet<string> FilesOf(IReadOnlyList<SamplePackage> packages, IReadOnlyList<HitsoundEvent> events, IReadOnlySet<SamplePackage> moments)
+    {
+        if (moments.Count == 0) return [];
+        // One event a moment, in the same order.
+        var files = packages.Zip(events, (p, e) => (Theirs: moments.Contains(p), Name: $"{(e.SampleSet switch { MtSampleSet.Normal => "normal", MtSampleSet.Drum => "drum", _ => "soft" })}-hitnormal{(e.CustomIndex == 1 ? "" : e.CustomIndex)}")).ToList();
+        return files.Where(f => f.Theirs).Select(f => f.Name).Except(files.Where(f => !f.Theirs).Select(f => f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>The layers that sound at each moment, as <see cref="Run"/> groups them, by the moment's time (whole milliseconds).</summary>
@@ -222,6 +295,9 @@ public static class StandardExport
     /// meet (no hitnormal file), never written as a file.
     /// </summary>
     internal const string SkinHitnormal = "hsassist:skin-hitnormal";
+
+    /// <summary>The priority of a hitnormal that is none of the project's sounds: after all of them.</summary>
+    private const int StandIn = int.MaxValue;
 
     /// <summary>The skin's stand-in carries no level: after balancing it is the same requirement at every moment.</summary>
     private static void KeepSkinPlain(IEnumerable<SamplePackage> packages)
@@ -286,18 +362,20 @@ public static class StandardExport
     /// <param name="levelStepDb"><see cref="StandardExportOptions.LevelStepDb"/></param>
     /// <param name="strictHitnormals"><see cref="StandardExportOptions.StrictHitnormals"/></param>
     /// <param name="baseBeatmapPath"><see cref="StandardExportOptions.BaseBeatmapPath"/>, when there is one yet.</param>
+    /// <param name="defaultHitnormal"><see cref="StandardExportOptions.DefaultHitnormal"/></param>
     public static (int Moments, int CustomIndices, int SampleFiles) Estimate(IReadOnlyList<OsuLayer> layers,
-        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double levelStepDb = 0, bool strictHitnormals = true, string? baseBeatmapPath = null)
+        double groupingLeniencyMs = 15, int firstCustomIndex = 1, double levelStepDb = 0, bool strictHitnormals = true, string? baseBeatmapPath = null, DefaultHitnormal? defaultHitnormal = null)
     {
         if (layers.Count == 0) return (0, 0, 0);
         var warnings = new List<string>();
         var comparer = new SampleGeneratingArgsComparer(false);
         var engine = new HitsoundStudioEngine();
-        var packages = Moments(engine, layers.Select(l => ToStudioLayer(l, warnings, checkFile: false)), groupingLeniencyMs, strictHitnormals,
-                               baseBeatmapPath is not null && File.Exists(baseBeatmapPath) ? MapSampleSets.Of(baseBeatmapPath) : null);
+        var (packages, onlySynths) = Moments(engine, layers, warnings, checkFiles: false, groupingLeniencyMs, strictHitnormals,
+                                             baseBeatmapPath is not null && File.Exists(baseBeatmapPath) ? MapSampleSets.Of(baseBeatmapPath) : null, defaultHitnormal);
         engine.BalanceVolumes(packages, 0, false);
         KeepSkinPlain(packages);
         RoundLevels(packages, levelStepDb);
+        if (defaultHitnormal is not null) PutDefault(packages, onlySynths, defaultHitnormal);
         BelowTheFloor(packages, _ => 100);
         AboveTheCeiling(packages);
         var standard = engine.BuildStandard(packages, null, true, firstCustomIndex, s => !string.IsNullOrWhiteSpace(s.Path), comparer);      // the skin's stand-in counts as a requirement
@@ -392,9 +470,9 @@ public static class StandardExport
             double amplitude = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(line);
             double over = real.Max(s => peaks.GetValueOrDefault(s.SampleArgs.Path) * Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(s.SampleArgs.Volume));
             if (over <= 1) continue;
-            int steps = Math.Min((int)Math.Ceiling(20 * Math.Log10(over) / BoostStepDb - 0.02), (int)Math.Floor(-20 * Math.Log10(amplitude) / BoostStepDb + 1e-6));
+            int steps = Math.Min((int)Math.Ceiling(20 * Math.Log10(over) / LineBoost.StepDb - 0.02), (int)Math.Floor(-20 * Math.Log10(amplitude) / LineBoost.StepDb + 1e-6));
             if (steps <= 0) continue;
-            double down = Math.Pow(10, -steps * BoostStepDb / 20);
+            double down = Math.Pow(10, -steps * LineBoost.StepDb / 20);
             foreach (var sample in real)
                 sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
                     Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * down), 4);
@@ -402,12 +480,10 @@ public static class StandardExport
         }
     }
 
-    /// <summary>The boosts baked into files come in steps of this size, so a volume curve above 0 dB does not make a file per hit.</summary>
-    private const double BoostStepDb = 3;
-
     /// <summary>
     /// A moment louder than a 100 % green line (a track turned up above 0 dB): its sounds' files are made louder by the next
-    /// whole step and the green line takes back what that is too much, so the level is the one heard in playback.
+    /// whole step and the green line takes back what that is too much (<see cref="LineBoost"/>), so the level is the one heard in
+    /// playback. The hitnormal that stands in for one of the project's (the skin's, or its default) is as loud as the line.
     /// </summary>
     internal static void AboveTheCeiling(IEnumerable<SamplePackage> packages)
     {
@@ -415,12 +491,10 @@ public static class StandardExport
         {
             double line = package.Samples.Count == 0 ? 1 : package.MaxOutsideVolume;
             if (line <= 1) continue;
-            double over = Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(line), db = 20 * Math.Log10(over);
-            double boost = Math.Pow(10, Math.Ceiling(db / BoostStepDb - 0.02) * BoostStepDb / 20);      // 0.06 dB over a step still counts as that step
-            foreach (var sample in package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal))
-                sample.SampleArgs.Volume = Math.Round(Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(
-                    Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * boost), 4);
-            package.SetAllOutsideVolume(Math.Min(1, Mapping_Tools.Core.Audio.AudioVolume.FromAmplitude(over / boost)));
+            double over = AudioVolume.ToAmplitude(line), boost = LineBoost.Of(over);
+            foreach (var sample in package.Samples.Where(s => s.Priority != StandIn))
+                sample.SampleArgs.Volume = Math.Round(AudioVolume.FromAmplitude(AudioVolume.ToAmplitude(sample.SampleArgs.Volume) * boost), 4);
+            package.SetAllOutsideVolume(Math.Min(1, AudioVolume.FromAmplitude(over / boost)));
         }
     }
 

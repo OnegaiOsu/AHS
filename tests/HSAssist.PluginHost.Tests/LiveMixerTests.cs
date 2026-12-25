@@ -172,6 +172,66 @@ public sealed class LiveMixerTests
         Assert.Equal([100, 1060, 2020], onsets);
     }
 
+    /// <summary>A kick (0, the hitnormal), a snare (1), a bass (2, a synth with the hitnormal) and a lead (3, a synth); the kick and the snare in a group.</summary>
+    private static LivePrepared Filled(params (long Frame, int[] Lanes, float[] Levels)[] moments) => new()
+    {
+        Rate = Rate, SongSeconds = 10, Lanes = [GroupedLane("kick"), GroupedLane("snare"), GroupedLane("bass"), GroupedLane("lead")], Groups = [Group()],
+        Fill = new()
+        {
+            Data = Impulse(10, 0.4f), Level = 0.5f, UnderSynths = 0.25f, Normal = [true, false, true, false], Synth = [false, false, true, true],
+            Frames = [.. moments.Select(m => m.Frame)], Lanes = [.. moments.Select(m => m.Lanes)], Levels = [.. moments.Select(m => m.Levels)],
+        },
+    };
+
+    private static LiveMix FillMix(double pattern = 1, double group = 1, double snare = 1, double[]? loop = null, bool fill = true, params string[] muted) =>
+        new(1, 1, pattern, [], new() { ["snare"] = snare, ["group:g1"] = group }, [.. muted], loop, false, Limit: false, Fill: fill);
+
+    [Fact]
+    public void A_moment_without_a_hitnormal_gets_the_default_one_as_loud_as_its_loudest_sound()
+    {
+        // The snare alone at 0.8, the kick with it, the bass alone, the bass with the snare, the lead alone, and the snare over 100 %.
+        LivePrepared Moments() => Filled((100, [1], [0.8f]), (200, [0, 1], [1, 0.8f]), (300, [2], [0.6f]), (400, [2, 1], [0.6f, 1]), (500, [3], [0.1f]), (600, [1], [2]));
+        float[] At(LiveMix mix)
+        {
+            var output = Read(Start(Moments(), mix), 960);
+            Assert.All(Enumerable.Range(0, 960).Where(i => i is < 100 or > 600 || i % 100 != 0), i => Assert.Equal(0, output[2 * i]));
+            return [.. Enumerable.Range(1, 6).Select(i => output[200 * i])];
+        }
+        static void Same(float[] expected, float[] heard) => Assert.All(expected.Zip(heard), x => Assert.Equal(x.First, x.Second, 4));
+        float full = (float)HSAssist.Core.Audio.LineBoost.Line(2), half = (float)HSAssist.Core.Audio.LineBoost.Line(1);
+        Same([0.4f * 0.5f * 0.8f, 0, 0.4f * 0.25f * 0.6f, 0, 0.4f * 0.5f * 0.1f, 0.4f * 0.5f * full], At(FillMix()));
+        // The track's, the group's and Main's faders move it with the sounds.
+        Same([0.4f * 0.5f * 0.1f, 0, 0.4f * 0.25f * 0.15f, 0, 0.4f * 0.5f * 0.025f, 0.4f * 0.5f * 0.25f], At(FillMix(pattern: 0.5, group: 0.5, snare: 0.5)));
+        // The kick muted: its moment has no hitnormal now. The snare muted: the bass is alone.
+        Same([0.4f * 0.5f * 0.8f, 0.4f * 0.5f * 0.8f, 0.4f * 0.25f * 0.6f, 0, 0.4f * 0.5f * 0.1f, 0.4f * 0.5f * full], At(FillMix(muted: "kick")));
+        Same([0, 0, 0.4f * 0.25f * 0.6f, 0.4f * 0.25f * 0.6f, 0.4f * 0.5f * 0.1f, 0], At(FillMix(muted: "snare")));
+        Same([0, 0, 0, 0, 0, 0], At(FillMix(muted: ["kick", "snare", "bass", "lead"])));
+        Same([0, 0, 0, 0, 0, 0], At(FillMix(pattern: 0)));
+        Same([0, 0, 0, 0, 0, 0], At(FillMix(fill: false)));                 // a track is soloed
+        Assert.Equal(1, half);
+    }
+
+    [Fact]
+    public void The_default_hitnormal_comes_round_with_the_loop_in_step_with_delayed_tracks_and_past_every_device()
+    {
+        var mixer = Start(Filled((100, [1], [1]), (5000, [1], [1])), FillMix(loop: [0, 0.02]));
+        var output = Read(mixer, 960 * 3);
+        Assert.Equal([100, 1060, 2020], Enumerable.Range(0, 960 * 3).Where(i => output[2 * i] > 0.1f));
+
+        // Main's limiter looks 72 frames ahead, so its tracks come that much later: the hit and the added hitnormal still meet. It turns the hit down only.
+        var main = new LiveGroupState { Id = "main", Devices = [MainLimiter(-20)] };
+        var prepared = new LivePrepared
+        {
+            Rate = Rate, SongSeconds = 10, Lanes = [Lane()], Main = main, MaxLatency = main.Latency, Hits = [Hit(1000, Impulse(10, 0.9f))],
+            Fill = new() { Data = Impulse(10, 0.4f), Normal = [false], Synth = [false], Frames = [1000], Lanes = [[0]], Levels = [[1]] },
+        };
+        Assert.True(main.Latency > 0);
+        output = Read(Start(prepared, Mix() with { Limit = false }), 1920);
+        int at = Enumerable.Range(0, 1920).MaxBy(i => output[2 * i]);
+        Assert.Equal(1000 + main.Latency, at);
+        Assert.Equal(0.4f + 0.1f, output[2 * at], 2);
+    }
+
     [Fact]
     public void Stacked_hits_are_limited_below_full_scale()
     {

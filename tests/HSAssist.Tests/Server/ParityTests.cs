@@ -215,6 +215,48 @@ public sealed class ParityTests : IDisposable
         Assert.Equal(PanLaw.Gains(0.5), (with.PanL, with.PanR));
     }
 
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 0.4)]
+    public void The_projects_own_hitnormal_plays_live_where_the_export_puts_it_and_as_loud(bool underSynths, double level)
+    {
+        // The kick has the hitnormal, the hat a whistle: alone at 2.5 (12 ms after a second hat hit), quieter at 3 by its curve, and Main turned down from 3.5.
+        string own = Path.Combine(_folder, "own.wav");
+        AudioFile.WriteWav(own, Burst(300, 0.1, 0.7, silence: 0.02));
+        var p = Open();
+        p.AddHits("kick", [1, 2]);
+        p.AddHits("hat", [2, 2.488, 2.5, 3, 4]);
+        Automate(p, "hat", AutomationParameter.Volume, (0, 100), (2.9, 100), (2.95, 40), (3.2, 40), (3.3, 100));
+        Automate(p, MainTrack.Id, AutomationParameter.Volume, (0, 100), (3.5, 100), (3.6, 60));
+        Assert.Null(Live(p).Arrangement.Fill);
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { Hitnormal = new(own, level, underSynths) });
+        var a = Live(p).Arrangement;
+        var fill = a.Fill!;
+        Assert.Equal(level, fill.Level, 1e-6);
+        Assert.Equal(underSynths ? level * Math.Pow(10, DefaultHitnormal.UnderSynthsDb / 20) : 0, fill.UnderSynths, 1e-6);
+        Assert.Equal([a.Lanes.FindIndex(l => l.Id == "kick")], fill.Normals);
+        Assert.Empty(fill.Synths);
+        // The late peak is cut as in the file the export writes.
+        Assert.InRange(fill.Start, 1, 0.02 * Rate);
+        // Each moment of the export's, with the volume its line gets.
+        var settings = OsuEndpoints.SettingsOf(p);
+        var layers = OsuEndpoints.Layers(p, settings, render: true);
+        var moments = StandardExport.MomentsOf(layers);
+        Assert.Equal(moments.Count, fill.Times.Length);
+        Assert.All(moments.Zip(fill.Times), m => Assert.Equal(m.First.Time / 1000, m.Second, 0.0011));
+        int hat = a.Lanes.FindIndex(l => l.Id == "hat");
+        foreach (double time in new[] { 2.488, 3, 4 })
+        {
+            int at = Array.FindIndex(fill.Times, t => Math.Abs(t - time) < 0.002);
+            Assert.Equal([hat], fill.Lanes[at]);
+            double written = OsuEndpoints.GreenLineVolume(p, AutomationEndpoints.Read(p), "hat", time);
+            Assert.Equal(Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(written), Assert.Single(fill.Levels[at]), 0.01);
+        }
+        // Nothing to play without its file, nor for a track that is frozen.
+        File.Delete(own);
+        Assert.Null(Live(p).Arrangement.Fill);
+    }
+
     private static ChainDevice BuiltIn(string id, string path, bool bypass = false) => new(id, path, "", NativeDevices.NameOf(path), "HSAssist", NativeDevices.DefaultState(path), bypass);
 
     private static void Devices(ProjectSession p, string lane, params ChainDevice[] devices)

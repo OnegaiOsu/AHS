@@ -243,6 +243,57 @@ public sealed class ExportDialogTests
     });
 
     [Fact]
+    public void A_default_hitnormal_is_picked_turned_down_and_taken_off_again() => Ui.Run(() =>
+    {
+        using var d = new Desk(midiTracks: 1);
+        Mapset(d);
+        OsuEndpoints.OwnHitnormal Now() => OsuEndpoints.SettingsOf(d.Project).Hitnormal;
+        string sample = Path.Combine(d.Project.OutDir, "own", "soft tick.wav"), other = Path.Combine(Path.GetTempPath(), $"hsassist-own-{Guid.NewGuid():N}.wav");
+        Directory.CreateDirectory(Path.GetDirectoryName(sample)!);
+        var sound = new HSAssist.Core.Audio.AudioBuffer(44100, [[.. Enumerable.Range(0, 4410).Select(i => (float)(0.5 * Math.Cos(i * 0.05) * Math.Exp(-i / 500.0)))]]);
+        HSAssist.Core.Audio.AudioFile.WriteWav(sample, sound);
+        HSAssist.Core.Audio.AudioFile.WriteWav(other, sound);
+        var h = Open(d);
+        CheckBox Under() => h.Seen<CheckBox>().Single(c => (c.Content as string)?.StartsWith("Also quietly", StringComparison.Ordinal) == true);
+        Button Named(string name) => h.Seen<Button>().Single(b => b.Content is TextBlock t && t.Text == name);
+        void Press(Control on) { on.BringIntoView(); Ui.Pump(50); h.Click(on, 14, on.Bounds.Height / 2); Ui.Pump(50); }
+        Assert.False(Under().IsEnabled);
+        Files.Answer(h.Window, null);
+        Press(Named("Pick a sample…"));
+        Assert.Equal(new(), Now());                                         // cancelled
+        var asked = Files.Answer(h.Window, sample);
+        Press(Named("Pick a sample…"));
+        Assert.Equal("Default hitnormal", Assert.Single(asked).Title);
+        Assert.Equal(new(Path.Combine("own", "soft tick.wav")), Now());     // in the project's folder: from there
+        Press(Under());
+        var level = h.Seen<NumberField>().Single();
+        Assert.Equal("100 %", level.Text);
+        level.Focus();
+        h.Press(Avalonia.Input.Key.F2);
+        Ui.Pump(50);
+        h.Type("30");
+        h.Press(Avalonia.Input.Key.Enter);
+        Ui.Pump(50);
+        Assert.Equal(new(Path.Combine("own", "soft tick.wav"), 0.3, true), Now());
+        h.Press(Avalonia.Input.Key.Up);                                     // still in hand
+        Assert.Equal(new(Path.Combine("own", "soft tick.wav"), 0.35, true), Now());
+        Assert.Equal("35 %", h.Seen<NumberField>().Single().Text);
+        Assert.True(h.Window.IsVisible);                                    // Enter was the number's, not the window's
+        Picture(h, "export 9 default hitnormal");
+        // One from elsewhere, which is gone the next time.
+        Files.Answer(h.Window, other);
+        Press(Named("soft tick.wav"));
+        Assert.Equal(new(other, 0.35, true), Now());
+        File.Delete(other);
+        Press(Under());
+        Assert.Single(h.Seen<TextBlock>().Where(t => t.Text == "not there any more: the skin's plays"));
+        Picture(h, "export 10 default hitnormal gone");
+        Press(h.Seen<Button>().Single(b => b.Content as string == "Remove"));
+        Assert.Equal(new(null, 0.35), Now());
+        Assert.False(Under().IsEnabled);
+    });
+
+    [Fact]
     public void Over_the_limit_the_bar_says_by_how_much() => Ui.Run(() =>
     {
         using var d = new Desk();

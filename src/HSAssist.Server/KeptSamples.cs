@@ -6,9 +6,9 @@ using HSAssist.Core.Refinement;
 namespace HSAssist.Server;
 
 /// <summary>
-/// The project's own copies of lane samples that sit in the mapset it exports to. An export writes its files there under
-/// osu!'s names, so it could replace (or remove) the very sample a lane plays, and the next export would start from the
-/// processed sound. The export reads the copies, and once it is written the lanes play them.
+/// The project's own copies of samples (its lanes' and its own hitnormal) that sit in the mapset it exports to. An export writes
+/// its files there under osu!'s names, so it could replace (or remove) the very sample a lane plays, and the next export would
+/// start from the processed sound. The export reads the copies, and once it is written the lanes play them.
 /// </summary>
 public static class KeptSamples
 {
@@ -45,16 +45,20 @@ public static class KeptSamples
 
     private static string? HashOf(string file) => File.Exists(file) ? ProjectSession.HashOf(file) : null;
 
+    /// <summary>Every sample file the project plays: its lanes' and its own hitnormal.</summary>
+    internal static List<string> PathsOf(ProjectSession p) =>
+        [.. p.SamplePaths().Concat(OsuEndpoints.HitnormalFile(p, OsuEndpoints.SettingsOf(p)) is { } own ? [own] : Array.Empty<string>()).Distinct(StringComparer.OrdinalIgnoreCase)];
+
     /// <summary>
-    /// Copies every lane sample inside <paramref name="mapset"/> into the project (once for each content), and returns which copy
-    /// stands for which file. No lane changes. A file that is not there, with no copy from before, is left out.
+    /// Copies every sample of the project inside <paramref name="mapset"/> into the project (once for each content), and returns which
+    /// copy stands for which file. No lane changes. A file that is not there, with no copy from before, is left out.
     /// </summary>
     public static Dictionary<string, string> Keep(ProjectSession p, string mapset)
     {
         string inside = Path.GetFullPath(mapset).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
         var record = Read(p.OutDir);
         var kept = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string file in p.SamplePaths())
+        foreach (string file in PathsOf(p))
         {
             string full = Path.GetFullPath(file);
             if (!full.StartsWith(inside, StringComparison.OrdinalIgnoreCase)) continue;
@@ -111,10 +115,12 @@ public static class KeptSamples
         finally
         {
             bool Changed(string file) => HashOf(file) != before[Path.GetFullPath(file)];
-            p.UseSamples(done ? kept : kept.Where(k => Changed(k.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase));
+            var now = done ? kept : kept.Where(k => Changed(k.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
+            p.UseSamples(now);
+            OsuEndpoints.UseSamples(p, now);
             // What this write left in the files copied so far, also those no lane points at any more: undo can bring such a lane back.
             foreach (var (file, was) in record.Files)
-                if (Changed(file) && HashOf(file) is { } now) was.Written[now] = was.Copy;
+                if (Changed(file) && HashOf(file) is { } hash) was.Written[hash] = was.Copy;
             if (record.Files.Count > 0) Save(p.OutDir, record);
         }
     }

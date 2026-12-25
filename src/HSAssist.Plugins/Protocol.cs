@@ -277,8 +277,23 @@ public sealed record LiveHit(double Time, int Lane, string? Sample, int Start, i
 public sealed record LiveTrack(string Name, string Path);
 
 /// <summary>
-/// Everything a play needs; audio files are float WAV at the engine's rate. A patch (<see cref="KeepLanes"/> or
-/// <see cref="KeepGroups"/>) leaves out what did not change since <see cref="BaseRevision"/>: the named lanes come as bare
+/// The hitnormal that is added where a moment has none: the project's default one. Which moments those are is decided as each
+/// comes, by what is heard then, as mutes and faders move while it plays. It is as loud as osu!'s volume line there (the moment's
+/// loudest sound, up to 100 %), and no device works on it: in osu! it is a file of its own.
+/// </summary>
+/// <param name="Sample">Its sound, a float WAV at the engine's rate; it starts at frame <paramref name="Start"/>, faded in over <paramref name="FadeIn"/>.</param>
+/// <param name="Level">Its level where no hitnormal is heard.</param>
+/// <param name="UnderSynths">Its level where only synths are heard, one of them as the hitnormal (0: not there).</param>
+/// <param name="Normals">The lanes that play as hitnormals (indices into the lanes).</param>
+/// <param name="Synths">The lanes that are synths.</param>
+/// <param name="Times">The moments, in seconds and in order.</param>
+/// <param name="Lanes">For each moment the lanes that sound there.</param>
+/// <param name="Levels">For each of those how loud, before the lane's fader, its group's and Main's.</param>
+public sealed record LiveFill(string Sample, int Start, int FadeIn, float Level, float UnderSynths, int[] Normals, int[] Synths, double[] Times, int[][] Lanes, float[][] Levels);
+
+/// <summary>
+/// Everything a play needs; audio files are float WAV at the engine's rate. A patch (<see cref="KeepLanes"/>, <see cref="KeepGroups"/>
+/// or <see cref="KeepFill"/>) leaves out what did not change since <see cref="BaseRevision"/>: the named lanes come as bare
 /// ids without devices or hits, and the host takes them from the arrangement it holds.
 /// </summary>
 /// <param name="Settings">
@@ -287,14 +302,18 @@ public sealed record LiveTrack(string Name, string Path);
 /// </param>
 public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<LiveLane> Lanes, List<LiveHit> Hits,
                                      List<double> Beats, int BeatsPerBar, double SongSeconds, List<LiveGroup>? Groups = null, LiveGroup? Main = null,
-                                     List<string>? KeepLanes = null, bool KeepGroups = false, int BaseRevision = 0, long Settings = 0);
+                                     List<string>? KeepLanes = null, bool KeepGroups = false, int BaseRevision = 0, long Settings = 0,
+                                     LiveFill? Fill = null, bool KeepFill = false);
 
 /// <summary>What the host answers to a loaded arrangement: which revision it now holds (a patch names the one it builds on).</summary>
 public sealed record LiveLoadResult(int Revision = 0);
 
-/// <summary>Gains (linear, squared from the sliders), lane mutes, the loop and the click. Without <see cref="Limit"/> nothing holds the output under full scale (a render limited later).</summary>
+/// <summary>
+/// Gains (linear, squared from the sliders), lane mutes, the loop and the click. Without <see cref="Limit"/> nothing holds the output
+/// under full scale (a render limited later); without <see cref="Fill"/> only the lanes are heard (one is soloed).
+/// </summary>
 public sealed record LiveMix(double Master, double Song, double Pattern, Dictionary<string, double> Stems, Dictionary<string, double> Lanes,
-                             List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null, bool Limit = true);
+                             List<string> MutedLanes, double[]? Loop, bool Metronome, Dictionary<string, double>? Pans = null, bool Limit = true, bool Fill = true);
 
 public sealed record LivePlayArgs(double From);
 

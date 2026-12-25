@@ -107,7 +107,8 @@ public static class AutomationEndpoints
 
         var layers = OsuEndpoints.Layers(p, settings, render: false, mutes: mutes);
         string? map = settings.MapsetFolder is { } mapset && (settings.BaseDifficulty ?? settings.Difficulties.FirstOrDefault()) is { } difficulty ? Path.Combine(mapset, difficulty) : null;
-        var (moments, indices, sampleFiles) = StandardExport.Estimate(layers, levelStepDb: settings.LevelStepDb, strictHitnormals: settings.StrictHitnormals, baseBeatmapPath: map);
+        var (moments, indices, sampleFiles) = StandardExport.Estimate(layers, levelStepDb: settings.LevelStepDb, strictHitnormals: settings.StrictHitnormals, baseBeatmapPath: map,
+            defaultHitnormal: OsuEndpoints.HitnormalOf(p, settings) is { } own && File.Exists(own.Path) ? own : null);
         var warnings = new List<string>();
         if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");
         else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");

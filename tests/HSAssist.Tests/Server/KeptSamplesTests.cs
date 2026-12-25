@@ -176,8 +176,8 @@ public sealed class KeptSamplesTests : IDisposable
     private void PlaysItsOwn(ProjectSession p, string lane, AudioBuffer sound) =>
         Assert.Equal(Bytes(sound, _root), File.ReadAllBytes(Assert.Single(p.LaneSamples(lane).Files)));
 
-    /// <summary>What osu! plays on the object at a time: the peak and roughly the pitch of the hitsound file its line and set name.</summary>
-    private (double Db, double Hz) Heard(int ms)
+    /// <summary>What osu! plays on the object at a time: the peak and roughly the pitch of the hitsound file its line and set name (the hitnormal's under a clap, when asked).</summary>
+    private (double Db, double Hz) Heard(int ms, bool under = false)
     {
         string[] lines = File.ReadAllLines(In(Difficulty));
         var line = lines.SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).Select(l => l.Split(',')).Last(l => double.Parse(l[0]) <= ms + 1);
@@ -186,7 +186,7 @@ public sealed class KeptSamplesTests : IDisposable
         string Set(string s) => s switch { "1" => "normal", "2" => "soft", _ => "drum" };
         string set = own[0] == "0" ? line[3] : own[0], add = own[1] == "0" ? set : own[1], index = own[2] != "0" ? own[2] : line[4];
         string number = index is "0" or "1" ? "" : index;
-        bool clap = (int.Parse(hit[4]) & 8) != 0;
+        bool clap = !under && (int.Parse(hit[4]) & 8) != 0;
         string name = clap ? $"{Set(add)}-hitclap{number}" : $"{Set(set)}-hitnormal{number}";
         string? file = new[] { ".wav", ".ogg" }.Select(x => In(name + x)).FirstOrDefault(File.Exists);
         Assert.True(file is not null, $"{name} at {ms} ms is not in the mapset");
@@ -196,9 +196,9 @@ public sealed class KeptSamplesTests : IDisposable
         return (20 * Math.Log10(x.Max(Math.Abs) * Mapping_Tools.Core.Audio.AudioVolume.ToAmplitude(volume)), turns * 5.0);
     }
 
-    private void Hears(int ms, double db, double hz)
+    private void Hears(int ms, double db, double hz, bool under = false)
     {
-        var (d, h) = Heard(ms);
+        var (d, h) = Heard(ms, under);
         Assert.InRange(d, db - 0.6, db + 0.6);
         Assert.InRange(h, hz * 0.8, hz * 1.2);
     }
@@ -340,6 +340,45 @@ public sealed class KeptSamplesTests : IDisposable
         copy.Flush();
         Assert.StartsWith(second, Open(second).LaneSamples("snare").Files[0]);
         Assert.StartsWith(Project, p.LaneSamples("kick").Files[0]);
+    }
+
+    [Fact]
+    public void The_projects_own_hitnormal_keeps_its_sound_when_its_file_lies_in_the_mapset()
+    {
+        // Under the snare alone the export writes a hitnormal of its own, here over the very file that was picked.
+        var own = Burst(400, 0.6);
+        AudioFile.WriteWav(In("drum-hitnormal2.wav"), own);
+        var p = Made("kick.wav", "snare.wav");
+        OsuEndpoints.SetSettings(p, OsuEndpoints.WithHitnormal(p, OsuEndpoints.SettingsOf(p) with { Hitnormal = new(Level: 0.5) }, In("drum-hitnormal2.wav")));
+        Assert.Equal(new(In("drum-hitnormal2.wav"), 0.5), OsuEndpoints.SettingsOf(p).Hitnormal);
+        string Now(ProjectSession of) => OsuEndpoints.HitnormalFile(of, OsuEndpoints.SettingsOf(of))!;
+        List<string>? names = null;
+        for (int i = 1; i <= 3; i++)
+        {
+            var plan = Export(p);
+            Hears(1000, -1.9, 100);
+            Hears(2000, -8.0, 1000);
+            Hears(2000, -4.4 - 6.0, 400, under: true);
+            Assert.Equal(Path.Combine(KeptSamples.Folder, "drum-hitnormal2.wav"), OsuEndpoints.SettingsOf(p).Hitnormal.Sample);     // the project's own copy
+            Assert.Equal(Bytes(own, _root), File.ReadAllBytes(Now(p)));
+            names ??= [.. plan.Export.SampleFiles];
+            Assert.Equal(names, plan.Export.SampleFiles);
+            Assert.Equal(0, OsuEndpoints.CleanUp(p, Mapset).Sounds);
+        }
+        Assert.Contains("drum-hitnormal2.wav", names!);
+        // A copy of the project plays the copy's.
+        string second = Path.Combine(_root, "second");
+        foreach (string file in Directory.EnumerateFiles(Project, "*", SearchOption.AllDirectories))
+        {
+            string to = Path.Combine(second, Path.GetRelativePath(Project, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file, to);
+        }
+        Assert.StartsWith(second, Now(Open(second)));
+        // Taken off: the skin's plays again, and the level stays for the next one.
+        OsuEndpoints.SetSettings(p, OsuEndpoints.WithHitnormal(p, OsuEndpoints.SettingsOf(p), null));
+        Assert.Equal(new(null, 0.5), OsuEndpoints.SettingsOf(p).Hitnormal);
+        Assert.DoesNotContain(Export(p).Export.SampleFiles, f => f == "drum-hitnormal2.wav");
     }
 
     [Fact]

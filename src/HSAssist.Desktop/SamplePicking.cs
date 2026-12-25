@@ -7,13 +7,15 @@ namespace HSAssist.Desktop;
 /// <summary>A lane's sample from outside the browser: picked in a file window, or dropped on the lane.</summary>
 internal static class SamplePicking
 {
-    /// <summary>Asks for a file (null: none was picked, or it is no sound, which the status bar says then).</summary>
-    public static async Task<string?> Ask(Control at, Studio studio, string lane)
+    /// <summary>Asks for a lane's file (null: none was picked, or it is no sound, which the status bar says then).</summary>
+    public static Task<string?> Ask(Control at, Studio studio, string lane) => Pick(at, studio, $"Sample for {studio.NameOf(lane)}");
+
+    public static async Task<string?> Pick(Control at, Studio studio, string title)
     {
         if (TopLevel.GetTopLevel(at) is not { } top) return null;
         return Sound(studio, await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = $"Sample for {studio.NameOf(lane)}", AllowMultiple = false,
+            Title = title, AllowMultiple = false,
             FileTypeFilter = [new FilePickerFileType("Samples") { Patterns = SampleFiles.Patterns }],
         }));
     }

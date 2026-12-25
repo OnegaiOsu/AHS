@@ -85,6 +85,7 @@ public static class LiveCompare
                 Stems = [], Lanes = [own], Beats = [],
                 Hits = [.. whole.Hits.Where(h => h.Lane == index && Within(h.Time)).Select(h => h with { Lane = 0 })],
                 Groups = [.. (whole.Groups ?? []).Where(g => g.Id == own.Group)],
+                Fill = null,            // of all the lanes together
             };
             string liveFile = Path.Combine(folder, $"live-{string.Concat(lane.Where(char.IsLetterOrDigit))}.wav");
             // The live side starts a second early so plug-ins and tails are in the state they would be. No limiter: the files have none.

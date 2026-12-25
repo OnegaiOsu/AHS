@@ -137,6 +137,22 @@ public sealed class SliderSoundsTests : IDisposable
     }
 
     [Fact]
+    public void The_default_hitnormal_is_heard_under_a_click_and_not_on_a_slider_tick()
+    {
+        string own = Path.Combine(_root, "samples", "own.wav");
+        AudioFile.WriteWav(own, new AudioBuffer(44100, [[.. Enumerable.Range(0, 4410).Select(i => (float)(0.9 * Math.Cos(2 * Math.PI * 200 * i / 44100) * Math.Exp(-i / 800.0)))]]));
+        // The hat has no kick under it at the tick (2500) and at the last circle (8000).
+        var layers = Layers([2500, 8000]);
+        layers[0] = layers[0] with { TimesMs = [1000, 2000, 4000, 5000] };
+        var plan = Export(layers, Options with { DefaultHitnormal = new(own) });
+        Assert.Equal(1, plan.Difficulties[0].OnTicks);
+        Assert.Equal("hat", OnTick(2500));
+        Assert.Equal(0.6 * Math.Pow(10, SliderSounds.TickDb / 20), Peak(InSlider(2500)!), 0.02);
+        var last = Line(8000);
+        Assert.Equal(0.9, Peak($"soft-hitnormal{(last.Number == 1 ? "" : last.Number)}.wav"), 0.01);
+    }
+
+    [Fact]
     public void Without_the_option_a_hit_on_a_tick_is_dropped_too()
     {
         var plan = Export(Layers([2500, 2750]), Options with { HitsOnNoObject = false });

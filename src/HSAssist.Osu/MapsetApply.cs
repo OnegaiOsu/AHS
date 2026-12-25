@@ -59,6 +59,9 @@ public sealed record ApplyOptions
     /// <summary>See <see cref="StandardExportOptions.StrictHitnormals"/>.</summary>
     public bool StrictHitnormals { get; init; } = true;
 
+    /// <summary>See <see cref="StandardExportOptions.DefaultHitnormal"/>.</summary>
+    public DefaultHitnormal? DefaultHitnormal { get; init; }
+
     /// <summary>See <see cref="StandardExportOptions.LevelStepDb"/>.</summary>
     public double LevelStepDb { get; init; }
 
@@ -229,6 +232,7 @@ public static class MapsetApply
             TrimLatePeaks = options.TrimLatePeaks,
             RenderFolder = Path.Combine(options.WorkFolder, SampleBouncer.Folder),
             StrictHitnormals = options.StrictHitnormals,
+            DefaultHitnormal = options.DefaultHitnormal,
             Format = options.Format,
         }, share => progress?.Invoke(0.9 * share), cancel);
         var check = ExportCheck.Run(export, layers);
@@ -255,7 +259,7 @@ public static class MapsetApply
         foreach (string name in options.Difficulties.Distinct(StringComparer.OrdinalIgnoreCase))
         {
             cancel.ThrowIfCancellationRequested();
-            difficulties.Add(PlanDifficulty(name, options, export.BeatmapPath, copier, firstSamples, hitsoundFolder,
+            difficulties.Add(PlanDifficulty(name, options, export, copier, firstSamples, hitsoundFolder,
                 sourceSamples, tickSchema, difficultyFolder, oldSounds));
         }
 
@@ -314,7 +318,7 @@ public static class MapsetApply
         return sounds;
     }
 
-    private static DifficultyPlan PlanDifficulty(string name, ApplyOptions options, string sourcePath,
+    private static DifficultyPlan PlanDifficulty(string name, ApplyOptions options, StandardExportResult export,
         HitsoundCopierEngineOptions copier, Dictionary<string, string> firstSamples, string hitsoundFolder,
         Dictionary<string, string> sourceSamples, SampleSchema tickSchema, string difficultyFolder, IReadOnlySet<string> oldSounds)
     {
@@ -329,7 +333,7 @@ public static class MapsetApply
 
         var before = Snapshot(target);
         SliderSounds.TakeOut(target, oldSounds);
-        var (source, sourceError, _) = OsuFiles.Decode(File.ReadAllText(sourcePath));   // a fresh copy: the Copier marks it
+        var (source, sourceError, _) = OsuFiles.Decode(File.ReadAllText(export.BeatmapPath));   // a fresh copy: the Copier marks it
         if (source is null) throw new InvalidDataException($"The hitsound difficulty cannot be read back: {sourceError}");
 
         // Asked once for each hit that finds a slider tick instead of an object.
@@ -341,6 +345,8 @@ public static class MapsetApply
             var sources = new List<SampleGeneratingArgs>();
             foreach (string filename in request.SourceFilenames)
             {
+                // A tick is not clicked: it plays the project's hit, not the hitnormal added under it.
+                if (export.Defaults.Contains(Path.GetFileNameWithoutExtension(filename))) continue;
                 string file = Path.IsPathRooted(filename) ? filename : Path.Combine(hitsoundFolder, filename);
                 string key = Path.Combine(Path.GetDirectoryName(file) ?? hitsoundFolder, Path.GetFileNameWithoutExtension(file));
                 if (sourceSamples.TryGetValue(key, out string? canonical)) sources.Add(Quieter(canonical));

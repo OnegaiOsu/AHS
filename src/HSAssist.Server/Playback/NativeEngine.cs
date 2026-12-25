@@ -14,6 +14,8 @@ public sealed record MixState(
     Dictionary<string, double> Stems, Dictionary<string, double> Lanes, List<string> MutedLanes,
     TrialRef? Trial, Dictionary<string, double>? Pans = null)
 {
+    /// <summary>Some track is soloed: it is heard alone, without the default hitnormal under it.</summary>
+    public bool Soloed { get; init; }
     private static long _stamps;
     /// <summary>A number that goes up: of two mixes on their way to the engine, the later one is what the screen shows.</summary>
     public long Stamp { get; init; } = Interlocked.Increment(ref _stamps);
@@ -602,7 +604,7 @@ public sealed class NativeEngine : IDisposable
                 stems[$"frozen:{track.Id}"] = track.Muted || mix.MutedLanes.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) ? 0
                     : mix.Lanes.GetValueOrDefault(track.Lane, 1) * (TrackGroups.Of(groups, track.Lane) is { } own ? mix.Lanes.GetValueOrDefault(own.Key, 1) : 1) * mix.Pattern;
         }
-        return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans, limit);
+        return new(mix.Master, mix.Song, mix.Pattern, stems, mix.Lanes, mix.MutedLanes, mix.Loop, mix.Metronome, mix.Pans, limit, Fill: !mix.Soloed);
     }
 
     /// <summary>
@@ -819,9 +821,9 @@ public sealed class NativeEngine : IDisposable
     private void SendArrangement(LiveArrangement arrangement)
     {
         var stamps = ArrangementDelta.LaneStamps(arrangement);
-        long groups = ArrangementDelta.GroupsStamp(arrangement);
+        long groups = ArrangementDelta.GroupsStamp(arrangement), fill = ArrangementDelta.FillStamp(arrangement);
         int generation = Host.Generation;
-        var patch = ArrangementDelta.MakePatch(arrangement, stamps, groups, _sent, generation);
+        var patch = ArrangementDelta.MakePatch(arrangement, stamps, groups, _sent, generation, fill);
         LiveLoadResult result;
         if (patch is not null)
         {
@@ -830,7 +832,7 @@ public sealed class NativeEngine : IDisposable
                 result = Call<LiveLoadResult>(Ops.LiveLoad, patch, Slow);
                 PatchSends++;
                 LastKeptLanes = patch.KeepLanes?.Count ?? 0;
-                _sent = new(stamps, groups, result.Revision, generation);
+                _sent = new(stamps, groups, result.Revision, generation, fill);
                 return;
             }
             catch (PluginHostException e) when (e.Message.Contains(ArrangementDelta.NeedFull, StringComparison.Ordinal)) { /* the host holds something else: the whole one */ }
@@ -839,7 +841,7 @@ public sealed class NativeEngine : IDisposable
         result = Call<LiveLoadResult>(Ops.LiveLoad, arrangement, Slow);
         FullSends++;
         LastKeptLanes = 0;
-        _sent = new(stamps, groups, result.Revision, generation);
+        _sent = new(stamps, groups, result.Revision, generation, fill);
     }
 
     /// <summary>

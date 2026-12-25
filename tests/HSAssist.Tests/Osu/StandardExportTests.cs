@@ -179,6 +179,118 @@ public sealed class StandardExportTests : IDisposable
         Assert.Equal((export.Moments, export.CustomIndices, export.SampleFiles.Count), StandardExport.Estimate(layers, strictHitnormals: strict, baseBeatmapPath: map));
     }
 
+    /// <summary>What sounds as the hitnormal at a moment: its file's peak at the volume of the line there.</summary>
+    private static double HitnormalAt(StandardExportResult export, int time)
+    {
+        var map = OsuFiles.Decode(File.ReadAllText(export.BeatmapPath)).Beatmap!;
+        string file = Path.Combine(Path.GetDirectoryName(export.BeatmapPath)!, Played(export)[time][0] + ".wav");
+        return File.Exists(file) ? AudioFile.Read(file).Channels[0].Max(Math.Abs) * AudioVolume.ToAmplitude(map.BeatmapTiming.GetTimingPointAtTime(time + 5).Volume / 100) : 0;
+    }
+
+    private static void Near(double expected, double heard, double db = 0.2) =>
+        Assert.True(Math.Abs(20 * Math.Log10(heard / expected)) <= db, $"{heard:0.0000} is not {expected:0.0000}");
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(0.5, true)]
+    [InlineData(0.5, false)]
+    public void The_default_hitnormal_plays_where_the_project_has_none(double level, bool strict)
+    {
+        // Its file peaks at 0.6. The clap alone: as loud as the lane, at half volume, and at 2 %, which is under osu!'s quietest line.
+        string own = Path.Combine(_folder, "own.wav");
+        AudioFile.WriteWav(own, Burst(44100, 1, 200, 0.6f));
+        var layers = new[]
+        {
+            new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 1500]) { Priority = 0 },
+            new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1500, 2000]) { Priority = 1 },
+            new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [2500]) { Priority = 1, Volume = 0.5 },
+            new OsuLayer("clap", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [3000]) { Priority = 1, Volume = 0.02 },
+        };
+        var options = Options(Path.Combine(_folder, "own")) with { SchemaPath = null, StrictHitnormals = strict, DefaultHitnormal = new(own, level) };
+        var export = StandardExport.Run(layers, options);
+        Assert.Empty(export.Warnings);
+        var played = Played(export);
+        Assert.StartsWith("drum-hitnormal", played[1000][0]);
+        Assert.Equal(played[1000][0], played[1500][0]);
+        Near(0.8, HitnormalAt(export, 1500));                               // the kick's, nothing added
+        Assert.All([2000, 2500, 3000], time => Assert.StartsWith("soft-hitnormal", played[time][0]));      // of the map's set
+        Near(0.6 * level, HitnormalAt(export, 2000));
+        Near(0.6 * level * AudioVolume.ToAmplitude(0.5), HitnormalAt(export, 2500));
+        Near(0.6 * level * AudioVolume.ToAmplitude(0.02), HitnormalAt(export, 3000), 0.3);
+        Assert.Equal(played[2000][0], played[2500][0]);                     // the line carries the volume: one file for both
+        Assert.Equal([.. new[] { played[2000][0], played[3000][0] }.Order()], export.Defaults.Order());
+        Assert.Empty(export.OnlySynths);
+        Assert.Equal((export.Moments, export.CustomIndices, export.SampleFiles.Count),
+                     StandardExport.Estimate(layers, strictHitnormals: strict, baseBeatmapPath: _basePath, defaultHitnormal: options.DefaultHitnormal));
+        if (level == 1) Assert.Equal(File.ReadAllBytes(own), File.ReadAllBytes(Path.Combine(_folder, "own", played[2000][0] + ".wav")));      // as it is
+    }
+
+    [Fact]
+    public void The_default_hitnormal_is_no_louder_than_the_line_at_a_moment_over_100_percent()
+    {
+        // A synth (peaking at 0.2) at +6 dB on a whistle, alone: its file is made louder, the default's is not.
+        string own = Path.Combine(_folder, "own.wav"), synth = Path.Combine(_folder, "synth.wav");
+        AudioFile.WriteWav(own, Burst(44100, 1, 200, 0.6f));
+        AudioFile.WriteWav(synth, Burst(44100, 1, 300, 0.2f));
+        foreach (double db in new[] { 0.0, 2, 3, 4, 6 })
+        {
+            double loudest = Math.Pow(10, db / 20);
+            var layers = new[] { new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Whistle, synth, [1000]) { Volume = AudioVolume.FromAmplitude(loudest), Synth = true } };
+            var export = StandardExport.Run(layers, Options(Path.Combine(_folder, $"over{db}")) with { SchemaPath = null, DefaultHitnormal = new(own, 0.5) });
+            Assert.Empty(export.Warnings);
+            Near(0.3 * LineBoost.Line(loudest), HitnormalAt(export, 1000));
+            Assert.InRange(LineBoost.Line(loudest), 0.7, 1);
+            Assert.Equal((export.Moments, export.CustomIndices, export.SampleFiles.Count), StandardExport.Estimate(layers, defaultHitnormal: new(own, 0.5)));
+        }
+    }
+
+    [Fact]
+    public void The_default_hitnormal_can_also_play_quietly_under_moments_with_only_synths()
+    {
+        // The synth has the hitnormal: alone at 1000, with a snare at 1500, and a second synth's whistle over it at 2000.
+        string own = Path.Combine(_folder, "own.wav"), silent = Path.Combine(_folder, "silent.wav");
+        AudioFile.WriteWav(own, Burst(44100, 1, 200, 0.8f));
+        AudioFile.WriteWav(silent, new AudioBuffer(44100, [new float[4410]]));
+        var layers = new[]
+        {
+            new OsuLayer("bass", OsuSampleSet.Drum, OsuHitsound.Normal, silent, [1000, 1500, 2000]) { Priority = 0, Synth = true },
+            new OsuLayer("lead", OsuSampleSet.Drum, OsuHitsound.Whistle, _clap, [2000, 2500]) { Priority = 1, Synth = true },
+            new OsuLayer("snare", OsuSampleSet.Normal, OsuHitsound.Clap, _clap, [1500]) { Priority = 2 },
+        };
+        var options = Options(Path.Combine(_folder, "off")) with { SchemaPath = null };
+        var none = StandardExport.Run(layers, options);
+        Assert.Equal([1000, 2000], none.OnlySynths);                        // 2500 has no hitnormal at all: the skin's plays there
+        var off = StandardExport.Run(layers, options with { OutputFolder = Path.Combine(_folder, "off2"), DefaultHitnormal = new(own) });
+        Assert.Equal([1000, 2000], off.OnlySynths);
+        Assert.Equal(0, HitnormalAt(off, 1000));
+        Near(0.8, HitnormalAt(off, 2500));
+        var on = StandardExport.Run(layers, options with { OutputFolder = Path.Combine(_folder, "on"), DefaultHitnormal = new(own, UnderSynths: true) });
+        Assert.Empty(on.Warnings);
+        Assert.Empty(on.OnlySynths);
+        double quiet = 0.8 * Math.Pow(10, DefaultHitnormal.UnderSynthsDb / 20);
+        Near(quiet, HitnormalAt(on, 1000));                                 // mixed into the bass's file
+        Near(quiet, HitnormalAt(on, 2000));
+        Assert.Equal(0, HitnormalAt(on, 1500));                             // the snare makes it a drum's moment
+        Near(0.8, HitnormalAt(on, 2500));                                   // no hitnormal: at its own level
+        Assert.All([1000, 1500, 2000], time => Assert.StartsWith("drum-hitnormal", Played(on)[time][0]));
+        // Where the bass plays too, the file is not the default's alone.
+        Assert.Equal([Played(on)[2500][0]], on.Defaults);
+        Assert.Equal((on.Moments, on.CustomIndices, on.SampleFiles.Count), StandardExport.Estimate(layers, baseBeatmapPath: _basePath, defaultHitnormal: new(own, UnderSynths: true)));
+    }
+
+    [Fact]
+    public void Without_the_default_hitnormals_file_the_skins_plays_and_the_export_says_so()
+    {
+        var options = Options(Path.Combine(_folder, "before")) with { SchemaPath = null, StrictHitnormals = true };
+        var before = StandardExport.Run(Layers(), options);
+        string gone = Path.Combine(_folder, "gone.wav");
+        var export = StandardExport.Run(Layers(), options with { OutputFolder = Path.Combine(_folder, "after"), DefaultHitnormal = new(gone, UnderSynths: true) });
+        Assert.Equal($"Default hitnormal: gone.wav is not there any more, so the skin's plays ({gone})", Assert.Single(export.Warnings));
+        Assert.Equal(before.SampleFiles, export.SampleFiles);
+        Assert.Equal(Played(before), Played(export));
+        Assert.Empty(export.Defaults);
+    }
+
     [Fact]
     public void An_earlier_export_keeps_its_numbers_when_only_the_hitnormals_set_changes()
     {

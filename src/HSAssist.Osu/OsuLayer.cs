@@ -49,6 +49,9 @@ public sealed record OsuLayer(
     /// <summary>The tracks whose sound it is, by key (several: the devices of a group or Main made one sound of theirs).</summary>
     public IReadOnlyList<string> Tracks { get; init; } = [];
 
+    /// <summary>Only MIDI tracks play it: a click on which nothing else plays has no drum.</summary>
+    public bool Synth { get; init; }
+
     /// <summary>The file it is without the tracks' length limits, when they cut it (null: they do not).</summary>
     public string? Uncut { get; init; }
 

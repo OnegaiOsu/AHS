@@ -391,7 +391,7 @@ public sealed class Studio : IDisposable
         foreach (var g in groups) lanes[g.Key] = Gain(Level(g.Key, 1));
         // The global volume is the master (the song, the stems and Main); Main's volume is every lane's (the pattern bus).
         return new MixState(Mode, Loop, Metronome, Gain(Level(GlobalKey, 1)), SongMuted ? 0 : Gain(Level("song", 1)), Gain(Level(MainTrack.Id, 1)),
-                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans());
+                            Stems.ToDictionary(kv => kv.Key, kv => Gain(kv.Value)), lanes, [.. Silenced], Trial, SongAndStemPans()) { Soloed = Mutes.Soloed };
     }
 
     /// <summary>Count-in (the transport's switch): with a lane armed, Play starts a bar early with the click.</summary>

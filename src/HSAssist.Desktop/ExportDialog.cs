@@ -463,7 +463,7 @@ public sealed class ExportDialog : Window
         SayMono();
         var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, muteSlides, trimPeaks, preview } };
         _root.Children.Add(Card("Options", null,
-            Option("Objects", mode), Option("", ticks), Option("Volume", tolerance),
+            Option("Objects", mode), Option("", ticks), Option("Default hitnormal", OwnHitnormal(p, s)), Option("", UnderSynths(s)), Option("Volume", tolerance),
             Option("Files", Row(kind, mono, quality)), monoRow));
 
         // ---- Dry run, write, backups ----
@@ -500,6 +500,42 @@ public sealed class ExportDialog : Window
         BuildSilent(s);
         BuildResult();
         Measure(p, s with { MapsetFolder = mapset });
+    }
+
+    // ---- The project's own hitnormal ------------------------------------------------------------
+
+    private Control OwnHitnormal(ProjectSession p, OsuEndpoints.OsuSettings s)
+    {
+        string? file = OsuEndpoints.HitnormalFile(p, s);
+        bool there = file is not null && File.Exists(file);
+        var name = new TextBlock { Text = file is null ? "Pick a sample…" : Path.GetFileName(file), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 };
+        var pick = new Button { Content = name };
+        ToolTip.SetTip(pick, "Plays under hits that have no hitnormal, such as a lone snare or clap. Without one the player's skin's plays");
+        pick.Click += async (_, _) =>
+        {
+            if (await SamplePicking.Pick(this, _studio, "Default hitnormal") is { } path && !_busy) Update(OsuEndpoints.WithHitnormal(P, Settings, path));
+        };
+        if (file is null) return pick;
+        var remove = new Button { Content = "Remove" };
+        remove.Click += (_, _) => Update(OsuEndpoints.WithHitnormal(P, Settings, null));
+        if (!there) return Row(pick, remove, new TextBlock { Text = "not there any more: the skin's plays", FontSize = 11, Foreground = Look.FlagBrush, VerticalAlignment = VerticalAlignment.Center });
+        var play = new Button { Content = "Play" };
+        play.Click += (_, _) => _studio.Preview(file, gainDb: 20 * Math.Log10(Settings.Hitnormal.Level));
+        var level = new NumberField("Volume of the default hitnormal", s.Hitnormal.Level * 100, 1, 100, 5, 1, v => $"{v:0} %", "Volume, against the loudest sound at that moment (drag, wheel or type)")
+        { Bar = true, MinWidth = 64, Plain = v => $"{v:0}", VerticalAlignment = VerticalAlignment.Center };
+        // The window is built again: the new field takes the keyboard, so the wheel and the arrow keys go on.
+        level.Committed += v => { Update(Settings with { Hitnormal = Settings.Hitnormal with { Level = Math.Round(v) / 100 } }); _level?.Focus(); };
+        _level = level;
+        return Row(pick, play, remove, level);
+    }
+    private NumberField? _level;
+
+    private CheckBox UnderSynths(OsuEndpoints.OsuSettings s)
+    {
+        var under = new CheckBox { Content = "Also quietly under clicks with only a synth", IsChecked = s.Hitnormal.UnderSynths, IsEnabled = s.Hitnormal.Sample is not null };
+        ToolTip.SetTip(under, $"{-DefaultHitnormal.UnderSynthsDb:0} dB quieter than under the other hits");
+        under.IsCheckedChanged += (_, _) => Update(Settings with { Hitnormal = Settings.Hitnormal with { UnderSynths = under.IsChecked == true } });
+        return under;
     }
 
     // ---- Clicks without a sound ----------------------------------------------------------------

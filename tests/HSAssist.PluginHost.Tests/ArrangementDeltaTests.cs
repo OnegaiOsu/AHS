@@ -93,6 +93,34 @@ public sealed class ArrangementDeltaTests
     }
 
     [Fact]
+    public void The_added_hitnormals_travel_only_when_they_changed()
+    {
+        static LiveFill Fill(string sample = "own.wav", int start = 0, float level = 1, float under = 0, int normal = 0, int synth = 2, double time = 1.5, int lane = 1, float loud = 0.5f) =>
+            new(sample, start, 0, level, under, [normal], [synth], [1, time], [[0], [lane]], [[1], [loud]]);
+        LiveArrangement With(LiveFill? fill, float kickGain = 1) => Arrangement(kickGain) with { Fill = fill };
+        LiveFill?[] others = [null, Fill(), Fill("b.wav"), Fill(start: 3), Fill(level: 0.5f), Fill(under: 0.25f), Fill(normal: 1), Fill(synth: 1), Fill(time: 1.6), Fill(lane: 2), Fill(loud: 0.6f)];
+        Assert.Equal(others.Length, others.Select(f => ArrangementDelta.FillStamp(With(f))).Distinct().Count());
+
+        LiveArrangement? Patch(LiveArrangement from, LiveArrangement to)
+        {
+            var (s0, g0) = Stamp(from);
+            var (s1, g1) = Stamp(to);
+            return ArrangementDelta.MakePatch(to, s1, g1, new(s0, g0, 4, 1, ArrangementDelta.FillStamp(from)), 1, ArrangementDelta.FillStamp(to));
+        }
+        var before = With(Fill());
+        var kept = Patch(before, With(Fill(), kickGain: 0.5f))!;
+        Assert.True(kept.KeepFill && kept.Fill is null);
+        Assert.Same(before.Fill, ArrangementDelta.Resolve(before, 4, kept).Fill);
+        var changed = Patch(before, With(Fill(level: 0.5f)))!;
+        Assert.False(changed.KeepFill);
+        Assert.Equal(0.5f, ArrangementDelta.Resolve(before, 4, changed).Fill!.Level);
+        var gone = Patch(before, With(null))!;
+        Assert.False(gone.KeepFill);
+        Assert.Null(ArrangementDelta.Resolve(before, 4, gone).Fill);
+        Assert.NotNull(ArrangementDelta.Resolve(With(null), 4, Patch(With(null), before)!).Fill);
+    }
+
+    [Fact]
     public void No_patch_for_another_host_and_the_host_refuses_a_patch_it_cannot_build()
     {
         var a = Arrangement();
