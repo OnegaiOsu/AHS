@@ -94,9 +94,16 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     /// <summary>The file's chains, none without a file. A damaged one throws a <see cref="JsonException"/>.</summary>
     public static ChainFile Load(string path)
     {
-        if (!File.Exists(path)) return Empty();
+        if (!Exists(path)) return Empty();
         var file = JsonSerializer.Deserialize<ChainFile>(ReadText(path), Json) ?? throw new JsonException("The file holds nothing.");
         return new ChainFile(new Dictionary<string, LaneChain>(file.Lanes ?? [], StringComparer.OrdinalIgnoreCase));
+    }
+
+    /// <summary>In the instant a file is replaced Windows says it is not there: one that seems to be missing is looked for again once no save is under way.</summary>
+    private static bool Exists(string path)
+    {
+        if (File.Exists(path)) return true;
+        lock (SaveTurn) return File.Exists(path);
     }
 
     /// <summary>The file's text, waited for when it is being replaced this very moment.</summary>
@@ -105,6 +112,7 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
         for (int attempt = 0; ; attempt++)
         {
             try { return File.ReadAllText(path); }
+            catch (FileNotFoundException) when (attempt < 40 && Exists(path)) { /* there again */ }
             catch (Exception e) when (e is IOException and not FileNotFoundException or UnauthorizedAccessException && attempt < 40) { Thread.Sleep(Random.Shared.Next(1, 8)); }
         }
     }

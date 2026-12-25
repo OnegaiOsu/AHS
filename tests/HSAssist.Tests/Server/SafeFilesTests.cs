@@ -86,6 +86,26 @@ public sealed class SafeFilesTests : IDisposable
     }
 
     [Fact]
+    public async Task A_file_that_is_being_replaced_is_not_taken_for_a_missing_one()
+    {
+        // Windows takes the old one away and puts the new one there: for an instant there is none. Here it lasts.
+        string file = Path.Combine(_folder, "a.json"), made = Path.Combine(_folder, "made");
+        foreach (Func<string> look in new Func<string>[] { () => AtomicFile.Exists(file) ? "there" : "missing", () => AtomicFile.ReadAllText(file) })
+        {
+            File.WriteAllText(file, "old");
+            File.WriteAllText(made, "there");
+            using var gone = new ManualResetEventSlim();
+            var save = Task.Run(() => AtomicFile.Replace(made, file, (from, to) => { File.Delete(to); gone.Set(); Thread.Sleep(150); File.Move(from, to); }));
+            gone.Wait();
+            Assert.False(File.Exists(file));
+            Assert.Equal("there", look());
+            await save;
+        }
+        Assert.False(AtomicFile.Exists(Path.Combine(_folder, "never.json")));
+        Assert.Throws<FileNotFoundException>(() => AtomicFile.ReadAllText(Path.Combine(_folder, "never.json")));
+    }
+
+    [Fact]
     public void A_read_only_file_is_refused_at_once()
     {
         string made = Path.Combine(_folder, "made.tmp"), file = Path.Combine(_folder, "fixed.json");

@@ -52,7 +52,7 @@ public sealed record AppSettings
 
     private static AppSettings Read(string path)
     {
-        try { return File.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new() : new(); }
+        try { return HSAssist.Core.IO.AtomicFile.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new() : new(); }
         catch (JsonException) { return new(); }
     }
 

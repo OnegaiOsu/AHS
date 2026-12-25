@@ -48,7 +48,7 @@ public static class AtomicFile
     internal static void Replace(string from, string to, Action<string, string> move)
     {
         string full = Path.GetFullPath(to);
-        lock (Turns[(StringComparer.OrdinalIgnoreCase.GetHashCode(full) & int.MaxValue) % Turns.Length])
+        lock (TurnOf(full))
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (true)
@@ -62,6 +62,19 @@ public static class AtomicFile
         }
     }
 
+    private static object TurnOf(string full) => Turns[(StringComparer.OrdinalIgnoreCase.GetHashCode(full) & int.MaxValue) % Turns.Length];
+
+    /// <summary>
+    /// Whether the file is there. In the instant one is replaced Windows says it is not: whoever takes that for "nothing saved yet"
+    /// goes on with nothing. So a file that seems to be missing is looked for again once no save of it is under way.
+    /// </summary>
+    public static bool Exists(string path)
+    {
+        if (File.Exists(path)) return true;
+        string full = Path.GetFullPath(path);
+        lock (TurnOf(full)) return File.Exists(full);
+    }
+
     /// <summary>Marked read-only: waiting does not help.</summary>
     private static bool Fixed(string path)
     {
@@ -69,7 +82,7 @@ public static class AtomicFile
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    /// <summary>A file's text, waited for when it is being replaced this very moment. A missing file throws at once, as with <see cref="File.ReadAllText(string)"/>.</summary>
+    /// <summary>A file's text, waited for when it is being replaced this very moment. A missing file throws, as with <see cref="File.ReadAllText(string)"/>.</summary>
     public static string ReadAllText(string path)
     {
         for (int attempt = 0; ; attempt++)
@@ -81,6 +94,7 @@ public static class AtomicFile
                 using var reader = new StreamReader(stream);
                 return reader.ReadToEnd();
             }
+            catch (FileNotFoundException) when (attempt < 40 && Exists(path)) { /* there again */ }
             catch (Exception e) when (e is IOException and not (FileNotFoundException or DirectoryNotFoundException) or UnauthorizedAccessException && attempt < 40)
             {
                 Thread.Sleep(Random.Shared.Next(1, 8));

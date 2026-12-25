@@ -35,7 +35,7 @@ public static class ExportSize
     private static Measured? Last(ProjectSession p, string mapset)
     {
         string path = PathOf(p);
-        try { return File.Exists(path) && Files.Get(path) is { Size: not null, Sounds: not null, Format: not null, Limits: not null } last && string.Equals(last.Mapset, mapset, StringComparison.OrdinalIgnoreCase) ? last : null; }
+        try { return AtomicFile.Exists(path) && Files.Get(path) is { Size: not null, Sounds: not null, Format: not null, Limits: not null } last && string.Equals(last.Mapset, mapset, StringComparison.OrdinalIgnoreCase) ? last : null; }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return null; }
     }
 

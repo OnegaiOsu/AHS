@@ -22,7 +22,7 @@ public sealed partial class ProjectSession
         lock (_gate)
         {
             string[] files = [RefinePath, MidiTracks.PathOf(this), AutomationEndpoints.PathOf(this), TimingPath];
-            var before = files.ToDictionary(f => f, f => File.Exists(f) ? HSAssist.Core.IO.AtomicFile.ReadAllText(f) : null);
+            var before = files.ToDictionary(f => f, f => HSAssist.Core.IO.AtomicFile.Exists(f) ? HSAssist.Core.IO.AtomicFile.ReadAllText(f) : null);
             try
             {
                 var refine = HSAssist.Core.Refinement.RefineFile.Parse(Refine.ToJson());
@@ -40,7 +40,7 @@ public sealed partial class ProjectSession
                 foreach (var (file, text) in before)
                 {
                     // Only those that were written: the one that could not be is as it was.
-                    if (text == (File.Exists(file) ? HSAssist.Core.IO.AtomicFile.ReadAllText(file) : null)) continue;
+                    if (text == (HSAssist.Core.IO.AtomicFile.Exists(file) ? HSAssist.Core.IO.AtomicFile.ReadAllText(file) : null)) continue;
                     if (text is not null) HSAssist.Core.IO.AtomicFile.WriteAllText(file, text);
                     else File.Delete(file);
                 }

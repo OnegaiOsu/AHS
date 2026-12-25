@@ -301,7 +301,7 @@ public static class OsuEndpoints
     }
 
     /// <summary>The settings in a file, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
-    internal static OsuSettings? Parse(string path) => File.Exists(path) ? Read(HSAssist.Core.IO.AtomicFile.ReadAllText(path)) : null;
+    internal static OsuSettings? Parse(string path) => HSAssist.Core.IO.AtomicFile.Exists(path) ? Read(HSAssist.Core.IO.AtomicFile.ReadAllText(path)) : null;
 
     /// <summary>
     /// The export settings as saved. Ones from before <see cref="OsuSettings.LevelStepDb"/> have <c>volumeTolerance</c>, a share of

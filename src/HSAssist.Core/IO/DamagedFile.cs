@@ -12,7 +12,7 @@ public static class DamagedFile
 
     /// <summary>What a JSON file holds; null: there is no such file. A damaged one throws a <see cref="JsonException"/>, also when it holds nothing at all.</summary>
     public static T? Parse<T>(string path, JsonSerializerOptions json) where T : class =>
-        File.Exists(path) ? JsonSerializer.Deserialize<T>(AtomicFile.ReadAllText(path), json) ?? throw new JsonException("The file holds nothing.") : null;
+        AtomicFile.Exists(path) ? JsonSerializer.Deserialize<T>(AtomicFile.ReadAllText(path), json) ?? throw new JsonException("The file holds nothing.") : null;
 
     /// <summary>A file through its own reader; null when there is none or it is damaged (then it is kept, see <see cref="Keep"/>).</summary>
     public static T? Read<T>(string path, Func<string, T?> parse) where T : class
