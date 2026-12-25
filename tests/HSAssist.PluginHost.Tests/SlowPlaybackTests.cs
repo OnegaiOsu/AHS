@@ -221,6 +221,30 @@ public sealed class SlowPlaybackTests
         Assert.InRange(Middles(Read(mixer, 0.5).Right).Single() - 4800 - Middle(Burst()), -0.1, 0.1);
     }
 
+    /// <summary>Counts how often it is asked for sound.</summary>
+    private sealed class Counting : NativeProcessor
+    {
+        public int Frames;
+        public override void Process(float[] l, float[] r, int n) => Frames += n;
+    }
+
+    [Fact]
+    public void The_mix_is_made_evenly_and_not_in_bursts()
+    {
+        foreach (double speed in Speeds)
+            foreach (int frames in (int[])[64, 128, 256, 480, 1024])
+            {
+                var count = new Counting();
+                var mixer = Start(Clicks([4800], main: new() { Id = "main", Devices = [new() { Id = "count", Native = count, Bypass = false }] }), Mix(speed));
+                var buffer = new float[2 * frames];
+                for (int i = 0; i < Rate / 4 / frames; i++) mixer.Read(buffer);          // the start, where there has to be more
+                int most = 0, from = count.Frames, callbacks = 2 * Rate / frames, part = Math.Min(frames, LiveMixer.Chunk);
+                for (int i = 0; i < callbacks; i++) { int before = count.Frames; mixer.Read(buffer); most = Math.Max(most, count.Frames - before); }
+                Assert.Equal((int)Math.Ceiling(frames * speed / part) * part, most);
+                Assert.InRange((count.Frames - from) / (double)callbacks / frames, speed - 0.02, speed + 0.02);
+            }
+    }
+
     [Fact]
     public void Nothing_is_allocated_in_the_callback()
     {

@@ -99,6 +99,12 @@ public sealed class TimeStretch
         return _apart >= Math.Max(Middle(tone * _toneHop) + _tone / 2, Middle(hit * _hitHop) + _hit / 2);
     }
 
+    /// <summary>
+    /// How many frames at most have to be in for so many to come out next. What <see cref="Has"/> asks for goes up in steps, by a long piece at
+    /// a time: who puts sound in only as it is needed has to make it in bursts. This is never less and goes up evenly.
+    /// </summary>
+    public long Wants(int frames) => (long)Math.Ceiling((_read + frames + _tone / 2) * Speed) + _tone / 2 + _part + Beside * _partHop;
+
     /// <summary>The frame of the sound that is heard at a frame of what comes out.</summary>
     private long Middle(long outFrame) => (long)Math.Round(outFrame * Speed);
 

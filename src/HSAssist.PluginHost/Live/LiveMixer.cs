@@ -581,8 +581,8 @@ internal sealed class LiveMixer : ISampleProvider
     // ---- Slowed down ---------------------------------------------------------------------
 
     /// <summary>
-    /// Makes the finished mix longer (null until that was wanted once). Tracks and plug-ins run as always, in whole chunks and in the
-    /// song's own time, only not as often: none of them notices.
+    /// Makes the finished mix longer (null until that was wanted once). Tracks and plug-ins run as always, in the song's own time, only
+    /// not as often: none of them notices.
     /// </summary>
     private volatile HSAssist.Core.Audio.TimeStretch? _stretch;
     private readonly float[] _mixed = new float[2 * Chunk];
@@ -590,11 +590,12 @@ internal sealed class LiveMixer : ISampleProvider
     private double _speed = 1;
     /// <summary>The mix goes into <see cref="_stretch"/> now, not to the output.</summary>
     private bool _slowly;
-    /// <summary>The last chunk began at another place; the song's frame it began with.</summary>
+    /// <summary>The last chunk (or part of one) began at another place; the song's frame it began with.</summary>
     private bool _jumped;
     private long _from;
-    /// <summary>The song's frame each of the last chunks put in began with.</summary>
-    private readonly long[] _froms = new long[256];
+    /// <summary>The song's frame at every <see cref="Mark"/> of what was put in last.</summary>
+    private readonly long[] _froms = new long[1024];
+    private const int Mark = 64;
     private long _putIn;
     private float _slowLimit = 1;
 
@@ -620,26 +621,30 @@ internal sealed class LiveMixer : ISampleProvider
         // A tap is heard at once.
         if (Volatile.Read(ref _stopVoices) == 0 && Interlocked.Exchange(ref _pendingPreview, null) is { } taps) foreach (var v in taps) Take().CopyFrom(v);
         bool all = true;
-        int left = Math.Max(1, 4 * frames / Chunk);
+        // With a buffer shorter than a chunk only as much at a time, or every second or fourth one would have the work of all.
+        int part = Chunk;
+        while (part > frames && part > Mark) part /= 2;
+        int left = Math.Max(1, 4 * frames / part);
         for (int at = 0; at < frames; at += Chunk)
         {
             int n = Math.Min(Chunk, frames - at);
-            for (; !stretch.Has(n) && left > 0; left--)
+            // As much each time, not in bursts of a few chunks: a song that takes half the time there is would come late in every one of them.
+            for (; _putIn < stretch.Wants(n) && left > 0; left--)
             {
                 _slowly = true;
-                Mix(_mixed, Chunk);
+                Mix(_mixed.AsSpan(0, 2 * part), part);
                 _slowly = false;
                 if (_jumped) { _jumped = false; stretch.Start(stretch.Speed); _putIn = 0; }
-                _froms[_putIn / Chunk % _froms.Length] = _from;
-                _putIn += Chunk;
-                stretch.Write(_mixed);
+                for (int i = 0; i < part; i += Mark) _froms[(_putIn + i) / Mark % _froms.Length] = _from + i;
+                _putIn += part;
+                stretch.Write(_mixed.AsSpan(0, 2 * part));
             }
             var piece = output.Slice(2 * at, 2 * n);
             if (!stretch.Has(n)) all = false;
             stretch.Read(piece);
             Taps(piece, n);
         }
-        long next = (long)stretch.At, shown = _froms[next / Chunk % _froms.Length] + next % Chunk;
+        long next = (long)stretch.At, shown = _froms[next / Mark % _froms.Length] + next % Mark;
         if (_now.Gains.Loop is [var start, var end] && end > start && shown >= end && shown - Chunk < end) shown = start + (shown - end);
         Interlocked.Exchange(ref _shown, shown);
         return all;
