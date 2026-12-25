@@ -1,14 +1,16 @@
 namespace HSAssist.Osu;
 
 /// <summary>
-/// How hitsound files are written: WAV (16-bit) or Ogg Vorbis at a sample rate, in mono or as they
-/// are; or MP3 at a bit rate. MP3 starts every file with the encoder's silence (about 25 ms), which
-/// breaks the ranking rule that a hitsound's peak comes within 5 ms, and the criteria ask for .wav
-/// or .ogg. Vorbis keeps the timing (<see cref="OggQuality"/>: 0 to 1, 0.4 about 128 kbps stereo).
+/// How hitsound files are written: WAV (16-bit) or Ogg Vorbis at a sample rate, in mono or as they are. Vorbis keeps the
+/// timing (<see cref="OggQuality"/>: 0 to 1, 0.4 about 128 kbps stereo). MP3 would not: every file starts with the encoder's
+/// silence, about 25 ms, and the ranking criteria want a hitsound's peak within 5 ms and .wav or .ogg.
 /// </summary>
-public sealed record SampleFormat(string Kind = "wav", int SampleRate = 0, bool Mono = false, int Mp3Kbps = 192, double OggQuality = 0.4)
+public sealed record SampleFormat(string Kind = "wav", int SampleRate = 0, bool Mono = false, double OggQuality = 0.4)
 {
     public static SampleFormat Default { get; } = new();
+
+    /// <summary>The same with MP3, which projects from before 0.2.1 may ask for, as Ogg Vorbis: about as small.</summary>
+    public SampleFormat WithoutMp3() => Kind == "mp3" ? this with { Kind = "ogg" } : this;
 
     /// <summary>The file as it is (a lone source copied, mixes at their own rate).</summary>
     public bool Untouched => Kind == "wav" && SampleRate == 0 && !Mono;
@@ -29,7 +31,6 @@ public sealed record SampleFormat(string Kind = "wav", int SampleRate = 0, bool 
     public long EstimateBytes(double seconds, int sourceRate, int sourceChannels)
     {
         int channels = Mono ? 1 : Math.Min(2, sourceChannels);
-        if (Kind == "mp3") return (long)(Mp3Kbps * 1000 / 8.0 * (seconds + 0.05)) + 400;
         int rate = SampleRate > 0 ? SampleRate : sourceRate;
         if (Kind == "ogg")
         {

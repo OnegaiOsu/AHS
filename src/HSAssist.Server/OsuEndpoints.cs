@@ -32,7 +32,7 @@ public static class OsuEndpoints
         public bool StrictHitnormals { get; init; } = true;
         /// <summary>Also write the preview difficulty (one object per sound, its own hsa- files) into the mapset.</summary>
         public bool PreviewDifficulty { get; init; }
-        /// <summary>How the hitsound files are written (WAV rate and mono, or MP3).</summary>
+        /// <summary>How the hitsound files are written (WAV or OGG, rate and mono).</summary>
         public SampleFormat Format { get; init; } = SampleFormat.Default;
         /// <summary>Slider ends with no hit are muted.</summary>
         public bool MuteSliderEnds { get; init; }
@@ -259,10 +259,12 @@ public static class OsuEndpoints
     /// <summary>
     /// The export settings as saved. Ones from before <see cref="OsuSettings.LevelStepDb"/> have <c>volumeTolerance</c>, a share of
     /// osu!'s volume (exact, 5, 10 or 20 %): the choice is kept, as the step at the same place in the export window's list.
+    /// Ones that ask for MP3 files get OGG.
     /// </summary>
     internal static OsuSettings Read(string json)
     {
         var settings = JsonSerializer.Deserialize<OsuSettings>(json, Json) ?? throw new JsonException("The file holds nothing.");
+        settings = settings with { Format = (settings.Format ?? SampleFormat.Default).WithoutMp3() };
         using var saved = JsonDocument.Parse(json);
         if (saved.RootElement.ValueKind != JsonValueKind.Object || saved.RootElement.TryGetProperty("levelStepDb", out _)
             || !saved.RootElement.TryGetProperty("volumeTolerance", out var old) || !old.TryGetDouble(out double share)) return settings;

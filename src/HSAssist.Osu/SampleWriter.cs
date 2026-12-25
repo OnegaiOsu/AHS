@@ -52,8 +52,6 @@ internal static class SampleWriter
     /// <summary>One core stays free for the app and what it plays.</summary>
     internal static int Workers => Math.Max(1, Environment.ProcessorCount - 1);
 
-    private static readonly Lock Mp3Gate = new();
-
     /// <summary>One entry's file (no name: none of its sources exists), and what the user should know about it.</summary>
     private static (string? Name, List<string> Warnings) WriteEntry(string key, List<SampleGeneratingArgs> sources, string folder, SampleGeneratingArgsComparer comparer,
         IReadOnlyList<ISampleEffect> effects, bool trimLatePeaks, SampleFormat format, string? renderFolder)
@@ -98,12 +96,6 @@ internal static class SampleWriter
         {
             OggWriter.Write(Path.Combine(folder, key + ".ogg"), mix, format.OggQuality);
             return (key + ".ogg", warnings);
-        }
-        if (format.Kind == "mp3")
-        {
-            // Windows' own encoder: one file at a time.
-            lock (Mp3Gate) Mp3Writer.Write(Path.Combine(folder, key + ".mp3"), mix, format.Mp3Kbps * 1000);
-            return (key + ".mp3", warnings);
         }
         int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
         if (clipped > 0)

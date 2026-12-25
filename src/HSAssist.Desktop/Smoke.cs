@@ -472,7 +472,7 @@ public static class Smoke
                     {
                         var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
                         List<(double, int, int)> asIs = [];
-                        foreach (var fmt in new[] { HSAssist.Osu.SampleFormat.Default, new HSAssist.Osu.SampleFormat("wav", 44100, true), new HSAssist.Osu.SampleFormat("wav", 22050, true), new HSAssist.Osu.SampleFormat("mp3", Mp3Kbps: 192),
+                        foreach (var fmt in new[] { HSAssist.Osu.SampleFormat.Default, new HSAssist.Osu.SampleFormat("wav", 44100, true), new HSAssist.Osu.SampleFormat("wav", 22050, true),
                                                   new HSAssist.Osu.SampleFormat("ogg", OggQuality: 0.4), new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.4), new HSAssist.Osu.SampleFormat("ogg", 22050, true, OggQuality: 0.4),
                                                   new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.0), new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.8) })
                         {
@@ -491,7 +491,7 @@ public static class Smoke
                                 line($"    stereo: {read.Count(a => a.ChannelCount > 1)} of {read.Count} files have two channels; panned or wide (side over -26 dB): {shares.Count(x => x > 0.05)}; over -12 dB: {shares.Count(x => x > 0.25)}; hard (over -3 dB): {shares.Count(x => x > 0.7)}");
                             }
                             double estimated = asIs.Sum(a => fmt.EstimateBytes(a.Item1, a.Item2, a.Item3)) / 1048576.0;
-                            line($"    estimate {estimated:0.00} MB; format {fmt.Kind}{(fmt.Kind == "ogg" ? $" q{fmt.OggQuality * 10:0}" : "")} {(fmt.SampleRate > 0 ? $"{fmt.SampleRate} Hz" : "as is")}{(fmt.Mono ? " mono" : "")}{(fmt.Kind == "mp3" ? $" {fmt.Mp3Kbps} kbps" : "")}: {pl.Export.SampleFiles.Count} files, {bytes / 1048576.0:0.00} MB, {late} files with the peak later than 5 ms ({c3.Elapsed.TotalSeconds:0.0} s)");
+                            line($"    estimate {estimated:0.00} MB; format {fmt.Kind}{(fmt.Kind == "ogg" ? $" q{fmt.OggQuality * 10:0}" : "")} {(fmt.SampleRate > 0 ? $"{fmt.SampleRate} Hz" : "as is")}{(fmt.Mono ? " mono" : "")}: {pl.Export.SampleFiles.Count} files, {bytes / 1048576.0:0.00} MB, {late} files with the peak later than 5 ms ({c3.Elapsed.TotalSeconds:0.0} s)");
                         }
                         HSAssist.Server.OsuEndpoints.SetSettings(p, kept);
                     }

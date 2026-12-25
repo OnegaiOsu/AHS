@@ -55,7 +55,7 @@ public sealed record StandardExportOptions
     /// </summary>
     public bool StrictHitnormals { get; init; } = true;
 
-    /// <summary>How the hitsound files are written (WAV rate and mono, or MP3).</summary>
+    /// <summary>How the hitsound files are written (WAV or OGG, rate and mono).</summary>
     public SampleFormat Format { get; init; } = SampleFormat.Default;
 
     /// <summary>Hitsound files whose first peak comes later than 5 ms are trimmed so it comes at 1 ms (the ranking rule).</summary>

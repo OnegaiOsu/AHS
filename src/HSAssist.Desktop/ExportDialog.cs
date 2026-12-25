@@ -363,20 +363,16 @@ public sealed class ExportDialog : Window
         ToolTip.SetTip(preview, "Hear the hitsounds in the osu! editor. Off: removed on the next write");
         preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
 
-        // Sample files: WAV as they are, at a lower rate, in mono; OGG Vorbis (small, keeps the
-        // timing); or MP3 (smaller, but its start silence breaks the 5 ms rule).
+        // Sample files: WAV as they are, at a lower rate, in mono; or OGG Vorbis (small, keeps the timing).
         var f = s.Format;
         (string Name, string Kind, int Rate)[] kinds =
         [
             ("WAV, as they are", "wav", 0), ("WAV 44.1 kHz", "wav", 44100), ("WAV 22.05 kHz", "wav", 22050),
             ("OGG Vorbis", "ogg", 0), ("OGG Vorbis 22.05 kHz", "ogg", 22050),
-            ("MP3 (not for ranked: adds ~25 ms of silence)", "mp3", 0),
         ];
-        int kindIndex = Math.Max(0, Array.FindIndex(kinds, k => k.Kind == f.Kind && (k.Kind == "mp3" || k.Rate == f.SampleRate)));
+        int kindIndex = Math.Max(0, Array.FindIndex(kinds, k => k.Kind == f.Kind && k.Rate == f.SampleRate));
         var kind = new ComboBox { ItemsSource = kinds.Select(k => k.Name).ToList(), SelectedIndex = kindIndex, MinWidth = 260 };
         var mono = new CheckBox { Content = "Mono", IsChecked = f.Mono };
-        int[] rates = [96, 128, 192, 256, 320];
-        var kbps = new ComboBox { ItemsSource = rates.Select(r => $"{r} kbps").ToList(), SelectedIndex = Math.Max(0, Array.IndexOf(rates, f.Mp3Kbps)), IsVisible = f.Kind == "mp3" };
         double[] qualities = [0, 0.2, 0.4, 0.6, 0.8, 1.0];
         var quality = new ComboBox
         {
@@ -388,12 +384,11 @@ public sealed class ExportDialog : Window
         SampleFormat Picked()
         {
             var k = kinds[Math.Max(0, kind.SelectedIndex)];
-            return new(k.Kind, k.Rate, mono.IsChecked == true, rates[Math.Max(0, kbps.SelectedIndex)], qualities[Math.Max(0, quality.SelectedIndex)]);
+            return new(k.Kind, k.Rate, mono.IsChecked == true, qualities[Math.Max(0, quality.SelectedIndex)]);
         }
         async void Estimate()
         {
             var picked = Picked();
-            kbps.IsVisible = picked.Kind == "mp3";
             quality.IsVisible = picked.Kind == "ogg";
             int mine = ++_estimates;
             string staged = StagedSounds(p);
@@ -408,13 +403,12 @@ public sealed class ExportDialog : Window
         void SaveFormat() { Estimate(); if (Picked() != s.Format) Update(s with { Format = Picked() }); }
         kind.SelectionChanged += (_, _) => SaveFormat();
         mono.IsCheckedChanged += (_, _) => SaveFormat();
-        kbps.SelectionChanged += (_, _) => SaveFormat();
         quality.SelectionChanged += (_, _) => SaveFormat();
         Estimate();
         var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, muteSlides, trimPeaks, preview } };
         _root.Children.Add(Card("Options", null,
             Option("Objects", mode), Option("", ticks), Option("Volume", tolerance),
-            Option("Files", Row(kind, mono, kbps, quality)), Option("", estimate)));
+            Option("Files", Row(kind, mono, quality)), Option("", estimate)));
 
         // ---- Dry run, write, backups ----
         var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };

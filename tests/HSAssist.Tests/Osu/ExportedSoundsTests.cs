@@ -139,7 +139,6 @@ public sealed class ExportedSoundsTests : IDisposable
     [Theory]
     [InlineData("wav")]
     [InlineData("ogg")]
-    [InlineData("mp3")]
     public void Samples_of_different_kinds_sound_together(string format)
     {
         string At(string name) => Path.Combine(_root, "samples", name);
