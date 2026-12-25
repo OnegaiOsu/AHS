@@ -78,7 +78,7 @@ public sealed class RenderAheadTests : IDisposable
         {
             Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
             Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(grid, 0, 0, "test"),
-            SuggestedSections = new(() => new SongSections([new Section(1, 8, "Song")])), TranscribedHits = [], Timings = [],
+            TranscribedHits = [], Timings = [],
         };
         AudioFile.WriteWav(Path.Combine(_root, "song.wav"), silence);
         var p = ProjectSession.FromResult(Path.Combine(_root, "song.wav"), folder, result, new RefineFile { PlacedOnly = true, AudioHash = "test" }, new StemCache(Path.Combine(_root, "stems")));

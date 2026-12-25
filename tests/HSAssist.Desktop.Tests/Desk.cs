@@ -84,7 +84,7 @@ internal sealed class Desk : Hand, IDisposable
         var result = new DrumPipelineResult
         {
             Mix = song, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = song, Kit = new StemSet([new("kick", song), new("snare", song)]),
-            Alignment = new GridAlignment(grid, 0, 0, "test"), SuggestedSections = new(() => new SongSections([new Section(1, 32, "Song")])), TranscribedHits = [], Timings = [],
+            Alignment = new GridAlignment(grid, 0, 0, "test"), TranscribedHits = [], Timings = [],
         };
         return ProjectSession.FromResult(file, folder, result, refine, new StemCache(Path.Combine(folder, "stems")));
     }

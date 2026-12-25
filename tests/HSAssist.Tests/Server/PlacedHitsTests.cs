@@ -34,7 +34,7 @@ public sealed class PlacedHitsTests : IDisposable
         {
             Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
             Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(_grid, 0, 0, "test"),
-            SuggestedSections = new(() => new SongSections([new Section(1, 24, "Song")])), TranscribedHits = [], Timings = [],
+            TranscribedHits = [], Timings = [],
         };
         return ProjectSession.FromResult(Path.Combine(_folder, "song.wav"), _folder, result, refine ?? RefineFile.Load(Path.Combine(_folder, RefineFile.DefaultName)), new StemCache(Path.Combine(_folder, "stems")));
     }

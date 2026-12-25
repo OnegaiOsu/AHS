@@ -79,7 +79,7 @@ public sealed class KeptSamplesTests : IDisposable
         {
             Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
             Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(grid, 0, 0, "test"),
-            SuggestedSections = new(() => new SongSections([new Section(1, 8, "Song")])), TranscribedHits = [], Timings = [],
+            TranscribedHits = [], Timings = [],
         };
         return ProjectSession.FromResult(Path.Combine(_root, "song.wav"), folder, result, made ?? RefineFile.Load(Path.Combine(folder, "refine.json")), new StemCache(Path.Combine(_root, "stems")));
     }

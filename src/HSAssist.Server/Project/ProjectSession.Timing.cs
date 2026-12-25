@@ -1,5 +1,6 @@
 using System.Text.Json;
 using HSAssist.Core.Beats;
+using HSAssist.Core.Refinement;
 using HSAssist.Osu;
 
 namespace HSAssist.Server;
@@ -82,5 +83,12 @@ public sealed partial class ProjectSession
     {
         var best = OsuTimingCandidates().FirstOrDefault();
         return best is null ? null : Estimated(OsuTimingSource.Lift(best.Path));
+    }
+
+    /// <summary>A new project's sections: cut at the bookmarks of the difficulty its timing comes from, else one for the whole song.</summary>
+    private List<SectionEntry> SectionsOfTheMap()
+    {
+        var bookmarks = Timing is { OsuFile: { } map } && File.Exists(map) ? OsuTimingSource.Bookmarks(map).Select(Timing.ToAudioSeconds) : [];
+        return [.. SongSections.CutAt(bookmarks, Grid, Mix.DurationSeconds).Items.Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar })];
     }
 }

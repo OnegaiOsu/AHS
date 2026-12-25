@@ -50,4 +50,17 @@ public sealed class OsuTimingSourceTests : IDisposable
         Assert.Equal(3, map.RedLines[1].Meter);
         Assert.Equal(40, OsuTimingSource.ObjectTimes(found[0].Path).Count);
     }
+
+    [Theory]
+    [InlineData("[Editor]\nBookmarks: 100,2000,30000", new[] { 100.0, 2000, 30000 })]
+    [InlineData("[Editor]\nDistanceSpacing: 1.2\nBookmarks:100, 2000,,x,\n", new[] { 100.0, 2000 })]
+    [InlineData("[Editor]\nBookmarks:", new double[0])]
+    [InlineData("[Metadata]\nTags:Bookmarks: 5\nBookmarks: 6", new double[0])]
+    [InlineData("", new double[0])]
+    public void Reads_the_editors_bookmarks(string editor, double[] expected)
+    {
+        string map = Path.Combine(_folder, "a [Hard].osu");
+        File.WriteAllText(map, $"osu file format v14\n\n{editor}\n\n[TimingPoints]\n1000,500,4,2,0,60,1,0\n");
+        Assert.Equal(expected, OsuTimingSource.Bookmarks(map));
+    }
 }

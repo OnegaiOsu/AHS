@@ -44,7 +44,7 @@ public sealed class TimingUpdateTests : IDisposable
         {
             Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
             Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(grid, 0, 0, "test"),
-            SuggestedSections = new(() => new SongSections([new Section(1, 32, "Song")])), TranscribedHits = [], Timings = [],
+            TranscribedHits = [], Timings = [],
         };
         folder ??= Folder;
         return ProjectSession.FromResult(Path.Combine(_root, "audio.mp3"), folder, result, refine ?? RefineFile.Load(Path.Combine(folder, "refine.json")), new StemCache(Path.Combine(_root, "stems")));

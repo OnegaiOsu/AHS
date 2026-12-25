@@ -39,14 +39,10 @@ public sealed class DrumPipelineResult
     /// <summary>The beat grid after it was cross-checked against the drum attacks; the MIDI uses this one.</summary>
     public required GridAlignment Alignment { get; init; }
 
-    /// <summary>Where the drum sounds seem to change: a starting point for the user's sections.</summary>
-    /// <remarks>Worked out on first use (about 10 s for a 2-minute song): only a project without sections asks.</remarks>
-    public required Lazy<SongSections> SuggestedSections { get; init; }
-
     /// <summary>
-    /// The kit stems' onsets, as hits per drum lane. Not shown as hits: they check the beat grid and
-    /// suggest sections. (For projects from before placed-only hits, the saved file holds the old
-    /// transcription, which their one-time upgrade reads.)
+    /// The kit stems' onsets, as hits per drum lane. Not shown as hits: they check the beat grid.
+    /// (For projects from before placed-only hits, the saved file holds the old transcription, which
+    /// their one-time upgrade reads.)
     /// </summary>
     public required IReadOnlyList<DrumHit> TranscribedHits { get; init; }
     public required IReadOnlyList<StageTiming> Timings { get; init; }
@@ -149,8 +145,6 @@ public sealed class DrumPipeline : IDisposable
         if (stems?.TranscribedHits is not null)
             progress?.Report(new PipelineProgress(Stages[3], 1, "reused from the last run"));
 
-        var suggested = new Lazy<SongSections>(() => SectionSuggester.Suggest(trackerGrid, kit, v1Hits, mix.DurationSeconds));
-
         // The grid check uses the onsets: their attacks were found by the same rules on every song.
         var alignment = known is { } saved
             ? new GridAlignment(saved, 0, 0, "reused from the last run")
@@ -165,7 +159,6 @@ public sealed class DrumPipeline : IDisposable
             DrumStem = drums,
             Kit = kit,
             Alignment = alignment,
-            SuggestedSections = suggested,
             TranscribedHits = v1Hits,
             Timings = timings,
         };

@@ -51,9 +51,7 @@ public sealed partial class ProjectSession
         Timing = LoadTiming() ?? LiftOsuTiming();
         Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
         if (Timing is not null) SaveTiming();
-        if (Refine.Sections is not { Count: > 0 })
-            Refine.Sections = result.SuggestedSections.Value.Items
-                .Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
+        if (Refine.Sections is not { Count: > 0 }) Refine.Sections = SectionsOfTheMap();
         Migrate();
         DropRetiredFiles();
         Recompute();
@@ -115,10 +113,8 @@ public sealed partial class ProjectSession
         string hash = refine.AudioHash;
         progress.Report(new PipelineProgress("Read the stems", 0));
         // Names only when the transcription and grid are saved too (nothing to work out again): the
-        // stems are decoded later, one at a time, when something reads them. A project without
-        // sections still needs them all (its sections are suggested from them).
-        bool needAudio = !File.Exists(refinePath) || refine.Sections is not { Count: > 0 };
-        var stems = (needAudio ? null : cache.TryLoadNames(hash, needKit: pipeline.SplitsKit)) ?? cache.TryLoad(hash, needKit: pipeline.SplitsKit);
+        // stems are decoded later, one at a time, when something reads them.
+        var stems = cache.TryLoadNames(hash, needKit: pipeline.SplitsKit) ?? cache.TryLoad(hash, needKit: pipeline.SplitsKit);
         progress.Report(new PipelineProgress("Read the stems", 1, stems is null ? "not separated yet" : null));
         // A project imported without stems separates nothing (stems already in the shared cache are
         // still used: they cost nothing), and leaves the cache without stems; its grid is kept.

@@ -36,6 +36,18 @@ public sealed class SongSections
 
     public static SongSections Whole(int bars) => new([new Section(1, bars, "Song")]);
 
+    /// <summary>The song cut at the bar lines closest to some moments of it (a map's bookmarks); one section when none of them is inside it.</summary>
+    public static SongSections CutAt(IEnumerable<double> times, BeatGrid grid, double durationSeconds)
+    {
+        int bars = Math.Max(1, (int)Math.Ceiling(grid.BeatPosition(durationSeconds) / grid.BeatsPerBar));
+        int[] cuts = [.. times.Where(t => t >= 0 && t <= durationSeconds)
+            .Select(t => 1 + (int)Math.Round(grid.BeatPosition(t) / grid.BeatsPerBar, MidpointRounding.AwayFromZero))
+            .Where(bar => bar > 1 && bar <= bars).Distinct().Order()];
+        if (cuts.Length == 0) return Whole(bars);
+        int[] first = [1, .. cuts];
+        return new(first.Select((bar, i) => new Section(bar, i + 1 < first.Length ? first[i + 1] - 1 : bars, $"Section {i + 1}")));
+    }
+
     public IReadOnlyList<Section> Items => _sections;
     public int Bars => _sections[^1].LastBar;
 

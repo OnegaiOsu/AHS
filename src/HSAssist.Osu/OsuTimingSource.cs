@@ -69,8 +69,11 @@ public static class OsuTimingSource
     /// <summary>Hit object start times in milliseconds.</summary>
     public static IReadOnlyList<double> ObjectTimes(string osuPath) => Parse(File.ReadAllLines(osuPath)).ObjectTimes;
 
+    /// <summary>The bookmarks set in osu!'s editor, in milliseconds.</summary>
+    public static IReadOnlyList<double> Bookmarks(string osuPath) => Parse(File.ReadAllLines(osuPath)).Bookmarks;
+
     private sealed record Parsed(string? AudioFilename, string? Version, int Mode, int AudioLeadIn, List<RedLine> RedLines, List<double> ObjectTimes,
-        string? Artist = null, string? Title = null, string? Creator = null);
+        List<double> Bookmarks, string? Artist = null, string? Title = null, string? Creator = null);
 
     private static Parsed Parse(string[] lines)
     {
@@ -79,6 +82,7 @@ public static class OsuTimingSource
         int mode = 0, leadIn = 0;
         var red = new List<RedLine>();
         var objects = new List<double>();
+        var bookmarks = new List<double>();
         foreach (string raw in lines)
         {
             string line = raw.Trim();
@@ -98,6 +102,10 @@ public static class OsuTimingSource
                     else if (key == "Title") title = value;
                     else if (key == "Creator") creator = value;
                     break;
+                case "[Editor]":
+                    if (line.StartsWith("Bookmarks:", StringComparison.Ordinal))
+                        foreach (string mark in line["Bookmarks:".Length..].Split(',')) if (TryDouble(mark, out double at)) bookmarks.Add(at);
+                    break;
                 case "[TimingPoints]":
                     var f = line.Split(',');
                     if (f.Length < 2 || !TryDouble(f[0], out double offset) || !TryDouble(f[1], out double beatLength)) break;
@@ -113,7 +121,7 @@ public static class OsuTimingSource
                     break;
             }
         }
-        return new Parsed(audio, version, mode, leadIn, red.OrderBy(r => r.OffsetMs).ToList(), objects, artist, title, creator);
+        return new Parsed(audio, version, mode, leadIn, red.OrderBy(r => r.OffsetMs).ToList(), objects, bookmarks, artist, title, creator);
     }
 
     private static bool TryDouble(string text, out double value) =>

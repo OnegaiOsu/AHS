@@ -36,7 +36,7 @@ public sealed class ProjectCopiesTests
             {
                 Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
                 Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(grid, 0, 0, "test"),
-                SuggestedSections = new(() => new SongSections([new Section(1, 8, "Song")])), TranscribedHits = [], Timings = [],
+                TranscribedHits = [], Timings = [],
             };
             refine.AudioHash ??= "test";
             var p = ProjectSession.FromResult(Path.Combine(folder, "audio.mp3"), folder, result, refine, new StemCache(Path.Combine(folder, "stems-test")));
