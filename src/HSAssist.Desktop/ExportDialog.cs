@@ -26,6 +26,8 @@ public sealed partial class ExportDialog : Window
     private readonly Border _reportCard;
     /// <summary>The bar under the sections: Dry run, and what it does.</summary>
     private readonly Border _footer = new() { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(16, 10) };
+    /// <summary>A plug-in that takes long, over that bar: this window covers the main one's status bar, which says it too.</summary>
+    private readonly SlowNotice _slow = new() { Margin = new Thickness(16, 8), Wrapping = TextWrapping.Wrap };
     /// <summary>The tag of the buttons that write to the mapset.</summary>
     private const string ChangesMapset = "changes the mapset";
     private bool _busy;
@@ -51,6 +53,12 @@ public sealed partial class ExportDialog : Window
         var layout = new DockPanel();
         DockPanel.SetDock(_footer, Dock.Bottom);
         layout.Children.Add(_footer);
+        DockPanel.SetDock(_slow, Dock.Bottom);
+        layout.Children.Add(_slow);
+        void Slow() => _slow.Show(_studio.SlowPlugin is { } slow ? _studio.SlowText(slow) : null, _studio.StopsSlow);
+        _studio.SlowChanged += Slow;
+        _slow.StopClicked += _studio.StopSlow;
+        Slow();
         layout.Children.Add(_scroll = new ScrollViewer { Content = _root });
         Content = layout;
         // Esc closes, but not under a running dry run. Enter presses nothing here, not even the focused Write or
@@ -61,7 +69,7 @@ public sealed partial class ExportDialog : Window
         {
             if (e.Key == Avalonia.Input.Key.Enter && e.Source is Button { Tag: ChangesMapset }) e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        Closed += (_, _) => { _readings++; _measures++; };       // one that is still going on stops
+        Closed += (_, _) => { _readings++; _measures++; _studio.SlowChanged -= Slow; };       // one that is still going on stops
         _kept = _studio.DryRuns.GetValueOrDefault(P.OutDir);
         if (_kept?.Current(_studio, P) == true) (_result, _plan, _summary) = (Result.Ready, _kept.Plan, _kept.Summary);
         Build();
@@ -306,8 +314,8 @@ public sealed partial class ExportDialog : Window
             {
                 try
                 {
-                    using var room = _studio.Engine.MakeRoom(p, () => ReferenceEquals(_studio.Project, p));
-                    _studio.Plugins.KeepSettings();         // what open plug-in windows show now belongs to it
+                    using var room = _studio.Engine.MakeRoom(p, () => ReferenceEquals(_studio.Project, p), cancel);
+                    _studio.Plugins.KeepSettings(cancel);         // what open plug-in windows show now belongs to it
                     state = KeptDryRun.StateOf(_studio, p);
                     var (plan, _) = OsuEndpoints.DryRun(p, _studio.Plugins, progress, cancel, mutes);
                     return ((ApplyPlan Plan, ExportSummary Summary)?)(plan, ExportSummary.Of(plan));

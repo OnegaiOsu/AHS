@@ -57,6 +57,12 @@ public sealed class Studio : IDisposable
     internal string SlowText(HSAssist.Plugins.PluginSlow s) =>
         $"{s.Name}{(s.Lane.Length > 0 ? $" ({NameOf(s.Lane)})" : "")} has been {HSAssist.Plugins.PluginSlow.Doing(s.Step)} for {s.Seconds} s.{(s.Answers ? " It may be asking something in a window of its own." : "")}";
 
+    /// <summary>What a click on "Stop it" does with that plug-in.</summary>
+    internal string StopsSlow =>
+        // On no track: it is loaded for a sound of the export, which there is none of without it.
+        SlowPlugin is { Lane: "" } && Job is not null ? "Ends the export"
+            : SlowPlugin is { } slow && HSAssist.Plugins.PluginSlow.Loads(slow.Step) ? "Stop waiting and play without it" : "Stop waiting. Plug-ins reload with their last saved settings";
+
     /// <summary>The user does not wait any longer for that plug-in: its process ends, and the rest comes back; without it, if it was being loaded.</summary>
     public void StopSlow()
     {
@@ -69,11 +75,11 @@ public sealed class Studio : IDisposable
             {
                 if (Project is { } p && slow.Lane.Length > 0 && HSAssist.Plugins.PluginSlow.Loads(slow.Step)) Engine.LeaveOut(p, slow.Lane, slow.Device, StoppedAfter(slow.Seconds, slow.Step));
             }
-            if (!Plugins.Host.Stop(slow, LeaveOut)) Say($"{slow.Name} is through now: nothing was stopped.", info: true);
+            if (!Plugins.StopSlow(slow, LeaveOut)) Say($"{slow.Name} is through now: nothing was stopped.", info: true);
         }, "Stopping a plug-in");
     }
 
-    private static string StoppedAfter(int seconds, HSAssist.Plugins.HostStep step) => $"was stopped after {seconds} s of {HSAssist.Plugins.PluginSlow.Doing(step)}";
+    private static string StoppedAfter(int seconds, HSAssist.Plugins.HostStep step) => $"was stopped {HSAssist.Plugins.PluginSlow.After(seconds, step)}";
 
     /// <summary>Why a device is not heard, as in "Serum 2 …" (null: it is, or it is switched off).</summary>
     internal string? NotHeard(string lane, HSAssist.Plugins.ChainDevice d) =>
@@ -104,7 +110,7 @@ public sealed class Studio : IDisposable
             string what = crash.Say(NameOf);
             // It was being loaded: the next time would end the same way.
             if (Project is { } open && crash.Record?.Ui is { Plugin: { } loading, Step: var step } && HSAssist.Plugins.PluginSlow.Loads(step) && crash.Likely is [var likely] && likely == loading
-                && (crash.Stuck is { ByUser: true } stopped ? Engine.LeaveOut(open, loading.Lane, loading.Device, StoppedAfter(stopped.Seconds, step))
+                && crash.Stuck is not { Cancelled: true } && (crash.Stuck is { ByUser: true } stopped ? Engine.LeaveOut(open, loading.Lane, loading.Device, StoppedAfter(stopped.Seconds, step))
                     : Engine.LeaveOut(open, loading.Lane, loading.Device, "took the plug-in process down as it was loaded", crashed: crash.At)))
                 what += " Playback goes without it.";
             void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
@@ -270,7 +276,7 @@ public sealed class Studio : IDisposable
     {
         if (_jobCancel is not { } cancel) return;
         cancel.Cancel();
-        // Shown at once: a plug-in that is loading ends its load before the job can stop.
+        // Shown at once: a plug-in that is loading gets a moment to end that before the job can stop.
         if (Job is { CanCancel: true } j) { Job = j with { What = $"{j.What} (cancelling)", CanCancel = false }; JobChanged?.Invoke(); }
     }
 
