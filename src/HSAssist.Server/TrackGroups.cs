@@ -41,7 +41,7 @@ public static class TrackGroups
             var gone = before.Select(g => g.Key).Where(k => chains.Lanes.ContainsKey(k) && !groups.Any(g => g.Members.Count > 0 && g.Key == k)).ToList();
             if (gone.Count == 0) return;
             foreach (string k in gone) chains.Lanes.Remove(k);
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
         }
     }
 

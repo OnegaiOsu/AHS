@@ -1,5 +1,6 @@
 using HSAssist.Core.Automation;
 using HSAssist.Core.Audio;
+using HSAssist.Core.Effects;
 using HSAssist.Osu;
 using HSAssist.Osu.Effects;
 using HSAssist.Plugins;
@@ -27,6 +28,13 @@ public static class ChainEndpoints
     /// </summary>
     public static long Saves(string path) => HSAssist.Core.IO.AtomicFile.Version(path) + ChainFile.Saves(path);
 
+    /// <summary>Saves the project's changed chains. With a built-in effect in them it is not for the versions that do not know those.</summary>
+    internal static void Save(ProjectSession p, ChainFile chains)
+    {
+        if (chains.Lanes.Values.Any(c => c.Devices.Any(d => BuiltInEffect.Of(d.Path) is not null))) p.NeedsFormat(ProjectFormat.WithEffects);
+        chains.Save(PathOf(p));
+    }
+
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
     public static ChainFile Read(ProjectSession p)
     {
@@ -44,8 +52,7 @@ public static class ChainEndpoints
     private static readonly TimeSpan RenderTimeout = TimeSpan.FromSeconds(120);
 
     /// <summary>
-    /// The chain as a function the bouncer calls once per distinct sound. Built-in devices (Utility,
-    /// Limiter) run here; each run of plug-ins between them goes to the host as a float WAV at playback's
+    /// The chain as a function the bouncer calls once per distinct sound. Built-in devices run here; each run of plug-ins between them goes to the host as a float WAV at playback's
     /// rate and comes back rendered. What a render reports (clipping, a tail cut at the cap) becomes an export warning.
     /// </summary>
     /// <param name="automation">The devices' automated parameters while the sound plays.</param>
@@ -71,14 +78,22 @@ public static class ChainEndpoints
         return audio =>
         {
             foreach (var (native, run) in steps)
-                audio = native is not null ? BuiltIn(native, moving.GetValueOrDefault(native.Id) ?? [], audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, moving, bpm);
+                audio = native is not null ? BuiltIn(lane, native, moving.GetValueOrDefault(native.Id) ?? [], rules, notes, audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, moving, bpm);
             return audio;
         };
     }
 
-    private static AudioBuffer BuiltIn(ChainDevice d, List<(uint Id, DeviceMotion Motion)> moving, AudioBuffer audio) =>
-        NativeDevices.Process(d.Path, d.State, moving.ToDictionary(x => x.Id, x => x.Motion.Start),
-                              [.. moving.SelectMany(x => x.Motion.Moves.Skip(1).Select(m => (m.Seconds, x.Id, m.Value)))], audio);
+    /// <summary>A sound through a built-in device. The effects run at playback's rate, as plug-ins do; one that changes nothing leaves the sound at its own.</summary>
+    private static AudioBuffer BuiltIn(string lane, ChainDevice d, List<(uint Id, DeviceMotion Motion)> moving, RenderRules rules, List<ApplyWarning> notes, AudioBuffer audio)
+    {
+        if (BuiltInEffect.Of(d.Path) is not null && (moving.Count > 0 || !NativeDevices.Create(d.Path, d.State).Neutral)) audio = Resampler.Resample(audio, rules.Rate);
+        return NativeDevices.Process(d.Path, d.State, moving.ToDictionary(x => x.Id, x => x.Motion.Start),
+                                     [.. moving.SelectMany(x => x.Motion.Moves.Skip(1).Select(m => (m.Seconds, x.Id, m.Value)))], audio,
+                                     new(rules.ThresholdDb, rules.HoldMs, rules.CapSeconds), () => notes.Add(StillRings(lane, d.Name, rules)));
+    }
+
+    private static ApplyWarning StillRings(string lane, string devices, RenderRules rules) =>
+        new("plugin-tail", $"{lane}: {devices} rings longer than {rules.CapSeconds:0.##} s and is cut there (Settings > Plug-ins).");
 
     /// <summary>Why there is no sound: what failed, and what the host says about it; or only that the user stopped a plug-in.</summary>
     internal static InvalidOperationException NotRendered(string what, Exception e) =>
@@ -113,7 +128,7 @@ public static class ChainEndpoints
             if (result.PeakDb > 0)
                 notes.Add(new("plugin-clip", $"{lane}: {names} clips at +{result.PeakDb:0.0} dBFS. Turn it down or add the Limiter."));
             if (result.TailCapped)
-                notes.Add(new("plugin-tail", $"{lane}: {names} rings longer than {rules.CapSeconds:0.##} s and is cut there (Settings > Plug-ins)."));
+                notes.Add(StillRings(lane, names, rules));
             return AudioFile.Read(output);
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
@@ -402,7 +417,7 @@ public static class Chains
             var next = change([.. current.Devices]);
             if (next.Count == 0 && current.Instrument is null) chains.Lanes.Remove(lane);
             else chains.Lanes[lane] = current with { Devices = next };
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
             return chains;
         }
     }
@@ -512,7 +527,7 @@ public static class Chains
                 var chains = Load(p);
                 int note = p.Lanes.FirstOrDefault(l => l.Id.Equals(lane, StringComparison.OrdinalIgnoreCase))?.Note ?? 60;
                 chains.Lanes[lane] = chains.Of(lane) with { Instrument = device, Note = note };
-                chains.Save(ChainEndpoints.PathOf(p));
+                ChainEndpoints.Save(p, chains);
             }
         }
         finally { await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
@@ -533,7 +548,7 @@ public static class Chains
                 WarmupMs = Math.Clamp(request.WarmupMs ?? chain.WarmupMs, 0, 30000),
                 Instrument = instrument with { Bypass = request.Bypass ?? instrument.Bypass },
             };
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
         }
     }
 
@@ -544,7 +559,7 @@ public static class Chains
             var chains = Load(p);
             var chain = chains.Of(lane) with { Instrument = null };
             if (chain.Devices.Count == 0) chains.Lanes.Remove(lane); else chains.Lanes[lane] = chain;
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
         }
     }
 
@@ -556,7 +571,7 @@ public static class Chains
             var chains = Load(p);
             if (!chains.Lanes.TryGetValue(lane, out var chain)) throw new InvalidOperationException("There are no plug-ins here.");
             chains.Lanes[lane] = chain with { Roll = chain.Roll + 1 };
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
         }
     }
 

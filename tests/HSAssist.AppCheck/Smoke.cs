@@ -890,6 +890,19 @@ internal static class Smoke
                       Math.Abs(unautomated.ExportDb - automated.ExportDb - 12) < 1 && Math.Abs(unautomated.LiveDb - automated.LiveDb - 12) < 1
                       && automated.ResidualDb < Math.Max(-30, unautomated.ResidualDb + 3));
             else line($"  no {lane2} hits at 20-28 s: built-in automation not compared");
+            // Each built-in effect at its defaults, live and exported. Live it hears the lane's hits as one stream, in the export each
+            // alone: the same for EQ, filter and reverb, while the others react to a hit that rings into the next (told, not checked).
+            foreach (var effect in HSAssist.Core.Effects.BuiltInEffect.All)
+            {
+                HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane2, effect.Path, "", null).GetAwaiter().GetResult();
+                string id = HSAssist.Server.Chains.Load(p).Of(lane2).Devices.Last().Id;
+                var through = LiveCompare.Compare(p, studio.Plugins, 20, 8, lane2).FirstOrDefault();
+                HSAssist.Server.Chains.RemoveDevice(p, lane2, id);
+                if (unautomated is null || through is null) continue;
+                bool alone = effect.Path is "native:eq" or "native:filter" or "native:reverb";
+                string says = $"{effect.Name} on {lane2}: export {through.ExportDb:0.0} dB, live {through.LiveDb:0.0} dB, live vs export difference {through.ResidualDb:0.0} dB ({unautomated.ResidualDb:0.0} dB without it)";
+                if (alone) Check(says, through.ResidualDb < Math.Max(-30, unautomated.ResidualDb + 3)); else line("  " + says);
+            }
             var v = HSAssist.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
             Check($"Main automation on a lane: volume 80 x 50 % = {v.Volume}, pan 0.5 + 0.75 = {v.Pan}, pitch 2 - 1 = {v.Pitch}", v is { Volume: 40, Pan: 1, Pitch: 1 });
         }

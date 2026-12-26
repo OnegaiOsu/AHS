@@ -158,6 +158,54 @@ public sealed class BusSumsTests : IDisposable
         }, Rate));
     }
 
+    private static ChainDevice Effect(string path, params (string Key, double Value)[] set) =>
+        new("e", path, "", NativeDevices.NameOf(path), "HSAssist", Effects.EffectSounds.State(HSAssist.Core.Effects.BuiltInEffect.Of(path)!, set));
+
+    private bool Reacts(params ChainDevice[] devices) =>
+        BusSums.ReactsToTheSum(ChainEndpoints.Renderer(null, "Main", new LaneChain([.. devices]), new RenderRules(Rate: Rate), _folder, []), Rate, shapes: true);
+
+    [Fact]
+    public void Saturator_transient_shaper_and_bitcrusher_work_on_the_sum()
+    {
+        foreach (var (drive, hard) in ((double, int)[])[(6, 0), (6, 1), (0, 0), (24, 0), (36, 1)]) Assert.True(Reacts(Effect("native:saturator", ("driveDb", drive), ("curve", hard))), $"drive {drive}");
+        foreach (var (attack, sustain) in ((double, double)[])[(100, 0), (40, 0), (15, 0), (-40, 0), (-100, 0), (0, 100), (0, 40), (0, -40), (0, -100), (60, -60)])
+            Assert.True(Reacts(Effect("native:transient", ("attack", attack), ("sustain", sustain))), $"attack {attack}, sustain {sustain}");
+        foreach (var (bits, rate) in ((double, double)[])[(8, 12000), (4, 48000), (10, 48000), (1, 500)]) Assert.True(Reacts(Effect("native:bitcrusher", ("bits", bits), ("rateHz", rate))), $"{bits} bits");
+        // Behind others, too.
+        Assert.True(Reacts(Effect("native:eq", ("midDb", 6)), Effect("native:saturator"), Effect("native:reverb")));
+    }
+
+    [Fact]
+    public void EQ_filter_and_reverb_stay_with_each_sound()
+    {
+        Assert.False(Reacts(Effect("native:eq")));
+        Assert.False(Reacts(Effect("native:eq", ("lowCutHz", 300), ("lowDb", 15), ("midDb", -15), ("highDb", 15))));
+        Assert.False(Reacts(Effect("native:filter")));
+        for (int type = 0; type < 3; type++) Assert.False(Reacts(Effect("native:filter", ("type", type), ("cutoffHz", 700), ("resonance", 100))));
+        Assert.False(Reacts(Effect("native:reverb")));
+        Assert.False(Reacts(Effect("native:reverb", ("decayMs", 2000), ("size", 100), ("mix", 100), ("preDelayMs", 100))));
+        // A transient shaper that nobody has turned yet does nothing to either.
+        Assert.False(Reacts(Effect("native:transient")));
+    }
+
+    [Fact]
+    public void A_reverbs_tail_is_in_a_moments_sum()
+    {
+        var p = Open();
+        Chain(p, MainTrack.Id, Effect("native:reverb", ("mix", 40), ("decayMs", 900)), Limiter(-6));
+        var layers = Layers(p);
+        var together = Assert.Single(At(layers, 1000));
+        var wanted = ChainEndpoints.Renderer(null, "Main", ChainEndpoints.Read(p).Of(MainTrack.Id), ChainEndpoints.Rules(), _folder, [])(Sum(1, 1));
+        Assert.True(BusSums.Difference(wanted, Heard(layers, 1000)) < 1e-5);
+        Assert.True(AudioFile.Read(together.SamplePath) is { } whole && whole.Length > 0.9 * whole.SampleRate, "the kick is 0.4 s long");
+        // A reverb alone is baked into each sound: two files, and what is heard is the same.
+        Chain(p, MainTrack.Id, Effect("native:reverb", ("mix", 40), ("decayMs", 900)));
+        layers = Layers(p);
+        Assert.Equal(2, At(layers, 1000).Count);
+        wanted = ChainEndpoints.Renderer(null, "Main", ChainEndpoints.Read(p).Of(MainTrack.Id), ChainEndpoints.Rules(), _folder, [])(Sum(1, 1));
+        Assert.True(BusSums.Difference(wanted, Heard(layers, 1000)) < 1e-5);
+    }
+
     [Fact]
     public void The_shown_order_of_lanes_and_MIDI_tracks_is_the_exports_priority()
     {

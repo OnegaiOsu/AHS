@@ -783,16 +783,27 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         return old is { } before ? before.Carry.Resized(before.Delay, delay) : new LaneCarry { DelayLine = new float[length] };
     }
 
+    /// <summary>A built-in device can go on as <paramref name="d"/> has it now; if not, it is made anew.</summary>
+    private static bool GoesOn(Instance same, NativeProcessor kept, LiveDevice d, HashSet<uint>? automated)
+    {
+        bool on = same.Device.Bypass && !d.Bypass;
+        // An effect that was off has only the sound from before that in it.
+        if (same.AppliedState == d.State && (same.Automated.Count == 0 || automated is not null && same.Automated.IsSubsetOf(automated))) return !(on && kept is EffectProcessor);
+        // Other settings, or a parameter that is not automated any more (it goes back to its setting).
+        if (on || !kept.Take(d.State, automated)) return false;
+        same.AppliedState = d.State;
+        return true;
+    }
+
     private LiveChainDevice Live(string lane, LiveDevice d, int rate, HashSet<string> used, Dictionary<string, HashSet<uint>> automated)
     {
         string key = Key(lane, d.Id), plugin = $"{d.Path}|{d.ClassId}";
         used.Add(key);
         if (d.Path.StartsWith("native:", StringComparison.Ordinal) && _instances.TryGetValue(key, out var same)
-            && same.Device.Native is { } kept && same.Plugin == plugin && same.AppliedState == d.State
-            && (same.Automated.Count == 0 || automated.TryGetValue(key, out var still) && same.Automated.IsSubsetOf(still)))
+            && same.Device.Native is { } kept && same.Plugin == plugin && GoesOn(same, kept, d, automated.GetValueOrDefault(key)))
         {
             // A built-in with the same settings goes on as it is: a limiter keeps its look-ahead and gain (made anew,
-            // it popped on every edit). One with a parameter that is not automated any more is made anew (back to its settings).
+            // it popped on every edit). So does an effect with others: a reverb rings on in them.
             if (same.Device.Bypass == d.Bypass) return same.Device;
             var bypassed = new LiveChainDevice { Id = d.Id, Native = kept, Bypass = d.Bypass };
             same.Device = bypassed;

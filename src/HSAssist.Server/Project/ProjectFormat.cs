@@ -7,17 +7,23 @@ namespace HSAssist.Server;
 /// The version of a project's files. refine.json carries <c>formatVersion</c>; a project from before it
 /// existed reads as 0. Opening a project older than <see cref="Current"/> first copies its JSON files to a
 /// backups folder, then runs the migrations in order (each one in <see cref="ProjectSession"/>), and a
-/// project saved by a newer HSAssist is refused rather than half-read and overwritten.
+/// project saved by a newer HSAssist is refused rather than half-read and overwritten. A project only has the version its
+/// contents need: without what came with <see cref="Newest"/> it still opens in the versions before.
 /// <list type="bullet">
 /// <item>1: every hit is a placed hit (the one-time upgrade of projects that still showed transcribed hits).</item>
 /// <item>2: a hit plays exactly where it is kept (before, it was pulled onto the grid as it played: <see cref="PlayedTimes"/>).</item>
 /// <item>3: the volume boxes say what osu! plays (before, playback and the export went by a curve osu! does not have: <see cref="PlayedVolumes"/>).</item>
+/// <item>4: a device chain has one of the built-in effects (<see cref="HSAssist.Core.Effects.BuiltInEffect"/>), which 0.2.2 and earlier do not know.</item>
 /// </list>
 /// </summary>
 public static class ProjectFormat
 {
-    /// <summary>The version this build reads and writes.</summary>
+    /// <summary>The version every project is brought up to.</summary>
     public const int Current = 3;
+    /// <summary>The version of a project with built-in effects in it.</summary>
+    public const int WithEffects = 4;
+    /// <summary>The newest version this build reads.</summary>
+    public const int Newest = WithEffects;
 
     public const string BackupsFolder = "backups";
 
@@ -30,7 +36,7 @@ public static class ProjectFormat
 
     public static void RequireReadable(RefineFile refine)
     {
-        if (refine.FormatVersion > Current) throw new NewerFormatException(refine.FormatVersion);
+        if (refine.FormatVersion > Newest) throw new NewerFormatException(refine.FormatVersion);
     }
 
     /// <summary>Before a project opens: refuses a newer one, and backs an older one up (its migrations rewrite its files).</summary>
