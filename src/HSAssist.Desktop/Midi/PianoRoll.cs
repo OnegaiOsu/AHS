@@ -515,8 +515,6 @@ public sealed class PianoRoll : SkiaControl
         return plays ? full : Mix(full, Paints.Bg, 0.6);
     }
 
-    private static readonly SKFont NoteFont = new(SKTypeface.FromFamilyName("Segoe UI"), 10);
-
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (Edited is not { } clip) return null;
@@ -614,7 +612,7 @@ public sealed class PianoRoll : SkiaControl
                 // The name, on notes with the room for it.
                 if (row < 12 || box.Width < 24) return;
                 name.Color = plays ? Paints.OnLane.WithAlpha(220) : Paints.OnLane.WithAlpha(140);
-                c.DrawText(NameOf(n.Pitch), Math.Max(box.Left, Keys) + 4, r * row + row / 2 + 3.6f, NoteFont, name);
+                c.DrawText(NameOf(n.Pitch), Math.Max(box.Left, Keys) + 4, r * row + row / 2 + 4, Paints.Small, name);
             }
             for (int i = 0; i < notes.Count; i++) if (!selected.Contains(i)) Note(i);
             foreach (int i in selected) if (i < notes.Count) Note(i);
@@ -683,7 +681,7 @@ public sealed class PianoRoll : SkiaControl
             if (named)
             {
                 string name = NameOf(pitch);
-                c.DrawText(name, edge - 4 - NoteFont.MeasureText(name), y + row / 2 + 3.6f, NoteFont, text);
+                c.DrawText(name, edge - 4 - Paints.Small.MeasureText(name), y + row / 2 + 4, Paints.Small, text);
             }
             if (keyed && Scales.IsRoot(key, pitch)) { fill.Color = Paints.Accent; c.DrawRect(0, y, 3, row, fill); }
         }

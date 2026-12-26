@@ -72,7 +72,7 @@ internal sealed class BusSums
                 else done.AddRange(moment);
             }
             if (files.Count > 0)
-                _notes.Add(new("bus-sum", $"{NameOf(bus.Key)}: {string.Join(", ", _sounds.Chains.Of(bus.Key).Active.Select(d => d.Name))} work on the sounds of each moment together, as in playback ({files.Count} files). What still rings from an earlier moment is not held down again: osu! plays every file to its end as it is."));
+                _notes.Add(new("bus-sum", $"{NameOf(bus.Key)}: {string.Join(", ", _sounds.Chains.Of(bus.Key).Active.Select(d => d.Name))} work on the sounds of each moment together, as in playback ({files.Count} files). What still rings from an earlier moment is not held down again: osu! plays every file to its end as it is.", Note: true));
         }
         return done;
     }

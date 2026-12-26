@@ -35,12 +35,12 @@ public static class AboutPage
     public static Control Build(Studio studio)
     {
         var page = new StackPanel { Spacing = 8, Margin = new Thickness(20, 16, 20, 16) };
-        page.Children.Add(new TextBlock { Text = "AHS | Another Hitsound Software", FontSize = 15, FontWeight = FontWeight.SemiBold });
-        page.Children.Add(new TextBlock { Text = $"Version {Version}", Foreground = Look.MutedBrush, FontSize = 12 });
+        page.Children.Add(new TextBlock { Text = "AHS | Another Hitsound Software", FontSize = TextSize.Title, FontWeight = FontWeight.SemiBold });
+        page.Children.Add(new TextBlock { Text = $"Version {Version}", Foreground = Look.MutedBrush, FontSize = TextSize.Text });
         page.Children.Add(new TextBlock
         {
             Text = "MIT licence. The components below have their own; full texts are in THIRD-PARTY-NOTICES.md.",
-            FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
+            FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
         });
         var folder = studio.State.Paths.InstallDir;
         if (studio.State.Paths.IsDevelopment && HSAssist.Core.Platform.AppPaths.FindRepository(folder) is { } repo) folder = repo;
@@ -52,8 +52,8 @@ public static class AboutPage
         foreach (var (name, licence) in Components)
         {
             grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var n = new TextBlock { Text = name, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 16, 3) };
-            var l = new TextBlock { Text = licence, FontSize = 12, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, MaxWidth = 260, Margin = new Thickness(0, 3) };
+            var n = new TextBlock { Text = name, FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 16, 3) };
+            var l = new TextBlock { Text = licence, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, MaxWidth = 260, Margin = new Thickness(0, 3) };
             Grid.SetRow(n, row); Grid.SetRow(l, row); Grid.SetColumn(l, 1);
             grid.Children.Add(n); grid.Children.Add(l);
             row++;

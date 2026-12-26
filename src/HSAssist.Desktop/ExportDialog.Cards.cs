@@ -15,8 +15,8 @@ public sealed partial class ExportDialog
     private static Border Card(string title, string? note, params Control[] rows)
     {
         var head = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-        if (note is not null) { var n = new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }; DockPanel.SetDock(n, Dock.Right); head.Children.Add(n); }
-        head.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        if (note is not null) { var n = new TextBlock { Text = note, FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) }; DockPanel.SetDock(n, Dock.Right); head.Children.Add(n); }
+        head.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var body = new StackPanel { Spacing = 6, Children = { head } };
         foreach (var r in rows) body.Children.Add(r);
         return new Border { Background = Look.SurfaceBrush, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(14, 12), Child = body };
@@ -26,7 +26,7 @@ public sealed partial class ExportDialog
     private static Grid Option(string label, Control control)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("120,*"), MinHeight = 30 };
-        var name = new TextBlock { Text = label, FontSize = 12, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Text = label, FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
         grid.Children.Add(name);
         control.VerticalAlignment = VerticalAlignment.Center;
         control.HorizontalAlignment = HorizontalAlignment.Left;
@@ -35,7 +35,7 @@ public sealed partial class ExportDialog
         return grid;
     }
 
-    private static Button SmallButton(string text) => new() { Content = text, FontSize = 11, Padding = new Thickness(7, 2), MinHeight = 0, MinWidth = 0 };
+    private static Button SmallButton(string text) => new() { Content = text, Padding = new Thickness(7, 2), MinHeight = 0, MinWidth = 0 };
 
     private static StackPanel Row(params Control[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; foreach (var i in items) r.Children.Add(i); return r; }
 
@@ -43,7 +43,7 @@ public sealed partial class ExportDialog
 
     private Border MapsetCard(ProjectSession p, OsuEndpoints.OsuSettings s, string? mapset)
     {
-        var search = new TextBox { PlaceholderText = "Search mapsets (artist, title, id)", Width = 260, InnerLeftContent = new Border { Padding = new Thickness(8, 0, 0, 0), Child = Icons.Get("search", 13, Look.FaintBrush) } };
+        var search = new TextBox { PlaceholderText = "Search mapsets (artist, title, id)", Width = 260, InnerLeftContent = new Border { Padding = new Thickness(8, 0, 0, 0), Child = Icons.Get("search", 13, Look.MutedBrush) } };
         var mapsets = new ComboBox { MaxDropDownHeight = 420, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(8, 0, 0, 0) };
         var searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         int searches = 0;
@@ -137,12 +137,12 @@ public sealed partial class ExportDialog
             {
                 var more = SmallButton(whole ? "Show fewer" : $"Show all {ExportSummary.N(silent.Count)}");
                 more.Click += (_, _) => { if (!kept.Whole.Remove(d.FileName)) kept.Whole.Add(d.FileName); Build(); };
-                if (whole && silent.Count > MostClicks) times.Children.Add(Look.Dim($"and {ExportSummary.N(silent.Count - MostClicks)} more", 11));
+                if (whole && silent.Count > MostClicks) times.Children.Add(Look.Dim($"and {ExportSummary.N(silent.Count - MostClicks)} more"));
                 times.Children.Add(more);
             }
-            var name = new TextBlock { Text = d.Version, FontSize = 12, Foreground = Look.InkBrush, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 8, 0) };
+            var name = new TextBlock { Text = d.Version, Foreground = Look.InkBrush, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 3, 8, 0) };
             ToolTip.SetTip(name, d.Version);
-            var count = new TextBlock { Text = $"{ExportSummary.N(silent.Count)} of {ExportSummary.N(found.Clicks)}", FontSize = 12, Foreground = Look.MutedBrush, Margin = new Thickness(0, 3, 0, 0) };
+            var count = new TextBlock { Text = $"{ExportSummary.N(silent.Count)} of {ExportSummary.N(found.Clicks)}", FontSize = TextSize.Text, Foreground = Look.MutedBrush, Margin = new Thickness(0, 4, 0, 0) };
             Grid.SetColumn(count, 1);
             Grid.SetColumn(times, 2);
             rows.Add(new Grid { ColumnDefinitions = new("150,108,*"), Children = { name, count, times } });
@@ -171,14 +171,14 @@ public sealed partial class ExportDialog
             backupRows.Add(Row(show, new TextBlock
             {
                 Text = $"The backup {Path.GetFileName(folder)} can't be restored: its list is damaged or missing. While it is there, AHS cleans up no old samples and no older backups. Move the folder elsewhere if you don't need it.",
-                Foreground = Look.FlagBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+                Foreground = Look.FlagBrush, FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap,
             }));
         }
         foreach (var (folder, manifest) in backups)
         {
             var restore = new Button { Tag = ChangesMapset, Content = manifest.Restored ? "Restored" : "Restore", IsEnabled = !manifest.Restored };
             restore.Click += (_, _) => Restore(folder);
-            backupRows.Add(Row(restore, Look.Dim($"{manifest.Time.ToLocalTime():g} · {Path.GetFileName(manifest.MapsetFolder)} · {ExportSummary.N(manifest.Created.Count)} new, {ExportSummary.N(manifest.Replaced.Count)} replaced, {ExportSummary.N(manifest.Removed.Count)} removed", 11)));
+            backupRows.Add(Row(restore, Look.Dim($"{manifest.Time.ToLocalTime():g} · {Path.GetFileName(manifest.MapsetFolder)} · {ExportSummary.N(manifest.Created.Count)} new, {ExportSummary.N(manifest.Replaced.Count)} replaced, {ExportSummary.N(manifest.Removed.Count)} removed")));
         }
         return Card("Backups", null, [.. backupRows]);
     }

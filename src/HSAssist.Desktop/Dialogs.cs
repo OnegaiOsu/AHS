@@ -132,8 +132,8 @@ public static class Confirm
             Margin = new Thickness(18), Spacing = 10, Width = 400,
             Children =
             {
-                new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = text, FontSize = 12, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = title, FontSize = TextSize.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = text, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };
@@ -162,8 +162,8 @@ public static class Notice
             Margin = new Thickness(18), Spacing = 10, Width = 400,
             Children =
             {
-                new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                new TextBlock { Text = text, FontSize = 12, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = title, FontSize = TextSize.Title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = text, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { show, ok } },
             },
         };
@@ -195,8 +195,8 @@ public static class NewLaneDialog
                     Children =
                     {
                         new Border { Height = 3, Width = 40, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Color.FromRgb(colour.Red, colour.Green, colour.Blue)) },
-                        Look.Label(label, 13, FontWeight.SemiBold),
-                        Look.Dim(count == 0 ? "new" : $"{count} already", 11),
+                        Look.Label(label, FontWeight.SemiBold),
+                        Look.Dim(count == 0 ? "new" : $"{count} already"),
                     },
                 },
             };
@@ -214,7 +214,7 @@ public static class NewLaneDialog
             Margin = new Thickness(16), Spacing = 10,
             Children =
             {
-                Look.Label("New Sample lane: pick its sound", 15, FontWeight.SemiBold),
+                Look.Title("New Sample lane: pick its sound"),
                 grid,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { other, add } },
             },

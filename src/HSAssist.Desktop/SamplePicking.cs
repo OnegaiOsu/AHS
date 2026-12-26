@@ -34,7 +34,7 @@ internal static class SamplePicking
     {
         if (SampleFiles.Readable(path)) return true;
         studio.Say(!File.Exists(path) && SampleFiles.Is(path) ? $"{Path.GetFileName(path)} is not there any more."
-            : SampleFiles.Is(path) ? $"{Path.GetFileName(path)} cannot be read as a sound." : "Samples are WAV, OGG, MP3 or FLAC files.");
+            : SampleFiles.Is(path) ? $"{Path.GetFileName(path)} cannot be read as a sound." : "Samples are WAV, OGG, MP3 or FLAC files.", info: !SampleFiles.Is(path));
         return false;
     }
 }

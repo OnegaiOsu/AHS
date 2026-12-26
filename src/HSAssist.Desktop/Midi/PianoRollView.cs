@@ -65,7 +65,7 @@ public sealed class PianoRollView : DockPanel
         });
         var instrument = Chains.Read(p).Of(MidiStore.LaneOf(trackId)).Instrument;
         Control plays = instrument is null
-            ? new TextBlock { Text = "None (pick one in Plug-ins)", FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }
+            ? new TextBlock { Text = "No instrument", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, [ToolTip.TipProperty] = "Double-click an instrument in Plug-ins" }
             : Small(instrument.Name, $"{instrument.Name}: open its window", async () =>
             {
                 try { await Chains.OpenEditor(p, studio.Plugins, studio.Engine, MidiStore.LaneOf(trackId), instrument.Id); }
@@ -84,7 +84,7 @@ public sealed class PianoRollView : DockPanel
         }
 
         var roll = Roll = new PianoRoll(studio, store, editing, trackId, clip.Id, timeline);
-        Readout = new TextBlock { FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(12, 0) };
+        Readout = new TextBlock { FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(12, 0) };
         void Say(string text) => Readout.Text = text;
         roll.Pointed += Say;
         MidiClip Now() => roll.Edited ?? clip;
@@ -115,7 +115,7 @@ public sealed class PianoRollView : DockPanel
         NumberField Length(string label, double value, string tip) => new(label, value, beat, 1024, 1, beat, InBars, $"{tip} (drag, wheel or type; Shift: a beat)") { Plain = v => Math.Round(v, 2).ToString("0.##", CultureInfo.InvariantCulture) };
         double Whole(MidiClip x) => BarsOf(p.Grid, x.Start, x.Length);
         var length = Length("Clip length", Whole(clip), "Length in bars");
-        var loopOn = new ToggleButton { Content = "Loop", IsChecked = clip.Loop > 0, Height = Line, MinHeight = 0, Padding = new Thickness(0), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+        var loopOn = new ToggleButton { Content = "Loop", IsChecked = clip.Loop > 0, Height = Line, MinHeight = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
         ToolTip.SetTip(loopOn, "Repeat the clip's first bars over its length");
         var loop = Length("Loop length", clip.Loop > 0 ? BarsOf(p.Grid, clip.Start, clip.Loop) : Whole(clip), "Loop length in bars");
         void SetLength(double bars, bool done) => roll.ChangeClip(was => was with { Length = SecondsOf(p.Grid, was.Start, bars) }, done);
@@ -127,7 +127,7 @@ public sealed class PianoRollView : DockPanel
         loopOn.Click += (_, _) => roll.ChangeClip(was => was with { Loop = was.Loop > 0 ? 0 : was.Length }, done: true);
 
         // ---- Notes ----
-        var count = new TextBlock { FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center };
+        var count = new TextBlock { FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
         var velocity = new NumberField("Velocity", 100, 1, 127, 1, 1, v => $"{Math.Round(v)}", "Velocity of the selected notes, or with none selected of the next note (drag, wheel or type)") { Bar = true };
         double? from = null;
         void SetVelocity(double v, bool done)
@@ -142,6 +142,7 @@ public sealed class PianoRollView : DockPanel
         velocity.Committed += v => SetVelocity(v, true);
         var pitch = new Control[] { Small("−12", "Down an octave (Shift+Down)", () => roll.Transpose(-12)), Small("−1", "Down a semitone (Down)", () => roll.Transpose(-1)),
                                     Small("+1", "Up a semitone (Up)", () => roll.Transpose(1)), Small("+12", "Up an octave (Shift+Up)", () => roll.Transpose(12)) };
+        foreach (var b in pitch) ((Button)b).Padding = default;       // four of them share the line
         var quantise = Small("Quantise", "Start the notes on the grid (Ctrl+U): the selected ones, or all", roll.Quantise);
         var legato = Small("Legato", "Hold each note until the next: the selected ones, or all", roll.Legato);
 
@@ -274,9 +275,9 @@ public sealed class PianoRollView : DockPanel
 
     private static StackPanel Section(string title, Control? right, params Control[] lines)
     {
-        var heading = new DockPanel { Height = 16, Margin = new Thickness(0, 0, 0, 1) };
+        var heading = new DockPanel { Height = 18, Margin = new Thickness(0, 0, 0, 1) };
         if (right is not null) { DockPanel.SetDock(right, Dock.Right); heading.Children.Add(right); }
-        heading.Children.Add(new TextBlock { Text = title, FontSize = 11, FontWeight = FontWeight.SemiBold, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
+        heading.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         var section = new StackPanel { Spacing = 4, Margin = new Thickness(10, 5, 10, 3), Children = { heading } };
         section.Children.AddRange(lines);
         return section;
@@ -286,7 +287,7 @@ public sealed class PianoRollView : DockPanel
     private static Grid Field(string? label, params Control[] controls)
     {
         var line = new Grid { Height = Line, ColumnSpacing = 4, ColumnDefinitions = [new ColumnDefinition(LabelWidth, GridUnitType.Pixel)] };
-        if (label is not null) line.Children.Add(new TextBlock { Text = label, FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
+        if (label is not null) line.Children.Add(new TextBlock { Text = label, FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
         foreach (var c in controls)
         {
             line.ColumnDefinitions.Add(new ColumnDefinition(1, GridUnitType.Star));
@@ -299,7 +300,7 @@ public sealed class PianoRollView : DockPanel
     private static Button Small(object content, string tip, Action click)
     {
         if (content is string text) content = new TextBlock { Text = text, TextTrimming = TextTrimming.CharacterEllipsis };
-        var b = new Button { Content = content, Height = Line, MinHeight = 0, MinWidth = 0, Padding = new Thickness(4, 0), FontSize = 11, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+        var b = new Button { Content = content, Height = Line, MinHeight = 0, MinWidth = 0, Padding = new Thickness(4, 0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
         ToolTip.SetTip(b, tip);
         b.Click += (_, _) => click();
         return b;

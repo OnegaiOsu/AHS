@@ -15,11 +15,11 @@ public static class UpdatesPage
     public static Control Build(Studio studio, CheckBox atStart)
     {
         var updater = studio.Updates;
-        var state = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+        var state = new TextBlock { FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
         var button = new Button { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, Height = 6 };
-        var detail = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap };
-        var notes = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Look.MutedBrush };
+        var detail = new TextBlock { FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap };
+        var notes = new TextBlock { FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap, Foreground = Look.MutedBrush };
         var release = new Button { Content = "Release page", HorizontalAlignment = HorizontalAlignment.Left };
 
         void Show()
@@ -48,7 +48,7 @@ public static class UpdatesPage
             bar.Value = updater.Progress is { PackSize: > 0 } p ? (double)p.TotalBytes / p.PackSize : 0;
             detail.Text = updater.Error ?? (updater.State == Updater.Step.Downloading && updater.Progress is { } now ? ComponentsPage.Describe(now)
                 : updater.State == Updater.Step.Ready ? "AHS closes, updates and opens again. Projects, settings and components stay." : null);
-            detail.Foreground = updater.Error is null ? Look.FaintBrush : Look.ErrorBrush;
+            detail.Foreground = updater.Error is null ? Look.MutedBrush : Look.ErrorBrush;
             detail.IsVisible = detail.Text is not null;
             notes.Text = u?.Notes;
             notes.IsVisible = !string.IsNullOrEmpty(u?.Notes);
@@ -75,7 +75,7 @@ public static class UpdatesPage
         head.Children.Add(button);
         head.Children.Add(state);
         var page = new StackPanel { Spacing = 12, Margin = new Thickness(20, 16, 20, 16) };
-        page.Children.Add(new TextBlock { Text = "Updates", FontSize = 15, FontWeight = FontWeight.SemiBold });
+        page.Children.Add(new TextBlock { Text = "Updates", FontSize = TextSize.Title, FontWeight = FontWeight.SemiBold });
         page.Children.Add(ComponentsPage.Frame(head, bar, detail));
         page.Children.Add(atStart);
         page.Children.Add(release);

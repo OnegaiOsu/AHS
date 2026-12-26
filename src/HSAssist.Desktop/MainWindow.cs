@@ -398,7 +398,7 @@ public sealed class MainWindow : Window
 
     private async void ExportMp3()
     {
-        if (_studio.Project is null) { _status.Say("No project is open."); return; }
+        if (_studio.Project is null) { _status.Say("No project is open.", info: true); return; }
         var mix = _studio.Mix();
         var done = await _studio.RunJob("Exporting the MP3", (progress, cancel) =>
         {
@@ -542,12 +542,12 @@ public sealed class TransportBar : Border
     /// <summary>Room kept at the bar's right for the window's minimise, maximise and close buttons.</summary>
     public const double CaptionButtons = 140;
     private readonly Button _play = new() { Content = Icons.Get("play", 14), Classes = { "primary" }, MinWidth = 36, Padding = new Thickness(8, 0) };
-    private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = 14, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _clock = new() { FontFamily = Look.Mono, FontSize = 12, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _tempo = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _meter = new() { FontFamily = Look.Mono, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _position = new() { FontFamily = Look.Mono, FontSize = TextSize.Title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _clock = new() { FontFamily = Look.Mono, FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _tempo = new() { FontFamily = Look.Mono, FontSize = TextSize.Text, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _meter = new() { FontFamily = Look.Mono, FontSize = TextSize.Text, VerticalAlignment = VerticalAlignment.Center };
     /// <summary>How fast the song plays: lit while it is slowed down.</summary>
-    private readonly Button _speed = new() { FontFamily = Look.Mono, FontSize = 12, Padding = new Thickness(6, 0), MinWidth = 50, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
+    private readonly Button _speed = new() { FontFamily = Look.Mono, Padding = new Thickness(6, 0), MinWidth = 50, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly Avalonia.Controls.Primitives.ToggleButton _loop = Tool("loop", "solid"), _follow = Tool("follow", on: true), _draw = Tool("draw"), _click = Tool("metronome"),
         _countIn = Tool("count-in"), _waves = Tool("waveform", on: true), _rec = Tool("record", "rec"), _recQuantise = Tool("quantise");
 
@@ -560,7 +560,7 @@ public sealed class TransportBar : Border
     }
     /// <summary>The master volume (Main's volume box, kept with the project), as a lane's box.</summary>
     private readonly ContentControl _masterBox = new() { VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _masterLabel = Look.Dim("Global", 11), _bpmLabel = Look.Dim("BPM", 11);
+    private readonly TextBlock _masterLabel = Look.Dim("Global"), _bpmLabel = Look.Dim("BPM");
     private readonly Button _export;
     private readonly Control _exportLabel;
     private readonly TransportLayout _layout = new();
@@ -585,7 +585,7 @@ public sealed class TransportBar : Border
         // Its empty space moves the window (double-click: maximise); the controls in it stay controls.
         Avalonia.Controls.Chrome.WindowDecorationProperties.SetElementRole(this, Avalonia.Input.WindowDecorationsElementRole.TitleBar);
         // Live's menu bar, in the bar's left corner (it costs no row of its own).
-        var home = new Menu { ItemsSource = menus, VerticalAlignment = VerticalAlignment.Center, Height = ControlHeight, FontSize = 12 };
+        var home = new Menu { ItemsSource = menus, VerticalAlignment = VerticalAlignment.Center, Height = ControlHeight };
         home.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<Menu>().Child().OfType<MenuItem>())
         {
             Setters = { new Avalonia.Styling.Setter(MenuItem.PaddingProperty, new Thickness(8, 2)), new Avalonia.Styling.Setter(MenuItem.HeightProperty, ControlHeight) },
@@ -866,29 +866,29 @@ public sealed class TransportBar : Border
     }
 }
 
-/// <summary>Messages (errors stay until the next one), the output and the GPU.</summary>
+/// <summary>Messages (what failed is red and stays until the next one), the output and the GPU.</summary>
 public sealed class StatusBar : Border
 {
-    /// <summary>The bar's height (its text, 11 to 12 pt, and the padding).</summary>
+    /// <summary>The bar's height: its text or a button, and the padding.</summary>
     public const double BarHeight = 26;
-    private readonly TextBlock _message = new() { FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _right = Look.Dim("", 11);
-    private readonly Button _budget = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
+    private readonly TextBlock _message = new() { FontSize = TextSize.Text, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _right = Look.Dim("");
+    private readonly Button _budget = new() { FontSize = TextSize.Text, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
     /// <summary>A newer release: its version (hidden until there is one).</summary>
-    private readonly Button _update = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
+    private readonly Button _update = new() { Padding = new Thickness(8, 0), Margin = new Thickness(8, 0), IsVisible = false };
     /// <summary>The newer release was clicked: open Settings > Updates.</summary>
     public event Action? UpdateClicked;
     /// <summary>The component being downloaded (hidden while there is none), and that it was clicked: open Settings > Components.</summary>
-    private readonly Button _download = new() { FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
+    private readonly Button _download = new() { FontSize = TextSize.Text, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false, Background = Brushes.Transparent };
     public event Action? DownloadClicked;
     /// <summary>The export count was clicked: open the export.</summary>
     public event Action? ExportClicked;
-    private readonly Button _reveal = new() { Content = "Show in folder", FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(8, 0), IsVisible = false };
+    private readonly Button _reveal = new() { Content = "Show in folder", Padding = new Thickness(8, 0), Margin = new Thickness(8, 0), IsVisible = false };
     // An export or bounce running: its name, a bar, and Cancel.
     private readonly StackPanel _job = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _jobText = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _jobText = new() { FontSize = TextSize.Text, VerticalAlignment = VerticalAlignment.Center };
     private readonly ProgressBar _jobBar = new() { Width = 160, Height = 6, MinHeight = 6, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _jobCancel = new() { Content = "Cancel", FontSize = 11, Padding = new Thickness(8, 1) };
+    private readonly Button _jobCancel = new() { Content = "Cancel", Padding = new Thickness(8, 0) };
     public event Action? CancelClicked;
     /// <summary>A plug-in that takes long, with a way not to wait for it.</summary>
     public SlowNotice Slow { get; } = new() { Margin = new Thickness(8, 0) };
@@ -1002,7 +1002,7 @@ public sealed class StatusBar : Border
         _message.Text = text;
         ToolTip.SetTip(_message, text);         // it is cut off where the bar ends
         _message.Foreground = info ? Look.MutedBrush : Look.ErrorBrush;
-        _infoUntil = info ? DateTime.UtcNow.AddSeconds(8) : DateTime.MaxValue;
+        _infoUntil = info ? DateTime.UtcNow.AddSeconds(Math.Max(8, text.Length / 12)) : DateTime.MaxValue;       // the time to read it
     }
 
     /// <summary>The engine's error as it was last shown: it stays in its status for a while, but what is said after it stays on the bar.</summary>
@@ -1025,7 +1025,7 @@ public sealed class ProcessingView : Border
         Padding = new Thickness(40);
         var list = new StackPanel { Spacing = 10, Width = 520, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         Child = list;
-        var title = Look.Label($"Opening {Path.GetFileName(job.AudioPath)}", 18, FontWeight.SemiBold);
+        var title = Look.Title($"Opening {Path.GetFileName(job.AudioPath)}");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
         void Update()
         {
@@ -1034,7 +1034,7 @@ public sealed class ProcessingView : Border
             foreach (var stage in job.Stages)
             {
                 var row = new DockPanel();
-                var detail = Look.Dim(stage.Done ? $"{stage.Seconds:0.0} s{(stage.Detail is { } d ? " · " + d : "")}" : stage.Detail ?? "", 11);
+                var detail = Look.Dim(stage.Done ? $"{stage.Seconds:0.0} s{(stage.Detail is { } d ? " · " + d : "")}" : stage.Detail ?? "");
                 DockPanel.SetDock(detail, Dock.Right);
                 row.Children.Add(detail);
                 row.Children.Add(Look.Label(stage.Name));

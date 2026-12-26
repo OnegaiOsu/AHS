@@ -61,7 +61,7 @@ public sealed partial class ExportDialog
             SelectedIndex = Math.Max(0, Array.FindIndex(qualities, q => Math.Abs(q - f.OggQuality) < 0.05)), IsVisible = f.Kind == "ogg",
         };
         ToolTip.SetTip(quality, "Vorbis quality (stereo at 44.1 kHz; mono takes less)");
-        var centres = new TextBlock { FontSize = 11, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap };
+        var centres = new TextBlock { FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap };
         var monoRow = Option("", centres);
         SampleFormat Picked()
         {
@@ -161,7 +161,7 @@ public sealed partial class ExportDialog
         if (file is null) return pick;
         var remove = new Button { Content = "Remove" };
         remove.Click += (_, _) => Update(OsuEndpoints.WithHitnormal(P, Settings, null));
-        if (!there) return Row(pick, remove, new TextBlock { Text = "not there any more: the skin's plays", FontSize = 11, Foreground = Look.FlagBrush, VerticalAlignment = VerticalAlignment.Center });
+        if (!there) return Row(pick, remove, new TextBlock { Text = "not there any more: the skin's plays", FontSize = TextSize.Text, Foreground = Look.FlagBrush, VerticalAlignment = VerticalAlignment.Center });
         var play = new Button { Content = "Play" };
         play.Click += (_, _) => _studio.Preview(file, gainDb: 20 * Math.Log10(Settings.Hitnormal.Level));
         var level = new NumberField("Volume of the default hitnormal", s.Hitnormal.Level * 100, 1, 100, 5, 1, v => $"{v:0} %", "Volume, against the loudest sound at that moment (drag, wheel or type)")

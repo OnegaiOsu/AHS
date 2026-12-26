@@ -395,12 +395,12 @@ public static class OsuEndpoints
         var groups = TrackGroups.Load(p);
         var all = new List<LanePlaced>();
         if (mutes is { Soloed: true })
-            notes.Add(new("solo-ignored", "A track is soloed: solo is only for listening, so every track that is switched on is exported."));
+            notes.Add(new("solo-ignored", "A track is soloed: solo is only for listening, so every track that is switched on is exported.", Note: true));
         foreach (var lane in p.Hits.Where(h => !h.Silent).GroupBy(h => h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
             if (mutes?.Muted.Contains(lane.Key, StringComparer.OrdinalIgnoreCase) == true)
             {
-                notes.Add(new("lane-muted", $"{TrackNames.Of(p, lane.Key)} is switched off, so its {lane.Count()} hits are not exported."));
+                notes.Add(new("lane-muted", $"{TrackNames.Of(p, lane.Key)} is switched off, so its {lane.Count()} hits are not exported.", Note: true));
                 continue;
             }
             var slot = SlotOf(p, settings, lane.Key);
@@ -545,7 +545,7 @@ public static class OsuEndpoints
             if (played.Count == 0) continue;
             if (track.Muted && !everything || mutes?.Muted.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) == true)
             {
-                notes.Add(new("lane-muted", $"{track.Name} is switched off, so its {played.Count} notes are not exported."));
+                notes.Add(new("lane-muted", $"{track.Name} is switched off, so its {played.Count} notes are not exported.", Note: true));
                 continue;
             }
             if (chain.Instrument is not { Bypass: false } instrument || !LaneChain.Installed(instrument))

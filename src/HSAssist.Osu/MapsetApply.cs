@@ -121,8 +121,10 @@ public sealed record DifficultyPlan(
 /// <param name="Source">The staged file that is copied in (null for a removal).</param>
 public sealed record PlannedFile(string Name, string Action, string Kind, string? Source);
 
-/// <summary>A warning shown before writing. Code names the feature it comes from (H1 to H5, F1, F2).</summary>
-public sealed record ApplyWarning(string Code, string Text);
+/// <summary>A warning shown before writing.</summary>
+/// <param name="Code">Names the feature it comes from (H1 to H7, F1, F2).</param>
+/// <param name="Note">It costs the user nothing: no sound is lost, late or changed, and nothing stays unwritten.</param>
+public sealed record ApplyWarning(string Code, string Text, bool Note = false);
 
 /// <summary>Everything a write would do, worked out on copies. Nothing in the mapset has changed yet.</summary>
 public sealed record ApplyPlan(
@@ -628,12 +630,12 @@ public static class MapsetApply
 
     private static List<ApplyWarning> Warn(ApplyOptions options, StandardExportResult export,
         ExportCheckResult check, IReadOnlyList<DifficultyPlan> difficulties, IReadOnlyList<PlannedFile> files,
-        List<string> tickWarnings, bool previewTaken)
+        List<string> slideNotes, bool previewTaken)
     {
         var warnings = new List<ApplyWarning>();
 
-        foreach (string w in export.Warnings.Concat(tickWarnings))
-            warnings.Add(new("H2", w));
+        foreach (string w in export.Warnings) warnings.Add(new("H2", w));
+        foreach (string w in slideNotes) warnings.Add(new("H7", w, Note: true));
         // The written files, read back as osu! will.
         warnings.AddRange(files.Where(f => f.Source is not null && f.Action != "remove"
                      && (f.Kind is "sample" or "tick sample" || f.Kind == "preview" && f.Name.StartsWith(PreviewExport.SamplePrefix, StringComparison.OrdinalIgnoreCase)))
@@ -644,27 +646,27 @@ public static class MapsetApply
             warnings.Add(new("F3", $"The mapset has its own difficulty called {PreviewExport.DefaultDifficultyName}, so the preview is not written. Rename yours to get one"));
 
         if (export.Quiet > 0)
-            warnings.Add(new("H3", $"{export.Quiet} {(export.Quiet == 1 ? "hit is" : "hits are")} set under {OsuVolume.Floor * 100:0} %, osu!'s quietest volume line, so {(export.Quiet == 1 ? "its file is" : "their files are")} made quieter. The ranking criteria want every hitsound to be audible"));
+            warnings.Add(new("H3", $"{export.Quiet} {(export.Quiet == 1 ? "hit is" : "hits are")} set under {OsuVolume.Floor * 100:0} %, osu!'s quietest volume line, so {(export.Quiet == 1 ? "its file is" : "their files are")} made quieter. The ranking criteria want every hitsound to be audible", Note: true));
 
         foreach (var d in difficulties)
         {
             if (d.Error is not null) { warnings.Add(new("F1", $"{d.FileName}: {d.Error}")); continue; }
-            foreach (string note in d.Notes) warnings.Add(new("F1", $"{d.Version}: {note}"));
+            foreach (string note in d.Notes) warnings.Add(new("F1", $"{d.Version}: {note}", Note: true));
             if (!d.TimingSafe)
                 warnings.Add(new("F2", $"{d.Version}: red lines or slider velocity would change, so this difficulty will not be written"));
             if (d.ObjectsWithOwnHitsoundsChanged > 0)
                 warnings.Add(new("H4", $"{d.Version}: {d.ObjectsWithOwnHitsoundsChanged} objects that already had hitsounds change, " +
-                                       $"{d.ObjectsCleared} of them lose all their own hitsounds"));
+                                       $"{d.ObjectsCleared} of them lose all their own hitsounds", Note: d.ObjectsCleared == 0));
             if (d.Dropped > 0)
                 warnings.Add(new("E7", $"{d.Version}: {d.Dropped} of {d.SourceHits} hitsound moments land on no object{(options.HitsOnNoObject ? " or slider tick" : "")} and are dropped"));
         }
 
         foreach (var d in difficulties.Where(d => d.SynthClicks.Count > 0))
             warnings.Add(new("H6", $"{d.Version}: {d.SynthClicks.Count} of {d.Clicks.Count} clicks have only a synth on them. The ranking criteria want a sound of its own on every click, "
-                + $"apart from the song's notes: {(options.DefaultHitnormal is null ? "pick a default hitnormal in Options and" : "in Options,")} tick \"Also quietly under clicks with only a synth\""));
+                + $"apart from the song's notes: {(options.DefaultHitnormal is null ? "pick a default hitnormal in Options and" : "in Options,")} tick \"Also quietly under clicks with only a synth\"", Note: true));
 
         if (check.MaxIndex >= 90)
-            warnings.Add(new("H5", $"Custom indices reach {check.MaxIndex}; Mapping Tools starts slider tick and slide samples at 100"));
+            warnings.Add(new("H5", $"Custom indices reach {check.MaxIndex}; Mapping Tools starts slider tick and slide samples at 100", Note: true));
         return warnings;
     }
 

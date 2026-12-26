@@ -280,7 +280,7 @@ public sealed class ExportDialogTests
         Mapset(d);
         d.Project.AddHits("kick", [.. Enumerable.Range(0, 1500).Select(i => 0.01 + i * 0.04)]);
         var (plan, _) = OsuEndpoints.DryRun(d.Project, d.Studio.Plugins, new Progress<double>(), CancellationToken.None, d.Studio.Mutes);
-        var summary = ExportSummary.Of(plan) with { Files = 1234, Warnings = [.. Enumerable.Range(1, 1500).Select(i => $"warning {i}")] };
+        var summary = ExportSummary.Of(plan) with { Files = 1234, Warnings = [.. Enumerable.Range(1, 1500).Select(i => new ApplyWarning("H2", $"warning {i}"))] };
         d.Studio.DryRuns[d.Project.OutDir] = new KeptDryRun(plan, summary, KeptDryRun.StateOf(d.Studio, d.Project));
         var h = Open(d);
         Assert.NotNull(Button(h, "Write 1,234 files into the mapset"));

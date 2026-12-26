@@ -19,7 +19,7 @@ public sealed class GridBar : StackPanel
     private static string StepName(int division, bool triplets) => division == 0 ? "Auto" : GridNames.PerBeat(GridNames.Steps(division, triplets));
     private readonly Editing _editing;
     private readonly ComboBox _size = new() { Classes = { "compact" }, Height = 22, Width = 78, ItemsSource = Straight };
-    private readonly ToggleButton _triplet = new() { Content = "T", Padding = new Thickness(7, 0), VerticalContentAlignment = VerticalAlignment.Center, Height = 22, MinHeight = 0, FontSize = 11 };
+    private readonly ToggleButton _triplet = new() { Content = "T", Padding = new Thickness(7, 0), VerticalContentAlignment = VerticalAlignment.Center, Height = 22, MinHeight = 0 };
     private readonly ToggleButton _snap = new() { Content = Icons.Get("snap", 13), Padding = new Thickness(6, 0), Height = 22, MinHeight = 0 };
     private bool _showing;
 
@@ -29,7 +29,7 @@ public sealed class GridBar : StackPanel
         Orientation = Orientation.Horizontal;
         Spacing = 3;
         VerticalAlignment = VerticalAlignment.Center;
-        Children.Add(new TextBlock { Text = "Grid", FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
+        Children.Add(new TextBlock { Text = "Grid", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
         Children.Add(_size);
         Children.Add(_triplet);
         Children.Add(_snap);

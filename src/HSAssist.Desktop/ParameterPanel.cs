@@ -28,8 +28,8 @@ public sealed class ParameterPanel : DockPanel
     private readonly Func<double> _room;
     private readonly TextBox _search;
     private readonly ToggleButton _all;
-    private readonly TextBlock _count = Look.Dim("", Drawn.Small);
-    private readonly TextBlock _note = new() { FontSize = Drawn.Small, Foreground = Look.MutedBrush, Margin = new Thickness(6, 8), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _count = Look.Dim("");
+    private readonly TextBlock _note = new() { FontSize = TextSize.Text, Foreground = Look.MutedBrush, Margin = new Thickness(6, 8), TextWrapping = TextWrapping.Wrap };
     private readonly ScrollViewer _scroll;
 
     internal ParameterRows Rows { get; }
@@ -40,7 +40,7 @@ public sealed class ParameterPanel : DockPanel
         (_studio, _lane, _device, _timeline, _room) = (studio, lane, device, timeline, room);
         _shelf = studio.Parameters.Of(lane, device.Id);
         _search = new TextBox { Classes = { "compact", "quiet" }, Height = 20, Width = 150, PlaceholderText = "Search parameters", Text = _shelf.Search };
-        _all = new ToggleButton { Content = "Show all", FontSize = Drawn.Small, Height = 20, MinHeight = 0, Padding = new Thickness(8, 0), IsChecked = _shelf.All };
+        _all = new ToggleButton { Content = "Show all", Height = 20, MinHeight = 0, Padding = new Thickness(8, 0), IsChecked = _shelf.All };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 0, 4), Children = { _search, _all, _count } };
         SetDock(head, Dock.Top);
         Children.Add(head);
@@ -163,8 +163,8 @@ public sealed class ParameterPanel : DockPanel
 /// </summary>
 internal sealed class ParameterRows(ParameterPanel panel) : Control
 {
-    public const double RowHeight = 21, ColumnWidth = 292, BarWidth = 14;
-    private const double NameAt = 16, NameWidth = 122, SliderAt = 144, SliderWidth = 62, ValueAt = 212, ValueWidth = 56, ButtonAt = 270;
+    public const double RowHeight = 21, ColumnWidth = 316, BarWidth = 14;
+    private const double NameAt = 16, NameWidth = 142, SliderAt = 164, SliderWidth = 62, ValueAt = 232, ValueWidth = 60, ButtonAt = 294;
 
     private IReadOnlyList<ParameterInfo> _items = [];
     private Dictionary<uint, double> _playing = [];
@@ -219,7 +219,7 @@ internal sealed class ParameterRows(ParameterPanel panel) : Control
             context.FillRectangle(Look.InkBrush, new Rect(row.X + SliderAt + at - 1, y - 4.5, 2, 9));
             // The plug-in's own text; while it moves, where it is.
             string text = dragged && _drag!.Value.Moved || follows ? $"{value * 100:0} %" : ValueText(x);
-            Drawn.Text(context, text, new Rect(row.X + ValueAt, row.Y, ValueWidth, row.Height), Look.MutedBrush);
+            Drawn.Text(context, text, new Rect(row.X + ValueAt, row.Y, ValueWidth, row.Height), Look.MutedBrush, TextSize.Text);
             if (i == _hot && panel.CanShow(x)) Drawn.Icon(context, "automation", new Point(row.X + ButtonAt, row.Y + (row.Height - 13) / 2), 13, Look.InkBrush);
         }
     }

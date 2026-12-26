@@ -77,7 +77,7 @@ public sealed class TimingBar : Border
         var row = new DockPanel();
         DockPanel.SetDock(buttons, Dock.Right);
         row.Children.Add(buttons);
-        row.Children.Add(new TextBlock { Text = Text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Look.FlagBrush, [ToolTip.TipProperty] = Text });
+        row.Children.Add(new TextBlock { Text = Text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = Text });
         Child = row;
     }
 }

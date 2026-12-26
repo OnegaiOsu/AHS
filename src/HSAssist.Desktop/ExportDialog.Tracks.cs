@@ -36,11 +36,11 @@ public sealed partial class ExportDialog
     };
 
     /// <summary>A muted count or range in a fixed column, so the rows' controls line up.</summary>
-    private static TextBlock Column(string text) => new() { Text = text, FontSize = 12, Foreground = Look.MutedBrush, Width = 76, VerticalAlignment = VerticalAlignment.Center };
+    private static TextBlock Column(string text) => new() { Text = text, FontSize = TextSize.Text, Foreground = Look.MutedBrush, Width = 76, VerticalAlignment = VerticalAlignment.Center };
 
     private Border TracksCard(ProjectSession p, OsuEndpoints.OsuSettings s)
     {
-        static TextBlock Header(string text) => new() { Text = text, FontSize = 11, Foreground = Look.FaintBrush };
+        static TextBlock Header(string text) => new() { Text = text, FontSize = TextSize.Text, Foreground = Look.MutedBrush };
         string[] keys = [.. p.Lanes.Select(l => l.Id), .. MidiTracks.Read(p).Tracks.Select(m => m.Lane)];
         _picked.IntersectWith(keys);
         _lengths.Clear();
@@ -104,10 +104,11 @@ public sealed partial class ExportDialog
             var (set, sound) = Slot(lane.Id, slot);
             int hits = p.Hits.Count(h => !h.Silent && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase));
             string sample = string.Join(", ", p.LaneSamples(lane.Id).Files.Select(Path.GetFileName));
-            if (_studio.Mutes.Muted.Contains(lane.Id)) sample = "muted (skipped)";
+            bool muted = _studio.Mutes.Muted.Contains(lane.Id);
+            if (muted) sample = "muted (skipped)";
             var sk = Timeline.Paints.Of(lane);
             laneRows.Add(Pick(lane.Id, TableRow(Named(TrackNames.Of(lane), Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{ExportSummary.N(hits)}"), set, sound, Length(lane.Id),
-                                  new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = 11, Foreground = sample.Length == 0 ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis })));
+                                  new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = TextSize.Text, Foreground = muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = sample })));
         }
 
         // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
@@ -116,9 +117,10 @@ public sealed partial class ExportDialog
             var slot = OsuEndpoints.SlotFor(p, s, track.Lane);
             var (set, sound) = Slot(track.Lane, slot);
             var instrument = Chains.Read(p).Of(track.Lane).Instrument;
-            string what = track.Muted || _studio.Mutes.Muted.Contains(track.Lane) ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
+            bool muted = track.Muted || _studio.Mutes.Muted.Contains(track.Lane);
+            string what = muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
             laneRows.Add(Pick(track.Lane, TableRow(Named(track.Name, Look.MidiDefault), Column($"{ExportSummary.N(MidiTracks.Played(track).Count)} notes"), set, sound, Length(track.Lane),
-                                  new TextBlock { Text = what, FontSize = 11, Foreground = instrument is null || track.Muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis })));
+                                  new TextBlock { Text = what, FontSize = TextSize.Text, Foreground = muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = what })));
         }
         ShowPicked();
         return Card("Tracks", "Hits at one moment are mixed into one file. Higher tracks pick the sample set.", [.. laneRows]);

@@ -52,7 +52,7 @@ public sealed class FirstStart : Window
             foreach (var (pack, box) in boxes)
             {
                 list.Children.Add(box);
-                list.Children.Add(new TextBlock { Text = pack.Description, FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(28, 0, 0, 6) });
+                list.Children.Add(new TextBlock { Text = pack.Description, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(28, 0, 0, 6) });
             }
             // The models run on the GPU pack.
             if (boxes.Find(b => b.Pack.Kind == PackInfo.Gpu).Box is { } gpu)
@@ -83,7 +83,7 @@ public sealed class FirstStart : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { skip, done } };
         DockPanel.SetDock(buttons, Dock.Right);
         foot.Children.Add(buttons);
-        foot.Children.Add(new TextBlock { Text = "All of this is in Settings too.", FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center });
+        foot.Children.Add(new TextBlock { Text = "All of this is in Settings too.", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
         page.Children.Add(foot);
         Content = page;
     }

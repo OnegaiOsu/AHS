@@ -202,7 +202,7 @@ public sealed class MapsetApplyTests : IDisposable
         string said = Assert.Single(plan.Warnings, w => w.Code == "H6").Text;
         Assert.StartsWith("Normal: 2 of 6 clicks have only a synth on them. The ranking criteria want", said);
         Assert.Contains("pick a default hitnormal", said);
-        Assert.Contains(said, ExportSummary.Of(plan).Warnings);
+        Assert.Contains(said, ExportSummary.Of(plan).Warnings.Select(w => w.Text));
 
         plan = MapsetApply.Plan(layers, options with { DefaultHitnormal = new(_clap) });
         Assert.DoesNotContain("pick a", Assert.Single(plan.Warnings, w => w.Code == "H6").Text);
@@ -216,7 +216,7 @@ public sealed class MapsetApplyTests : IDisposable
     public void Hits_under_osus_quietest_line_are_said_to_be_hardly_heard()
     {
         List<string> Quiet(params double[] volumes) => [.. MapsetApply.Plan([.. volumes.Select((v, i) => new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000 + 500 * i]) { Volume = v })], Options())
-            .Warnings.Where(w => w.Code == "H3").Select(w => w.Text)];
+            .Warnings.Where(w => w is { Code: "H3", Note: true }).Select(w => w.Text)];
         Assert.Empty(Quiet(1, 0.08));
         Assert.StartsWith("1 hit is set under 8 %, osu!'s quietest volume line, so its file is made quieter.", Assert.Single(Quiet(1, 0.05)));
         Assert.StartsWith("2 hits are set under 8 %", Assert.Single(Quiet(0.02, 0.05, 0.3)));
@@ -335,9 +335,10 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.Equal(["Normal: 1 of 4 hits land on no object and are dropped", "Old: 1 of 4 hits land on no object and are dropped"], found.DroppedLines);
         Assert.True(found.Bytes > 0);
         Assert.Contains("2 replaced", found.FilesText);
+        Assert.Equal(("6 hits on objects", "6 hits on objects  ·  2 dropped"), (found.LandedText, found.HitsText));
         // The other warnings keep their text, without codes, and dropped hits are not said twice.
         Assert.Equal(plan.Warnings.Count - 2, found.Warnings.Count);
-        Assert.DoesNotContain(found.Warnings, w => w.Contains("land on no object") || System.Text.RegularExpressions.Regex.IsMatch(w, "^[EFH][0-9]: "));
+        Assert.DoesNotContain(found.Warnings, w => w.Text.Contains("land on no object") || System.Text.RegularExpressions.Regex.IsMatch(w.Text, "^[EFH][0-9]: "));
         // The slider has no tick there, so it changes nothing to ask for ticks.
         Assert.Equal(2, ExportSummary.Of(MapsetApply.Plan(Layers(), Options() with { HitsOnNoObject = true })).Dropped);
     }
@@ -403,6 +404,19 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.Equal(1, normal.ObjectsWithOwnHitsoundsChanged);
         Assert.Equal(1, normal.ObjectsCleared);
         Assert.Contains(plan.Warnings, w => w.Code == "H4");
+    }
+
+    [Fact]
+    public void What_costs_something_is_listed_before_what_is_only_good_to_know()
+    {
+        // An old map's missing line is written as osu! read it; an object that loses its own whistle has lost it.
+        var plan = MapsetApply.Plan(Layers(), Options(CopyMode.OverwriteEverything));
+        Assert.True(Assert.Single(plan.Warnings, w => w.Text.Contains("ApproachRate")).Note);
+        Assert.Contains(plan.Warnings, w => w is { Code: "H4", Note: false });
+        var said = ExportSummary.Of(plan).Warnings;
+        Assert.Equal([.. said.Where(w => !w.Note), .. said.Where(w => w.Note)], said);
+        Assert.True(said.Count(w => w.Note) > 0 && !said[0].Note);
+        Assert.True(plan.Warnings.ToList().FindIndex(w => w.Note) < plan.Warnings.ToList().FindLastIndex(w => !w.Note));       // not in that order before
     }
 
     [Fact]
