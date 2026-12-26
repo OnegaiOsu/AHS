@@ -22,7 +22,7 @@ public sealed record ExportSummary(int Files, int New, int Replaced, int Removed
     /// <summary>The tracks that have a sound in one of those, the worst first.</summary>
     public IReadOnlyList<LimitedTrack> LimitedTracks { get; init; } = [];
 
-    /// <summary>"484 files are limited, most by up to 2.6 dB, the worst by 8.2 dB" (null: none).</summary>
+    /// <summary>"484 files are limited, typically by 2.6 dB and by 8.2 dB at worst" (null: none).</summary>
     public string? LimitedText => Limited switch
     {
         (0, _, _) => null,

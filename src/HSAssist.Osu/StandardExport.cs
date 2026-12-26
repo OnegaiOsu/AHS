@@ -460,18 +460,28 @@ public static class StandardExport
     /// <summary>How many more files <see cref="RoomForPeaks"/> may lead to, of all: the mapset is to stay about as big.</summary>
     private const double MoreFiles = 0.05;
 
+    /// <summary>A moment whose files are too loud: how far its files may go down as its line goes up, and how far they do, dB.</summary>
+    private sealed class LoudMoment(SamplePackage package, double room)
+    {
+        public SamplePackage Package => package;
+        public double Room => room;
+        public double Down { get; set; }
+    }
+
     /// <summary>
     /// A file whose sounds go over that would be held down by its limiter although the moment plays quieter than full scale: where its
-    /// green line has room, the line goes up by whole steps and the files down by as much, so the level heard stays and the peak fits.
-    /// Not where the skin's own sound plays along: that has only the line, and would get louder with it. A quieter file can be one more,
-    /// so what helps most goes first, and it ends at <see cref="MoreFiles"/>.
+    /// green line has room, the line goes up and the files down by as much, so the level heard stays and the peak fits. Not where the
+    /// skin's own sound plays along: that has only the line, and would get louder with it. All moments with the same files go down
+    /// together, as far as the one with the least room can. Those with all the room they need get files of their own, which are more
+    /// files: what helps most goes first, and it ends at <see cref="MoreFiles"/>.
     /// </summary>
     internal static void RoomForPeaks(IReadOnlyList<SamplePackage> packages, DecodedSounds sounds, SampleGeneratingArgsComparer comparer, CancellationToken cancel = default)
     {
-        static int Room(SamplePackage p) => p.MaxOutsideVolume is >= 1 or <= 0 ? 0 : (int)Math.Floor(-20 * Math.Log10(p.MaxOutsideVolume) / LineBoost.StepDb + 1e-6);
-        static double Down(int steps) => Math.Pow(10, -steps * LineBoost.StepDb / 20);
-        static string Name(IEnumerable<SampleGeneratingArgs> sources, int steps = 0) =>
-            string.Join('|', sources.Select(s => FormattableString.Invariant($"{s.Path}*{(steps == 0 ? s.Volume : Kept(s.Volume * Down(steps)))}")).Order(StringComparer.OrdinalIgnoreCase));
+        // In tenths of a dB.
+        static double Room(SamplePackage p) => p.MaxOutsideVolume is >= 1 or <= 0 ? 0 : Math.Floor(-200 * Math.Log10(p.MaxOutsideVolume) + 1e-6) / 10;
+        static double Quieter(double volume, double db) => db == 0 ? volume : Kept(volume * Math.Pow(10, -db / 20));
+        static string Name(IEnumerable<SampleGeneratingArgs> sources, double db = 0) =>
+            string.Join('|', sources.Select(s => FormattableString.Invariant($"{s.Path}*{Quieter(s.Volume, db)}")).Order(StringComparer.OrdinalIgnoreCase));
         void All<T>(IEnumerable<T> of, Action<T> work) => Parallel.ForEach(of, new ParallelOptions { MaxDegreeOfParallelism = SampleWriter.Workers, CancellationToken = cancel }, work);
 
         var there = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -492,30 +502,44 @@ public static class StandardExport
         var mixed = new System.Collections.Concurrent.ConcurrentDictionary<string, double>(StringComparer.OrdinalIgnoreCase);
         All(some.SelectMany(m => m.Files).Select(f => f.Sources).Where(f => f.Count > 1 && Sum(f) > Ceiling && f.All(s => peaks.ContainsKey(s.Path))).DistinctBy(f => Name(f), StringComparer.OrdinalIgnoreCase),
             file => mixed[Name(file)] = DecodedSounds.PeakOf(SampleWriter.Mix(file, sounds)));
-        double Over(List<SampleGeneratingArgs> file) => file.Count == 1 ? Sum(file) : Sum(file) > Ceiling ? mixed.GetValueOrDefault(Name(file)) / Ceiling : 0;
+        double Over(List<SampleGeneratingArgs> file) => file.Count == 1 ? Sum(file) > 1 ? Sum(file) / Ceiling : 0 : Sum(file) > Ceiling ? mixed.GetValueOrDefault(Name(file)) / Ceiling : 0;
 
-        // Moments with the same files that go down by as many steps.
-        var louder = some.Select(m => (m.Package, m.Files, Steps: Math.Min((int)Math.Ceiling(20 * Math.Log10(Math.Max(1, m.Files.Max(f => Over(f.Sources)))) / LineBoost.StepDb - 0.005), Room(m.Package))))
-            .Where(m => m.Steps > 0)
-            .GroupBy(m => (Files: string.Join('\n', m.Files.Select(f => f.Slot + ">" + Name(f.Sources)).Order(StringComparer.OrdinalIgnoreCase)), m.Steps))
-            .OrderByDescending(g => g.Key.Steps * g.Count());
+        // Moments with the same files, which go over by as much.
+        var loud = some.GroupBy(m => string.Join('\n', m.Files.Select(f => f.Slot + ">" + Name(f.Sources)).Order(StringComparer.OrdinalIgnoreCase)))
+            .Select(g => (g.First().Files, Moments: g.Select(m => new LoudMoment(m.Package, Room(m.Package))).ToList()))
+            .Select(g => (g.Files, g.Moments, Over: Math.Ceiling(200 * Math.Log10(Math.Max(1, g.Files.Max(f => Over(f.Sources)))) - 0.05) / 10))
+            .Where(g => g.Over > 0).ToList();
         var uses = moments.SelectMany(m => m.Files).GroupBy(f => f.Slot + ">" + Name(f.Sources)).ToDictionary(g => g.Key, g => g.Count());
         int most = uses.Count + Math.Max(8, (int)(uses.Count * MoreFiles));
-        foreach (var same in louder)
+
+        // Takes moments with the same files, as far down as each other, to another level, if there are no more files then than so many.
+        bool Move(List<(string Slot, List<SampleGeneratingArgs> Sources)> files, List<LoudMoment> which, double down, int limit)
         {
-            var files = same.First().Files.Select(f => (Now: f.Slot + ">" + Name(f.Sources), Then: f.Slot + ">" + Name(f.Sources, same.Key.Steps))).ToList();
-            int count = same.Count();
-            if (uses.Count + files.Count(f => !uses.ContainsKey(f.Then)) - files.Count(f => uses[f.Now] == count) > most) continue;
-            foreach (var (now, then) in files)
+            var names = files.Select(f => (Now: f.Slot + ">" + Name(f.Sources, which[0].Down), Then: f.Slot + ">" + Name(f.Sources, down))).Where(n => n.Now != n.Then).ToList();
+            if (uses.Count + names.Count(n => !uses.ContainsKey(n.Then)) - names.Count(n => uses[n.Now] == which.Count) > limit) return false;
+            foreach (var (now, then) in names)
             {
-                if ((uses[now] -= count) == 0) uses.Remove(now);
-                uses[then] = uses.GetValueOrDefault(then) + count;
+                if ((uses[now] -= which.Count) == 0) uses.Remove(now);
+                uses[then] = uses.GetValueOrDefault(then) + which.Count;
             }
-            foreach (var (package, _, steps) in same)
-            {
-                foreach (var sample in package.Samples) sample.SampleArgs.Volume = Kept(sample.SampleArgs.Volume * Down(steps));
-                package.SetAllOutsideVolume(Math.Min(1, package.MaxOutsideVolume / Down(steps)));
-            }
+            foreach (var moment in which) moment.Down = down;
+            return true;
+        }
+        // Whole and half dB as well: a sound that several files share needs fewer other levels then.
+        static IEnumerable<double> Levels(double over, double room) => new[] { over, Math.Ceiling(over * 2) / 2, Math.Ceiling(over) }.Where(db => db <= room).DefaultIfEmpty(room).Distinct();
+
+        foreach (var (files, all, over) in loud)
+            foreach (double db in Levels(over, all.Min(m => m.Room))) if (Move(files, all, db, uses.Count)) break;
+        foreach (var (files, all, over) in loud.OrderByDescending(g => g.Moments.Where(m => m.Room >= g.Over).Sum(m => Math.Max(0, g.Over - m.Down)) / g.Files.Count))
+        {
+            var able = all.Where(m => m.Room >= over && m.Down < over).ToList();
+            if (able.Count == 0) continue;
+            foreach (double db in Levels(over, able.Min(m => m.Room))) if (Move(files, able, db, most)) break;
+        }
+        foreach (var moment in loud.SelectMany(g => g.Moments).Where(m => m.Down > 0))
+        {
+            foreach (var sample in moment.Package.Samples) sample.SampleArgs.Volume = Quieter(sample.SampleArgs.Volume, moment.Down);
+            moment.Package.SetAllOutsideVolume(Math.Min(1, moment.Package.MaxOutsideVolume * Math.Pow(10, moment.Down / 20)));
         }
     }
 

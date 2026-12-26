@@ -474,7 +474,7 @@ public sealed class StandardExportTests : IDisposable
         Assert.Single(half.SampleFiles);
         Assert.InRange(PeakOf("half"), 0.7, 0.967);
         Assert.InRange(PeakOf("half") * LineAt(half, 1000), 0.79, 0.81);
-        // At full volume the line has no room; a little under it, one step of it helps some.
+        // At full volume the line has no room; a little under it, what it has helps some.
         var full = Run("full", 1);
         var under = Run("under", 0.7);
         Assert.Equal((4.4, 1.4), (Math.Round(full.Limited.Single().Db, 1), Math.Round(under.Limited.Single().Db, 1)));
@@ -518,6 +518,35 @@ public sealed class StandardExportTests : IDisposable
         // Without the loud ones no file is needed twice, and none is limited.
         var quiet = StandardExport.Run([.. layers.Where(l => l.Volume < 1)], Options(Path.Combine(_folder, "quiet")) with { SchemaPath = null });
         Assert.Equal((40, 0), (quiet.SampleFiles.Count, quiet.Limited.Count));
+    }
+
+    [Fact]
+    public void The_line_goes_up_by_what_is_needed_and_by_no_more_than_all_moments_of_a_file_have_room_for()
+    {
+        // 0.8 and 0.33 are 1.4 dB over the ceiling together. Lines at 85 % have 1.4 dB of room, those at 95 % 0.4.
+        var layers = new List<OsuLayer>();
+        void Add(string name, params (double Time, double Volume)[] at)
+        {
+            string file = Path.Combine(_folder, name + ".wav");
+            AudioFile.WriteWav(file, Burst(44100, channels: 1, frequency: 60, peak: 0.33f));
+            foreach (var (time, volume) in at)
+            {
+                layers.Add(new("a", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [time]) { Volume = volume });
+                layers.Add(new("b", OsuSampleSet.Drum, OsuHitsound.Normal, file, [time]) { Volume = volume, Priority = 1 });
+            }
+        }
+        Add("all have room", (1000, 0.85), (1500, 0.8));
+        Add("one has less", (2000, 0.95), (2500, 0.95));
+        Add("one has none", (3000, 1));
+        var result = StandardExport.Run(layers, Options(Path.Combine(_folder, "room")) with { SchemaPath = null });
+        Assert.Equal((3, 2), (result.SampleFiles.Count, result.Limited.Count));
+        Assert.Equal([1, 1.4], result.Limited.Select(l => Math.Round(l.Db, 1)).Order());
+        foreach (var (time, volume) in new[] { (1000, 0.85), (1500, 0.8) }) Assert.InRange(HitnormalAt(result, time), 1.13 * volume * 0.99, 1.13 * volume * 1.01);
+        // A sound they share in another slot: one more level of it, not one for each moment.
+        foreach (double time in new[] { 1000, 1500 }) layers.Add(new("hat", OsuSampleSet.Drum, OsuHitsound.Whistle, _clap, [time]) { Volume = time == 1000 ? 0.85 : 0.8 });
+        layers.Add(new("hat", OsuSampleSet.Drum, OsuHitsound.Whistle, _clap, [4000]));
+        var shared = StandardExport.Run(layers, Options(Path.Combine(_folder, "shared")) with { SchemaPath = null });
+        Assert.Equal((3 + 2, 2), (shared.SampleFiles.Count, shared.Limited.Count));
     }
 
     [Fact]
