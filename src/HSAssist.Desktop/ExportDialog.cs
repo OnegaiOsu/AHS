@@ -115,10 +115,13 @@ public sealed partial class ExportDialog : Window
         Measure(p, s with { MapsetFolder = mapset });
     }
 
+    /// <summary>There is something to write into: a difficulty, or the preview.</summary>
+    private static bool Ticked(OsuEndpoints.OsuSettings s) => s.Difficulties.Count > 0 || s.PreviewDifficulty;
+
     /// <summary>The size bar, what is still missing, and Dry run.</summary>
     private DockPanel Footer(OsuEndpoints.OsuSettings s, string? mapset)
     {
-        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
+        var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", IsEnabled = !_busy && mapset is not null && Ticked(s), MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
         // One gold button at a time: Write, while there is a result to write.
         if (_result is not (Result.Ready or Result.Written or Result.Asking)) dryRun.Classes.Add("primary");
         ToolTip.SetTip(dryRun, "Changes nothing in the mapset");
@@ -127,7 +130,7 @@ public sealed partial class ExportDialog : Window
         var footer = new DockPanel();
         DockPanel.SetDock(dryRun, Dock.Right);
         footer.Children.Add(dryRun);
-        if (mapset is null || s.Difficulties.Count == 0)
+        if (mapset is null || !Ticked(s))
         {
             var missing = new TextBlock { Text = mapset is null ? "Pick a mapset" : "Tick a difficulty", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             DockPanel.SetDock(missing, Dock.Right);
@@ -218,6 +221,7 @@ public sealed partial class ExportDialog : Window
         body.Children.Add(Line($"{found.FilesText}  ·  {(found.DroppedLines.Count > 0 ? found.LandedText : found.HitsText)}", Look.InkBrush, TextSize.Body));
         foreach (var d in _plan!.Difficulties.Where(d => d.Error is null))
             body.Children.Add(Look.Dim(d.WillWrite ? $"{d.Version}: {ExportSummary.N(d.ObjectsChanged)} objects change" : $"{d.Version}: not written ({(d.TimingSafe ? "nothing in it changes" : "its timing would change")})"));
+        if (found.Preview is { Alone: false }) body.Children.Add(Look.Dim(found.PreviewText!));
         if (found.LimitedText is { } limited)
         {
             var line = Line(found.LimitedTracks.Count == 0 ? $"{limited}." : $"{limited}. Turn one of these down:", Look.FlagBrush);

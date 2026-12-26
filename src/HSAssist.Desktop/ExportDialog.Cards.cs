@@ -44,6 +44,7 @@ public sealed partial class ExportDialog
     private Border MapsetCard(ProjectSession p, OsuEndpoints.OsuSettings s, string? mapset)
     {
         var search = new TextBox { PlaceholderText = "Search mapsets (artist, title, id)", Width = 260, InnerLeftContent = new Border { Padding = new Thickness(8, 0, 0, 0), Child = Icons.Get("search", 13, Look.MutedBrush) } };
+        var used = MapsetChoices.Of(p);
         var mapsets = new ComboBox { MaxDropDownHeight = 420, HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(8, 0, 0, 0) };
         var searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
         int searches = 0;
@@ -51,7 +52,8 @@ public sealed partial class ExportDialog
         // (the folder is listed off the UI thread, once a minute at most).
         void Show(List<string> found, bool typed)
         {
-            if (!typed && mapset is not null && !found.Contains(mapset, StringComparer.OrdinalIgnoreCase)) found.Insert(0, mapset);
+            // The project's own first.
+            if (!typed) found = [.. (mapset is null ? [] : new[] { mapset }).Concat(used.Select(u => u.Folder)).Concat(found).DistinctBy(Path.TrimEndingDirectorySeparator, StringComparer.OrdinalIgnoreCase)];
             mapsets.Tag = found;
             mapsets.ItemsSource = found.Count > 0 ? found.Select(Path.GetFileName).ToList() : ["No mapset matches"];
             mapsets.SelectedIndex = typed ? -1 : found.FindIndex(f => string.Equals(f, mapset, StringComparison.OrdinalIgnoreCase));
@@ -78,10 +80,28 @@ public sealed partial class ExportDialog
         {
             if (mapsets.Tag is not List<string> found || mapsets.SelectedIndex < 0 || mapsets.SelectedIndex >= found.Count) return;
             string chosen = found[mapsets.SelectedIndex];
-            if (!string.Equals(chosen, s.MapsetFolder, StringComparison.OrdinalIgnoreCase)) Dispatcher.UIThread.Post(() => Update(s with { MapsetFolder = chosen, Difficulties = [], BaseDifficulty = null }));
+            if (!string.Equals(chosen, s.MapsetFolder, StringComparison.OrdinalIgnoreCase)) Dispatcher.UIThread.Post(() => Update(MapsetChoices.Pick(p, s, chosen)));
         };
         var mapsetRow = new DockPanel { MaxWidth = 788, HorizontalAlignment = HorizontalAlignment.Left, Children = { search, mapsets } };
         var mapsetRows = new List<Control> { mapsetRow };
+        if (used.Any(u => !IsPicked(u.Folder))) mapsetRows.Add(Option("Used before", UsedMapsets()));
+
+        bool IsPicked(string folder) => mapset is not null && string.Equals(folder, PerMapset.FolderOf(mapset), StringComparison.OrdinalIgnoreCase);
+        // The mapsets this project has ticks for or was written to: a click goes from one to the other.
+        WrapPanel UsedMapsets()
+        {
+            var row = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 6, LineSpacing = 4 };
+            foreach (var one in used)
+            {
+                var name = new TextBlock { Text = Path.GetFileName(one.Folder), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 280 };
+                var go = new Button { Content = name, Padding = new Thickness(7, 2), MinHeight = 0, MinWidth = 0 };
+                if (IsPicked(one.Folder)) (go.Background, go.BorderBrush) = (Look.AccentSoftBrush, Look.AccentBrush);
+                ToolTip.SetTip(go, $"{name.Text}\n{(one.Ticked.Count > 0 ? string.Join(", ", one.Ticked) : "Nothing ticked")}  ·  {(one.Written is { } at ? $"written {at.ToLocalTime():g}" : "not written yet")}");
+                go.Click += (_, _) => { if (!IsPicked(one.Folder)) Update(MapsetChoices.Pick(p, s, one.Folder)); };
+                row.Children.Add(go);
+            }
+            return row;
+        }
 
         // ---- Difficulties: the ones that get the hitsounds ----
         if (mapset is not null && Directory.Exists(mapset))
@@ -90,10 +110,13 @@ public sealed partial class ExportDialog
             var boxes = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2 };
             foreach (var d in difficulties)
             {
+                bool ticked = s.Difficulties.Contains(d.FileName, StringComparer.OrdinalIgnoreCase);
+                // The app's own preview has its tick box below.
+                if (!ticked && PreviewExport.IsOurs(Path.Combine(mapset, d.FileName))) continue;
                 var box = new CheckBox
                 {
                     Content = $"{d.Version}  ·  {d.Objects}{(d.Error is { } e ? $"  ·  {e}" : "")}",
-                    IsChecked = s.Difficulties.Contains(d.FileName, StringComparer.OrdinalIgnoreCase), IsEnabled = d.Error is null,
+                    IsChecked = ticked, IsEnabled = d.Error is null,
                 };
                 box.IsCheckedChanged += (_, _) => Update(s with
                 {
@@ -103,6 +126,11 @@ public sealed partial class ExportDialog
                 boxes.Children.Add(box);
             }
             mapsetRows.Add(Option("Difficulties", boxes));
+            // Every sound on its own object, to hear them in the osu! editor.
+            var preview = new CheckBox { Content = "Preview difficulty (hs-preview)", IsChecked = s.PreviewDifficulty };
+            ToolTip.SetTip(preview, "For listening in the osu! editor. Off: removed on the next write");
+            preview.IsCheckedChanged += (_, _) => Update(s with { MapsetFolder = mapset, PreviewDifficulty = preview.IsChecked == true });
+            mapsetRows.Add(Option("", preview));
         }
         return Card("Mapset", OsuEndpoints.SongsFolderOf(p) ?? "No osu! Songs folder: set it in Settings", [.. mapsetRows]);
     }
