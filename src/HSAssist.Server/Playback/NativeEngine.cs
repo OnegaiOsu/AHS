@@ -759,6 +759,8 @@ public sealed class NativeEngine : IDisposable
     private (ProjectSession Project, List<ArrangementBuilder.MissingNote> Notes)? _missing;
     private readonly HashSet<string> _notesTried = new(StringComparer.OrdinalIgnoreCase);
     private Task? _noteTask;
+    /// <summary>A note of a drum lane is being rendered in the background (<see cref="RenderMissingNote"/>).</summary>
+    public bool RendersNote => _noteTask is { IsCompleted: false };
 
     /// <summary>
     /// While stopped: renders one note a drum lane's pitched hits need (the instrument's own pitch plays until then),
@@ -766,7 +768,7 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     private void RenderMissingNote()
     {
-        if (_missing is not { } missing || _noteTask is { IsCompleted: false } || !Host.Running) return;
+        if (_missing is not { } missing || RendersNote || !Host.Running) return;
         var next = missing.Notes.FirstOrDefault(n => !_notesTried.Contains(n.File));
         if (next is null) { _missing = null; return; }
         _notesTried.Add(next.File);

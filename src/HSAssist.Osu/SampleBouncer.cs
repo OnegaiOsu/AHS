@@ -22,7 +22,7 @@ public static class SampleBouncer
 {
     /// <summary>The rendered sounds' folder in the project's osu! work folder.</summary>
     public const string Folder = "bounce";
-    private const int Version = 2;     // 2: float files
+    private const int Version = 2;     // 2: sounds over full scale stay whole
 
     /// <summary>
     /// The file that plays <paramref name="source"/> at this pan and pitch (not rendered yet).
@@ -32,6 +32,7 @@ public static class SampleBouncer
     {
         trim ??= new SampleTrim();
         if (Math.Abs(pan) < 1e-9 && Math.Abs(pitch) < 1e-9 && trim.Neutral && chainKey is null) return source;
+        // A packed one counts as not there: it is a rendered sound itself, named by all that is in it.
         var info = new FileInfo(source);
         string key = string.Join('|', Version, Path.GetFullPath(source).ToLowerInvariant(),
             info.Exists ? info.Length : -1, info.Exists ? info.LastWriteTimeUtc.Ticks : 0,
@@ -57,7 +58,7 @@ public static class SampleBouncer
     {
         if (chain is null) chainKey = null;
         string path = PathFor(source, pan, pitch, cacheFolder, trim, chainKey);
-        if (path == source || File.Exists(path) || !File.Exists(source)) return path;
+        if (path == source || PackedSound.Exists(path) || !PackedSound.Exists(source)) return path;
         Directory.CreateDirectory(cacheFolder);
         var audio = Render(Trim(AudioFile.Read(source), trim ?? new SampleTrim()), 0, pitch);
         if (chain is not null) audio = chain(audio);
@@ -67,10 +68,13 @@ public static class SampleBouncer
     }
 
     /// <summary>
-    /// Writes a sound for the cache as float WAV, through a temporary file: a sound over full scale stays whole until the
-    /// export has its volume (it writes 16-bit files; osu! never gets this one).
+    /// Writes a sound for the cache, packed if FLAC can hold it and else as float WAV: a sound over full scale stays whole until
+    /// the export has its volume (it writes 16-bit files; osu! never gets this one).
     /// </summary>
-    public static void Save(string path, AudioBuffer audio) => AtomicFile.Write(path, temp => AudioFile.WriteWav(temp, audio));
+    public static void Save(string path, AudioBuffer audio)
+    {
+        if (!PackedSound.Write(path, audio)) AtomicFile.Write(path, temp => AudioFile.WriteWav(temp, audio));
+    }
 
     /// <summary>The sample box: cut to start and end (a 2 ms fade where the end cuts the sound) and the gain applied.</summary>
     public static AudioBuffer Trim(AudioBuffer audio, SampleTrim trim)

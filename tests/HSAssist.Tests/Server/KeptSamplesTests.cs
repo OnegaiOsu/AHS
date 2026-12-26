@@ -143,16 +143,16 @@ public sealed class KeptSamplesTests : IDisposable
         Pan(0.5);
         Export(p);
         string bounce = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder);
-        var first = Directory.GetFiles(bounce, "*.wav");
+        var first = Directory.GetFiles(bounce, "*.flac");
         Assert.NotEmpty(first);
         Assert.Equal(0, OsuEndpoints.CleanUp(p, Mapset).Sounds);          // all of them are what it plays
         Assert.False(Directory.Exists(Path.Combine(OsuEndpoints.WorkFolder(p), "staging")));
         Pan(-0.5);
         Export(p);
-        foreach (string f in Directory.GetFiles(bounce, "*.wav")) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-1));
-        var now = Directory.GetFiles(bounce, "*.wav").Except(first).ToList();
+        foreach (string f in Directory.GetFiles(bounce, "*.flac")) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-1));
+        var now = Directory.GetFiles(bounce, "*.flac").Except(first).ToList();
         Assert.Equal(first.Length, OsuEndpoints.CleanUp(p, Mapset).Sounds);
-        Assert.Equal(now.Order(), Directory.GetFiles(bounce, "*.wav").Order());
+        Assert.Equal(now.Order(), Directory.GetFiles(bounce, "*.flac").Order());
         // A new dry run waits to be written: its files stay staged.
         DryRun(p);
         Assert.Equal(new OsuEndpoints.Cleaned(0, 0, 0), OsuEndpoints.CleanUp(p, Mapset));

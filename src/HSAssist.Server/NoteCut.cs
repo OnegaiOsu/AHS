@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Dsp;
 using HSAssist.Core.IO;
@@ -21,6 +22,8 @@ public sealed class NoteCut
     private const float Audible = 0.00316f;
 
     private readonly Dictionary<(string, int), string> _known = [];
+    /// <summary>The notes that are silent by such a time (ms), while the app runs: every look at the export asks again, and a file's name says all that is in it.</summary>
+    private static readonly ConcurrentDictionary<(string, int), bool> Over = new();
 
     /// <summary>The note's file ending <paramref name="seconds"/> after its start (the file itself when it is silent by then).</summary>
     public string Cut(string file, double seconds, bool render)
@@ -28,8 +31,9 @@ public sealed class NoteCut
         int ms = (int)(Math.Max(1, Math.Round(seconds * 1000 / RasterMs)) * RasterMs);
         if (_known.TryGetValue((file, ms), out string? known)) return known;
         string path = RenderCache.Ask(Path.Combine(Path.GetDirectoryName(file)!, $"{Path.GetFileNameWithoutExtension(file)}-cut{ms}.wav"));
-        if (File.Exists(path)) return _known[(file, ms)] = path;
-        if (!File.Exists(file)) return path;                   // only named so far
+        if (PackedSound.Exists(path)) return _known[(file, ms)] = path;
+        if (!PackedSound.Exists(file)) return path;            // only named so far
+        if (Over.ContainsKey((file, ms))) return _known[(file, ms)] = file;
         var audio = AudioFile.Read(file);
         int end = (int)(ms / 1000.0 * audio.SampleRate);
         float all = 0, after = 0;
@@ -40,7 +44,11 @@ public sealed class NoteCut
                 all = Math.Max(all, v);
                 if (i >= end) after = Math.Max(after, v);
             }
-        if (after <= all * Audible) return _known[(file, ms)] = file;
+        if (after <= all * Audible)
+        {
+            Over[(file, ms)] = true;
+            return _known[(file, ms)] = file;
+        }
         if (!render) return path;
         SampleBouncer.Save(path, SampleBouncer.Trim(audio, new SampleTrim(0, ms)));
         return _known[(file, ms)] = path;

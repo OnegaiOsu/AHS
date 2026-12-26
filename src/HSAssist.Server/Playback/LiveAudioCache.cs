@@ -48,7 +48,7 @@ internal static class LiveAudioCache
 
     private static string SourceKey(string path)
     {
-        var info = new FileInfo(path);
+        var info = new FileInfo(PackedSound.FileOf(path) ?? path);
         return $"{Path.GetFullPath(path).ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
     }
 

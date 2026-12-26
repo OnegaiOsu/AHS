@@ -299,7 +299,7 @@ public sealed class RenderAheadTests : IDisposable
         DryRun(p);
         string notes = Path.Combine(Work(p), SampleBouncer.Folder, "notes");
         Assert.NotEmpty(Directory.GetFiles(notes, "*.same"));
-        foreach (string f in Directory.GetFiles(notes, "*.wav")) File.Delete(f);
+        foreach (string f in Directory.GetFiles(notes, "*.flac")) File.Delete(f);
         DryRun(p);
         NothingIsLeftOf(p);
     }

@@ -10,36 +10,44 @@ public static class AudioFile
     /// Decodes a whole file at its native sample rate, by what is in it: sounds are often called .wav and are something else.
     /// MP3 goes through NLayer with gapless trimming, OGG Vorbis through NVorbis, a plain WAV is read
     /// directly, any other WAV by libsndfile, and anything else (FLAC, M4A) by Windows Media Foundation.
+    /// A rendered sound of a project may be packed (<see cref="PackedSound"/>).
     /// </summary>
-    /// <exception cref="InvalidDataException">There is no sound in it that can be read.</exception>
+    /// <exception cref="InvalidDataException">There is no sound in it that can be read (<see cref="Unreadable"/>).</exception>
     public static AudioBuffer Read(string path)
     {
-        if (!File.Exists(path))
-            throw new FileNotFoundException("Audio file not found.", path);
+        try { return File.Exists(path) ? ReadFile(path) : ReadPacked(path); }
+        // Packed this very moment.
+        catch (FileNotFoundException) when (PackedSound.Exists(path)) { return ReadPacked(path); }
+        // Each decoder has its own way to say that it found no sound.
+        catch (Exception e) when (e is EndOfStreamException or not (IOException or UnauthorizedAccessException or OutOfMemoryException))
+        {
+            throw new InvalidDataException($"{Path.GetFileName(path)} can't be read.", e) { Data = { [nameof(Unreadable)] = path } };
+        }
+    }
 
+    /// <summary>The file that <see cref="Read"/> found no sound in (null: this went wrong elsewhere).</summary>
+    public static string? Unreadable(InvalidDataException e) => e.Data[nameof(Unreadable)] as string;
+
+    private static AudioBuffer ReadPacked(string path) =>
+        PackedSound.Exists(path) ? PackedSound.Read(path) : throw new FileNotFoundException("Audio file not found.", path);
+
+    private static AudioBuffer ReadFile(string path)
+    {
         // One that does not begin like any of them (an MP3 with something else in front, M4A) goes by its name.
         var header = SoundHeader.Of(path);
         var kind = header?.Kind ?? Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".mp3" => SoundKind.Mp3, ".ogg" => SoundKind.Ogg, ".wav" => SoundKind.Wav, _ => (SoundKind?)null,
         };
-        try
+        return kind switch
         {
-            return kind switch
-            {
-                SoundKind.Mp3 => ReadMp3(path),
-                SoundKind.Ogg => ReadVorbis(path, header?.At ?? 0),
-                SoundKind.Wav => ReadWithNAudio(new WaveFileReader(path)),
-                SoundKind.OtherWav => LibSndFile.Read(path),
-                SoundKind.Flac => ReadFlac(path),
-                _ => ReadWithWindows(path),
-            };
-        }
-        // Each decoder has its own way to say that it found no sound.
-        catch (Exception e) when (e is EndOfStreamException or not (IOException or UnauthorizedAccessException or OutOfMemoryException))
-        {
-            throw new InvalidDataException($"{Path.GetFileName(path)} can't be read.", e);
-        }
+            SoundKind.Mp3 => ReadMp3(path),
+            SoundKind.Ogg => ReadVorbis(path, header?.At ?? 0),
+            SoundKind.Wav => ReadWithNAudio(new WaveFileReader(path)),
+            SoundKind.OtherWav => LibSndFile.Read(path),
+            SoundKind.Flac => ReadFlac(path),
+            _ => ReadWithWindows(path),
+        };
     }
 
     private static AudioBuffer ReadWithWindows(string path) =>

@@ -22,12 +22,12 @@ public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int C
     /// <summary>The largest an OGG page can be: the last one begins within so many bytes of the end.</summary>
     private const int OggPage = 27 + 255 + 255 * 255;
 
-    /// <summary>Null: no WAV, OGG Vorbis, MP3 or FLAC, or it cannot be read.</summary>
+    /// <summary>Null: no WAV, OGG Vorbis, MP3 or FLAC, or it cannot be read. A rendered sound of a project may be packed (<see cref="PackedSound"/>).</summary>
     public static SoundHeader? Of(string path)
     {
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 512);
+            using var stream = new FileStream(PackedSound.FileOf(path) ?? path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 512);
             Span<byte> head = stackalloc byte[12];
             if (stream.ReadAtLeast(head, 12, false) < 12) return null;
             if (Is(head, "RIFF") || Is(head, "RF64")) return Is(head[8..], "WAVE") ? Wav(stream) : null;

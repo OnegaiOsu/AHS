@@ -1,3 +1,5 @@
+using HSAssist.Core.Audio;
+
 namespace HSAssist.Osu;
 
 /// <summary>The rendered sounds of a project (its osu\bounce folder): which of them are asked for, and removing the others.</summary>
@@ -27,13 +29,36 @@ public static class RenderCache
         foreach (string part in new[] { folder, Path.Combine(folder, "notes") }.Where(Directory.Exists))
             foreach (var file in new DirectoryInfo(part).GetFiles())
             {
-                string sound = file.Extension is ".same" or ".apart" ? file.FullName[..^file.Extension.Length] : file.FullName;
+                string sound = file.Extension is ".same" or ".apart" ? file.FullName[..^file.Extension.Length] : PackedSound.NameOf(file.FullName);
                 if (Path.GetExtension(sound) != ".wav" || asked.Contains(sound) || file.LastWriteTimeUtc >= before.ToUniversalTime()) continue;
                 long size = file.Length;
                 try { file.Delete(); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-                if (sound == file.FullName) { count++; bytes += size; }
+                if (file.Extension is ".wav" or ".flac") { count++; bytes += size; }
             }
         return (count, bytes);
+    }
+
+    /// <summary>
+    /// Deletes a rendered sound that turned out to be damaged, and the others written around the same time that are (the computer went
+    /// off meanwhile), so that all of them are rendered again. False: it is none of the project's rendered sounds, or it stays.
+    /// </summary>
+    public static bool RemoveDamaged(string folder, string sound)
+    {
+        if (!Path.GetFullPath(sound).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || PackedSound.FileOf(sound) is not { } damaged) return false;
+        var time = File.GetLastWriteTimeUtc(damaged);
+        var around = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories)
+            .Where(f => f.Extension is ".wav" or ".flac" && (f.LastWriteTimeUtc - time).Duration() < TimeSpan.FromMinutes(5)).Select(f => PackedSound.NameOf(f.FullName));
+        try
+        {
+            Parallel.ForEach(around.Append(sound).Distinct(StringComparer.OrdinalIgnoreCase), new ParallelOptions { MaxDegreeOfParallelism = SampleWriter.Workers }, name =>
+            {
+                try { AudioFile.Read(name); }
+                catch (InvalidDataException) { PackedSound.Delete(name); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* in use, or gone meanwhile */ }
+            });
+        }
+        catch (AggregateException e) when (e.InnerExceptions.All(x => x is IOException or UnauthorizedAccessException)) { /* one that can't be deleted now */ }
+        return !PackedSound.Exists(sound);
     }
 }

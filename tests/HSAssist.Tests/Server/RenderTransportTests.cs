@@ -65,8 +65,8 @@ public sealed class RenderTransportTests
         var a = new AudioBuffer(44100, [[0.1f, 0.2f, 0.3f], [0.1f, 0.2f, 0.3f]]);
         var same = new AudioBuffer(44100, [[0.1f, 0.20003f, 0.3f], [0.1f, 0.2f, 0.3f]]);
         var moved = new AudioBuffer(44100, [[0.1f, 0.25f, 0.3f], [0.1f, 0.2f, 0.3f]]);
-        Assert.True(ChainEndpoints.SoundsTheSame(a, same));
-        Assert.False(ChainEndpoints.SoundsTheSame(a, moved));
-        Assert.False(ChainEndpoints.SoundsTheSame(a, new AudioBuffer(44100, [[0.1f, 0.2f], [0.1f, 0.2f]])));
+        Assert.True(PackedSound.Same(a, same, ChainEndpoints.SameToOsu));
+        Assert.False(PackedSound.Same(a, moved, ChainEndpoints.SameToOsu));
+        Assert.False(PackedSound.Same(a, new AudioBuffer(44100, [[0.1f, 0.2f], [0.1f, 0.2f]]), ChainEndpoints.SameToOsu));
     }
 }

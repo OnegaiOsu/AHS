@@ -242,45 +242,31 @@ public static class ChainEndpoints
         if (!File.Exists(alias)) return null;
         // Beside it, wherever the project's folder is now.
         string target = Path.Combine(Path.GetDirectoryName(path)!, Path.GetFileName(File.ReadAllText(alias).Trim()));
-        return File.Exists(target) ? RenderCache.Ask(target) : null;
+        return PackedSound.Exists(target) ? RenderCache.Ask(target) : null;
     }
 
-    /// <summary>Once a note is rendered: an earlier render of the same note (same family) that sounds the same takes its place.</summary>
-    private static string Dedupe(string path, string familyPattern)
+    /// <summary>Keeps a rendered note, unless an earlier render of the same note (its family: how their files' names begin) sounds the same: that one takes its place.</summary>
+    /// <returns>The sound to use.</returns>
+    internal static string Keep(string path, AudioBuffer audio, string family)
     {
-        string? folder = Path.GetDirectoryName(path);
-        if (folder is null || !Directory.Exists(folder)) return path;
-        AudioBuffer? mine = null;
-        foreach (string other in Directory.EnumerateFiles(folder, familyPattern)
-                     .Where(f => !f.Equals(path, StringComparison.OrdinalIgnoreCase) && !f.Contains(".float.", StringComparison.OrdinalIgnoreCase)).Take(64))
+        foreach (string other in Directory.EnumerateFiles(Path.GetDirectoryName(path)!, family + "*").Select(PackedSound.NameOf)
+                     .Where(f => f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase) && !f.Equals(path, StringComparison.OrdinalIgnoreCase) && !f.Contains(".float.", StringComparison.OrdinalIgnoreCase))
+                     .Distinct(StringComparer.OrdinalIgnoreCase).Take(64))
         {
-            mine ??= AudioFile.Read(path);
-            AudioBuffer theirs;
-            try { theirs = AudioFile.Read(other); }
+            try { if (!PackedSound.Same(other, audio, SameToOsu)) continue; }
             catch (Exception e) when (e is IOException or InvalidDataException or FormatException) { continue; }
-            if (!SoundsTheSame(mine, theirs)) continue;
             File.WriteAllText(path + ".same", other);
-            File.Delete(path);
             return other;
         }
+        SampleBouncer.Save(path, audio);
         return path;
     }
 
-    /// <summary>Equal within 16-bit rounding (what the exported file has): the same file to osu!.</summary>
-    internal static bool SoundsTheSame(AudioBuffer a, AudioBuffer b)
-    {
-        if (a.SampleRate != b.SampleRate || a.Channels.Length != b.Channels.Length || a.Length != b.Length) return false;
-        const float tolerance = 2f / 32768;
-        for (int c = 0; c < a.Channels.Length; c++)
-        {
-            float[] x = a.Channels[c], y = b.Channels[c];
-            for (int i = 0; i < x.Length; i++) if (Math.Abs(x[i] - y[i]) > tolerance) return false;
-        }
-        return true;
-    }
+    /// <summary>Within 16-bit rounding (what the exported file has): the same file to osu!.</summary>
+    internal const float SameToOsu = 2f / 32768;
 
     /// <summary>
-    /// The lane's instrument note as a one-shot file (float WAV, rendered in the host when missing
+    /// The lane's instrument note as a one-shot file (rendered in the host when missing
     /// and <paramref name="render"/>), or null when the lane plays its sample. With <paramref name="time"/> (a hit's)
     /// and <paramref name="automation"/>: the instrument's automated parameters at that hit, and their changes while
     /// the note sounds, are rendered into it, on a transport at the song's tempo there.
@@ -308,7 +294,7 @@ public static class ChainEndpoints
             (parameters is null ? "" : "|s" + string.Join(';', parameters.OrderBy(kv => kv.Key).Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))), 8);
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{name}-n{chain.Note}-{key}{variant}.wav"));
         if (SameAs(path) is { } same) return same;
-        if (!render && !RenderAhead.Looking || File.Exists(path)) return path;
+        if (!render && !RenderAhead.Looking || PackedSound.Exists(path)) return path;
         string temp = path + ".float.wav";
         var note = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
                                       temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps);
@@ -323,8 +309,10 @@ public static class ChainEndpoints
                 notes?.Add(new("instrument-silent", $"{TrackNames.Of(p, lane)}: {instrument.Name} is silent on note {chain.Note}. Load a sound in its window."));
             if (result.PeakDb > 0)
                 notes?.Add(new("instrument-clip", $"{TrackNames.Of(p, lane)}: {instrument.Name} clips at +{result.PeakDb:0.0} dBFS. Turn it down."));
-            SampleBouncer.Save(path, AudioFile.Read(temp));
-            return variant.Length == 0 ? path : Dedupe(path, $"{name}-n{chain.Note}-{key}-*.wav");
+            var audio = AudioFile.Read(temp);
+            if (variant.Length > 0) return Keep(path, audio, $"{name}-n{chain.Note}-{key}-");
+            SampleBouncer.Save(path, audio);
+            return path;
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {
@@ -355,7 +343,7 @@ public static class ChainEndpoints
         string family = $"{name}-n{pitch}-v{(int)Math.Round(velocity * 100)}-{key}";
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{family}-{motion}.wav"));
         if (SameAs(path) is { } same) return same;
-        if (!render && !RenderAhead.Looking || File.Exists(path)) return path;
+        if (!render && !RenderAhead.Looking || PackedSound.Exists(path)) return path;
         string temp = path + ".float.wav";
         var asked = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
                                        temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps);
@@ -368,8 +356,7 @@ public static class ChainEndpoints
             var result = plugins.Render(Ops.RenderNote, asked, TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{instrument.Name} is silent on note {pitch}. Load a sound in its window."));
-            SampleBouncer.Save(path, AudioFile.Read(temp));
-            return Dedupe(path, family + "-*.wav");
+            return Keep(path, AudioFile.Read(temp), family + "-");
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {

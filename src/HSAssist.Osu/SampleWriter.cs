@@ -64,7 +64,7 @@ internal static class SampleWriter
         IReadOnlyList<ISampleEffect> effects, bool trimLatePeaks, SampleFormat format, string? renderFolder, DecodedSounds sounds)
     {
         var warnings = new List<string>();
-        var valid = sources.Where(s => !string.IsNullOrWhiteSpace(s.Path) && File.Exists(s.Path))
+        var valid = sources.Where(s => !string.IsNullOrWhiteSpace(s.Path) && PackedSound.Exists(s.Path))
                            .Distinct(comparer).ToList();
         if (valid.Count == 0)
             return (null, warnings, 0);

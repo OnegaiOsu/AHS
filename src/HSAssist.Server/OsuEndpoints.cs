@@ -99,7 +99,11 @@ public static class OsuEndpoints
     public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins,
                                                                   ExportProgress? progress = null, CancellationToken cancel = default, ExportMutes? mutes = null)
     {
-        lock (Rendered) return DryRunNow(p, plugins, progress, cancel, mutes);
+        lock (Rendered)
+            for (int again = 0; ; again++)
+                try { return DryRunNow(p, plugins, progress, cancel, mutes); }
+                // A rendered sound is damaged: it is rendered again.
+                catch (InvalidDataException e) when (again < 3 && AudioFile.Unreadable(e) is { } sound && RenderCache.RemoveDamaged(Path.Combine(WorkFolder(p), SampleBouncer.Folder), sound)) { }
     }
 
     private static (ApplyPlan Plan, List<OsuLayer> Layers) DryRunNow(ProjectSession p, PluginService plugins, ExportProgress? progress, CancellationToken cancel, ExportMutes? mutes)
@@ -180,8 +184,8 @@ public static class OsuEndpoints
     /// <summary>What went after a write: old backups and rendered sounds, and the space they and the staged copies took.</summary>
     public sealed record Cleaned(int Backups, int Sounds, long Bytes);
 
-    /// <summary>One at a time for a project: a dry run, or the clean-up of the sounds it reads.</summary>
-    private static readonly Lock Rendered = new();
+    /// <summary>One at a time: a dry run, the clean-up of the sounds it reads, or one of them being packed (<see cref="SoundPacker"/>).</summary>
+    internal static readonly Lock Rendered = new();
 
     /// <summary>
     /// After a write that went through: the staged copies, the backups that are not needed (<see cref="MapsetApply.CleanUp"/>) and
@@ -672,7 +676,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         var id = (file, v.Pan, v.Pitch, trim, key);
         if (_sounds.TryGetValue(id, out var known)) return known;
         string path = SampleBouncer.PathFor(file, v.Pan, v.Pitch, _bounces, trim, key);
-        bool there = path == file || File.Exists(path);
+        bool there = path == file || PackedSound.Exists(path);
         if (!there && RenderAhead.Looking) RenderAhead.Want(lane, Through(lane));
         Func<string>? render = there ? null : key is null
             ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
@@ -708,7 +712,9 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     {
         if (!_lengths.TryGetValue(file, out double whole))
         {
-            try { whole = File.Exists(file) ? AudioFile.Read(file) is var audio ? audio.Length / (double)audio.SampleRate : 0 : 0; }
+            try { whole = PackedSound.Exists(file) ? AudioFile.Read(file) is var audio ? audio.Length / (double)audio.SampleRate : 0 : 0; }
+            // A rendered one that is damaged is made again.
+            catch (InvalidDataException) when (file.StartsWith(_bounces, StringComparison.OrdinalIgnoreCase)) { throw; }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or FormatException) { whole = 0; }
             if (whole > 0) _lengths[file] = whole;
         }

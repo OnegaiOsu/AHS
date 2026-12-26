@@ -134,7 +134,7 @@ public sealed class LengthLimitTests : IDisposable
         // Without a limit again it is what it was, and after a write the cut sound goes.
         Limit(p);
         Assert.Equal(whole["normal-hitwhistle"].Bytes, Sounds(p)["normal-hitwhistle"].Bytes);
-        Assert.Single(Directory.GetFiles(Bounces(p), "*.wav"));
+        Assert.Single(Directory.GetFiles(Bounces(p), "*.flac"));
         OsuEndpoints.Write(p);
         Assert.Equal(1, OsuEndpoints.CleanUp(p, Mapset).Sounds);
     }
@@ -161,9 +161,9 @@ public sealed class LengthLimitTests : IDisposable
         Limit(p, ("perc", 0.5));
         string[] Named(bool render) => [.. OsuEndpoints.Layers(p, OsuEndpoints.SettingsOf(p), render).Select(l => l.SamplePath)];
         var named = Named(false);
-        Assert.Contains(named, f => f.EndsWith("-max500.wav", StringComparison.Ordinal) && !File.Exists(f));
+        Assert.Contains(named, f => f.EndsWith("-max500.wav", StringComparison.Ordinal) && !PackedSound.Exists(f));
         Assert.Equal(named, Named(true));
-        Assert.All(named, f => Assert.True(File.Exists(f)));
+        Assert.All(named, f => Assert.True(PackedSound.Exists(f)));
         Assert.Contains(OsuEndpoints.SoundsOf(p), f => f.EndsWith("-max500.wav", StringComparison.Ordinal));      // in use: the clean-up leaves it
     }
 

@@ -258,7 +258,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         bool automated = ChainEndpoints.NoteAutomated(automation, chains, lane);
         if (!automated && _notes.TryGetValue(lane, out var known)) return known;
         string? file = ChainEndpoints.NoteFile(p, null, lane, render: false, time: automated ? time : null, automation: automated ? automation : null);
-        if (file is not null && !File.Exists(file))
+        if (file is not null && !PackedSound.Exists(file))
         {
             if (MissingNotes.Count < 200) MissingNotes.Add(new(lane, automated ? time : null, file));
             file = null;

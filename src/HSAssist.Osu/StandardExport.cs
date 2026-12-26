@@ -289,7 +289,7 @@ public static class StandardExport
 
     internal static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings, bool checkFile = true)
     {
-        if (checkFile && !File.Exists(layer.SamplePath))
+        if (checkFile && !PackedSound.Exists(layer.SamplePath))
             warnings.Add($"{layer.Name}: sample missing, {layer.TimesMs.Count} {(layer.TimesMs.Count == 1 ? "hit plays" : "hits play")} the skin's sound ({layer.SamplePath})");
         if (layer.Volume is < 0 or > OsuLayer.MaxVolume || double.IsNaN(layer.Volume))
             throw new ArgumentOutOfRangeException(nameof(layer), $"{layer.Name}: volume {layer.Volume} is outside 0 to {OsuLayer.MaxVolume}.");
@@ -319,7 +319,7 @@ public static class StandardExport
     }
 
     private static bool IsValidSource(SampleGeneratingArgs sample) =>
-        !string.IsNullOrWhiteSpace(sample.Path) && File.Exists(sample.Path);
+        !string.IsNullOrWhiteSpace(sample.Path) && PackedSound.Exists(sample.Path);
 
     /// <summary>Same steps as Hitsound Studio's ApplyExport for the standard mode.</summary>
     private static string WriteBeatmap(HitsoundStudioEngine engine, StandardExportOptions options, Beatmap beatmap,

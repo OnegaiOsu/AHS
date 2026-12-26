@@ -34,7 +34,7 @@ internal static class LengthLimit
         {
             var x = placed[i];
             // One that is not rendered yet is taken for a long one.
-            if (most[i] is { } limit && (lengths[x.File] > limit + Slack || !File.Exists(x.File)))
+            if (most[i] is { } limit && (lengths[x.File] > limit + Slack || !PackedSound.Exists(x.File)))
             {
                 int ms = (int)Math.Round(limit * 1000);
                 if (!cuts.TryGetValue((x.File, ms), out string? cut)) cuts[(x.File, ms)] = cut = RenderCache.Ask(PathOf(folder, x.File, ms));
@@ -42,7 +42,7 @@ internal static class LengthLimit
             }
             result.Add(x);
         }
-        var missing = cuts.Where(c => !File.Exists(c.Value)).ToList();
+        var missing = cuts.Where(c => !PackedSound.Exists(c.Value)).ToList();
         RenderAhead.Want(RenderAhead.Cuts, count: missing.Count);
         if (render && missing.Count > 0)
         {

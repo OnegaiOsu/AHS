@@ -180,9 +180,9 @@ public sealed class AutomationTests : IDisposable
         Assert.InRange(box.Length, 2200, 2210);
         Assert.InRange(box.Channels[0].Max(Math.Abs), 0.24f, 0.26f);
 
-        var written = File.GetLastWriteTimeUtc(up);
+        var written = File.GetLastWriteTimeUtc(PackedSound.FileOf(up)!);
         Assert.Equal(up, SampleBouncer.Bounce(source, 0.5, 12, cache));
-        Assert.Equal(written, File.GetLastWriteTimeUtc(up));     // cached, not rendered again
+        Assert.Equal(written, File.GetLastWriteTimeUtc(PackedSound.FileOf(up)!));     // cached, not rendered again
     }
 }
 

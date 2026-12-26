@@ -117,8 +117,9 @@ internal sealed class BusSums
         if (parts.Count == 0 || loudest <= 1e-5) return null;
         string path = PathOf(bus, parts, time), apart = path + ".apart";
         if (File.Exists(apart)) return null;
-        if (!File.Exists(path) && RenderAhead.Looking && _looked.Add(path)) RenderAhead.Want(bus);
-        if (!File.Exists(path) && _render)
+        bool there = PackedSound.Exists(path);
+        if (!there && RenderAhead.Looking && _looked.Add(path)) RenderAhead.Want(bus);
+        if (!there && _render)
         {
             using var making = ExportProgress.Current?.Making(bus);
             var (together, separate) = Render(parts, time);

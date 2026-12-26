@@ -44,7 +44,32 @@ public sealed class Studio : IDisposable
         };
         Engine.LeftOut.Changed += () => Dispatcher.UIThread.Post(() => DevicesChanged?.Invoke());
         _ = Task.Run(PollEngine);
+        _packing = new Thread(PackSounds) { IsBackground = true, Name = "sound packing", Priority = ThreadPriority.BelowNormal };
+        _packing.Start();
     }
+
+    private readonly Thread _packing;
+
+    /// <summary>Nothing plays, is exported or rendered.</summary>
+    private bool Idle => Job is null && !PlayingOrStarting && !Engine.RendersNote;
+
+    /// <summary>Makes a project an earlier version rendered sounds for smaller, once it has been open for a while and whenever nothing else goes on.</summary>
+    private void PackSounds()
+    {
+        string? done = null;
+        ProjectSession? last = null;
+        while (!_stop.Token.WaitHandle.WaitOne(PackEvery))
+        {
+            var p = Project;
+            if (p is not null && p == last && p.OutDir != done && Idle)
+                try { if (SoundPacker.Pack(p, () => Idle && Project == p, _stop.Token).Through) done = p.OutDir; }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { done = p.OutDir; }
+            last = p;
+        }
+    }
+
+    /// <summary>How often it looks whether there is something to pack, and time for it.</summary>
+    internal static TimeSpan PackEvery { get; set; } = TimeSpan.FromSeconds(15);
 
     /// <summary>What plug-ins are there, or which of them playback goes without, is other than before: the heads and cards show it (on the UI thread).</summary>
     public event Action? DevicesChanged;
@@ -906,6 +931,8 @@ public sealed class Studio : IDisposable
         }
         App.Trace("plugins dispose");
         try { Plugins.Dispose(); } catch (Exception e) when (e is not OutOfMemoryException) { /* gone */ }
+        // It ends with the sound it is at.
+        _packing.Join(TimeSpan.FromSeconds(1));
         App.Trace("done");
     }
 
