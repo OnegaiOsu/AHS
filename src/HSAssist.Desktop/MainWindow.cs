@@ -44,8 +44,8 @@ public sealed class MainWindow : Window
         Avalonia.Controls.Chrome.WindowDrawnDecorations.SetTitleBarDecorations(this,
             Avalonia.Controls.Chrome.TitleBarDecorations.MinimizeButton | Avalonia.Controls.Chrome.TitleBarDecorations.MaximizeButton | Avalonia.Controls.Chrome.TitleBarDecorations.CloseButton);
 
-        _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu(), () => _ = ExportOsu(), ToStart);
-        _status = new StatusBar();
+        _transport = new TransportBar(studio, () => _cursor, OpenSettings, () => _content.Content as ProjectView, Menu(), () => studio.Start(ExportOsu), ToStart);
+        _status = new StatusBar(studio);
         _transport.Undone += () => (_content.Content as ProjectView)?.Refresh();
         _transport.MinimumChanged += UpdateMinimums;
         var root = new DockPanel();
@@ -98,18 +98,18 @@ public sealed class MainWindow : Window
             if (_studio.Project is { Damaged: { Count: > 0 } damaged } p)
             {
                 var (title, text) = ProjectFormat.About(damaged);
-                _ = Notice.Show(this, title, text, damaged.Select(d => d.Copy).FirstOrDefault(c => c is not null) ?? p.OutDir);
+                studio.Start(() => Notice.Show(this, title, text, damaged.Select(d => d.Copy).FirstOrDefault(c => c is not null) ?? p.OutDir));
             }
         };
         // An edit redraws (the tracks read the project as they draw); undo and redo rebuild, as lanes may come and go.
         studio.ProjectChanged += () => { if (_content.Content is ProjectView view) view.Timeline.Redraw(); _transport.Refresh(); CountBudget(); };
-        _status.ExportClicked += () => _ = ExportOsu();
+        _status.ExportClicked += () => studio.Start(ExportOsu);
         _budgetTimer.Tick += (_, _) =>
         {
             _budgetTimer.Stop();
             if (_studio.Project is not { } p) { _status.ShowBudget(null); return; }
             var mutes = _studio.Mutes;
-            _ = Task.Run(() =>
+            studio.Background(() =>
             {
                 try { var b = AutomationEndpoints.BudgetOf(p, mutes); Dispatcher.UIThread.Post(() => { if (_studio.Project == p) _status.ShowBudget(b); }); }
                 catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException) { App.Trace($"budget: {e.Message}"); }
@@ -289,13 +289,13 @@ public sealed class MainWindow : Window
             Top("File",
                 Item("Projects…", "Ctrl+O", ShowOpenScreen),
                 Item("Import a song…", null, Import),
-                Item("Import MIDI…", null, () => _ = ImportMidi(), Open),
+                Item("Import MIDI…", null, () => _studio.Start(ImportMidi), Open),
                 Line,
                 Item("Save", "Ctrl+S", _studio.Save, Open),
-                Item("Save as…", "Ctrl+Shift+S", () => _ = SaveAs(), Open),
+                Item("Save as…", "Ctrl+Shift+S", () => _studio.Start(SaveAs), Open),
                 Item("Open project folder", null, OpenProjectFolder, Open),
                 Line,
-                Item("Export to osu!…", "Ctrl+Shift+R", () => _ = ExportOsu(), Open),
+                Item("Export to osu!…", "Ctrl+Shift+R", () => _studio.Start(ExportOsu), Open),
                 Item("Export MIDI", null, ExportMidi, Open),
                 Item("Export MP3 (what you hear)", null, ExportMp3, Open),
                 Line,
@@ -345,7 +345,7 @@ public sealed class MainWindow : Window
                 KeyItem("UI at 100 %", "Ctrl+D0", () => true)),
             Top("Help",
                 KeyItem("Keyboard shortcuts", "Shift+OemQuestion", () => true),
-                Item("Check for updates…", null, () => { _ = _studio.Updates.CheckAsync(); ShowSettings("Updates"); }),
+                Item("Check for updates…", null, () => { _studio.Start(() => _studio.Updates.CheckAsync()); ShowSettings("Updates"); }),
                 Item("About AHS", null, () => ShowSettings("About"))),
         ];
     }
@@ -505,10 +505,10 @@ public sealed class MainWindow : Window
             case Key.Z when ctrl && !shift: Step(undo: true); break;
             case Key.Y when ctrl:
             case Key.Z when ctrl && shift: Step(undo: false); break;
-            case Key.S when ctrl && shift: _ = SaveAs(); break;
+            case Key.S when ctrl && shift: _studio.Start(SaveAs); break;
             case Key.S when ctrl: _studio.Save(); break;
-            case Key.R when ctrl && shift: _ = ExportOsu(); break;
-            case Key.OemQuestion when shift && !ctrl: _ = Shortcuts.Show(this); break;
+            case Key.R when ctrl && shift: _studio.Start(ExportOsu); break;
+            case Key.OemQuestion when shift && !ctrl: _studio.Start(() => Shortcuts.Show(this)); break;
             case Key.O when !ctrl && _studio.Project is not null: _transport.ToggleClick(); break;
             case Key.T when e.KeyModifiers == KeyModifiers.None && _studio.Project is not null: _studio.SwitchSpeed(); break;
             case Key.OemComma when ctrl: OpenSettings(); break;
@@ -905,7 +905,7 @@ public sealed class StatusBar : Border
     private string? _revealPath;
     private DateTime _infoUntil;
 
-    public StatusBar()
+    public StatusBar(Studio studio)
     {
         Background = Look.SurfaceBrush;
         BorderBrush = Look.LineBrush;
@@ -946,7 +946,7 @@ public sealed class StatusBar : Border
         _reveal.Click += (_, _) => { if (_revealPath is { } path) Shell.Reveal(path); };
         Child = bar;
         // The GPU (asked off the UI thread: it runs nvidia-smi).
-        _ = Task.Run(() =>
+        studio.Background(() =>
         {
             var g = HSAssist.Core.Inference.Gpu.Query();
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");

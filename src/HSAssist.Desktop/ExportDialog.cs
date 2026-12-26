@@ -320,7 +320,7 @@ public sealed partial class ExportDialog : Window
         bool cancelled = false;
         void Moved() { cancelled |= _studio.Job is { Cancelling: true }; ShowJob(); }
         _studio.JobChanged += Moved;
-        _ = Run();
+        _studio.Start(Run);
         async Task Run()
         {
             var mutes = _studio.Mutes;

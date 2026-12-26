@@ -10,7 +10,8 @@ namespace HSAssist.Desktop;
 
 /// <summary>
 /// The start screen: saved projects (most recent first; double-click or Enter opens one, a right-click also renames or deletes it) and
-/// Import a song. A project that does not open is grey and says why; the same double-click then offers what helps.
+/// Import a song. A project that does not open is grey and says why; the same double-click then offers what helps. The names are there at
+/// once, in an order that stays; what is in the projects' files follows, each in its own row.
 /// </summary>
 public sealed class OpenScreen : Border
 {
@@ -20,6 +21,16 @@ public sealed class OpenScreen : Border
     private bool _busy;
     private Action _focus = () => { };
 
+    /// <summary>A project in the list.</summary>
+    internal sealed class Entry(SavedProject project)
+    {
+        public SavedProject Project { get; private set; } = project;
+        /// <summary>Its files were read since the list was made.</summary>
+        public bool Looked { get; private set; }
+        public event Action? Changed;
+        public void Found(SavedProject project) { (Project, Looked) = (project, true); Changed?.Invoke(); }
+    }
+
     /// <param name="closed">The open project was closed, to be renamed or deleted.</param>
     public OpenScreen(Studio studio, Action<string> open, Action import, Action closed)
     {
@@ -28,9 +39,60 @@ public sealed class OpenScreen : Border
         Build(null);
     }
 
+    /// <summary>Reads a project's files, off the window's thread.</summary>
+    private async Task Read(Entry entry)
+    {
+        var listed = entry.Project;
+        entry.Found(await Task.Run(() => _studio.State.Look(listed)));
+    }
+
+    private IReadOnlyList<Entry> _entries = [];
+    private async Task ReadAll(IReadOnlyList<Entry> entries, Entry? first)
+    {
+        foreach (var entry in entries.OrderByDescending(e => e == first))
+        {
+            // Another list, or another view.
+            if (_entries != entries || !_shown) return;
+            if (!entry.Looked) await Read(entry);
+        }
+    }
+
+    private bool _shown = true;
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) { base.OnDetachedFromVisualTree(e); _shown = false; }
+
+    /// <summary>A project's row. It is as high before its files were read as after.</summary>
+    private Control Row(Entry entry)
+    {
+        var row = new Border { Background = Brushes.Transparent };
+        var opens = new MenuItem();
+        void Fill()
+        {
+            var p = entry.Project;
+            var line = new DockPanel { Margin = new Thickness(4, 3) };
+            var when = Look.Dim(p.Saved.ToLocalTime().ToString("d MMM yyyy, HH:mm"));
+            DockPanel.SetDock(when, Dock.Right);
+            line.Children.Add(when);
+            var text = new StackPanel { Spacing = 1 };
+            text.Children.Add(Look.Label(p.Name, FontWeight.SemiBold));
+            var what = Look.Dim(p.Trouble?.Why ?? (p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : entry.Looked || p.Song is not null ? "no lanes" : " "));
+            what.TextTrimming = TextTrimming.CharacterEllipsis;
+            text.Children.Add(what);
+            line.Children.Add(text);
+            if (p.Trouble is not null) text.Children[0].Opacity = when.Opacity = 0.45;
+            ToolTip.SetTip(row, p.Trouble?.Why);
+            row.Child = line;
+            opens.Header = Opens(p);
+        }
+        Fill();
+        entry.Changed += Fill;
+        row.ContextMenu = Menu(entry, opens);
+        return row;
+    }
+
     private void Build(string? selected)
     {
-        var projects = _studio.State.SavedProjects();
+        var projects = _studio.State.ListProjects().ConvertAll(p => new Entry(p));
+        _entries = projects;
         var list = new ListBox
         {
             ItemsSource = projects,
@@ -38,45 +100,30 @@ public sealed class OpenScreen : Border
             BorderBrush = Look.LineBrush,
             BorderThickness = new Thickness(1),
             MaxHeight = 520,
-            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<SavedProject>((p, _) =>
-            {
-                if (p is null) return new Panel();          // a recycled row with no item yet
-                var row = new DockPanel { Margin = new Thickness(4, 3), Background = Brushes.Transparent };
-                var when = Look.Dim(p.Saved.ToLocalTime().ToString("d MMM yyyy, HH:mm"));
-                DockPanel.SetDock(when, Dock.Right);
-                row.Children.Add(when);
-                var text = new StackPanel { Spacing = 1 };
-                text.Children.Add(Look.Label(p.Name, FontWeight.SemiBold));
-                text.Children.Add(Look.Dim(p.Trouble?.Why ?? (p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : "no lanes")));
-                row.Children.Add(text);
-                if (p.Trouble is { } trouble)
-                {
-                    text.Children[0].Opacity = when.Opacity = 0.45;
-                    ((TextBlock)text.Children[1]).TextTrimming = TextTrimming.CharacterEllipsis;
-                    ToolTip.SetTip(row, trouble.Why);
-                }
-                row.ContextMenu = Menu(p);
-                return row;
-            }),
+            // A recycled row may have no item yet.
+            ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Entry>((entry, _) => entry is null ? new Panel() : Row(entry)),
         };
-        SavedProject? Picked() => list.SelectedItem as SavedProject;
-        void OpenSelected() { if (Picked() is { } p) _ = Open(p); }
+        Entry? Picked() => list.SelectedItem as Entry;
+        void Act(Func<Entry, Task> action) { if (Picked() is { } p) _studio.Start(() => action(p)); }
+        void OpenSelected() => Act(Open);
         list.DoubleTapped += (_, _) => OpenSelected();
         list.KeyDown += (_, e) =>
         {
-            if (e.KeyModifiers != KeyModifiers.None || Picked() is not { } p) return;
+            if (e.KeyModifiers != KeyModifiers.None || Picked() is null) return;
             if (e.Key == Key.Enter) OpenSelected();
-            else if (e.Key == Key.F2) _ = Rename(p);
-            else if (e.Key == Key.Delete) _ = Delete(p);
+            else if (e.Key == Key.F2) Act(Rename);
+            else if (e.Key == Key.Delete) Act(Delete);
             else return;
             e.Handled = true;
         };
-        if (projects.Count > 0) list.SelectedIndex = Math.Max(0, selected is null ? 0 : projects.FindIndex(p => Path.GetFullPath(p.Folder).Equals(Path.GetFullPath(selected), StringComparison.OrdinalIgnoreCase)));
+        if (projects.Count > 0) list.SelectedIndex = Math.Max(0, selected is null ? 0 : projects.FindIndex(p => Path.GetFullPath(p.Project.Folder).Equals(Path.GetFullPath(selected), StringComparison.OrdinalIgnoreCase)));
 
         var openButton = new Button { Content = "Open", Classes = { "primary" }, IsEnabled = projects.Count > 0 };
         openButton.Click += (_, _) => OpenSelected();
-        list.SelectionChanged += (_, _) => openButton.Content = Opens(Picked());
-        openButton.Content = Opens(Picked());
+        void Name() => openButton.Content = Opens(Picked()?.Project);
+        list.SelectionChanged += (_, _) => Name();
+        foreach (var entry in projects) entry.Changed += () => { if (entry == Picked()) Name(); };
+        Name();
         var importButton = new Button { Content = Icons.WithLabel("plus", "Import a song…") };
         ToolTip.SetTip(importButton, "The original file is not changed");
         importButton.Click += (_, _) => _import();
@@ -90,10 +137,10 @@ public sealed class OpenScreen : Border
         buttons.Children.Add(stems);
         var rename = new Button { Content = "Rename…" };
         ToolTip.SetTip(rename, "Rename (F2)");
-        rename.Click += (_, _) => { if (Picked() is { } p) _ = Rename(p); };
+        rename.Click += (_, _) => Act(Rename);
         var delete = new Button { Content = "Delete…" };
         ToolTip.SetTip(delete, "Move to the Recycle Bin (Delete)");
-        delete.Click += (_, _) => { if (Picked() is { } p) _ = Delete(p); };
+        delete.Click += (_, _) => Act(Delete);
         var foot = new DockPanel();
         if (projects.Count > 0)
         {
@@ -112,13 +159,16 @@ public sealed class OpenScreen : Border
         _focus = () => Avalonia.Threading.Dispatcher.UIThread.Post(
             () => { if (list.SelectedIndex >= 0) list.ContainerFromIndex(list.SelectedIndex)?.Focus(); }, Avalonia.Threading.DispatcherPriority.Loaded);
         list.AttachedToVisualTree += (_, _) => _focus();
+        var first = Picked();
+        _studio.Start(() => ReadAll(projects, first));
     }
 
-    private ContextMenu Menu(SavedProject p)
+    /// <param name="opens">Its first item, whose text says what opening means.</param>
+    private ContextMenu Menu(Entry p, MenuItem opens)
     {
-        MenuItem Item(string header, Key? key, Action act)
+        MenuItem Item(MenuItem item, Key? key, Action act)
         {
-            var item = new MenuItem { Header = header, InputGesture = key is { } k ? new KeyGesture(k) : null };
+            item.InputGesture = key is { } k ? new KeyGesture(k) : null;
             item.Click += (_, _) => act();
             return item;
         }
@@ -126,10 +176,10 @@ public sealed class OpenScreen : Border
         {
             ItemsSource = new[]
             {
-                Item(Opens(p), Key.Enter, () => _ = Open(p)),
-                Item("Rename…", Key.F2, () => _ = Rename(p)),
-                Item("Show in folder", null, () => Shell.Reveal(p.Folder)),
-                Item("Delete…", Key.Delete, () => _ = Delete(p)),
+                Item(opens, Key.Enter, () => _studio.Start(() => Open(p))),
+                Item(new() { Header = "Rename…" }, Key.F2, () => _studio.Start(() => Rename(p))),
+                Item(new() { Header = "Show in folder" }, null, () => Shell.Reveal(p.Project.Folder)),
+                Item(new() { Header = "Delete…" }, Key.Delete, () => _studio.Start(() => Delete(p))),
             },
         };
     }
@@ -152,9 +202,11 @@ public sealed class OpenScreen : Border
     };
 
     /// <summary>Opens a project; one that does not open gets its newest backup or its song back first, if the user wants that.</summary>
-    private async Task Open(SavedProject p)
+    private async Task Open(Entry entry)
     {
         if (_busy) return;
+        if (!entry.Looked) { await Read(entry); if (_busy || !_shown) return; }
+        var p = entry.Project;
         if (p.Trouble is { Backup: not null } or { NeedsSong: true })
         {
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
@@ -194,18 +246,21 @@ public sealed class OpenScreen : Border
         }
     }
 
-    private async Task Rename(SavedProject p)
+    private async Task Rename(Entry entry)
     {
+        if (!entry.Looked) await Read(entry);
         if (_busy || TopLevel.GetTopLevel(this) is not Window owner) return;
+        var p = entry.Project;
         // The shown name may be the song's (Artist - Title - Mapper), with characters a folder cannot have.
         string now = AppState.Safe(p.Name);
         if (await Prompt.Ask(owner, "Name of the project", now) is not { } name || name.Trim() == now) return;
         if (await Change(p, name) is { } folder) { Build(folder); _studio.Say($"Renamed to {Path.GetFileName(folder)}.", info: true); }
     }
 
-    private async Task Delete(SavedProject p)
+    private async Task Delete(Entry entry)
     {
         if (_busy || TopLevel.GetTopLevel(this) is not Window owner) return;
+        var p = entry.Project;
         bool open = _studio.State.IsOpen(p.Folder);
         if (!await Confirm.Ask(owner, $"Delete \"{p.Name}\"?", $"Its folder and its copy of the song go to the Recycle Bin.{(open ? " The project closes first." : "")} Your osu! map stays.", "Delete")) return;
         if (await Change(p, null) is null) return;

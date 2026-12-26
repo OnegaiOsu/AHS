@@ -77,7 +77,7 @@ public sealed class ParameterShelf
         if (LaneChain.IsNative(d)) return;
         var shelf = Of(lane, d.Id);
         if (!again && (shelf.Loading || shelf.List is not null || shelf.Error is not null)) return;
-        _ = Ask(shelf, lane, d, null, then);
+        _studio.Start(() => Ask(shelf, lane, d, null, then));
     }
 
     /// <summary>Sets a parameter (0..1) by hand: heard live, kept in the device's settings.</summary>

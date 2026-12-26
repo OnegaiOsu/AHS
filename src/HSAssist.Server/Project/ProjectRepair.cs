@@ -34,7 +34,7 @@ public static class ProjectRepair
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, null, new($"Its project file can't be read now. {e.Message}")); }
 
         string? song = AppState.SongOf(folder, project!), noSong = song is null ? "Its song is not known."
-            : File.Exists(song) ? null : $"Its song is missing: {song}";
+            : PathRule.Allows(song, folder) && File.Exists(song) ? null : $"Its song is missing: {song}";
         var trouble = damaged.Length + (noSong?.Length ?? 0) == 0 ? null
             : new ProjectTrouble(string.Join(" ", new[] { damaged, noSong }.Where(t => !string.IsNullOrEmpty(t))), noSong is not null, backup);
         return (project, song, trouble);
@@ -52,6 +52,13 @@ public static class ProjectRepair
             catch (Exception e) when (e is JsonException or InvalidDataException or ArgumentException or IOException or UnauthorizedAccessException) { /* the one before it */ }
         }
         return null;
+    }
+
+    /// <summary>When the newest backup was made, as its folder says (null: there is none).</summary>
+    internal static DateTime? LastBackup(string folder)
+    {
+        string all = Path.Combine(folder, ProjectFormat.BackupsFolder);
+        return Directory.Exists(all) && Directory.EnumerateDirectories(all).Select(MadeAt).ToList() is { Count: > 0 } made ? made.Max().ToUniversalTime() : null;
     }
 
     /// <summary>When a backup was made: its folder's name says so ("v2-20261224-180312", "timing-20261224-180312-2").</summary>
@@ -109,7 +116,7 @@ public static class ProjectRepair
         project.SongPath = own;
         project.AudioHash = hash;
         // Its folder is searched for hitsounds, and may be a mapset.
-        if (!inside && !File.Exists(project.SourcePath)) project.SourcePath = full;
+        if (!inside && !(PathRule.Allows(project.SourcePath, folder) && File.Exists(project.SourcePath))) project.SourcePath = full;
         project.Save(file);
     }
 }

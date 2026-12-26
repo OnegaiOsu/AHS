@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using HSAssist.Core.IO;
 using HSAssist.Plugins;
 using HSAssist.Server;
 
@@ -26,7 +27,7 @@ public sealed class ProjectHistory
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(150) };
     private readonly List<State> _undo = [], _redo = [];
     private State? _settled;                      // the files as the last step left them
-    private Dictionary<string, (DateTime, long, long)> _stamps = [], _settledStamps = [];
+    private Dictionary<string, FileStamp> _stamps = [], _settledStamps = [];
     private DateTime _changedAt;
     private bool _pending;
     private string? _folder;
@@ -34,7 +35,7 @@ public sealed class ProjectHistory
     /// <summary>One step: each file's text (null: no such file).</summary>
     private sealed record State(Dictionary<string, FileText?> Texts);
 
-    /// <summary>What texts take, bytes: in memory, and on the disk (the very large pieces).</summary>
+    /// <summary>What texts take, bytes: in memory, and on the disk (very large settings).</summary>
     internal readonly record struct Room(long Memory, long Disk)
     {
         public static Room operator +(Room a, Room b) => new(a.Memory + b.Memory, a.Disk + b.Disk);
@@ -43,12 +44,10 @@ public sealed class ProjectHistory
     /// <summary>
     /// A file's text in pieces of a few kilobytes. An edit changes one or two of them: the others are the same objects as in the step before,
     /// not copies. Where a piece ends is decided by the text there, not by its place, so what stands after an added or deleted hit is cut as
-    /// before. A very large line (a synth's samples in its settings) is a piece of its own, in a file of the app's (<see cref="HistoryFiles"/>).
+    /// before. Very large settings (a synth's samples) are not in it but their names: they are on the disk already, each once (<see cref="StateStore"/>).
     /// </summary>
     internal sealed class FileText
     {
-        /// <summary>Lines from this length on are files.</summary>
-        internal const int Large = StateStore.Large;
         /// <summary>A piece is this long at least and at most, and about 5 KB on average, bytes.</summary>
         internal const int Least = 1024, Most = 32 * 1024;
         private const ulong Ends = 0xFFF0_0000_0000_0000;
@@ -61,44 +60,31 @@ public sealed class ProjectHistory
             public bool Is(Piece other) => ReferenceEquals(this, other) || hash == other.Hash && bytes.AsSpan().SequenceEqual(other.Bytes);
         }
 
-        /// <summary><see cref="Piece"/>, and <see cref="HistoryFiles.Kept"/> for the very large ones.</summary>
-        private readonly object[] _pieces;
+        private readonly Piece[] _pieces;
 
-        private FileText(object[] pieces) => _pieces = pieces;
+        private FileText(Piece[] pieces, IReadOnlyList<string>? states) => (_pieces, States) = (pieces, states);
+
+        /// <summary>The names of the very large settings in it. Null: it is the file's own text.</summary>
+        public IReadOnlyList<string>? States { get; }
 
         /// <param name="earlier">What it shares its pieces with.</param>
-        public static FileText Of(ReadOnlySpan<byte> text, FileText? earlier)
+        /// <param name="states">The names in it, for a <see cref="ChainEndpoints.NamedText"/>.</param>
+        public static FileText Of(ReadOnlySpan<byte> text, FileText? earlier, IReadOnlyList<string>? states = null)
         {
             var known = new Dictionary<int, Piece>();
-            foreach (var piece in (earlier?._pieces ?? []).OfType<Piece>()) known.TryAdd(piece.Hash, piece);
-            var pieces = new List<object>();
-            void Add(ReadOnlySpan<byte> part)
+            foreach (var piece in earlier?._pieces ?? []) known.TryAdd(piece.Hash, piece);
+            var pieces = new List<Piece>();
+            while (text.Length > 0)
             {
-                while (part.Length > 0)
-                {
-                    var now = part[..Length(part)];
-                    part = part[now.Length..];
-                    int hash = HashOf(now);
-                    if (known.TryGetValue(hash, out var same) && now.SequenceEqual(same.Bytes)) { pieces.Add(same); continue; }
-                    var piece = new Piece(now.ToArray(), hash);
-                    known.TryAdd(hash, piece);
-                    pieces.Add(piece);
-                }
+                var now = text[..Length(text)];
+                text = text[now.Length..];
+                int hash = HashOf(now);
+                if (known.TryGetValue(hash, out var same) && now.SequenceEqual(same.Bytes)) { pieces.Add(same); continue; }
+                var piece = new Piece(now.ToArray(), hash);
+                known.TryAdd(hash, piece);
+                pieces.Add(piece);
             }
-            int start = 0, line = 0;
-            while (text.Length >= Large && line < text.Length)
-            {
-                int end = text[line..].IndexOf((byte)'\n') is >= 0 and var at ? line + at + 1 : text.Length;
-                if (end - line >= Large && HistoryFiles.Keep(text[line..end]) is { } kept)
-                {
-                    Add(text[start..line]);
-                    pieces.Add(kept);
-                    start = end;
-                }
-                line = end;
-            }
-            Add(text[start..]);
-            return new FileText([.. pieces]);
+            return new FileText([.. pieces], states);
         }
 
         /// <summary>How long the first piece of a text is: to where its last 64 bytes say so.</summary>
@@ -134,27 +120,35 @@ public sealed class ProjectHistory
 
         public void WriteTo(Stream to)
         {
-            foreach (object piece in _pieces) if (piece is HistoryFiles.Kept kept) HistoryFiles.CopyTo(kept, to); else to.Write(((Piece)piece).Bytes);
+            foreach (var piece in _pieces) to.Write(piece.Bytes);
         }
+
+        public byte[] Whole() { using var to = new MemoryStream(); WriteTo(to); return to.ToArray(); }
 
         public bool Same(FileText? other)
         {
-            if (other is null || other._pieces.Length != _pieces.Length) return false;
-            for (int i = 0; i < _pieces.Length; i++)
-                if (!(_pieces[i] is Piece piece ? other._pieces[i] is Piece its && piece.Is(its) : _pieces[i].Equals(other._pieces[i]))) return false;
+            if (other is null || other._pieces.Length != _pieces.Length || (States is null) != (other.States is null)) return false;
+            for (int i = 0; i < _pieces.Length; i++) if (!_pieces[i].Is(other._pieces[i])) return false;
             return true;
         }
 
-        internal IEnumerable<HistoryFiles.Kept> Kept => _pieces.OfType<HistoryFiles.Kept>();
+        /// <summary>To collect those in: pieces are the same when they are one object, names when they say the same.</summary>
+        internal static HashSet<object> Seen() => new(new OneOrSameName());
+
+        private sealed class OneOrSameName : IEqualityComparer<object>
+        {
+            public new bool Equals(object? a, object? b) => ReferenceEquals(a, b) || a is string x && b is string y && x == y;
+            public int GetHashCode(object o) => o is string name ? name.GetHashCode() : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o);
+        }
 
         /// <summary>What it takes that the texts looked at before do not have.</summary>
-        /// <param name="seen">Those, and their pieces; its own are added.</param>
+        /// <param name="seen">Those, their pieces and the names in them (<see cref="Seen"/>); its own are added.</param>
         internal Room Adds(HashSet<object> seen)
         {
             if (!seen.Add(this)) return default;
             long memory = _pieces.Length * 8L, disk = 0;
-            foreach (object piece in _pieces)
-                if (seen.Add(piece)) { if (piece is HistoryFiles.Kept kept) disk += kept.Bytes; else memory += ((Piece)piece).Bytes.Length + 64; }
+            foreach (var piece in _pieces) if (seen.Add(piece)) memory += piece.Bytes.Length + 64;
+            foreach (string state in States ?? []) if (seen.Add(state)) disk += StateStore.LengthOf(state);
             return new(memory, disk);
         }
     }
@@ -322,14 +316,21 @@ public sealed class ProjectHistory
         CommitNow();
         if (from.Count == 0 || _settled is null) return false;
         var target = from[^1];
+        // Its settings' files went (cleared away by hand): the project stays as it is.
+        if (!StatesOf(target).All(StateStore.Has)) { from.RemoveAt(from.Count - 1); return false; }
+        try { Write(_folder, target, _settled); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _stamps = _settledStamps = Stamps(_folder);
+            _studio.Say($"{(ReferenceEquals(from, _undo) ? "Undo" : "Redo")} failed: {e.Message}");
+            return false;
+        }
         from.RemoveAt(from.Count - 1);
-        // Its files went (cleared away by hand): the project stays as it is.
-        if (target.Texts.Values.OfType<FileText>().SelectMany(t => t.Kept).Any(k => !HistoryFiles.Has(k))) return false;
         to.Add(_settled);
         Steps++;
-        Write(_folder, target, _settled);
         // Every in-memory copy of the files reads them again.
-        _studio.Project!.ReloadFromDisk();
+        try { _studio.Project!.ReloadFromDisk(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _studio.Say($"The project could not be saved: {e.Message}"); }
         _studio.Midi.Reload();
         _stamps = Stamps(_folder);
         _settled = Read(_folder, target, Files) ?? target;
@@ -339,8 +340,20 @@ public sealed class ProjectHistory
         return true;
     }
 
+    private static IEnumerable<string> StatesOf(State state) => state.Texts.Values.SelectMany(t => t?.States ?? []);
+
+    private DateTime _heldAt;
+    /// <summary>Settings that a step has are in use: none of them is cleared away (<see cref="StateStore.Has"/>).</summary>
+    internal void Hold(bool always = false)
+    {
+        if (!always && DateTime.UtcNow - _heldAt < TimeSpan.FromMinutes(2)) return;
+        _heldAt = DateTime.UtcNow;
+        foreach (string state in _undo.Concat(_redo).SelectMany(StatesOf).Distinct()) StateStore.Has(state);
+    }
+
     private void Watch()
     {
+        Hold();
         string? folder = _studio.Project?.OutDir;
         if (folder != _folder) { ResetNow(); return; }
         if (folder is null) return;
@@ -386,7 +399,7 @@ public sealed class ProjectHistory
 
     private void Limit()
     {
-        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        var seen = FileText.Seen();
         Room Adds(State? state)
         {
             Room all = default;
@@ -404,9 +417,6 @@ public sealed class ProjectHistory
         }
         Taken = all;
         if (keep < _undo.Count) _undo.RemoveRange(0, _undo.Count - keep);
-        // Files that belong to no step any more.
-        if (HistoryFiles.Any)
-            HistoryFiles.KeepOnly(_undo.Concat(_redo).Append(_settled).OfType<State>().SelectMany(s => s.Texts.Values).OfType<FileText>().SelectMany(t => t.Kept));
     }
 
     /// <summary>The files' texts: those in <paramref name="changed"/> read now, the rest the earlier step's own. Null when one could not be read yet.</summary>
@@ -419,7 +429,9 @@ public sealed class ProjectHistory
             var old = earlier?.Texts.GetValueOrDefault(name);
             try
             {
-                var text = File.Exists(path) ? FileText.Of(File.ReadAllBytes(path), old) : null;
+                // chains.json may be hundreds of megabytes and not written yet: then the project itself says what is in it.
+                var text = name == ChainFile.DefaultName && ChainEndpoints.NamedText(folder) is { } named ? FileText.Of(named.Text, old, named.States)
+                    : File.Exists(path) ? FileText.Of(File.ReadAllBytes(path), old) : null;
                 texts[name] = text is not null && text.Same(old) ? old : text;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
@@ -427,31 +439,69 @@ public sealed class ProjectHistory
         return new State(texts);
     }
 
+    /// <summary>Makes the project's files those of a step: all of them, or, when one cannot be written (then it throws), none.</summary>
     private static void Write(string folder, State state, State now)
     {
-        foreach (string name in Files)
+        var changed = Files.Where(n => state.Texts.GetValueOrDefault(n) is { } text ? !text.Same(now.Texts.GetValueOrDefault(n)) : now.Texts.GetValueOrDefault(n) is not null).ToList();
+        // On the disk first, all of them: when it is full, nothing was touched yet.
+        var ready = new Dictionary<string, string>();
+        var done = new List<string>();
+        try
         {
-            string path = Path.Combine(folder, name);
-            var text = state.Texts.GetValueOrDefault(name);
-            if (text is null) { if (File.Exists(path)) File.Delete(path); continue; }
-            if (text.Same(now.Texts.GetValueOrDefault(name))) continue;
-            HSAssist.Core.IO.AtomicFile.Write(path, temp => { using var to = File.Create(temp); text.WriteTo(to); });
+            foreach (string name in changed)
+                if (state.Texts.GetValueOrDefault(name) is { States: null } text)
+                {
+                    ready[name] = Path.Combine(folder, $"{name}.{Guid.NewGuid():N}.tmp");
+                    WriteTo(ready[name], text);
+                }
+            foreach (string name in changed)
+            {
+                PutBack(folder, name, state.Texts.GetValueOrDefault(name), temp => File.Move(ready[name], temp));
+                done.Add(name);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            foreach (string name in done)
+            {
+                var before = now.Texts.GetValueOrDefault(name);
+                try { PutBack(folder, name, before, temp => WriteTo(temp, before!)); }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException) { /* the reason is told already */ }
+            }
+            throw;
+        }
+        finally
+        {
+            foreach (string left in ready.Values.Where(File.Exists))
+                try { File.Delete(left); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind, never read */ }
         }
     }
 
-    private static Dictionary<string, (DateTime, long, long)> Stamps(string folder) => Files.ToDictionary(n => n, n => StampOf(folder, n));
+    private static void WriteTo(string path, FileText text) { using var to = File.Create(path); text.WriteTo(to); }
 
-    /// <summary>The project's files in one text: another one once any of them was written.</summary>
-    internal static string StampsOf(string folder) => string.Join('|', Files.Select(n => { var (time, size, saves) = StampOf(folder, n); return FormattableString.Invariant($"{time.Ticks} {size} {saves}"); }));
-
-    /// <summary>A file's time, its size and how many times this program wrote it (chains.json is counted for itself).</summary>
-    private static (DateTime, long, long) StampOf(string folder, string name)
+    /// <param name="write">Writes the text to the path it is given.</param>
+    private static void PutBack(string folder, string name, FileText? text, Action<string> write)
     {
         string path = Path.Combine(folder, name);
-        var info = new FileInfo(path);
-        return info.Exists ? (info.LastWriteTimeUtc, info.Length, ChainEndpoints.Saves(path)) : (DateTime.MinValue, -1L, 0L);
+        if (text?.States is not null) ChainEndpoints.PutBack(folder, text.Whole());
+        else if (name == ChainFile.DefaultName) ChainEndpoints.PutBack(folder, text is null ? null : write);
+        else if (text is null) File.Delete(path);
+        else AtomicFile.Write(path, write);
     }
 
-    private static bool Same(Dictionary<string, (DateTime, long, long)> a, Dictionary<string, (DateTime, long, long)> b) =>
+    private static Dictionary<string, FileStamp> Stamps(string folder) => Files.ToDictionary(n => n, n => StampOf(folder, n));
+
+    /// <summary>The project's files in one text: another one once any of them was written.</summary>
+    internal static string StampsOf(string folder) => string.Join('|', Files.Select(n => { var (time, size, saves) = StampOf(folder, n); return FormattableString.Invariant($"{time} {size} {saves}"); }));
+
+    /// <summary>A file's time, its size and how many times this program wrote it (chains.json is counted for itself).</summary>
+    private static FileStamp StampOf(string folder, string name)
+    {
+        string path = Path.Combine(folder, name);
+        return name == ChainFile.DefaultName ? ChainEndpoints.Stamp(path) : FileStamp.Of(path, AtomicFile.Version(path));
+    }
+
+    private static bool Same(Dictionary<string, FileStamp> a, Dictionary<string, FileStamp> b) =>
         a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value);
 }

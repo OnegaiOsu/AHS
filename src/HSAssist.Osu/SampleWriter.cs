@@ -91,7 +91,7 @@ internal static class SampleWriter
             mix = SampleChecks.TrimToPeak(mix);
         // A file that sums several sounds, or one over full scale (turned up above 0 dB, a loud plug-in, panned to one side),
         // is limited (at -0.3 dBFS) instead of clipping in osu!.
-        if (valid.Count > 1 || valid[0].Volume > 1 || mix.Channels.Any(c => c.Any(x => x is > 1 or < -1)))
+        if (valid.Count > 1 || valid[0].Volume > 1 || mix.Channels.Any(OverFull))
         {
             var limiter = new Effects.Limiter(new Effects.LimiterSettings());
             mix = limiter.Process(mix);
@@ -154,6 +154,12 @@ internal static class SampleWriter
                     target[i] += source[i] * gain;
             }
         return output;
+    }
+
+    private static bool OverFull(float[] channel)
+    {
+        foreach (float x in channel) if (x is > 1 or < -1) return true;
+        return false;
     }
 
     /// <summary>Both channels as one (their average).</summary>

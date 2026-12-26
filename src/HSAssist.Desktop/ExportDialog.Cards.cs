@@ -86,7 +86,7 @@ public sealed partial class ExportDialog
         var mapsetRows = new List<Control> { mapsetRow };
         if (used.Any(u => !IsPicked(u.Folder))) mapsetRows.Add(Option("Used before", UsedMapsets()));
 
-        bool IsPicked(string folder) => mapset is not null && string.Equals(folder, PerMapset.FolderOf(mapset), StringComparison.OrdinalIgnoreCase);
+        bool IsPicked(string folder) => mapset is not null && string.Equals(folder, PerMapset.FolderOf(mapset, p.OutDir), StringComparison.OrdinalIgnoreCase);
         // The mapsets this project has ticks for or was written to: a click goes from one to the other.
         WrapPanel UsedMapsets()
         {

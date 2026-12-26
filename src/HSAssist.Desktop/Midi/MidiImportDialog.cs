@@ -17,14 +17,21 @@ public static class MidiImportDialog
         if (studio.Project is not { } p) return;
         var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Import MIDI", FileTypeFilter = [new FilePickerFileType("MIDI") { Patterns = ["*.mid", "*.midi"] }] });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
-        MidiFileParts parts;
-        try { parts = MidiImport.Read(path); }
-        catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException) { studio.Say($"Not a readable MIDI file: {e.Message}"); return; }
+        if (await Read(studio, path) is not { } parts) return;
         if (parts.Parts.Count == 0) { studio.Say("The MIDI file has no notes.", info: true); return; }
         MidiImportOptions? options = null;
+        if (studio.Project != p) return;
         await Ask(Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase), o => options = o).Scaled(owner).ShowDialog(owner);
         if (options is not null) Put(studio, track, path, at, options, timeline);
     }
+
+    /// <summary>Reads a .mid beside the window. Null: it can't be read, and that was said.</summary>
+    internal static async Task<MidiFileParts?> Read(Studio studio, string path)
+    {
+        try { return await Task.Run(() => MidiImport.Read(path)); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { studio.Say(NotRead(path, e)); return null; }
+    }
+    private static string NotRead(string path, Exception e) => $"{Path.GetFileName(path)} can't be read. {e.Message}";
 
     /// <summary>The import itself: one undo step, with the new tracks when it needed some.</summary>
     internal static void Put(Studio studio, string? track, string path, double at, MidiImportOptions options, Timeline.TimelinePanel? timeline)
@@ -45,6 +52,7 @@ public static class MidiImportDialog
             timeline?.Rebuild();
         }
         catch (InvalidOperationException e) { studio.Say(e.Message); }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { studio.Say(NotRead(path, e)); }
     }
 
     /// <summary>The window that asks; <paramref name="import"/> gets the answer when it is not cancelled.</summary>

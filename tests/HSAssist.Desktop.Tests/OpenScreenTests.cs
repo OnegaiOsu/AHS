@@ -28,13 +28,14 @@ public sealed class OpenScreenTests
         var opened = new List<string>();
         var screen = new OpenScreen(desk.Studio, opened.Add, () => { }, () => { });
         desk.Window.Content = screen;
-        Ui.Pump(50);
+        Ui.Until(() => Entries(desk).All(e => e.Looked), "the projects' files");
         Pick(desk, select);
         return (screen, opened);
     }
 
     private static ListBox List(Desk desk) => desk.Seen<ListBox>().Single();
-    private static void Pick(Desk desk, string name) { List(desk).SelectedItem = List(desk).Items.Cast<SavedProject>().Single(p => p.Name == name); Ui.Pump(50); }
+    private static IEnumerable<OpenScreen.Entry> Entries(Desk desk) => List(desk).Items.Cast<OpenScreen.Entry>();
+    private static void Pick(Desk desk, string name) { List(desk).SelectedItem = Entries(desk).Single(e => e.Project.Name == name); Ui.Pump(50); }
     private static Button Primary(Desk desk) => desk.Seen<Button>().Single(b => b.Classes.Contains("primary"));
     private static string Reason(Desk desk, string name) => desk.Seen<TextBlock>().Select(t => t.Text ?? "").SkipWhile(t => t != name).Skip(1).First();
 
@@ -96,6 +97,57 @@ public sealed class OpenScreenTests
         Answer(desk, "Use this file?");
         Ui.Until(() => opened.Count == 1, "the project to open");
         Assert.Equal(Path.Combine(folder, "other.wav"), RefineFile.Load(Path.Combine(folder, RefineFile.DefaultName)).SongPath);
+    });
+
+    /// <summary>The names are there at once, and what the files say comes into its row: none changes its place, its height or its selection.</summary>
+    [Fact]
+    public void The_names_are_there_at_once_and_no_row_moves_when_the_rest_comes() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        for (int i = 0; i < 6; i++)
+        {
+            string folder = Project(desk, $"P{i}", song: i != 2, whole: i != 3);
+            File.SetLastWriteTimeUtc(Path.Combine(folder, RefineFile.DefaultName), new DateTime(2026, 12, 1 + i, 0, 0, 0, DateTimeKind.Utc));
+        }
+        // Its project file is gone: it stands where its backup's time says.
+        string gone = Project(desk, "Gone", song: true, whole: false);
+        File.Delete(Path.Combine(gone, RefineFile.DefaultName));
+        var screen = new OpenScreen(desk.Studio, _ => { }, () => { }, () => { });
+        string[] at = [.. ((ListBox)((StackPanel)screen.Child!).Children[1]).Items.Cast<OpenScreen.Entry>().Select(e => e.Project.Name)];
+        Assert.Equal(["Gone", "P5", "P4", "P3", "P2", "P1", "P0"], at.Where(n => n != Path.GetFileName(desk.Folder)));
+        desk.Window.Content = screen;
+        desk.Window.UpdateLayout();
+        List<(string, double, double)> Rows() => [.. List(desk).GetRealizedContainers().Select(c => (((OpenScreen.Entry)((ListBoxItem)c).Content!).Project.Folder, c.Bounds.Y, c.Bounds.Height))];
+        var before = Rows();
+        Assert.Contains(Entries(desk), e => !e.Looked);
+        Pick(desk, "P4");
+        Ui.Until(() => Entries(desk).All(e => e.Looked), "the projects' files");
+        Ui.Pump(50);
+        Assert.Equal(before, Rows());
+        Assert.Equal("P4", ((OpenScreen.Entry)List(desk).SelectedItem!).Project.Name);
+        Assert.StartsWith("Its song is missing", Reason(desk, "P2"));
+        Assert.Equal("Its project file is damaged.", Reason(desk, "P3"));
+        Assert.Equal("Its project file is missing.", Reason(desk, "Gone"));
+        Assert.Equal("Kick", Reason(desk, "P4"));
+    });
+
+    /// <summary>Opened before its files were read: they are read first, so what helps is offered all the same.</summary>
+    [Fact]
+    public void Enter_right_after_the_list_appears_knows_what_the_project_needs() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        string folder = Project(desk, "Early", song: false, whole: true);
+        File.SetLastWriteTimeUtc(Path.Combine(folder, RefineFile.DefaultName), DateTime.UtcNow.AddMinutes(1));
+        var opened = new List<string>();
+        int asked = 0;
+        var screen = new OpenScreen(desk.Studio, opened.Add, () => { }, () => { }) { AskForSong = (_, _) => { asked++; return Task.FromResult<string?>(null); } };
+        desk.Window.Content = screen;
+        desk.Window.UpdateLayout();
+        List(desk).SelectedIndex = 0;
+        Assert.False(Entries(desk).First().Looked);
+        List(desk).RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        Ui.Until(() => asked == 1, "the question for its song");
+        Assert.Empty(opened);
     });
 
     [Fact]

@@ -97,7 +97,7 @@ public static class ComponentsPage
         {
             downloads.Changed += Show;
             Show();
-            _ = Task.Run(() => { var fit = studio.GraphicsCard(); Dispatcher.UIThread.Post(() => { card = fit; Show(); }); });
+            studio.Background(() => { var fit = studio.GraphicsCard(); Dispatcher.UIThread.Post(() => { card = fit; Show(); }); });
         };
         head.DetachedFromVisualTree += (_, _) => downloads.Changed -= Show;
         button.Click += (_, _) => { if (downloads.Asked(pack)) downloads.Stop(pack); else downloads.Start(pack); };

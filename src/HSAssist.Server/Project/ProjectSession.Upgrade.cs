@@ -20,6 +20,13 @@ public sealed partial class ProjectSession
             try { File.Delete(Path.Combine(OutDir, name)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }      // a locked file stays: it is never read
         }
+        // A save that was cut off by a crash: with a synth's samples in the settings hundreds of megabytes.
+        try
+        {
+            foreach (var file in new DirectoryInfo(OutDir).EnumerateFiles("chains.json.*.tmp"))
+                if (DateTime.UtcNow - file.LastWriteTimeUtc > TimeSpan.FromMinutes(10)) file.Delete();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* another time */ }
     }
 
     /// <summary>What is saved next can only be read from this version on: the project says so first.</summary>

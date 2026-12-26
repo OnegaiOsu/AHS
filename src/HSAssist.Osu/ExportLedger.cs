@@ -21,7 +21,7 @@ internal sealed class ExportLedger
         var backups = MapsetApply.Backups(workFolder, out var unreadable);
         var ledger = new ExportLedger { Readable = unreadable.Count == 0 };
         if (!ledger.Readable) return ledger;
-        foreach (var (_, m) in backups.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset)).OrderBy(b => b.Manifest.Time))
+        foreach (var (_, m) in backups.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset, workFolder)).OrderBy(b => b.Manifest.Time))
         {
             if (m.Restored)
             {
@@ -59,8 +59,10 @@ internal sealed class ExportLedger
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    public static bool SameFolder(string a, string b) =>
-        string.Equals(Path.GetFullPath(a).TrimEnd('\\', '/'), Path.GetFullPath(b).TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+    /// <param name="saved">A mapset's folder out of a project's files.</param>
+    /// <param name="project">The project's folder (or one in it).</param>
+    public static bool SameFolder(string saved, string mapset, string project) =>
+        string.Equals(PerMapset.FolderOf(saved, project), PerMapset.FolderOf(mapset, project), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Deletes the backups of a mapset between its first one and its last two. One stays when it holds a file that neither the
@@ -72,7 +74,7 @@ internal sealed class ExportLedger
         DeleteLeftovers(workFolder);
         var all = MapsetApply.Backups(workFolder, out var unreadable);
         if (unreadable.Count > 0) return (0, 0);
-        var mine = all.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset)).OrderBy(b => b.Manifest.Time).ToList();
+        var mine = all.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset, workFolder)).OrderBy(b => b.Manifest.Time).ToList();
         if (mine.Count <= 3) return (0, 0);
         var stays = new Copies();
         stays.Add(mine[0].Folder); stays.Add(mine[^1].Folder); stays.Add(mine[^2].Folder);

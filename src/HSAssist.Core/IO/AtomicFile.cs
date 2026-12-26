@@ -107,11 +107,11 @@ public static class AtomicFile
 /// A file parsed again only when it changed (its time, its size, or a write by this program). What it returns is
 /// shared: read it, never change it. Holds the few files used last.
 /// </summary>
-public sealed class FileCache<T>(Func<string, T> read, int keep = 4, Func<string, long>? version = null) where T : class
+/// <param name="stamp">What says whether a file is still the same, where it is not those three.</param>
+public sealed class FileCache<T>(Func<string, T> read, int keep = 4, Func<string, FileStamp>? stamp = null) where T : class
 {
-    private readonly record struct Stamp(long Ticks, long Length, long Version);
     private readonly object _gate = new();
-    private readonly List<(string Path, Stamp Stamp, T Value)> _files = [];
+    private readonly List<(string Path, FileStamp Stamp, T Value)> _files = [];
 
     public T Get(string path)
     {
@@ -121,6 +121,13 @@ public sealed class FileCache<T>(Func<string, T> read, int keep = 4, Func<string
             int at = _files.FindIndex(f => f.Path == path);
             if (at >= 0 && _files[at].Stamp == stamp) return _files[at].Value;
         }
+        return Get(path, read);
+    }
+
+    /// <summary>Reads the file whatever is known of it. What the reader throws, this throws.</summary>
+    public T Get(string path, Func<string, T> read)
+    {
+        var stamp = Of(path);
         var value = read(path);
         lock (_gate)
         {
@@ -132,10 +139,16 @@ public sealed class FileCache<T>(Func<string, T> read, int keep = 4, Func<string
         return value;
     }
 
-    private Stamp Of(string path)
-    {
-        var info = new FileInfo(path);
-        long written = (version ?? AtomicFile.Version)(path);
-        return info.Exists ? new(info.LastWriteTimeUtc.Ticks, info.Length, written) : new(0, -1, written);
-    }
+    /// <summary>What the file holds now, as this program just saved it.</summary>
+    public void Put(string path, T value) => Get(path, _ => value);
+
+    private FileStamp Of(string path) => stamp?.Invoke(path) ?? FileStamp.Of(path, AtomicFile.Version(path));
+}
+
+/// <summary>A file's time, its size and how many times this program wrote it: another one once it changed.</summary>
+public readonly record struct FileStamp(long Ticks, long Length, long Writes)
+{
+    /// <summary>No such file: the length is -1.</summary>
+    public static FileStamp Of(string path, long writes) =>
+        new FileInfo(path) is { Exists: true } info ? new(info.LastWriteTimeUtc.Ticks, info.Length, writes) : new(0, -1, writes);
 }

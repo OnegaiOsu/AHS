@@ -41,9 +41,27 @@ public static class MidiImport
     /// A .mid by track and channel: notes, names, the tempo map. A file has only 16 channels, so tracks can share one; an old
     /// file with a single track has all of its channels on that.
     /// </summary>
-    public static MidiFileParts Read(string path)
+    public static MidiFileParts Read(string path) => FromFile(path, PartsOf);
+
+    /// <summary>
+    /// What is in a .mid. One that is damaged, or none, throws an <see cref="InvalidDataException"/> that says so: the reader takes every
+    /// length and number in a file at its word, so a damaged one ends in an error of any kind, too large an array among them.
+    /// </summary>
+    internal static T FromFile<T>(string path, Func<MidiFile, T> what)
     {
-        var midi = new MidiFile(path, false);
+        try
+        {
+            var midi = new MidiFile(path, false);
+            if (midi.DeltaTicksPerQuarterNote >= 0x8000) throw new InvalidDataException("It counts video frames, not beats.");
+            if (midi.DeltaTicksPerQuarterNote == 0) throw new InvalidDataException(Damaged);
+            return what(midi);
+        }
+        catch (Exception e) when (e is not (InvalidDataException or IOException or UnauthorizedAccessException) or EndOfStreamException) { throw new InvalidDataException(Damaged, e); }
+    }
+    private const string Damaged = "It is damaged or not a MIDI file.";
+
+    private static MidiFileParts PartsOf(MidiFile midi)
+    {
         var tempos = midi.Events.SelectMany(track => track).OfType<TempoEvent>()
             .Select(t => (t.AbsoluteTime, t.MicrosecondsPerQuarterNote)).OrderBy(t => t.AbsoluteTime).ToList();
         if (tempos.Count == 0 || tempos[0].AbsoluteTime > 0) tempos.Insert(0, (0, 500_000));
@@ -125,12 +143,7 @@ public static class MidiImport
     public static (List<MidiTrack> Tracks, MidiImportResult Result, (string Track, string Clip)? First) Import(ProjectSession p, List<MidiTrack> tracks, string? trackId,
                                                                                             string path, double at, MidiImportOptions options)
     {
-        MidiFileParts file;
-        try { file = Read(path); }
-        catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException)
-        {
-            throw new InvalidOperationException($"Not a readable MIDI file: {e.Message}", e);
-        }
+        var file = Read(path);
         if (file.Parts.Count == 0) throw new InvalidOperationException("The MIDI file has no notes.");
         var chosen = file.Parts.Select((part, i) => (Part: part, Drums: options.Drums?.Contains(i) ?? part.Drums, In: options.Parts?.Contains(i) ?? true)).Where(x => x.In).ToList();
         if (chosen.Count == 0) throw new InvalidOperationException("No track of the MIDI file is ticked.");

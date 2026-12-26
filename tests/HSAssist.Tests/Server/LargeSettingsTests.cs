@@ -109,9 +109,16 @@ public sealed class LargeSettingsTests : IDisposable
             string running = Path.Combine(all, $"{other.Id}"), dead = Path.Combine(all, $"{int.MaxValue}"), ours = Path.Combine(all, $"{Environment.ProcessId}");
             foreach (string folder in new[] { running, dead, ours }) File.WriteAllText(Path.Combine(Directory.CreateDirectory(folder).FullName, "a.state"), "x");
             Assert.Equal(ours, StateStore.Own(all));
+            Assert.False(Directory.Exists(ours));
+            Directory.CreateDirectory(ours);
+            StateStore.Tidy(all);
             Assert.True(File.Exists(Path.Combine(running, "a.state")));
             Assert.False(Directory.Exists(dead));
-            Assert.False(Directory.Exists(ours));
+            Assert.True(Directory.Exists(ours));
+            // The other program has the number of a copy of the app that crashed before it was started.
+            Directory.SetLastWriteTimeUtc(running, DateTime.UtcNow.AddHours(-1));
+            StateStore.Tidy(all);
+            Assert.False(Directory.Exists(running));
         }
         finally { other.Kill(); }
     }
@@ -180,6 +187,7 @@ public sealed class LargeSettingsTests : IDisposable
             // Two presets in turn, so the test needs little of the disk.
             string name = StateStore.Keep(Settings(10 + i % 2, Size));
             ChainEndpoints.SetStates(_folder, [new("lane0", "d1", null, name)]);
+            ChainEndpoints.Written(_folder);
             Assert.Equal(name, ChainFile.Load(ChainsPath).Of("lane0").Devices[0].State);
             most = Math.Max(most, GC.GetTotalMemory(true) - before);
         }

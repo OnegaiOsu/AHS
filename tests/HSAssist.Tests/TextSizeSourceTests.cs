@@ -5,7 +5,7 @@ namespace HSAssist.Tests;
 /// <summary>Every text in the app has one of the four sizes in Theme.cs (TextSize): no source file sets another.</summary>
 public sealed partial class TextSizeSourceTests
 {
-    private static IEnumerable<(string File, string Text)> Sources()
+    internal static IEnumerable<(string File, string Text)> Sources()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {

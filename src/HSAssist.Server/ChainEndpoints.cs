@@ -15,34 +15,62 @@ namespace HSAssist.Server;
 public static class ChainEndpoints
 {
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, ChainFile.DefaultName);
+    /// <summary>The project's chains, to change.</summary>
     public static ChainFile Load(ProjectSession p) => Load(PathOf(p));
-    /// <summary>A file's chains, to change. A damaged file has none, and a copy of it is kept (<see cref="HSAssist.Core.IO.DamagedFile"/>).</summary>
-    private static ChainFile Load(string path) => HSAssist.Core.IO.DamagedFile.Read(path, ChainFile.Load) ?? ChainFile.Empty();
-
-    // chains.json is megabytes of plug-in states: read again only when it changed.
-    private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(Load, version: Saves);
+    private static ChainFile Load(string path) => new(new Dictionary<string, LaneChain>(ChainSaves.Read(path).Lanes, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>
-    /// How many times this program has written the project's chains: the edits (counted by <see cref="ChainFile"/>) and the undos, which put
-    /// a whole file back. Without the undos, one that follows another within the same moment of the file's time was not seen.
+    /// How many times this program has written the project's chains: the edits (counted by <see cref="ChainFile"/>, or as they are asked for by
+    /// <see cref="ChainSaves"/>) and the undos, which put a whole file back. Without the undos, one that follows another within the same
+    /// moment of the file's time was not seen.
     /// </summary>
-    public static long Saves(string path) => HSAssist.Core.IO.AtomicFile.Version(path) + ChainFile.Saves(path);
+    public static long Saves(string path) => ChainSaves.Count(path);
+
+    /// <inheritdoc cref="ChainSaves.Stamp"/>
+    public static HSAssist.Core.IO.FileStamp Stamp(string path) => ChainSaves.Stamp(path);
 
     /// <summary>Saves the project's changed chains. With a built-in effect in them it is not for the versions that do not know those.</summary>
     internal static void Save(ProjectSession p, ChainFile chains)
     {
         if (chains.Lanes.Values.Any(c => c.Devices.Any(d => BuiltInEffect.Of(d.Path) is not null))) p.NeedsFormat(ProjectFormat.WithEffects);
-        chains.Save(PathOf(p));
+        ChainSaves.Save(PathOf(p), chains);
     }
 
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
-    public static ChainFile Read(ProjectSession p)
+    public static ChainFile Read(ProjectSession p) => ChainSaves.Read(PathOf(p));
+
+    /// <summary>
+    /// The project's chains as a step to undo has them when there are very large settings in them: the whole text with those by their names,
+    /// and the names (null: there are none, and the file is the text).
+    /// </summary>
+    public static (byte[] Text, IReadOnlyList<string> States)? NamedText(string outDir)
     {
-        var chains = Files.Get(PathOf(p));
-        // Very large settings that were cleared away meanwhile are in the project's file: reading it puts them back.
-        if (chains.Lanes.Values.Any(c => c.Devices.Any(d => !StateStore.Has(d.State)) || c.Instrument is { } i && !StateStore.Has(i.State))) Load(p);
-        return chains;
+        var chains = ChainSaves.Read(Path.Combine(outDir, ChainFile.DefaultName));
+        return chains.Kept.Distinct().ToList() is { Count: > 0 } states ? (chains.ToNamed(), states) : null;
     }
+
+    /// <summary>Puts such a text back.</summary>
+    public static void PutBack(string outDir, ReadOnlySpan<byte> named)
+    {
+        var chains = ChainFile.FromNamed(named);
+        lock (Gate) ChainSaves.Save(Path.Combine(outDir, ChainFile.DefaultName), chains);
+    }
+
+    /// <summary>Puts the file back.</summary>
+    /// <inheritdoc cref="ChainSaves.PutBack"/>
+    public static void PutBack(string outDir, Action<string>? write)
+    {
+        lock (Gate) ChainSaves.PutBack(Path.Combine(outDir, ChainFile.DefaultName), write);
+    }
+
+    /// <inheritdoc cref="ChainSaves.Failed"/>
+    public static event Action<string, string?>? NotSaved { add => ChainSaves.Failed += value; remove => ChainSaves.Failed -= value; }
+
+    /// <summary>Waits until the project's own file has every edit of its devices. Throws an <see cref="IOException"/> with the reason when it cannot be written.</summary>
+    public static void Written(string outDir) => ChainSaves.Wait(Path.Combine(outDir, ChainFile.DefaultName));
+
+    /// <inheritdoc cref="ChainSaves.WaitForAll"/>
+    public static bool AllWritten(TimeSpan most) => ChainSaves.WaitForAll(most);
     /// <summary>How renders end, and the rate plug-ins run at: the one playback last ran at.</summary>
     public static RenderRules Rules()
     {
@@ -177,7 +205,7 @@ public static class ChainEndpoints
                 changed = true;
             }
             // Written while knobs are turned, so often, and off the app's own thread: it waits for the disk.
-            if (changed) chains.Save(path, toDisk: true);
+            if (changed) ChainSaves.Save(path, chains, toDisk: true);
         }
     }
 

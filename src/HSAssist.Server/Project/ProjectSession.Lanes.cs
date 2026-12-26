@@ -1,3 +1,4 @@
+using HSAssist.Core.IO;
 using HSAssist.Core.Drums;
 using HSAssist.Core.Refinement;
 
@@ -183,18 +184,20 @@ public sealed partial class ProjectSession
     {
         lock (_gate)
         {
-            if (Refine.LaneSamples.TryGetValue(lane, out var files) && files.Count > 0) return (files, false);
-            if (Refine.AutoSamples.TryGetValue(lane, out string? fixedPick) && File.Exists(fixedPick)) return ([fixedPick], true);
+            if (Refine.LaneSamples.TryGetValue(lane, out var files) && files.Count > 0) return (files.TrueForAll(Allowed) ? files : [.. files.Select(f => PathRule.Look(f, OutDir))], false);
+            if (Refine.AutoSamples.TryGetValue(lane, out string? fixedPick) && Allowed(fixedPick) && File.Exists(fixedPick)) return ([fixedPick], true);
             return ([], true);
         }
     }
 
-    /// <summary>Every sample file the lanes point at.</summary>
+    private bool Allowed(string file) => PathRule.Allows(file, OutDir);
+
+    /// <summary>Every sample file the lanes point at, as far as AHS looks for it.</summary>
     internal List<string> SamplePaths()
     {
         lock (_gate)
             return [.. Refine.LaneSamples.Values.SelectMany(files => files).Concat(Refine.AutoSamples.Values)
-                .Where(f => !string.IsNullOrWhiteSpace(f)).Distinct(StringComparer.OrdinalIgnoreCase)];
+                .Where(Allowed).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>The lanes play these copies in place of the files they are of: the same sounds, so not an edit to undo.</summary>

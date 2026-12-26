@@ -44,7 +44,7 @@ public sealed class PackDownloads(Studio studio)
             if (!_asked.Contains(pack)) _asked.Add(pack);
         }
         Tell();
-        if (_stop is null && _asked.Count > 0) _ = Run();
+        if (_stop is null && _asked.Count > 0) studio.Start(Run);
     }
 
     /// <summary>Not wanted any more. What is there of it stays, for another time.</summary>

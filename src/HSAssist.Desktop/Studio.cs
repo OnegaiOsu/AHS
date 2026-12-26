@@ -33,7 +33,8 @@ public sealed class Studio : IDisposable
         {
             if (Project is { } p && p.OutDir == folder) Say($"{DeviceName(p, lane, device)} gives no settings. The last saved ones stay.");
         };
-        Plugins.Settings.Failed += why => Say(why is null ? "Plug-in settings saved." : $"Plug-in settings not saved yet: {why}", info: why is null);
+        Plugins.Settings.Failed += SayNotSaved;
+        ChainEndpoints.NotSaved += DevicesNotSaved;
         Updates = new Updater(this);
         Downloads = new PackDownloads(this);
         Plugins.Crashed += Crashed;
@@ -43,7 +44,7 @@ public sealed class Studio : IDisposable
             if (Project is { } p) Say(string.Join(" ", failed.Select(x => $"{DeviceName(p, x.Lane, x.Device)} {x.Why.TrimEnd('.')}.")) + (failed.Count == 1 ? " Playing without it." : " Playing without them."));
         };
         Engine.LeftOut.Changed += () => Dispatcher.UIThread.Post(() => DevicesChanged?.Invoke());
-        _ = Task.Run(PollEngine);
+        Start(() => Task.Run(PollEngine));
         _packing = new Thread(PackSounds) { IsBackground = true, Name = "sound packing", Priority = ThreadPriority.BelowNormal };
         _packing.Start();
     }
@@ -63,13 +64,21 @@ public sealed class Studio : IDisposable
             var p = Project;
             if (p is not null && p == last && p.OutDir != done && Idle)
                 try { if (SoundPacker.Pack(p, () => Idle && Project == p, _stop.Token).Through) done = p.OutDir; }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { done = p.OutDir; }
+                // The sounds are fine as they are: not worth a word to the user, and never the end of the app.
+                catch (Exception e)
+                {
+                    done = p.OutDir;
+                    if (e is not (IOException or UnauthorizedAccessException)) App.NoteCrash($"Rendered sounds were not packed. {e}");
+                }
             last = p;
         }
     }
 
     /// <summary>How often it looks whether there is something to pack, and time for it.</summary>
     internal static TimeSpan PackEvery { get; set; } = TimeSpan.FromSeconds(15);
+
+    private void SayNotSaved(string? why) => Say(why is null ? "Plug-in settings saved." : $"Plug-in settings not saved yet: {why}", info: why is null);
+    private void DevicesNotSaved(string file, string? why) => SayNotSaved(why);
 
     /// <summary>What plug-ins are there, or which of them playback goes without, is other than before: the heads and cards show it (on the UI thread).</summary>
     public event Action? DevicesChanged;
@@ -364,7 +373,8 @@ public sealed class Studio : IDisposable
             if (Plugins.HasWindows(State.Session!.OutDir)) throw new InvalidOperationException($"\"{called}\" has plug-in windows open: close them first.");
             Trial = null;
             Engine.MarkStopped();
-            await Task.Run(() => { Engine.Stop(); Plugins.Settings.Flush(TimeSpan.FromSeconds(10)); });       // a window closed just now is saved before the project goes
+            // A window closed just now is saved before the project goes, and so is every edit of its devices (a project to delete may be one that cannot be saved).
+            await Task.Run(() => { Engine.Stop(); Plugins.Settings.Flush(TimeSpan.FromSeconds(10)); if (name is not null) ChainEndpoints.Written(State.Session!.OutDir); });
             State.Close();
             Midi.Load();
             History.Reset();
@@ -398,17 +408,18 @@ public sealed class Studio : IDisposable
     /// <summary>Waits for the job off the UI thread; then readies live playback in the background, so the first Play starts at once.</summary>
     internal OpenJob Watch(OpenJob job)
     {
-        _ = Task.Run(async () =>
+        Start(() => Task.Run(async () =>
         {
             while (!job.Finished) await Task.Delay(100);
             // The plug-in windows of the project before close now, and what was changed in them is in that project.
-            if (job.Error is null && Project is { } now) Plugins.CloseOthers(now.OutDir, TimeSpan.FromSeconds(5));
+            try { if (job.Error is null && Project is { } now) Plugins.CloseOthers(now.OutDir, TimeSpan.FromSeconds(5)); }
+            catch (Exception e) { Tell(e, null); }          // the project is open all the same
             // Opening decodes the song and its stems through large temporary buffers: hand them back now.
             System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect();
             Dispatcher.UIThread.Post(() => Show(job));
             if (job.Error is null && Project is { } p) Background(() => Engine.Prepare(p), "Getting live playback ready");
-        });
+        }));
         return job;
     }
 
@@ -425,7 +436,7 @@ public sealed class Studio : IDisposable
         if (job.Error is null && Project is { } opened)
         {
             notes.AddRange(opened.OpenNotes);
-            if (Plugins.LookFor(opened) is not null) _ = LookFor(opened);
+            if (Plugins.LookFor(opened) is not null) Start(() => LookFor(opened));
             else if (ProjectFormat.MissingPlugins(PluginService.NotInstalled(opened)) is { } missing) notes.Add(missing);
         }
         bool attention = notes.Count > 0;
@@ -735,7 +746,7 @@ public sealed class Studio : IDisposable
             _latest[what] = action;
             if (running) return;
         }
-        _ = Task.Run(() =>
+        Background(() =>
         {
             while (true)
             {
@@ -747,7 +758,7 @@ public sealed class Studio : IDisposable
                     _latest[what] = null;
                 }
                 try { next(); }
-                catch (Exception e) when (Sayable(e)) { Say($"{what}: {e.Message}"); }
+                catch (Exception e) { Tell(e, what); }
             }
         });
     }
@@ -799,16 +810,34 @@ public sealed class Studio : IDisposable
 
     public double LevelOf(string key, double fallback = 1) => Project?.Refine.Levels?.TryGetValue(key, out double v) == true ? v : fallback;
 
-    /// <summary>Engine calls block on the plug-in host, so they run off the UI thread; failures go to the status bar.</summary>
-    public void Background(Action action, string what) => _ = Task.Run(() =>
+    /// <summary>
+    /// Starts what nobody waits for: what goes on after a click or a key, and work beside the window (<see cref="Background"/>). An error in a
+    /// task that is simply let go is never seen by anyone. Here it is said, and a fault of the app is noted in crash.log as well.
+    /// </summary>
+    /// <param name="what">What it is about, for the message (null: the error says it).</param>
+    public void Start(Func<Task> action, string? what = null)
     {
-        try { action(); }
-        catch (Exception e) when (Sayable(e)) { Say($"{what}: {e.Message}"); }
-    });
+        _ = Run();
+        async Task Run()
+        {
+            try { await action(); }
+            catch (OperationCanceledException) { /* it was stopped */ }
+            catch (Exception e) { Tell(e, what); }
+        }
+    }
+
+    /// <summary>The same for engine calls, which block on the plug-in host, and for anything else that takes a while: off the UI thread.</summary>
+    public void Background(Action action, string? what = null) => Start(() => Task.Run(action), what);
+
+    private void Tell(Exception e, string? what)
+    {
+        if (Sayable(e)) Say(what is null ? e.Message : $"{what}: {e.Message}");
+        else App.Fault(this, e);
+    }
 
     /// <summary>What can go wrong in the engine's work without it being a fault in the app.</summary>
     private static bool Sayable(Exception e) =>
-        e is InvalidOperationException or IOException or InvalidDataException or ArgumentException or TimeoutException
+        e is InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or TimeoutException
             or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException;
 
     private async Task PollEngine()
@@ -902,8 +931,12 @@ public sealed class Studio : IDisposable
     {
         if (Project is not { } p) return;
         p.Flush();
-        if (!Plugins.HasWindows(p.OutDir)) { Say("Project saved.", info: true); return; }
-        Background(() => { Plugins.KeepSettings(); Say("Project saved.", info: true); }, "Save");
+        Background(() =>
+        {
+            if (Plugins.HasWindows(p.OutDir)) Plugins.KeepSettings();
+            ChainEndpoints.Written(p.OutDir);
+            Say("Project saved.", info: true);
+        }, "Save");
     }
 
     /// <summary>
@@ -917,6 +950,9 @@ public sealed class Studio : IDisposable
         App.Trace("settings");
         try { if (!Plugins.TryKeepSettings(TimeSpan.FromSeconds(3))) App.Trace("the settings of the plug-in windows were not all saved in 3 s"); }
         catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
+        // With a synth's samples in them they take a moment to write; the window is closed already.
+        if (!ChainEndpoints.AllWritten(TimeSpan.FromSeconds(60))) App.NoteCrash("The last changes to the plug-ins could not be saved as AHS closed.");
+        ChainEndpoints.NotSaved -= DevicesNotSaved;
         App.Trace("stop");
         var closing = Task.Run(() =>
         {
@@ -942,7 +978,7 @@ public sealed class Studio : IDisposable
     /// </summary>
     public void WatchForFreezes()
     {
-        _ = Task.Run(async () =>
+        Start(() => Task.Run(async () =>
         {
             bool reported = false;
             while (!_stop.IsCancellationRequested)
@@ -962,6 +998,6 @@ public sealed class Studio : IDisposable
                 await answered.Task;          // the next check once it answers again
                 try { await Task.Delay(500, _stop.Token); } catch (TaskCanceledException) { return; }
             }
-        });
+        }));
     }
 }

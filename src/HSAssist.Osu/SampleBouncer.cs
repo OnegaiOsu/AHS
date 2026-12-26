@@ -112,10 +112,15 @@ public static class SampleBouncer
         {
             var stereo = audio.ToStereo();
             var (left, right) = PanLaw.Gains(pan);
-            var l = stereo.Channels[0].Select(x => x * left).ToArray();
-            var r = stereo.Channels[1].Select(x => x * right).ToArray();
-            audio = new AudioBuffer(stereo.SampleRate, [l, r]);
+            audio = new AudioBuffer(stereo.SampleRate, [Times(stereo.Channels[0], left), Times(stereo.Channels[1], right)]);
         }
         return audio;
+    }
+
+    private static float[] Times(float[] channel, float gain)
+    {
+        var louder = new float[channel.Length];
+        for (int i = 0; i < louder.Length; i++) louder[i] = channel[i] * gain;
+        return louder;
     }
 }

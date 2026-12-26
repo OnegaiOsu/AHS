@@ -20,7 +20,7 @@ public sealed class StemCache(string root)
 
     public string Root { get; } = root;
 
-    public string Folder(string hash) => Path.Combine(Root, hash);
+    public string Folder(string hash) => Path.Combine(Root, HSAssist.Core.IO.PathRule.NameOf(hash));
 
     private string ManifestPath(string hash) => Path.Combine(Folder(hash), "stems.json");
 

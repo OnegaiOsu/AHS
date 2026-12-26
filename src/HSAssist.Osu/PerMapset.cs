@@ -14,13 +14,14 @@ public static class PerMapset
     private const string Folder = "mapsets";
 
     /// <summary>Where a mapset's file is while another's is in the osu folder.</summary>
-    public static string PathOf(string workFolder, string mapset, string name) => Path.Combine(workFolder, Folder, KeyOf(mapset), name);
+    public static string PathOf(string workFolder, string mapset, string name) => Path.Combine(workFolder, Folder, KeyOf(workFolder, mapset), name);
 
-    private static string KeyOf(string mapset) =>
-        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(FolderOf(mapset).ToUpperInvariant())))[..16].ToLowerInvariant();
+    private static string KeyOf(string workFolder, string mapset) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(FolderOf(mapset, workFolder).ToUpperInvariant())))[..16].ToLowerInvariant();
 
     /// <summary>A mapset's folder as it is compared with others.</summary>
-    public static string FolderOf(string mapset) => Path.GetFullPath(mapset).TrimEnd('\\', '/');
+    /// <param name="project">The folder of the project it stands in (or one in it).</param>
+    public static string FolderOf(string mapset, string project) => PathRule.Full(mapset, project).TrimEnd('\\', '/');
 
     /// <summary>Puts the file in the osu folder aside, as this mapset's.</summary>
     public static void PutAside(string workFolder, string mapset, string name)

@@ -55,6 +55,7 @@ public static class ProjectFormat
     /// <summary>The same into backups\&lt;name&gt; (or name-2, ... when that is taken).</summary>
     public static string? Backup(string projectFolder, string name)
     {
+        ChainEndpoints.Written(projectFolder);
         var files = BackedUp(projectFolder);
         if (files.Count == 0) return null;
         string folder = Path.Combine(projectFolder, BackupsFolder, name);
@@ -80,7 +81,7 @@ public static class ProjectFormat
     /// <summary>A project's files besides refine.json: what each one holds, as a message says it, and its reader (which throws when it is damaged).</summary>
     private static readonly (string File, string Holds, Action<string> Read)[] Parts =
     [
-        (HSAssist.Plugins.ChainFile.DefaultName, "plug-ins", path => HSAssist.Plugins.ChainFile.Load(path)),
+        (HSAssist.Plugins.ChainFile.DefaultName, "plug-ins", path => ChainSaves.Open(path)),
         (MidiTracks.FileName, "MIDI tracks", path => MidiTracks.Parse(path)),
         (HSAssist.Core.Automation.AutomationFile.DefaultName, "automation", path => HSAssist.Core.Automation.AutomationFile.Parse(path)),
         (TrackGroups.FileName, "groups", path => TrackGroups.Parse(path)),
@@ -123,10 +124,10 @@ public static class ProjectFormat
     /// The sample files a project refers to that are not on this computer. It still opens (those lanes are silent); this is the line to
     /// tell the user, null when they are all there.
     /// </summary>
-    public static string? MissingSamples(RefineFile refine)
+    public static string? MissingSamples(string projectFolder, RefineFile refine)
     {
         var samples = refine.LaneSamples.Values.SelectMany(v => v).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var missingSamples = samples.Where(s => !File.Exists(s)).ToList();
+        var missingSamples = samples.Where(s => !(HSAssist.Core.IO.PathRule.Allows(s, projectFolder) && File.Exists(s))).ToList();
         return missingSamples.Count == 0 ? null
             : missingSamples.Count == 1 ? $"A sample is missing: {missingSamples[0]}. Its lane is silent until you pick another."
             : $"{missingSamples.Count} of {samples.Count} samples are missing (first: {missingSamples[0]}). Their lanes are silent until you pick others.";

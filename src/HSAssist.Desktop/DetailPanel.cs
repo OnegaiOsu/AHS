@@ -499,15 +499,11 @@ public sealed class DeviceView : ScrollViewer
     };
 
     /// <summary>A change to the chain, off the UI thread (the plug-in host may be asked), then the view is built again.</summary>
-    private void Run(Func<Task> work) => _ = Task.Run(async () =>
+    private void Run(Func<Task> work) => _studio.Start(() => Task.Run(async () =>
     {
         try { await work(); }
-        catch (Exception e) when (e is InvalidOperationException or PluginHostException or PluginHostCrashedException or IOException or ArgumentException)
-        {
-            _studio.Say(e.Message);
-        }
-        Dispatcher.UIThread.Post(() => { _studio.Changed(); _refresh(); });
-    });
+        finally { Dispatcher.UIThread.Post(() => { _studio.Changed(); _refresh(); }); }
+    }));
 
     private Control Panel(ChainDevice d, int index, int count)
     {

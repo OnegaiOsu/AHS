@@ -84,16 +84,18 @@ public sealed class TimingView : ScrollViewer
         _root.Children.Add(scores);
         if (timing is null || timing.RedLines.Count == 0) return;
         // Reads the whole song's hits and the map's objects: beside the window, not in its way.
-        _ = Task.Run(() =>
+        _studio.Background(() =>
         {
+            string text;
             try
             {
                 var s = TimingEndpoints.ScoresOf(p, timing);
-                return $"Detected beats: {s.MedianErrorMs:0.#} ms off, {s.Within10Ms * 100:0} % within 10 ms"
+                text = $"Detected beats: {s.MedianErrorMs:0.#} ms off, {s.Within10Ms * 100:0} % within 10 ms"
                     + (s.OnObjects is { } o ? $" · {o * 100:0} % of hits on objects of {s.ObjectsFile}" : "")
                     + (s.SuggestedOffsetMs is { } so ? $" · suggested offset {so:0.#} ms" : "");
             }
-            catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException) { return e.Message; }
-        }).ContinueWith(t => Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (t.IsCompletedSuccessfully) scores.Text = t.Result; }), TaskScheduler.Default);
+            catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException) { text = e.Message; }
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => scores.Text = text);
+        });
     }
 }

@@ -529,12 +529,12 @@ public sealed class NativeEngine : IDisposable
         }
         // refine.json and view.json are not here: they change with every fader and track height, and what they hold that is
         // heard (the lanes and their samples) is below.
-        foreach (string name in (string[])[AutomationFile.DefaultName, ChainFile.DefaultName, ClipEndpoints.FileName, TrackGroups.FileName, MidiTracks.FileName, "timing.json"])
+        foreach (string name in (string[])[AutomationFile.DefaultName, ClipEndpoints.FileName, TrackGroups.FileName, MidiTracks.FileName, "timing.json"])
             File(Path.Combine(p.OutDir, name));
         File(Path.Combine(OsuEndpoints.WorkFolder(p), "settings.json"));
         if (OsuEndpoints.BaseMapOf(p) is { } map) File(map);        // the sample sets it is on, for the skin's hitnormals
         text.Append("|installed").Append(PluginList.Installed.Version).Append("|tried").Append(LeftOut.Version);
-        text.Append("|chains").Append(ChainFile.Saves(ChainEndpoints.PathOf(p)));
+        text.Append("|chains").Append(ChainEndpoints.Stamp(ChainEndpoints.PathOf(p)));
         foreach (string lane in p.Instruments) text.Append('|').Append(lane).Append('=').AppendJoin(';', p.LaneSamples(lane).Files);
         foreach (var track in MidiTracks.Read(p).Tracks) if (track.Frozen) File(MidiTracks.FrozenPath(p, track.Id));
         // The hits are a new list after every edit.

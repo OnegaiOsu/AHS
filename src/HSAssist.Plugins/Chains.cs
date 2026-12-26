@@ -104,6 +104,14 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
         return new ChainFile(new Dictionary<string, LaneChain>(file.Lanes ?? [], StringComparer.OrdinalIgnoreCase));
     }
 
+    /// <summary>The very large settings in it, by their names (<see cref="StateStore"/>).</summary>
+    [JsonIgnore] public IEnumerable<string> Kept => Lanes.Values.SelectMany(c => c.Devices.Append(c.Instrument)).OfType<ChainDevice>().Select(d => d.State).Where(StateStore.IsKept);
+
+    /// <summary>The same as text with those names in it, for as long as the app runs: never a project's file.</summary>
+    private static readonly JsonSerializerOptions Named = new(Json) { Converters = { StateStore.ByName } };
+    public byte[] ToNamed() => JsonSerializer.SerializeToUtf8Bytes(this, Named);
+    public static ChainFile FromNamed(ReadOnlySpan<byte> text) => new(new Dictionary<string, LaneChain>(JsonSerializer.Deserialize<ChainFile>(text, Named)!.Lanes, StringComparer.OrdinalIgnoreCase));
+
     /// <summary>In the instant a file is replaced Windows says it is not there: one that seems to be missing is looked for again once no save is under way.</summary>
     private static bool Exists(string path)
     {
@@ -134,22 +142,46 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     /// <param name="toDisk">Waits until the disk has it (up to a tenth of a second on a hard disk): a power cut right after a save can leave a file of nothing else.</param>
     public void Save(string path, bool toDisk = false)
     {
+        Put(path, temp => WriteTo(temp, toDisk));
+        Written.AddOrUpdate(Path.GetFullPath(path), 1, (_, n) => n + 1);
+    }
+
+    /// <summary>Straight to the file: through a stream of its own the serializer would hold very large settings in memory first.</summary>
+    private void WriteTo(string path, bool toDisk)
+    {
+        using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using (var writer = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true })) JsonSerializer.Serialize(writer, this, Json);
+        file.Flush(flushToDisk: toDisk);
+    }
+
+    /// <summary>Another way to make the file, in one step with every other save of it.</summary>
+    /// <param name="write">Writes it to the path it is given. Null: there is none any more.</param>
+    public static void Save(string path, Action<string>? write)
+    {
+        if (write is null) lock (SaveTurn) File.Delete(path);
+        else Put(path, write);
+        Written.AddOrUpdate(Path.GetFullPath(path), 1, (_, n) => n + 1);
+    }
+
+    /// <summary>A save that was counted when it was asked for, on a thread of its own.</summary>
+    /// <param name="wanted">Asked just before the file is replaced: nothing newer came meanwhile.</param>
+    /// <param name="done">The file is in place; no other save of it comes in between.</param>
+    public void SaveLate(string path, Func<bool> wanted, Action done) => Put(path, temp => WriteTo(temp, toDisk: true), wanted, done);
+
+    private static void Put(string path, Action<string> write, Func<bool>? wanted = null, Action? done = null)
+    {
         // Whole or not at all, through a temporary file of its own (this project stands alone, so not HSAssist.Core's AtomicFile).
         string temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-            {
-                // Straight to the file: through a stream of its own the serializer would hold very large settings in memory first.
-                using (var writer = new Utf8JsonWriter(file, new JsonWriterOptions { Indented = true })) JsonSerializer.Serialize(writer, this, Json);
-                file.Flush(flushToDisk: toDisk);
-            }
+            write(temp);
             // Windows does not replace a file while it is open, not even for reading: many short looks for a free moment.
             lock (SaveTurn)
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 while (true)
                 {
+                    if (wanted?.Invoke() == false) return;
                     try { File.Move(temp, path, overwrite: true); break; }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException && clock.Elapsed < TimeSpan.FromSeconds(5)
                                               && !(File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0))
@@ -157,8 +189,8 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
                         Thread.Sleep(Random.Shared.Next(1, 12));
                     }
                 }
+                done?.Invoke();
             }
-            Written.AddOrUpdate(Path.GetFullPath(path), 1, (_, n) => n + 1);
         }
         finally
         {

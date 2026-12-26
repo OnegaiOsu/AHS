@@ -24,6 +24,7 @@ public static class ProjectFileEndpoints
         string target = Path.Combine(s.ProjectsRoot, name);
         if (Directory.Exists(target)) throw new ArgumentException($"A project named \"{name}\" already exists.");
         p.Flush();
+        ChainEndpoints.Written(p.OutDir);
         string source = Path.GetFullPath(p.OutDir).TrimEnd('\\', '/');
         foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
         {

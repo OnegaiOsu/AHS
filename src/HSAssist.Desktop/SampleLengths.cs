@@ -8,7 +8,7 @@ namespace HSAssist.Desktop;
 /// The lengths the browser shows beside its samples. A row asks when it comes on screen; the headers are read off the UI
 /// thread, the row asked for last first, and rows that scrolled away meanwhile are skipped.
 /// </summary>
-internal sealed class SampleLengths
+internal sealed class SampleLengths(Studio studio)
 {
     private readonly ConcurrentDictionary<string, string> _known = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentStack<(string Path, Func<bool> Wanted, Action<string> Show)> _asked = new();
@@ -25,7 +25,7 @@ internal sealed class SampleLengths
     {
         if (_known.TryGetValue(path, out string? text)) return text;
         _asked.Push((path, wanted, show));
-        if (Interlocked.Exchange(ref _reading, 1) == 0) _ = Task.Run(Work);
+        if (Interlocked.Exchange(ref _reading, 1) == 0) studio.Background(Work);
         return null;
     }
 

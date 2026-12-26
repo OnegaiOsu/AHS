@@ -314,7 +314,18 @@ public static class OsuEndpoints
     }
 
     /// <summary>The settings in a file, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
-    internal static OsuSettings? Parse(string path) => HSAssist.Core.IO.AtomicFile.Exists(path) ? Read(HSAssist.Core.IO.AtomicFile.ReadAllText(path)) : null;
+    internal static OsuSettings? Parse(string path) => HSAssist.Core.IO.AtomicFile.Exists(path) ? Allowed(Read(HSAssist.Core.IO.AtomicFile.ReadAllText(path)), Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path)))!) : null;
+
+    /// <summary>The settings without the folders AHS does not look into (<see cref="HSAssist.Core.IO.PathRule"/>), and with names of difficulties only.</summary>
+    private static OsuSettings Allowed(OsuSettings settings, string project)
+    {
+        string? Folder(string? folder) => HSAssist.Core.IO.PathRule.Allows(folder, project) ? folder : null;
+        return settings with
+        {
+            MapsetFolder = Folder(settings.MapsetFolder), SongsFolder = Folder(settings.SongsFolder),
+            Difficulties = [.. (settings.Difficulties ?? []).Where(MapsetName.IsPlain)], BaseDifficulty = MapsetName.IsPlain(settings.BaseDifficulty) ? settings.BaseDifficulty : null,
+        };
+    }
 
     /// <summary>
     /// The export settings as saved. Ones from before <see cref="OsuSettings.LevelStepDb"/> have <c>volumeTolerance</c>, a share of
@@ -340,7 +351,7 @@ public static class OsuEndpoints
 
     /// <summary>The file of the project's own hitnormal (null: none is picked). It may not be there any more.</summary>
     public static string? HitnormalFile(ProjectSession p, OsuSettings settings) =>
-        string.IsNullOrWhiteSpace(settings.Hitnormal.Sample) ? null : Path.GetFullPath(settings.Hitnormal.Sample, Path.GetFullPath(p.OutDir));
+        string.IsNullOrWhiteSpace(settings.Hitnormal.Sample) ? null : Path.GetFullPath(HSAssist.Core.IO.PathRule.Look(settings.Hitnormal.Sample, p.OutDir), Path.GetFullPath(p.OutDir));
 
     /// <summary>The project's own hitnormal as the export and playback take it.</summary>
     /// <param name="kept">The project's copies of samples that lie in the mapset (<see cref="KeptSamples.Keep"/>).</param>
@@ -366,7 +377,7 @@ public static class OsuEndpoints
     /// <summary>The mapset the song was imported from, when it came from an osu! mapset.</summary>
     private static string? SuggestedMapset(ProjectSession p)
     {
-        string? folder = p.Refine.SourcePath is { } source ? Path.GetDirectoryName(source) : null;
+        string? folder = p.SourcePath is { } source ? Path.GetDirectoryName(source) : null;
         return folder is not null && Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.osu").Any() ? folder : null;
     }
 
