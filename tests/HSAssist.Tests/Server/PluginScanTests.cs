@@ -45,7 +45,7 @@ public sealed class PluginScanTests : IDisposable
         var cache = await Scan(names: ["a", "b", "fails", "falls", "g", "hangs", "z"]);
         var found = Of(cache);
         Assert.Equal(["a: a", "b: b", "fails: not a plug-in"], found[..3]);
-        Assert.StartsWith("falls: The plug-in host stopped during", found[3]);
+        Assert.StartsWith("falls: The plug-ins stopped.", found[3]);
         Assert.Equal(["g: g", "hangs: It did not answer within 3 s.", "z: z"], found[4..]);
         // The one that crashed was tried once more in a process of its own; the one that hangs was not.
         Assert.Equal(["a b fails falls", "falls", "g hangs", "z"], Processes());

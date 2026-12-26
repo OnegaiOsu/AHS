@@ -38,7 +38,7 @@ public static class AudioFile
         // Each decoder has its own way to say that it found no sound.
         catch (Exception e) when (e is EndOfStreamException or not (IOException or UnauthorizedAccessException or OutOfMemoryException))
         {
-            throw new InvalidDataException($"{Path.GetFileName(path)} cannot be read as a sound.", e);
+            throw new InvalidDataException($"{Path.GetFileName(path)} can't be read.", e);
         }
     }
 

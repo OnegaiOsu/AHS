@@ -146,11 +146,11 @@ public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, str
         string what = NoAnswer is not null ? "stopped responding and was ended" : "crashed";
         int count = Likely.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         if (MemoryLimit > 0)
-            return FormattableString.Invariant($"The plug-ins used all the memory AHS lets them have ({MemoryLimit / (double)(1L << 30):0.#} GB) and were ended.")
+            return FormattableString.Invariant($"The plug-ins went over their memory limit ({MemoryLimit / (double)(1L << 30):0.#} GB) and were ended.")
                 + (count is > 0 and <= MostNamed ? $" Most likely it was {Names(Likely, nameOf)}." : "");
         if (Sure) return $"{Names(Likely, nameOf, "and")} {what}.";
         if (count is > 0 and <= MostNamed) return $"A plug-in {what}, most likely {Names(Likely, nameOf)}.";
-        if (count > 0) return $"A plug-in {what}: one of the {count} that were loaded.";
+        if (count > 0) return $"A plug-in {what}, one of {count}.";
         return Record is null ? $"The plug-in process {what}." : $"The plug-in process {what} with no plug-in loaded.";
     }
 

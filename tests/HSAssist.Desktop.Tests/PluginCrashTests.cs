@@ -26,7 +26,7 @@ public sealed class PluginCrashTests
         int before = desk.Said.Count;
         _ = desk.Studio.Plugins.Host.CallAsync(Ops.DebugCrash, null, TimeSpan.FromSeconds(10)).ContinueWith(t => t.Exception);
         Ui.Until(() => desk.Said.Skip(before).Count(s => s.Contains("crashed")) == 2, "the messages about the crash");
-        Assert.EndsWith("Loading the plug-ins again.", desk.Said[before]);
+        Assert.EndsWith("Reloading the plug-ins.", desk.Said[before]);
         return desk.Said[^1];
     }
 
@@ -130,7 +130,7 @@ public sealed class PluginCrashTests
         Ui.Until(() => desk.Said.Count(s => s.Contains("crashed")) == 2, "the messages about the crash");
         Assert.DoesNotContain(desk.Said, s => s.Contains("busy"));
         desk.Studio.History.Reset();
-        Assert.Contains("It happened as AHS saved the settings of Pro-Q 3: from now on they are saved when its window closes.", desk.Said[^1]);
+        Assert.Contains("From now on AHS saves Pro-Q 3's settings when its window closes.", desk.Said[^1]);
         Assert.EndsWith(" back at 300,200 asked at the end", desk.HostLog()[^1]);
         // An undo does not ask it; the end of the window does.
         desk.Turn("snare", "UzI=", asked: "tell");
@@ -180,7 +180,7 @@ public sealed class PluginCrashTests
             Assert.EndsWith("Playback goes on.", Crash(desk));
             Ui.Until(() => desk.Studio.Plugins.Host.Generation == i + 1 && desk.Studio.Status?.Playing == true, "playback again");
         }
-        Assert.EndsWith("That was 4 times in a row, so playback stopped: turn a plug-in off, then press Play.", Crash(desk));
+        Assert.EndsWith("It happened 4 times in a row, so playback stopped. Turn a plug-in off, then press Play.", Crash(desk));
         Ui.Until(() => desk.Studio.Status?.Playing == false, "the end of playback");
         Ui.Pump(600);
         Assert.Equal(4, desk.Studio.Plugins.Host.Generation);
@@ -201,7 +201,7 @@ public sealed class PluginCrashTests
         desk.OpenWindow("kick");
         _ = desk.Studio.Plugins.Host.CallAsync(Ops.DebugCrash, null, TimeSpan.FromSeconds(10)).ContinueWith(t => t.Exception);
         Ui.Until(() => desk.Said.Any(s => s.Contains("Playback goes on.")), "playback again", 30);
-        Assert.Equal("A plug-in crashed, most likely Heavy (Snare). Playback goes without it. Playback goes on. Settings restored: Saturn 2 (Kick) as it was opened.", desk.Said.Last(s => s.Contains("Playback goes on.")));
+        Assert.Equal("A plug-in crashed, most likely Heavy (Snare). Playing without it. Playback goes on. Settings restored: Saturn 2 (Kick) as it was opened.", desk.Said.Last(s => s.Contains("Playback goes on.")));
         Ui.Pump(1500);
         Assert.Equal(3, desk.Studio.Plugins.Host.Generation);
         Assert.True(desk.Studio.Status?.Playing);

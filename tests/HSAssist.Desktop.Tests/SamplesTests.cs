@@ -62,11 +62,11 @@ public sealed class SamplesTests
         Desk.Apart();
         d.Said.Clear();
         d.Click(Row("broken.ogg"), 30, 8);
-        Ui.Until(() => d.Said.Contains("Preview: broken.ogg cannot be read as a sound."), "what is wrong with it");
+        Ui.Until(() => d.Said.Contains("Preview: broken.ogg can't be read."), "what is wrong with it");
         Desk.Apart();
         d.Said.Clear();
         d.Press(Key.Enter);
-        Assert.Contains("broken.ogg cannot be read as a sound.", d.Said);
+        Assert.Contains("broken.ogg can't be read.", d.Said);
         Assert.Equal(Path.Combine(mapset, "ride.wav"), Plays(d, "snare"));
     });
 
@@ -115,7 +115,7 @@ public sealed class SamplesTests
         Assert.Equal(Path.Combine(mapset, "tom.flac"), Plays(d, "hat"));
         d.Said.Clear();
         d.Drop(place, Path.Combine(mapset, "broken.ogg"));
-        Assert.Contains("broken.ogg cannot be read as a sound.", d.Said);
+        Assert.Contains("broken.ogg can't be read.", d.Said);
         d.Drop(place, Path.Combine(mapset, "A - T (c) [N].osu"));
         Assert.Contains("Samples are WAV, OGG, MP3 or FLAC files.", d.Said);
         Assert.Equal(Path.Combine(mapset, "tom.flac"), Plays(d, "hat"));

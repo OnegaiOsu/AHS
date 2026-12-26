@@ -153,7 +153,7 @@ public sealed class DetailPanel : DockPanel
             _title.Text = group?.Name ?? "";
             _body.Content = group is null ? new TextBlock { Text = "No track selected", Foreground = Look.MutedBrush, Margin = new Thickness(12) }
                 : _device ? new DeviceView(_studio, lane, Refresh, _timeline)
-                : new TextBlock { Text = "A group has no clip: open its devices.", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
+                : new TextBlock { Text = "A group has no clip.", Foreground = Look.MutedBrush, Margin = new Thickness(12) };
             return;
         }
         var entry = p?.Lanes.FirstOrDefault(l => string.Equals(l.Id, lane, StringComparison.OrdinalIgnoreCase));
@@ -208,7 +208,7 @@ public sealed class ClipView : DockPanel
         var box = new SampleBox(sample, trim);
         // The numbers, and on a click what the peak means.
         var readout = new Button { FontFamily = Look.Mono, FontSize = TextSize.Text, Width = double.NaN, Padding = new Thickness(4, 1), Classes = { "flat" } };       // as wide as its text, not as an icon
-        ToolTip.SetTip(readout, "What is kept, and when the sound peaks (click: what it means)");
+        ToolTip.SetTip(readout, "Kept part and peak (click: more)");
         readout.Click += (_, _) =>
         {
             var (title, late, lines) = PeakSaid();
@@ -218,10 +218,10 @@ public sealed class ClipView : DockPanel
         (string Title, bool Late, string[] Lines) PeakSaid()
         {
             double peak = box.Readout().PeakMs;
-            const string rule = "osu! expects a hitsound to peak within 5 ms of its start, or it sounds late.";
-            return peak <= 5 ? ("The peak is on time", false, [$"This sample peaks {peak:0.#} ms after its start. {rule}"])
-                : Trims() ? ("The export takes care of it", false, [$"This sample peaks {peak:0.#} ms after its start. {rule}", "The export cuts what comes before the peak, so the map plays it on time (Export > Options > Trim late peaks)."])
-                : ("Sounds late in the map", true, [$"This sample peaks {peak:0.#} ms after its start. {rule}", "Move the start handle to the peak, or turn on Trim late peaks in Export > Options."]);
+            const string rule = "osu! wants it within 5 ms.";
+            return peak <= 5 ? ("On time", false, [$"The sound peaks after {peak:0.#} ms. {rule}"])
+                : Trims() ? ("Trimmed on export", false, [$"The sound peaks after {peak:0.#} ms. {rule}", "The export cuts what comes before the peak."])
+                : ("Late in the map", true, [$"The sound peaks after {peak:0.#} ms. {rule}", "Move the start handle, or turn on Trim late peaks in Export."]);
         }
         var reset = new Button { Content = "Reset", Padding = new Thickness(8, 1) };
         ToolTip.SetTip(reset, "The whole sample at 0 dB");
@@ -260,7 +260,7 @@ public sealed class ClipView : DockPanel
             if (p.Plan().FirstOrDefault(s => at >= s.Start && at < s.End) is not { } section) return;
             int moved = p.QuantiseHits(lane, section.Start, section.End, timeline.Editing.Division(p.Grid));
             studio.Changed();
-            studio.Say($"Quantised {moved} hits.", info: true);
+            studio.Say($"Quantised {moved} hit{(moved == 1 ? "" : "s")}.", info: true);
         };
     }
 }
@@ -281,7 +281,7 @@ public sealed class SampleBox : SkiaControl
         if (path is null || !File.Exists(path)) return;
         AudioBuffer audio;
         try { audio = AudioFile.Read(path); }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { _nothing = "This sample cannot be read"; return; }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { _nothing = "Can't be read"; return; }
         (_audio, _seconds) = (audio, audio.DurationSeconds);
         const int bins = 1200;
         _peaks = new float[bins];
@@ -417,17 +417,17 @@ public sealed class DeviceView : ScrollViewer
         else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "No instrument"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
         if (chain.Devices.Count == 0)
-            row.Children.Add(new TextBlock { Text = "Double-click a plug-in in the browser to add it", Foreground = Look.MutedBrush, Width = 170, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new TextBlock { Text = "Double-click a plug-in to add it", Foreground = Look.MutedBrush, Width = 170, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(Fixed("Pan"));
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id && !lane.StartsWith("group:", StringComparison.Ordinal))
         {
             var hear = new Button { Content = Icons.WithLabel("hear", "Hear") };
-            ToolTip.SetTip(hear, "Hear the sample through the devices");
+            ToolTip.SetTip(hear, "Play it with its devices");
             hear.Click += (_, _) => Run(async () => { var notes = await Chains.Audition(p, studio.Plugins, studio.Engine, lane); if (notes.Count > 0) studio.Say(string.Join(" ", notes)); });
             actions.Children.Add(hear);
             var reroll = new Button { Content = "Render anew" };
-            ToolTip.SetTip(reroll, "The next export renders these sounds again (a plug-in with chance in it comes out different)");
+            ToolTip.SetTip(reroll, "New files on the next export, for plug-ins that sound different each time");
             reroll.Click += (_, _) => Run(() => { Chains.Reroll(p, lane); studio.Say($"The next export renders {studio.NameOf(lane)} anew.", info: true); return Task.CompletedTask; });
             actions.Children.Add(reroll);
         }
@@ -455,7 +455,7 @@ public sealed class DeviceView : ScrollViewer
             {
                 new DockPanel { Children = { new Border { Child = remove, [DockPanel.DockProperty] = Dock.Right }, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { power, new TextBlock { Text = i.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } } } },
                 window,
-                Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed on this computer"),
+                Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed"),
             },
         };
         if (LeftOut(i) is { } without) card.Children.Insert(1, without);
@@ -476,7 +476,7 @@ public sealed class DeviceView : ScrollViewer
         return new StackPanel
         {
             Spacing = 4,
-            Children = { new TextBlock { Text = $"Playback goes without it: it {why.TrimEnd('.')}.", Foreground = Look.FlagBrush, FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap }, again },
+            Children = { new TextBlock { Text = $"Not playing: it {why.TrimEnd('.')}.", Foreground = Look.FlagBrush, FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap }, again },
         };
     }
 

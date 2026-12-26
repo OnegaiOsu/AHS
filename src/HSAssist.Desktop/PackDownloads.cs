@@ -107,7 +107,7 @@ public sealed class PackDownloads(Studio studio)
             {
                 App.Trace($"{pack.Id}: {e.Message}");
                 var wait = Waits[Math.Min(lost, Waits.Length - 1)];
-                Lost = $"No connection. It goes on by itself; the next try is at {DateTime.Now + wait:HH:mm:ss}.";
+                Lost = $"No connection. Next try at {DateTime.Now + wait:HH:mm:ss}.";
                 Changed?.Invoke();
                 await Task.Delay(wait, stop);
             }

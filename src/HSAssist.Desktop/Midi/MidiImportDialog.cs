@@ -19,7 +19,7 @@ public static class MidiImportDialog
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
         MidiFileParts parts;
         try { parts = MidiImport.Read(path); }
-        catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException) { studio.Say($"Could not read it as a MIDI file: {e.Message}"); return; }
+        catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException) { studio.Say($"Not a readable MIDI file: {e.Message}"); return; }
         if (parts.Parts.Count == 0) { studio.Say("The MIDI file has no notes.", info: true); return; }
         MidiImportOptions? options = null;
         await Ask(Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase), o => options = o).Scaled(owner).ShowDialog(owner);
@@ -75,7 +75,7 @@ public static class MidiImportDialog
             var name = new CheckBox { Content = new TextBlock { Text = part.Name, TextTrimming = TextTrimming.CharacterEllipsis }, IsChecked = true, Margin = tight, MinHeight = 0 };
             var drums = new CheckBox { IsChecked = part.Drums, Margin = tight, MinHeight = 0 };
             ToolTip.SetTip(name, part.Name);
-            ToolTip.SetTip(drums, "Its notes are drums (36 a kick, 38 a snare, 42 a closed hat, …): they become hits on your Sample lanes, not a MIDI track");
+            ToolTip.SetTip(drums, "Import as hits on your Sample lanes");
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions(columns.ToString()), Height = line };
             Put(row, 0, name);
             Put(row, 1, Look.Dim($"Ch {part.Channel}"));
@@ -104,7 +104,7 @@ public static class MidiImportDialog
             var kinds = onLanes.SelectMany(i => parts.Parts[i].Notes).Select(n => MidiImport.DrumType(n.Pitch)).OfType<string>().ToHashSet();
             int found = kinds.Count(t => laneTypes.Contains(t) || t == "clap" && laneTypes.Contains("snare"));
             matched.IsVisible = onLanes.Count > 0;
-            matched.Text = $"Drums become hits on your Sample lanes. {(kinds.Count == 0 ? "No drum has a lane here" : $"{found} of {kinds.Count} kind{(kinds.Count == 1 ? "" : "s")} of drums {(found == 1 ? "has" : "have")} a lane")}.";
+            matched.Text = $"Drums become hits. {(kinds.Count == 0 ? "None has a lane yet" : $"{found} of {kinds.Count} kind{(kinds.Count == 1 ? "" : "s")} {(found == 1 ? "has" : "have")} a lane")}.";
             ok.IsEnabled = chosen.Count > 0;
             busy = false;
         }
@@ -145,7 +145,7 @@ public static class MidiImportDialog
                 head, list, matched, split, together,
                 Look.Label("Time", FontWeight.SemiBold), beats, seconds,
                 Look.Label("Start", FontWeight.SemiBold), barOne, firstNote,
-                Look.Dim("Nudge later: Alt+Left/Right (5 ms), Ctrl+U quantises"),
+                Look.Dim("Nudge later with Alt+Left/Right"),
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };

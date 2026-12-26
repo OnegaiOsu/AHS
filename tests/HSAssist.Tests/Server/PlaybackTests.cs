@@ -531,7 +531,7 @@ public sealed class PlaybackTests : IDisposable
         string wav = Path.Combine(_folder, "render.wav");
         var render = Task.Run(() => _engine.RenderSong(p, Mix, wav));
         UntilAsked(Ops.LiveRender);
-        Assert.Contains("being rendered", Assert.Throws<InvalidOperationException>(() => _engine.Play(p, 0, Mix)).Message);
+        Assert.Equal("Playback waits for the render to finish.", Assert.Throws<InvalidOperationException>(() => _engine.Play(p, 0, Mix)).Message);
         Assert.Throws<InvalidOperationException>(() => _engine.Preview(Path.Combine(p.OutDir, "song.wav"), 0, 100, 0, "x"));
         _engine.Prepare(p);
         _engine.SetMix(p, Mix with { Speed = 0.5 });

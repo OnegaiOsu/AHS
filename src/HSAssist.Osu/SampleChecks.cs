@@ -22,7 +22,7 @@ public static class SampleChecks
         }
         catch (Exception ex)
         {
-            return [$"cannot be decoded ({ex.Message})"];
+            return [$"can't be read ({ex.Message})"];
         }
 
         var problems = new List<string>();
@@ -39,13 +39,13 @@ public static class SampleChecks
         {
             long bytes = new FileInfo(path).Length;
             if (bytes != SilentFileBytes)
-                problems.Add($"silent but {bytes} bytes; the criteria's silent file is {SilentFileBytes} bytes");
+                problems.Add($"silent, but {bytes} bytes. The ranking criteria want {SilentFileBytes}");
             return problems;
         }
         if (lengthMs < MinLengthMs)
             problems.Add($"{lengthMs:F0} ms long, shorter than {MinLengthMs:F0} ms");
         if (FirstPeakMs(audio) is { } peakMs && peakMs > MaxPeakDelayMs)
-            problems.Add($"peak at {peakMs:F1} ms, later than {MaxPeakDelayMs:F0} ms after the start");
+            problems.Add($"peaks at {peakMs:F1} ms, later than {MaxPeakDelayMs:F0} ms");
         return problems;
     }
 

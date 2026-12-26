@@ -655,7 +655,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         foreach (var r in rows) if (r.Key is not null) _heights.Set(r.Key, Fits(r) ? height ?? RowHeights.Min : r.Natural);
         _unfolded.Clear();
         Rebuild();
-        Say(height is null ? "Too many tracks to show at once: each at its lowest" : "Tracks fitted to the height");
+        Say(height is null ? "Tracks are at their lowest height" : "Tracks fitted to the height");
     }
 
     /// <summary>How the detail view was left (view.json); set, it is saved at once.</summary>
@@ -729,7 +729,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         void PickColour(Control at) => Swatches.Picker(hex => { _studio.Midi.SetColour(track.Id, hex); Rebuild(); }).ShowAt(at);
         var head = HeadFrame(lane, colour, PickColour, Switches(activator, solo, freeze), name,
             Line(plays, Volume(lane, 1), PanBox(lane)),
-            Detail(track.Frozen ? $"frozen · {notes} notes (edits play after unfreezing)" : $"{track.Clips?.Count ?? 0} clips · {notes} notes"));
+            Detail(track.Frozen ? $"frozen · {Counted(notes, "note")}" : $"{Counted(track.Clips?.Count ?? 0, "clip")} · {Counted(notes, "note")}"));
         SelectOnPress(head, lane, name);
         // The same menu as a sample lane's (the colour is picked by clicking the colour strip).
         head.ContextMenu = new ContextMenu
@@ -762,7 +762,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         foreach (string name in names)
         {
             bool on = _studio.Stems.ContainsKey(name);
-            var unmute = Chip("icon:hear", on, Look.OriginalBrush, on ? "Stem on/off (on: the song is silent)" : "Stem on/off", () =>
+            var unmute = Chip("icon:hear", on, Look.OriginalBrush, on ? "Stem on/off (mutes the song)" : "Stem on/off", () =>
             {
                 if (!_studio.Stems.Remove(name)) _studio.Stems[name] = _studio.LevelOf($"stem:{name}", 1);
                 _studio.ApplyMix();
@@ -787,7 +787,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private Control SongHead()
     {
         var stem = Chip("Stem", _studio.SongWithoutDrums, Look.AccentBrush, _studio.SongWithoutDrums
-            ? "Song without drums (click: whole song)"
+            ? "Back to the whole song"
             : "Song without drums", () =>
             {
                 _studio.SongWithoutDrums = !_studio.SongWithoutDrums;
@@ -797,7 +797,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             });
         // On and off as a track's number: a stem that is on silences the song, and a click then takes the stems off.
         bool heard = !_studio.SongSilenced && !_studio.SongMuted;
-        var mute = Chip("icon:hear", heard, Look.OriginalBrush, _studio.SongSilenced ? "Silent while a stem is on (click: stems off, song on)" : "Song on/off", () =>
+        var mute = Chip("icon:hear", heard, Look.OriginalBrush, _studio.SongSilenced ? "Turn the stems off and the song on" : "Song on/off", () =>
         {
             if (_studio.SongSilenced) { _studio.Stems.Clear(); _studio.SongMuted = false; }
             else _studio.SongMuted = !_studio.SongMuted;
@@ -806,7 +806,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             Rebuild();
         });
         Control second = _studio.SongSilenced
-            ? Detail("silent while a stem is on")
+            ? Detail("muted by a stem")
             : Line(null, Volume("song", 1), PanBox("song"));
         var head = HeadFrame("song", Look.OriginalBrush, null, Switches(mute, stem), HeadName(_studio.SongWithoutDrums ? "Song (no drums)" : "Song"), second, null, selectable: false);
         return head;
@@ -1187,6 +1187,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>What a track plays, for under its name: nothing when that says the same.</summary>
     private static string Beside(string name, string plays) => string.Equals(name.Trim(), plays.Trim(), StringComparison.OrdinalIgnoreCase) ? "" : plays;
 
+    private static string Counted(int n, string what) => $"{n} {what}{(n == 1 ? "" : "s")}";
+
     private static TextBlock Detail(string text) => new() { Text = text, FontSize = TextSize.Small, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis };
 
     /// <summary>A head's switches side by side: their targets touch and do not overlap.</summary>
@@ -1454,7 +1456,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         Rebuild();
         Say(string.Join(" ", new[]
         {
-            gone.Count == 0 ? "" : $"{(gone.Count > 3 ? $"{gone.Count} tracks" : string.Join(", ", gone))} deleted (Ctrl+Z brings {(gone.Count == 1 ? "it" : "them")} back).",
+            gone.Count == 0 ? "" : $"{(gone.Count > 3 ? $"{gone.Count} tracks" : string.Join(", ", gone))} deleted (Ctrl+Z undoes it).",
             groups.Count == 0 ? "" : $"{string.Join(", ", groups.Select(g => g.Name))} ungrouped.",
         }.Where(s => s.Length > 0)));
     }
@@ -1601,7 +1603,7 @@ public sealed class TimelinePanel : Grid, IDisposable
                     if (TopLevel.GetTopLevel(this) is not Window owner) return;
                     if (await Prompt.Ask(owner, "Section name", section.Name) is { Length: > 0 } name) { section.Name = name; Save(entries, $"Section renamed {name}."); }
                 }),
-                Item($"Split at bar {bar} (the start point)", bar > section.FirstBar && bar <= section.LastBar, () =>
+                Item($"Split at bar {bar}", bar > section.FirstBar && bar <= section.LastBar, () =>
                 {
                     entries.Insert(index + 1, new SectionEntry { Name = $"{section.Name} b", FirstBar = bar, LastBar = section.LastBar });
                     section.LastBar = bar - 1;
@@ -1613,7 +1615,7 @@ public sealed class TimelinePanel : Grid, IDisposable
                     entries.RemoveAt(index + 1);
                     Save(entries, $"Merged into {section.Name}.");
                 }),
-                Item($"Start this section at bar {bar} (the start point)", index > 0 && bar > entries[index - 1].FirstBar && bar <= section.LastBar && bar != section.FirstBar, () =>
+                Item($"Start at bar {bar}", index > 0 && bar > entries[index - 1].FirstBar && bar <= section.LastBar && bar != section.FirstBar, () =>
                 {
                     entries[index - 1].LastBar = bar - 1;
                     section.FirstBar = bar;
@@ -1653,13 +1655,13 @@ public sealed class TimelinePanel : Grid, IDisposable
             int moved = clip.Notes.Count(n => Math.Abs(SnapNote(clip.Start + n.Time) - clip.Start - n.Time) > 0.0005);
             _studio.Midi.Checkpoint();
             _studio.Midi.SetClip(trackId, clip with { Notes = [.. clip.Notes.Select(n => n with { Time = Math.Max(0, SnapNote(clip.Start + n.Time) - clip.Start) })] });
-            Say($"Quantised {clip.Name ?? "the clip"}: {moved} note{(moved == 1 ? "" : "s")} moved onto the grid.");
+            Say($"Quantised {moved} note{(moved == 1 ? "" : "s")} in {clip.Name ?? "the clip"}.");
             return;
         }
         var lanes = Editing.Selection is null
             ? (Editing.SelectedLane is { } one && p.Instruments.Contains(one, StringComparer.OrdinalIgnoreCase) ? [one] : [])
             : (Editing.SelectionLanes ?? p.Instruments).ToList();
-        if (lanes.Count == 0) { Say("Select time (or click a lane) to quantise."); return; }
+        if (lanes.Count == 0) { Say("Select time or a lane to quantise."); return; }
         var span = Editing.Selection ?? new Span(0, _view.Duration + 1);
         int division = Editing.Division(p.Grid);
         if (division < 1) { Say("Snap is off (Ctrl+4)."); return; }
@@ -1667,7 +1669,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             int moved = p.QuantiseHits(lanes, span.Start, span.End, division);
             _studio.Changed();
-            Say($"Quantised {moved} hits.");
+            Say($"Quantised {moved} hit{(moved == 1 ? "" : "s")}.");
         }
         catch (ArgumentException e) { _studio.Say(e.Message); }
     }
@@ -1711,7 +1713,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             int added = p.AddTake(take);
             _studio.Changed();
-            Say($"Recorded {added} hit{(added == 1 ? "" : "s")} on {string.Join(", ", take.Keys.Select(_studio.NameOf))} (one undo step; Ctrl+U quantises).");
+            Say($"Recorded {added} hit{(added == 1 ? "" : "s")} on {string.Join(", ", take.Keys.Select(_studio.NameOf))} (Ctrl+U quantises).");
         }
         catch (ArgumentException e) { _studio.Say(e.Message); }
         Redraw();
@@ -1828,7 +1830,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void MuteSelected()
     {
-        if (Selected(k => k != MainTrack.Id, "Main cannot be muted.") is not { Count: > 0 } tracks) return;
+        if (Selected(k => k != MainTrack.Id, "Main can't be muted.") is not { Count: > 0 } tracks) return;
         bool Muted(string k) => Midi.MidiStore.TrackOf(k) is { } id ? _studio.Midi.Track(id)?.Muted == true : Editing.Muted.Contains(k);
         bool mute = !Muted(tracks[0]);
         foreach (string k in tracks.Where(k => Muted(k) != mute))

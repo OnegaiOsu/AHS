@@ -76,6 +76,8 @@ public sealed record DefaultHitnormal(string Path, double Level = 1, bool UnderS
 {
     /// <summary>What it is turned down by under a synth's hitnormal: heard, but not in the way of the note.</summary>
     public const double UnderSynthsDb = -12;
+    /// <summary>What the tick box for it says: the warning about such clicks names it.</summary>
+    public const string UnderSynthsTick = "Also under synth-only clicks";
 
     /// <summary>Its level at a moment (amplitude, against the loudest sound there).</summary>
     public double At(bool underSynths) => Math.Clamp(Level, 0.01, 1) * (underSynths ? Math.Pow(10, UnderSynthsDb / 20) : 1);
@@ -144,7 +146,7 @@ public static class StandardExport
         var engine = new HitsoundStudioEngine();
         var own = options.DefaultHitnormal is { } wanted && IsValidSource(new SampleGeneratingArgs(wanted.Path)) ? wanted : null;
         if (own is null && options.DefaultHitnormal is { } lost)
-            warnings.Add($"Default hitnormal: {Path.GetFileName(lost.Path)} is not there any more, so the skin's plays ({lost.Path})");
+            warnings.Add($"Default hitnormal missing, so the skin's plays: {lost.Path}");
 
         var (packages, onlySynths) = Moments(engine, layers, warnings, checkFiles: true, options.GroupingLeniencyMs, options.StrictHitnormals, new MapSampleSets(beatmap), own);
         engine.BalanceVolumes(packages, roughness: 0, alwaysFullVolume: false);
@@ -288,7 +290,7 @@ public static class StandardExport
     internal static HitsoundLayer ToStudioLayer(OsuLayer layer, List<string> warnings, bool checkFile = true)
     {
         if (checkFile && !File.Exists(layer.SamplePath))
-            warnings.Add($"{layer.Name}: sample file not found, its {layer.TimesMs.Count} hits fall back to the skin sound ({layer.SamplePath})");
+            warnings.Add($"{layer.Name}: sample missing, {layer.TimesMs.Count} {(layer.TimesMs.Count == 1 ? "hit plays" : "hits play")} the skin's sound ({layer.SamplePath})");
         if (layer.Volume is < 0 or > OsuLayer.MaxVolume || double.IsNaN(layer.Volume))
             throw new ArgumentOutOfRangeException(nameof(layer), $"{layer.Name}: volume {layer.Volume} is outside 0 to {OsuLayer.MaxVolume}.");
 

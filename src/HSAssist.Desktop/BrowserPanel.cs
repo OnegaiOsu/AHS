@@ -98,10 +98,10 @@ public sealed class BrowserPanel : DockPanel
 
         // The places column, as Live's sidebar.
         var places = new StackPanel { Width = 76, Margin = new Thickness(0, 4), Children = { _closestTab, _samplesTab, _mapsetTab, _pluginsTab } };
-        ToolTip.SetTip(_closestTab, "Samples that sound closest to the selected lane");
-        ToolTip.SetTip(_samplesTab, "The sample library, folder by folder");
-        ToolTip.SetTip(_mapsetTab, "The samples in the song's mapset folder");
-        ToolTip.SetTip(_pluginsTab, "Built-in devices and VST3 plug-ins");
+        ToolTip.SetTip(_closestTab, "Closest sounds to the selected lane");
+        ToolTip.SetTip(_samplesTab, "Your sample folders");
+        ToolTip.SetTip(_mapsetTab, "Samples in the mapset");
+        ToolTip.SetTip(_pluginsTab, "Built-in and VST3");
         var placesBox = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = places };
         SetDock(placesBox, Dock.Left);
         Children.Add(placesBox);
@@ -197,7 +197,7 @@ public sealed class BrowserPanel : DockPanel
         });
         var use = new MenuItem { Header = "Use on the selected lane (Enter)" };
         use.Click += (_, _) => UseSelected();
-        var layer = new MenuItem { Header = "Add as a layer (e.g. a sub under a click)" };
+        var layer = new MenuItem { Header = "Add as a layer" };
         layer.Click += (_, _) => UseSelected(addLayer: true);
         _samples.ContextMenu = new ContextMenu { ItemsSource = new[] { use, layer } };
         _samples.ContextMenu.Opening += (_, _) => use.IsEnabled = layer.IsEnabled = TakesSamples(_lane());
@@ -372,7 +372,7 @@ public sealed class BrowserPanel : DockPanel
                 found = Flat(SoundProximity.Rank(_studio.State, p!, lane!, ClosestCount)
                     .Select(r => new SampleEntry(r.Sample.Path, SampleFiles.NameOf(r.Sample.Path),
                                                  $"distance {r.Distance:0.000} · {r.Sample.Seconds:0.00} s · {Path.GetFileName(Path.GetDirectoryName(r.Sample.Path))}", [])));
-                if (found.Count == ClosestCount) found.Add(new(0, Note: $"These are the {ClosestCount} closest. The others are in Samples."));
+                if (found.Count == ClosestCount) found.Add(new(0, Note: $"The {ClosestCount} closest. More in Samples."));
                 App.Trace($"closest to {lane}: {found.Count} in {clock.ElapsedMilliseconds} ms");
                 Dispatcher.UIThread.Post(() => { if (run == _searchRun) UpdateHintOnly(); });
             }
@@ -382,7 +382,7 @@ public sealed class BrowserPanel : DockPanel
                 found = mapsets.Count > 1 && query.Length == 0
                     ? SampleFolders.Rows(SampleFolders.Top([.. mapsets.Select(f => (f, (string?)null))], mapsets.SelectMany(SampleLibrary.In)), open)
                     : Flat(SampleLibrary.Matching(mapsets.SelectMany(SampleLibrary.In), query));
-                if (found.Count == 0) found = [new(0, Note: mapsets.Count == 0 ? "This project has no mapset yet. Pick one in Export." : query.Length > 0 ? "No sample in the mapset matches." : "The mapset has no samples.")];
+                if (found.Count == 0) found = [new(0, Note: mapsets.Count == 0 ? "No mapset yet. Pick one in Export." : query.Length > 0 ? "No sample matches." : "The mapset has no samples.")];
             }
             else if (place == Where.Samples && query.Length == 0)
             {
@@ -439,7 +439,7 @@ public sealed class BrowserPanel : DockPanel
     internal void UpdateHintOnly()
     {
         string? lane = _lane();
-        _hint.Text = lane is null ? "" : _place == Where.Plugins || TakesSamples(lane) ? $"Double-click: use on {_studio.NameOf(lane)}" : "Click: hear it. Samples go on Sample lanes.";
+        _hint.Text = lane is null ? "" : _place == Where.Plugins || TakesSamples(lane) ? $"Double-click: use on {_studio.NameOf(lane)}" : "Click: hear it";
     }
 
     private bool TakesSamples(string? lane) => lane is not null && _studio.Project?.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase) == true;
@@ -455,7 +455,7 @@ public sealed class BrowserPanel : DockPanel
             if (!SamplePicking.IsSound(_studio, e.Path)) return;
             _studio.Trial = new HSAssist.Server.Playback.TrialRef(lane, e.Path);
             _studio.ApplyMix();
-            _studio.Say($"Trying {e.Name} on {_studio.NameOf(lane)} (Enter: keep, Esc: back).", info: true);
+            _studio.Say($"Trying {e.Name} (Enter: keep, Esc: back).", info: true);
             return;
         }
         _studio.Preview(e.Path);
@@ -483,7 +483,7 @@ public sealed class BrowserPanel : DockPanel
         if (_studio.Trial is not null) { _studio.Trial = null; _studio.ApplyMix(); }
         _studio.Changed();
         _changed();
-        _studio.Say(addLayer ? $"{e.Name} added as a layer of {_studio.NameOf(lane)} ({current.Count + 1} samples)." : $"{e.Name} now plays {_studio.NameOf(lane)}.", info: true);
+        _studio.Say(addLayer ? $"{e.Name} layered on {_studio.NameOf(lane)}." : $"{e.Name} now plays {_studio.NameOf(lane)}.", info: true);
     }
 
     private void LoadPlugins()
@@ -588,13 +588,13 @@ public sealed class BrowserPanel : DockPanel
         if (item is null || _studio.Project is not { } p) return;
         if (_lane() is not { } lane)
         {
-            _studio.Say("Select a track, a group or Main first.", info: true);
+            _studio.Say("Select a track first.", info: true);
             return;
         }
         if (item.Instrument && (lane == HSAssist.Server.Playback.MainTrack.Id || lane.StartsWith("group:", StringComparison.Ordinal))) { _studio.Say("Main and groups take effects only.", info: true); return; }
         if (lane.StartsWith("group:", StringComparison.Ordinal) && HSAssist.Server.TrackGroups.Load(p).All(g => g.Key != lane))
         {
-            _studio.Say("That group is gone: select a track, a group or Main.", info: true);       // e.g. after an undo
+            _studio.Say("That group is gone. Select a track.", info: true);       // e.g. after an undo
             return;
         }
         var plugins = _studio.Plugins;

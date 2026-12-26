@@ -285,7 +285,7 @@ public sealed class StandardExportTests : IDisposable
         var before = StandardExport.Run(Layers(), options);
         string gone = Path.Combine(_folder, "gone.wav");
         var export = StandardExport.Run(Layers(), options with { OutputFolder = Path.Combine(_folder, "after"), DefaultHitnormal = new(gone, UnderSynths: true) });
-        Assert.Equal($"Default hitnormal: gone.wav is not there any more, so the skin's plays ({gone})", Assert.Single(export.Warnings));
+        Assert.Equal($"Default hitnormal missing, so the skin's plays: {gone}", Assert.Single(export.Warnings));
         Assert.Equal(before.SampleFiles, export.SampleFiles);
         Assert.Equal(Played(before), Played(export));
         Assert.Empty(export.Defaults);

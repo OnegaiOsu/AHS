@@ -53,7 +53,7 @@ public sealed class ProjectRepairTests : IDisposable
         Assert.Equal(($"Its project file is damaged. Its song is missing: {Path.Combine(both, "song.mp3")}", true, made), (Of(both)!.Why, Of(both)!.NeedsSong, Of(both)!.Backup!.Made));
         Assert.Equal(("Its project file is missing.", made), (Of(gone)!.Why, Of(gone)!.Backup!.Made));
         // Opening one says the same.
-        Assert.Equal("\"Empty\" cannot be opened. Its project file is damaged. There is no backup of it.", Assert.Throws<InvalidOperationException>(() => State().OpenProject(empty)).Message);
+        Assert.Equal("\"Empty\" can't be opened. Its project file is damaged. There is no backup of it.", Assert.Throws<InvalidOperationException>(() => State().OpenProject(empty)).Message);
     }
 
     [Fact]

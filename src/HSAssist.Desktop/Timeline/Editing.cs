@@ -386,7 +386,7 @@ public sealed class Editing(Studio studio, TimelineView view)
         return message;
     }
 
-    public string AddHits(string lane, IReadOnlyList<double> times) => Edit(p => { p.AddHits(lane, times); return $"Drew {times.Count} hits on {TrackNames.Of(p, lane)}."; });
+    public string AddHits(string lane, IReadOnlyList<double> times) => Edit(p => { p.AddHits(lane, times); return $"Drew {times.Count} hit{(times.Count == 1 ? "" : "s")} on {TrackNames.Of(p, lane)}."; });
     public string AddHit(string lane, double t) => Edit(p => { p.AddHit(lane, SnapTime(t)); return ""; });
     public string RemoveHit(string lane, double time) => Edit(p => { p.RejectHit(lane, time); return ""; });
     public string MoveHit(string lane, double from, double to, bool copy)

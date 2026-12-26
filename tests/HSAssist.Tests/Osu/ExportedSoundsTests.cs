@@ -137,7 +137,7 @@ public sealed class ExportedSoundsTests : IDisposable
         string file = Path.Combine(Directory.CreateDirectory(Path.Combine(_root, "samples")).FullName, "broken.ogg");
         File.WriteAllText(file, "no sound");
         var ended = Assert.Throws<InvalidDataException>(() => Export([new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, file, [1000, 2000])]));
-        Assert.Equal("broken.ogg cannot be read as a sound.", ended.Message);
+        Assert.Equal("broken.ogg can't be read.", ended.Message);
     }
 
     /// <summary>A pack of OGGs, as most mapsets have, layered and written in each format.</summary>

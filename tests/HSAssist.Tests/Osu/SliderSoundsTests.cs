@@ -126,7 +126,7 @@ public sealed class SliderSoundsTests : IDisposable
         var found = ExportSummary.Of(plan);
         Assert.Equal((5, 1, 1), (found.OnObjects, found.OnTicks, found.Dropped));
         Assert.Equal("5 hits on objects  ·  1 on slider ticks  ·  1 dropped", found.HitsText);
-        Assert.Equal(["Normal: 1 of 7 hits land on no object or slider tick and are dropped"], found.DroppedLines);
+        Assert.Equal(["Normal: 1 of 7 hits dropped (no object or slider tick there)"], found.DroppedLines);
 
         Assert.Equal([$"soft-slidertick100.{format}"], SliderFiles);
         Assert.Equal(SliderFiles[0], InSlider(2500));
@@ -158,7 +158,7 @@ public sealed class SliderSoundsTests : IDisposable
     {
         var plan = Export(Layers([2500, 2750]), Options with { HitsOnNoObject = false });
         Assert.Equal((0, 2), (plan.Difficulties.Single().OnTicks, plan.Difficulties.Single().Dropped));
-        Assert.Equal("Normal: 2 of 7 hits land on no object and are dropped", ExportSummary.Of(plan).DroppedLines.Single());
+        Assert.Equal("Normal: 2 of 7 hits dropped (no object there)", ExportSummary.Of(plan).DroppedLines.Single());
         Assert.Empty(SliderFiles);
     }
 

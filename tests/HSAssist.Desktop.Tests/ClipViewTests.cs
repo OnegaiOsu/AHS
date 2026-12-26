@@ -73,6 +73,6 @@ public sealed class ClipViewTests
         var readout = desk.Seen<Button>().Single(b => (b.Content as string)?.Contains("peak", StringComparison.Ordinal) == true);
         desk.Click(readout, readout.Bounds.Width - 5, 8);        // on the peak itself, at its end
         Ui.Pump(100);
-        Assert.Contains(desk.Seen<TextBlock>(), t => t.Text == "Sounds late in the map");
+        Assert.Contains(desk.Seen<TextBlock>(), t => t.Text == "Late in the map");
     });
 }

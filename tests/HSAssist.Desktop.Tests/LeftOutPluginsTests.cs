@@ -60,8 +60,8 @@ public sealed class LeftOutPluginsTests
         string track = where switch { "group" => "Drums", "main" => "Main", _ => "Snare" };
         Ui.Until(() => Mark(desk, key) is not null, "the mark");
         Assert.Equal("Broken could not be loaded: it is broken.", Mark(desk, key));
-        Assert.Contains($"Broken ({track}) could not be loaded: it is broken. Playback goes without it.", desk.Said);
-        Assert.True(Says(desk, "Playback goes without it: it could not be loaded: it is broken."));
+        Assert.Contains($"Broken ({track}) could not be loaded: it is broken. Playing without it.", desk.Said);
+        Assert.True(Says(desk, "Not playing: it could not be loaded: it is broken."));
         Assert.Null(Mark(desk, "hat"));
 
         // The next arrangements do not ask for it, and it is not said again.
@@ -132,7 +132,7 @@ public sealed class LeftOutPluginsTests
         File.Delete(gone.Path);
         desk.PutChain("snare", new LaneChain([gone]));
         desk.Window.ProjectView!.Refresh();
-        Assert.Equal("Gone is not installed on this computer.", Mark(desk, "snare"));
+        Assert.Equal("Gone is not installed.", Mark(desk, "snare"));
         desk.PutChain("snare", new LaneChain([gone with { Bypass = true }]));
         desk.Window.ProjectView!.Refresh();
         Assert.Null(Mark(desk, "snare"));
@@ -150,7 +150,7 @@ public sealed class LeftOutPluginsTests
         Click(desk, "Stop it");
         Ui.Until(() => desk.Studio.Status?.Playing == true, "playback without it", 30);
         Assert.DoesNotContain(desk.Seen<Button>(), b => b.Content is "Stop it");
-        Ui.Until(() => desk.Said.Any(s => s.StartsWith("Endless (Snare) was stopped after 30 s of loading. Playback goes without it.")), "what is said about it", 30);
+        Ui.Until(() => desk.Said.Any(s => s.StartsWith("Endless (Snare) was stopped after 30 s of loading. Playing without it.")), "what is said about it", 30);
         Assert.Equal("Endless was stopped after 30 s of loading.", Mark(desk, "snare"));
         Assert.StartsWith("load kick/d1=|", LastLoad(desk));
         Assert.Equal(2, desk.Studio.Plugins.Host.Generation);

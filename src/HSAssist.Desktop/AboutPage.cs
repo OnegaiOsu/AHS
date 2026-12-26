@@ -39,7 +39,7 @@ public static class AboutPage
         page.Children.Add(new TextBlock { Text = $"Version {Version}", Foreground = Look.MutedBrush, FontSize = TextSize.Text });
         page.Children.Add(new TextBlock
         {
-            Text = "MIT licence. The components below have their own; full texts are in THIRD-PARTY-NOTICES.md.",
+            Text = "MIT licence. For the components see below and THIRD-PARTY-NOTICES.md.",
             FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
         });
         var folder = studio.State.Paths.InstallDir;

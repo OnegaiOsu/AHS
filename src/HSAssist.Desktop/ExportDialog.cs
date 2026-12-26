@@ -119,7 +119,7 @@ public sealed partial class ExportDialog : Window
         var dryRun = new Button { Content = _busy ? "Working…" : "Dry run", IsEnabled = !_busy && mapset is not null && s.Difficulties.Count > 0, MinWidth = 96, HorizontalContentAlignment = HorizontalAlignment.Center };
         // One gold button at a time: Write, while there is a result to write.
         if (_result is not (Result.Ready or Result.Written or Result.Asking)) dryRun.Classes.Add("primary");
-        ToolTip.SetTip(dryRun, "Works on copies: the mapset is not changed");
+        ToolTip.SetTip(dryRun, "Changes nothing in the mapset");
         dryRun.Click += (_, _) => DryRun();
         dryRun.Margin = new Thickness(16, 0, 0, 0);
         var footer = new DockPanel();
@@ -183,7 +183,7 @@ public sealed partial class ExportDialog : Window
                 // The window shows the job's bar too, with its own Cancel.
                 var stop = new Button { Content = "Cancel" };
                 stop.Click += (_, _) => _studio.CancelJob();
-                _report.Children.Add(Head("Dry run: rendering and exporting on copies…", Look.InkBrush, stop));
+                _report.Children.Add(Head("Dry run…", Look.InkBrush, stop));
                 _report.Children.Add(_bar);
                 break;
             case Result.Changing:
@@ -200,31 +200,31 @@ public sealed partial class ExportDialog : Window
     /// <summary>What the dry run found: the numbers, dropped hits, then the other warnings.</summary>
     private void Found(ExportSummary found, bool current)
     {
-        if (!current) _report.Children.Add(Head("Out of date: something changed since this dry run", Look.InkBrush));
-        else if (found.Files == 0) _report.Children.Add(Head("Dry run done: nothing in the mapset would change", Look.InkBrush));
+        if (!current) _report.Children.Add(Head("Out of date. Run it again", Look.InkBrush));
+        else if (found.Files == 0) _report.Children.Add(Head("Dry run done. Nothing to change", Look.InkBrush));
         else
         {
             var write = new Button { Tag = ChangesMapset, Content = $"Write {ExportSummary.N(found.Files)} file{(found.Files == 1 ? "" : "s")} into the mapset", Classes = { "primary" } };
             write.Click += (_, _) => Write();
-            ToolTip.SetTip(write, "Backs up every file it replaces or removes first. Close the map in the osu! editor");
+            ToolTip.SetTip(write, "Backs up what it changes. Close the map in the osu! editor first");
             _report.Children.Add(Head("Dry run done", Look.InkBrush, write));
         }
         var body = new StackPanel { Spacing = 6, Opacity = current ? 1 : 0.55 };
         _report.Children.Add(body);
         foreach (string dropped in found.DroppedLines) body.Children.Add(Line(dropped, Look.FlagBrush, TextSize.Body));
-        if (_withoutTiming is not null) body.Children.Add(Line("The map's timing changed and the project still has the old one: hits off the new timing land on no object.", Look.FlagBrush));
+        if (_withoutTiming is not null) body.Children.Add(Line("Made with the project's old timing: hits off the map's new timing are dropped.", Look.FlagBrush));
         body.Children.Add(Line($"{found.FilesText}  ·  {(found.DroppedLines.Count > 0 ? found.LandedText : found.HitsText)}", Look.InkBrush, TextSize.Body));
         foreach (var d in _plan!.Difficulties.Where(d => d.Error is null))
             body.Children.Add(Look.Dim(d.WillWrite ? $"{d.Version}: {ExportSummary.N(d.ObjectsChanged)} objects change" : $"{d.Version}: not written ({(d.TimingSafe ? "nothing in it changes" : "its timing would change")})"));
         if (found.LimitedText is { } limited)
         {
-            var line = Line(found.LimitedTracks.Count == 0 ? $"{limited}." : $"{limited}. Turning one of these tracks down helps:", Look.FlagBrush);
-            ToolTip.SetTip(line, "Several sounds at one moment go into one file. Where they are too loud together, the file is held under full scale: a little of their punch goes. Where a volume line has room, AHS uses that instead");
+            var line = Line(found.LimitedTracks.Count == 0 ? $"{limited}." : $"{limited}. Turn one of these down:", Look.FlagBrush);
+            ToolTip.SetTip(line, "Sounds at one moment share a file. Too loud together, the file is held under full scale");
             var tracks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 4, LineSpacing = 4 };
             foreach (var t in found.LimitedTracks)
             {
                 var show = SmallButton($"{_studio.NameOf(t.Track)}  ·  {ExportSummary.Db(t.WorstDb)}");
-                ToolTip.SetTip(show, $"{ExportSummary.N(t.Files)} limited file{(t.Files == 1 ? "" : "s")} with a sound of this track, by up to {ExportSummary.Db(t.WorstDb)}. Click: select the track");
+                ToolTip.SetTip(show, $"{ExportSummary.N(t.Files)} limited file{(t.Files == 1 ? "" : "s")}, by up to {ExportSummary.Db(t.WorstDb)}. Click: select the track");
                 show.Click += (_, _) => { SelectTrack = t.Track; Close(); };
                 tracks.Children.Add(show);
             }
@@ -233,7 +233,8 @@ public sealed partial class ExportDialog : Window
         }
         if (found.Warnings.Count == 0) return;
         const int few = 4;
-        body.Children.Add(Line($"{ExportSummary.N(found.Warnings.Count)} warning{(found.Warnings.Count == 1 ? "" : "s")}", Look.InkBrush));
+        // Where none of them costs anything, there is nothing to warn of.
+        body.Children.Add(Line($"{ExportSummary.N(found.Warnings.Count)} {(found.Warnings.All(w => w.Note) ? "note" : "warning")}{(found.Warnings.Count == 1 ? "" : "s")}", Look.InkBrush));
         foreach (var w in found.Warnings.Take(_allWarnings ? int.MaxValue : few)) body.Children.Add(Line(w.Text, w.Note ? Look.InkBrush : Look.FlagBrush));
         if (found.Warnings.Count <= few) return;
         var more = new Button { Content = _allWarnings ? "Show fewer" : $"Show all {ExportSummary.N(found.Warnings.Count)}" };
@@ -248,14 +249,14 @@ public sealed partial class ExportDialog : Window
         var show = new Button { Content = "Show backup" };
         show.Click += (_, _) => Shell.Reveal(done.BackupFolder);
         var back = new Button { Tag = ChangesMapset, Content = "Restore the mapset" };
-        ToolTip.SetTip(back, "Puts the mapset back as it was before this write");
+        ToolTip.SetTip(back, "Undoes this write");
         back.Click += (_, _) => Restore(done.BackupFolder);
         _report.Children.Add(Head("Written", Look.InkBrush, show, back));
         _report.Children.Add(Line($"{Counts(done)}{(_summary is { } s ? $"  ·  {s.HitsText}" : "")}", Look.InkBrush, TextSize.Body));
-        _report.Children.Add(Look.Dim("Reload the map in the osu! editor to hear it."));
+        _report.Children.Add(Look.Dim("Reload the map in the osu! editor."));
         if (_cleaned is not { } c) return;
         var went = new[] { (c.Sounds, "rendered sound"), (c.Backups, "older backup") }.Where(x => x.Item1 > 0).Select(x => $"{ExportSummary.N(x.Item1)} {x.Item2}{(x.Item1 == 1 ? "" : "s")}");
-        _report.Children.Add(Look.Dim($"Cleaned up {string.Join(" and ", went)} that nothing needs any more: {ExportSummary.Size(c.Bytes)}."));
+        _report.Children.Add(Look.Dim($"Removed {string.Join(" and ", went)} nothing uses ({ExportSummary.Size(c.Bytes)})."));
     }
 
     // ---- The map's timing --------------------------------------------------------------------
@@ -284,11 +285,11 @@ public sealed partial class ExportDialog : Window
             OsuEndpoints.SetSettings(P, Settings);      // a dry run from before no longer matches
             if (_follower.State.State != TimingState.Changed) DryRun(); else ShowResult(Result.None);
         };
-        var skip = new Button { Content = "Dry run with the old timing" };
+        var skip = new Button { Content = "Keep the old timing" };
         skip.Click += (_, _) => { _withoutTiming = now.What; DryRun(); };
         _report.Children.Add(Head("The map's timing changed", Look.InkBrush, skip, update));
         _report.Children.Add(Line($"{now.What}: {_follower.Plan?.Moving}.", Look.InkBrush, TextSize.Body));
-        _report.Children.Add(Look.Dim("Without the update, hits off the new timing land on no object and are dropped."));
+        _report.Children.Add(Look.Dim("Keeping the old timing drops the hits off the new one."));
     }
 
     // ---- Dry run and write ---------------------------------------------------------------------
@@ -325,7 +326,7 @@ public sealed partial class ExportDialog : Window
             _studio.JobChanged -= Moved;
             _busy = false;
             if (result is { } r) (_plan, _summary, _kept) = (r.Plan, r.Summary, _studio.DryRuns[p.OutDir] = new KeptDryRun(r.Plan, r.Summary, state));
-            else _stopped = cancelled ? "Dry run cancelled. Nothing was changed." : $"The dry run failed: {error ?? "try again"}";
+            else _stopped = cancelled ? "Dry run cancelled." : $"The dry run failed: {error ?? "try again"}";
             ShowResult(result is null ? Result.Stopped : Result.Ready);
             Shell.Flash(this);
         }

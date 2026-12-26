@@ -39,8 +39,8 @@ public sealed class FirstStart : Window
         var samplesField = new SettingsDialog.FolderField(samplesText, "A sample folder");
         var page = new StackPanel { Spacing = 14, Margin = new Thickness(20, 16, 20, 16) };
         page.Children.Add(SettingsDialog.Heading("Set up AHS"));
-        page.Children.Add(SettingsDialog.Row("osu! Songs", songsField, songs is null ? "osu! was not found. Pick its Songs folder, or leave this empty." : "Found on this PC."));
-        page.Children.Add(SettingsDialog.Row("Sample folders", samplesField, "Your one-shots, for the browser and the closest sounds."));
+        page.Children.Add(SettingsDialog.Row("osu! Songs", songsField, songs is null ? "Not found. Pick it, or leave this empty." : "Found on this PC."));
+        page.Children.Add(SettingsDialog.Row("Sample folders", samplesField, "Folders with your one-shots."));
 
         // Only what this PC can use and does not have.
         var packs = card is Gpu.Fit.Fits or Gpu.Fit.OldDriver
@@ -61,8 +61,8 @@ public sealed class FirstStart : Window
                     box.IsCheckedChanged += (_, _) => { if (box.IsChecked == true) gpu.IsChecked = true; };
                     gpu.IsCheckedChanged += (_, _) => { if (gpu.IsChecked != true) box.IsChecked = false; };
                 }
-            string driver = card == Gpu.Fit.OldDriver ? $" The GPU pack needs NVIDIA driver {Gpu.Driver} or newer, so update yours too." : "";
-            page.Children.Add(SettingsDialog.Row("Downloads", list, $"They run in the background and go on after a restart.{driver}"));
+            string driver = card == Gpu.Fit.OldDriver ? $" The GPU pack needs NVIDIA driver {Gpu.Driver} or newer." : "";
+            page.Children.Add(SettingsDialog.Row("Downloads", list, $"Downloads run in the background.{driver}"));
         }
 
         var done = new Button { Content = "Done", Classes = { "primary" } };
@@ -83,7 +83,7 @@ public sealed class FirstStart : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { skip, done } };
         DockPanel.SetDock(buttons, Dock.Right);
         foot.Children.Add(buttons);
-        foot.Children.Add(new TextBlock { Text = "All of this is in Settings too.", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
+        foot.Children.Add(new TextBlock { Text = "Also in Settings.", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center });
         page.Children.Add(foot);
         Content = page;
     }

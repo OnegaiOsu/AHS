@@ -124,7 +124,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         CreateHandle();
         int on = 1;
         // DWMWA_CLOAK
-        if (Hidden && DwmSetWindowAttribute(Handle, 13, ref on, sizeof(int)) != 0) throw new InvalidOperationException("The window cannot be hidden.");
+        if (Hidden && DwmSetWindowAttribute(Handle, 13, ref on, sizeof(int)) != 0) throw new InvalidOperationException("The window can't be hidden.");
         // Not owned by the app's window: an owner in another process ties the two windows' input
         // together, so the plug-in's window stuttered whenever the app's (a busy web view) was busy.
         // Instead it stays on top while the app or one of the plug-in windows is in front.

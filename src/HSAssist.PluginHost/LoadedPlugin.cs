@@ -33,7 +33,7 @@ internal sealed class LoadedPlugin : IDisposable
     /// <param name="lane">The track it is on, and <paramref name="device"/> its place there ("": it is loaded for something else).</param>
     public LoadedPlugin(string path, string classId, int rate, int block, Vst3PluginOptions options, string lane = "", string device = "")
     {
-        if (!PluginList.Installed.Has(path)) throw new InvalidOperationException($"{System.IO.Path.GetFileNameWithoutExtension(path)} is not one of the plug-ins installed on this computer.");
+        if (!PluginList.Installed.Has(path)) throw new InvalidOperationException($"{System.IO.Path.GetFileNameWithoutExtension(path)} is not an installed plug-in.");
         Path = path;
         Number = Trail.Record.Add(System.IO.Path.GetFileNameWithoutExtension(path), path, lane, device);
         using var loading = Trail.Record.Do(HostStep.Load, Number);

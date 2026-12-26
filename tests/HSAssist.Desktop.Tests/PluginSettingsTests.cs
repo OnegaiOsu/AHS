@@ -285,7 +285,7 @@ public sealed class PluginSettingsTests
         using var desk = Open();
         Turn(desk, "snare", S1);
         desk.Turn("snare", null);
-        Ui.Until(() => desk.Said.Contains("Pro-Q 3 (Snare) does not hand over its settings: the ones saved last stay in the project."), "the message");
+        Ui.Until(() => desk.Said.Contains("Pro-Q 3 (Snare) gives no settings. The last saved ones stay."), "the message");
         Assert.Equal(S1, desk.Saved("snare"));
     });
 }

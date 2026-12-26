@@ -207,7 +207,7 @@ public static class MapsetApply
         if (options.Difficulties.Count == 0)
             throw new ArgumentException("Tick at least one difficulty.", nameof(options));
         if (options.HitsOnNoObject && options.Mode != CopyMode.Smart)
-            throw new ArgumentException("Hits on no object play on slider ticks only in smart mode (a Mapping Tools rule).", nameof(options));
+            throw new ArgumentException("Slider ticks work only in smart mode.", nameof(options));
 
         var read = MapsOf(options.MapsetFolder);
         string staging = Path.Combine(options.WorkFolder, "staging");
@@ -343,7 +343,7 @@ public static class MapsetApply
         var before = Snapshot(target);
         SliderSounds.TakeOut(target, oldSounds);
         var (source, sourceError, _) = OsuFiles.Decode(File.ReadAllText(export.BeatmapPath));   // a fresh copy: the Copier marks it
-        if (source is null) throw new InvalidDataException($"The hitsound difficulty cannot be read back: {sourceError}");
+        if (source is null) throw new InvalidDataException($"The hitsounds can't be read back: {sourceError}");
 
         // Asked once for each hit that finds a slider tick instead of an object.
         int onTicks = 0;
@@ -377,7 +377,7 @@ public static class MapsetApply
         // Judge the file as osu! will read it: decode what would be written.
         var (reread, rereadError, _) = OsuFiles.Decode(written);
         if (reread is null)
-            return Failed(name, $"The changed file could not be read back ({rereadError}); it will not be written");
+            return Failed(name, $"not written, it can't be read back ({rereadError})");
         var after = Snapshot(reread);
 
         int changed = 0, cleared = 0, ownChanged = 0;
@@ -568,7 +568,7 @@ public static class MapsetApply
             SilentSlides.Write(Path.Combine(folder, file));
             slides.Add(new PlannedFile(file, File.Exists(Path.Combine(options.MapsetFolder, file)) ? "replace" : "new", "silent slide", Path.Combine(folder, file)));
         }
-        if (own.Count > 0) warnings.Add($"The mapset has its own slider slide sounds, which stay: {string.Join(", ", own)}");
+        if (own.Count > 0) warnings.Add($"The mapset keeps its own slide sounds: {string.Join(", ", own)}");
         return slides;
     }
 
@@ -643,30 +643,30 @@ public static class MapsetApply
             .SelectMany(file => SampleChecks.Check(file.Source!).Select(problem => new ApplyWarning("H2", $"{file.Name}: {problem}"))));
 
         if (previewTaken)
-            warnings.Add(new("F3", $"The mapset has its own difficulty called {PreviewExport.DefaultDifficultyName}, so the preview is not written. Rename yours to get one"));
+            warnings.Add(new("F3", $"Preview not written: the mapset has its own {PreviewExport.DefaultDifficultyName}. Rename that one"));
 
         if (export.Quiet > 0)
-            warnings.Add(new("H3", $"{export.Quiet} {(export.Quiet == 1 ? "hit is" : "hits are")} set under {OsuVolume.Floor * 100:0} %, osu!'s quietest volume line, so {(export.Quiet == 1 ? "its file is" : "their files are")} made quieter. The ranking criteria want every hitsound to be audible", Note: true));
+            warnings.Add(new("H3", $"{export.Quiet} {(export.Quiet == 1 ? "hit is" : "hits are")} under {OsuVolume.Floor * 100:0} %, osu!'s quietest volume, and may break the ranking criteria", Note: true));
 
         foreach (var d in difficulties)
         {
             if (d.Error is not null) { warnings.Add(new("F1", $"{d.FileName}: {d.Error}")); continue; }
             foreach (string note in d.Notes) warnings.Add(new("F1", $"{d.Version}: {note}", Note: true));
             if (!d.TimingSafe)
-                warnings.Add(new("F2", $"{d.Version}: red lines or slider velocity would change, so this difficulty will not be written"));
+                warnings.Add(new("F2", $"{d.Version}: not written, its red lines or slider velocity would change"));
             if (d.ObjectsWithOwnHitsoundsChanged > 0)
-                warnings.Add(new("H4", $"{d.Version}: {d.ObjectsWithOwnHitsoundsChanged} objects that already had hitsounds change, " +
-                                       $"{d.ObjectsCleared} of them lose all their own hitsounds", Note: d.ObjectsCleared == 0));
+                warnings.Add(new("H4", $"{d.Version}: {d.ObjectsWithOwnHitsoundsChanged} object{(d.ObjectsWithOwnHitsoundsChanged == 1 ? "" : "s")} with hitsounds change{(d.ObjectsWithOwnHitsoundsChanged == 1 ? "s" : "")}" +
+                                       (d.ObjectsCleared == 0 ? "" : $", {d.ObjectsCleared} {(d.ObjectsCleared == 1 ? "loses all of its own" : "lose all of theirs")}"), Note: d.ObjectsCleared == 0));
             if (d.Dropped > 0)
-                warnings.Add(new("E7", $"{d.Version}: {d.Dropped} of {d.SourceHits} hitsound moments land on no object{(options.HitsOnNoObject ? " or slider tick" : "")} and are dropped"));
+                warnings.Add(new("E7", $"{d.Version}: {d.Dropped} of {d.SourceHits} hits dropped (no object{(options.HitsOnNoObject ? " or slider tick" : "")} there)"));
         }
 
         foreach (var d in difficulties.Where(d => d.SynthClicks.Count > 0))
-            warnings.Add(new("H6", $"{d.Version}: {d.SynthClicks.Count} of {d.Clicks.Count} clicks have only a synth on them. The ranking criteria want a sound of its own on every click, "
-                + $"apart from the song's notes: {(options.DefaultHitnormal is null ? "pick a default hitnormal in Options and" : "in Options,")} tick \"Also quietly under clicks with only a synth\"", Note: true));
+            warnings.Add(new("H6", $"{d.Version}: {d.SynthClicks.Count} of {d.Clicks.Count} clicks {(d.SynthClicks.Count == 1 ? "has" : "have")} only a synth, which the ranking criteria don't count. "
+                + $"{(options.DefaultHitnormal is null ? "Pick a default hitnormal and tick" : "Tick")} \"{DefaultHitnormal.UnderSynthsTick}\"", Note: true));
 
         if (check.MaxIndex >= 90)
-            warnings.Add(new("H5", $"Custom indices reach {check.MaxIndex}; Mapping Tools starts slider tick and slide samples at 100", Note: true));
+            warnings.Add(new("H5", $"Custom indices reach {check.MaxIndex}. Stay under 100: Mapping Tools keeps the rest for slider sounds", Note: true));
         return warnings;
     }
 
@@ -680,10 +680,10 @@ public static class MapsetApply
         string mapset = plan.Options.MapsetFolder;
         if (!Directory.Exists(mapset)) throw new DirectoryNotFoundException(mapset);
         foreach (var file in plan.Files.Where(f => f.Source is not null && !File.Exists(f.Source)))
-            throw new FileNotFoundException("A staged file is missing; run the dry run again.", file.Source);
+            throw new FileNotFoundException("A file of the dry run is missing. Run it again.", file.Source);
         if (plan.Files.Count == 0) throw new InvalidOperationException("Nothing to write.");
-        if (plan.Files.FirstOrDefault(f => !MapsetName.IsOurs(f.Name)) is { } strange) throw new InvalidDataException($"\"{strange.Name}\" is not a name for a file of a mapset. Nothing was written.");
-        if (MapsChanged(plan)) throw new InvalidOperationException("The map was changed since the dry run: run it again.");
+        if (plan.Files.FirstOrDefault(f => !MapsetName.IsOurs(f.Name)) is { } strange) throw new InvalidDataException($"\"{strange.Name}\" can't be in a mapset. Nothing was written.");
+        if (MapsChanged(plan)) throw new InvalidOperationException("The map changed since the dry run. Run it again.");
         // The old samples as they are now: one that was changed or came into use since the dry run stays.
         var ledger = ExportLedger.Of(plan.Options.WorkFolder, mapset);
         var old = OldSamples(plan.Options, [.. plan.Files.Where(f => f.Kind != "old sample")], plan.Difficulties).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -785,11 +785,11 @@ public static class MapsetApply
     public static BackupManifest Restore(string backupFolder, IProgress<double>? progress = null)
     {
         var manifest = ReadManifest(backupFolder);
-        if (manifest.Restored) throw new InvalidOperationException("This backup has already been restored.");
+        if (manifest.Restored) throw new InvalidOperationException("This backup is already restored.");
         // All of it or nothing: what it needs is looked at before the first file changes.
-        if (!Directory.Exists(manifest.MapsetFolder)) throw new DirectoryNotFoundException($"The mapset folder is not there any more: {manifest.MapsetFolder}");
+        if (!Directory.Exists(manifest.MapsetFolder)) throw new DirectoryNotFoundException($"The mapset folder is missing: {manifest.MapsetFolder}");
         if (manifest.Replaced.Concat(manifest.Removed).FirstOrDefault(n => !File.Exists(Path.Combine(backupFolder, "files", n))) is { } gone)
-            throw new FileNotFoundException($"The backup has no copy of {gone} any more. Nothing was restored.");
+            throw new FileNotFoundException($"The backup lacks {gone}. Nothing was restored.");
         foreach (string name in manifest.Created)
             File.Delete(Path.Combine(manifest.MapsetFolder, name));
         List<string> back = [.. manifest.Replaced, .. manifest.Removed];
@@ -831,12 +831,12 @@ public static class MapsetApply
     {
         BackupManifest? manifest;
         try { manifest = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(Path.Combine(folder, "manifest.json")), Json); }
-        catch (JsonException e) { throw new InvalidDataException($"The list of the backup {Path.GetFileName(folder)} can't be read.", e); }
+        catch (JsonException e) { throw new InvalidDataException($"Backup {Path.GetFileName(folder)} is damaged: its list can't be read.", e); }
         if (manifest is not { MapsetFolder.Length: > 0, Created: not null, Replaced: not null, Removed: not null })
-            throw new InvalidDataException($"The list of the backup {Path.GetFileName(folder)} is empty or not whole.");
+            throw new InvalidDataException($"Backup {Path.GetFileName(folder)} is damaged: its list is not whole.");
         if (manifest.Created.Concat(manifest.Replaced).Concat(manifest.Removed).Concat(manifest.Made ?? []).Concat(manifest.Ours ?? []).Concat(manifest.Known?.Keys ?? Enumerable.Empty<string>())
                 .FirstOrDefault(n => !MapsetName.IsOurs(n)) is { } name)
-            throw new InvalidDataException($"The list of the backup {Path.GetFileName(folder)} has a name that is not a mapset file's: \"{name}\".");
+            throw new InvalidDataException($"Backup {Path.GetFileName(folder)} is damaged: \"{name}\" is not a mapset file.");
         return manifest;
     }
 

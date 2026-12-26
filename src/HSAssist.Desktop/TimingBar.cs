@@ -40,8 +40,8 @@ public sealed class TimingBar : Border
         Text = state.State switch
         {
             TimingState.Changed when plan is not null => $"The map's timing changed: {state.What}, {plan.Moving}",
-            TimingState.Gone => $"The project follows {state.What}, which is gone or renamed. Which difficulty should it follow?",
-            _ when _follower.ToCheck.Count > 0 => _follower.ToCheck.Count == 1 ? "1 hit has no clear place in the new timing: check it" : $"{_follower.ToCheck.Count} hits have no clear place in the new timing: check them",
+            TimingState.Gone => $"{state.What} is missing. Which difficulty should the project follow?",
+            _ when _follower.ToCheck.Count > 0 => _follower.ToCheck.Count == 1 ? "1 hit to check after the new timing" : $"{_follower.ToCheck.Count} hits to check after the new timing",
             _ => "",
         };
         IsVisible = Text.Length > 0 && Text != _hidden;
@@ -59,7 +59,7 @@ public sealed class TimingBar : Border
         void Later() { _hidden = Text; Build(); }
         if (state.State == TimingState.Changed)
         {
-            ToolTip.SetTip(B("Update", _follower.Update, primary: true), "Moves hits, MIDI, automation and the loop with their beats. Backs up the project first; Ctrl+Z undoes it.");
+            ToolTip.SetTip(B("Update", _follower.Update, primary: true), "Moves hits, MIDI, automation and the loop. Makes a backup first");
             B("Not now", Later);
         }
         else if (state is { State: TimingState.Gone, Candidates: { } candidates })

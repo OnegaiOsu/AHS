@@ -65,7 +65,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
 
     public async Task InstallAsync(PackInfo pack, string targetRoot, IProgress<PackProgress>? progress = null, CancellationToken cancel = default)
     {
-        if (pack.Disabled is { } why) throw new PackUnavailableException($"{pack.Title} cannot be downloaded yet: {why}");
+        if (pack.Disabled is { } why) throw new PackUnavailableException($"{pack.Title} can't be downloaded yet: {why}");
 
         var missing = pack.Files.Where(f => !IsInstalled(f, DestOf(targetRoot, f))).ToList();
         var plain = missing.Where(f => f.Archive is null).ToList();
@@ -194,11 +194,11 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
                 }
                 if (!retry) break;
                 var wait = _options.RetryDelay * Math.Pow(2, attempt - 1);
-                tracker.Note(label, $"Connection problem ({Short(failure)}). Trying again in {wait.TotalSeconds:0} s (try {attempt + 1} of {_options.Attempts}).", host);
+                tracker.Note(label, $"Connection problem ({Short(failure)}). Next try in {wait.TotalSeconds:0} s ({attempt + 1} of {_options.Attempts}).", host);
                 await Task.Delay(wait, cancel).ConfigureAwait(false);
             }
         }
-        throw new PackDownloadException($"Could not download {label} from any source. {string.Join("; ", errors)}. Check the internet connection and try again; the download continues from where it stopped.", mayPass);
+        throw new PackDownloadException($"Could not download {label}: {string.Join("; ", errors)}. Try again: it continues where it stopped.", mayPass);
     }
 
     private async Task DownloadAsync(Candidate candidate, string label, string part, Tracker tracker, CancellationToken cancel)
@@ -213,7 +213,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
         using var request = new HttpRequestMessage(HttpMethod.Get, candidate.Url);
         if (have > 0) request.Headers.Range = new RangeHeaderValue(have, null);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) { File.Delete(part); throw new IOException("the source refused to resume; starting again"); }
+        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) { File.Delete(part); throw new IOException("the download starts over"); }
         response.EnsureSuccessStatusCode();
         bool resumed = response.StatusCode == HttpStatusCode.PartialContent;
         if (!resumed) have = 0;                     // the source ignored the range: the whole file comes

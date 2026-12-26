@@ -20,8 +20,8 @@ public static class ProjectFolders
         name = name.Trim();
         if (name.Length == 0) return "Give the project a name.";
         var bad = name.Where(c => Path.GetInvalidFileNameChars().Contains(c)).Distinct().ToList();
-        if (bad.Count > 0) return $"A project's name cannot contain {string.Join(" ", bad.Select(c => char.IsControl(c) ? "line breaks" : c.ToString()).Distinct())}";
-        if (name.EndsWith('.')) return "A project's name cannot end with a full stop.";
+        if (bad.Count > 0) return $"A project's name can't contain {string.Join(" ", bad.Select(c => char.IsControl(c) ? "line breaks" : c.ToString()).Distinct())}";
+        if (name.EndsWith('.')) return "A project's name can't end with a full stop.";
         if (Reserved.Contains(name.Split('.')[0].TrimEnd(), StringComparer.OrdinalIgnoreCase)) return $"Windows keeps the name \"{name}\" for itself.";
         if (name.Length > LongestName) return $"That name is too long ({name.Length} characters, {LongestName} at most).";
         string target = Target(folder, name);
@@ -44,7 +44,7 @@ public static class ProjectFolders
         RequireProject(from);
         RequireFree(from);
         try { Directory.Move(from, to); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new IOException($"\"{Path.GetFileName(from)}\" was not renamed: a file in it is in use by another program.", e); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new IOException($"\"{Path.GetFileName(from)}\" was not renamed: another program uses it.", e); }
         foreach (string file in Directory.EnumerateFiles(to, "*.json", SearchOption.AllDirectories)) Repoint(file, from, to);
         return to;
     }
@@ -95,7 +95,7 @@ public static class ProjectFolders
 
     private static void RequireProject(string folder)
     {
-        if (!Directory.Exists(folder) || !File.Exists(Path.Combine(folder, RefineFile.DefaultName)) && ProjectRepair.Look(folder).Trouble?.Backup is null) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" is not there any more.");
+        if (!Directory.Exists(folder) || !File.Exists(Path.Combine(folder, RefineFile.DefaultName)) && ProjectRepair.Look(folder).Trouble?.Backup is null) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" is missing.");
     }
 
     internal static void RequireFree(string folder)

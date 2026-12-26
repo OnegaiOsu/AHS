@@ -260,17 +260,17 @@ public sealed class PackDownloaderTests : IDisposable
         var notes = new List<string?>();
         await Fast().InstallAsync(Pack("busy.bin", "good.bin"), Target, new SyncProgress<PackProgress>(p => notes.Add(p.Note)));
         Assert.Equal(_good, await File.ReadAllBytesAsync(Dest));
-        Assert.Contains(notes, n => n is not null && n.Contains("Trying again"));
+        Assert.Contains(notes, n => n is not null && n.Contains("Next try in "));
     }
 
     [Fact]
     public async Task When_every_source_fails_the_message_names_each_and_says_the_download_resumes()
     {
         var e = await Assert.ThrowsAsync<PackDownloadException>(() => Fast().InstallAsync(Pack("missing.bin", "http://127.0.0.1:1/dead.bin"), Target));
-        Assert.Contains("any source", e.Message);
+        Assert.StartsWith("Could not download m/model.onnx: ", e.Message);
         Assert.Contains("404", e.Message);
         Assert.Contains("127.0.0.1:1", e.Message);
-        Assert.Contains("from where it stopped", e.Message);
+        Assert.Contains("continues where it stopped", e.Message);
     }
 
     /// <summary>A lost connection comes back; a wrong file or one that is not there stays so.</summary>

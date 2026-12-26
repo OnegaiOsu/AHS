@@ -114,7 +114,8 @@ public sealed partial class ProjectSession
     public int PasteHits(IReadOnlyDictionary<string, List<double>> lanes, double start, double end, double? fromStart = null, double? fromEnd = null)
     {
         int added = 0;
-        Edit($"{(fromStart is null ? "Paste" : "Move")} {lanes.Values.Sum(t => t.Count)} hits", () =>
+        int count = lanes.Values.Sum(t => t.Count);
+        Edit($"{(fromStart is null ? "Paste" : "Move")} {count} hit{(count == 1 ? "" : "s")}", () =>
         {
             if (fromStart is { } a && fromEnd is { } b)
                 foreach (string lane in lanes.Keys) ClearRange(lane, a, b);
@@ -139,7 +140,7 @@ public sealed partial class ProjectSession
     public int DeleteHits(IReadOnlyList<(string Lane, double Time)> hits)
     {
         int removed = 0;
-        Edit($"Delete {hits.Count} hits", () =>
+        Edit($"Delete {hits.Count} hit{(hits.Count == 1 ? "" : "s")}", () =>
         {
             foreach (var (lane, time) in hits)
                 if (Hits.FirstOrDefault(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && Math.Abs(h.OutputTime - time) < 0.0005) is { } hit && Remove(lane, hit.Time) is not null) removed++;

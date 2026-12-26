@@ -96,7 +96,7 @@ public static class ChainEndpoints
                                             string folder, List<ApplyWarning> notes, AudioBuffer audio,
                                             Dictionary<string, List<(uint Id, DeviceMotion Motion)>> moving, double bpm)
     {
-        if (plugins is null) throw new InvalidOperationException($"{lane}: the plug-in host is needed to render its devices.");
+        if (plugins is null) throw new InvalidOperationException($"{lane}: its plug-ins could not be started.");
         var devices = run.Select(d => moving.TryGetValue(d.Id, out var own)
             ? new RenderDevice(d.File, d.ClassId, d.State, own.ToDictionary(x => x.Id, x => x.Motion.Start),
                                [.. own.Where(x => x.Motion.Moves.Count > 0).Select(x => new ParameterRamp(x.Id, [.. x.Motion.Moves.Select(m => m.Seconds)], [.. x.Motion.Moves.Select(m => m.Value)]))])
@@ -111,9 +111,9 @@ public static class ChainEndpoints
             AudioFile.WriteWav(input, audio);
             var result = plugins.Render(Ops.Render, new RenderArgs(devices, input, output, rules, Bpm: bpm), RenderTimeout);
             if (result.PeakDb > 0)
-                notes.Add(new("plugin-clip", $"{lane}: {names} peaks at +{result.PeakDb:0.0} dBFS; the exported file is clipped there. Turn its output down or add the Limiter."));
+                notes.Add(new("plugin-clip", $"{lane}: {names} clips at +{result.PeakDb:0.0} dBFS. Turn it down or add the Limiter."));
             if (result.TailCapped)
-                notes.Add(new("plugin-tail", $"{lane}: {names} still rings after {rules.CapSeconds:0.##} s; the tail is cut at the cap (Settings)."));
+                notes.Add(new("plugin-tail", $"{lane}: {names} rings longer than {rules.CapSeconds:0.##} s and is cut there (Settings > Plug-ins)."));
             return AudioFile.Read(output);
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
@@ -276,7 +276,7 @@ public static class ChainEndpoints
         var chain = Read(p).Of(lane);
         var rules = Rules();
         if (chain.Instrument is { Bypass: false } missing && !LaneChain.Installed(missing))
-            notes?.Add(new("instrument-missing", $"{TrackNames.Of(p, lane)}: {missing.Name} is not installed on this computer; the lane plays its sample instead."));
+            notes?.Add(new("instrument-missing", $"{TrackNames.Of(p, lane)}: {missing.Name} is not installed, so the lane plays its sample."));
         if (chain.NoteKey(rules) is not { } key || chain.Instrument is not { } instrument) return null;
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
         // A drum lane's note is one sound for every hit: the transport runs at the song's tempo from the hit, but
@@ -298,15 +298,15 @@ public static class ChainEndpoints
         var note = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
                                       temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps);
         if (!render) { RenderAhead.Want(note); return path; }
-        if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
+        if (plugins is null) throw new InvalidOperationException("The plug-ins could not be started.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
         {
             var result = plugins.Render(Ops.RenderNote, note, TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
-                notes?.Add(new("instrument-silent", $"{TrackNames.Of(p, lane)}: {instrument.Name} played nothing for note {chain.Note}; load a sound or kit in its window, or give it more load time."));
+                notes?.Add(new("instrument-silent", $"{TrackNames.Of(p, lane)}: {instrument.Name} is silent on note {chain.Note}. Load a sound in its window."));
             if (result.PeakDb > 0)
-                notes?.Add(new("instrument-clip", $"{TrackNames.Of(p, lane)}: {instrument.Name} peaks at +{result.PeakDb:0.0} dBFS; turn it down or lower the velocity."));
+                notes?.Add(new("instrument-clip", $"{TrackNames.Of(p, lane)}: {instrument.Name} clips at +{result.PeakDb:0.0} dBFS. Turn it down."));
             SampleBouncer.Save(path, AudioFile.Read(temp));
             return variant.Length == 0 ? path : Dedupe(path, $"{name}-n{chain.Note}-{key}-*.wav");
         }
@@ -344,13 +344,13 @@ public static class ChainEndpoints
         var asked = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
                                        temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps);
         if (!render) { RenderAhead.Want(asked); return path; }
-        if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
+        if (plugins is null) throw new InvalidOperationException("The plug-ins could not be started.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         try
         {
             var result = plugins.Render(Ops.RenderNote, asked, TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
-                notes?.Add(new("instrument-silent", $"{instrument.Name} played nothing for note {pitch}; load a sound in its window, or give it more load time."));
+                notes?.Add(new("instrument-silent", $"{instrument.Name} is silent on note {pitch}. Load a sound in its window."));
             SampleBouncer.Save(path, AudioFile.Read(temp));
             return Dedupe(path, family + "-*.wav");
         }
@@ -455,7 +455,7 @@ public static class Chains
         var loaded = await host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(path, classId, 44100, 512), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         try
         {
-            if (loaded.IsInstrument) throw new InvalidOperationException($"{loaded.Name} is an instrument; a lane's chain takes effects (an instrument goes on a MIDI track).");
+            if (loaded.IsInstrument) throw new InvalidOperationException($"{loaded.Name} is an instrument. Put it on a MIDI track.");
             var state = await host.CallAsync<StateBlob>(Ops.GetState, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             var device = new ChainDevice(Guid.NewGuid().ToString("N")[..8], path, classId, loaded.Name, loaded.Vendor, state.State);
             Change(p, lane, list => { list.Insert(Math.Clamp(index ?? list.Count, 0, list.Count), device); return list; });
@@ -487,7 +487,7 @@ public static class Chains
             try { engine.Prepare(p); } catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or InvalidOperationException or IOException) { /* a short-lived instance then */ }
         var device = Device(p, lane, id);
         if (LaneChain.IsNative(device)) throw new InvalidOperationException("A built-in device has no plug-in parameters.");
-        if (!LaneChain.Installed(device)) throw new InvalidOperationException($"{device.Name} is not installed on this computer.");
+        if (!LaneChain.Installed(device)) throw new InvalidOperationException($"{device.Name} is not installed.");
         string key = PluginService.EditorKey(p.OutDir, lane, id);
         var result = await plugins.Host.CallAsync<DeviceParametersResult>(values is null ? Ops.DeviceParameters : Ops.SetDeviceParameters,
             new DeviceParametersArgs(device.File, device.ClassId, device.State, key, values, lane, id), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
@@ -504,7 +504,7 @@ public static class Chains
         var loaded = await host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(path, classId, 44100, 512), TimeSpan.FromSeconds(60)).ConfigureAwait(false);
         try
         {
-            if (!loaded.IsInstrument) throw new InvalidOperationException($"{loaded.Name} is an effect; add it to the chain instead.");
+            if (!loaded.IsInstrument) throw new InvalidOperationException($"{loaded.Name} is an effect, not an instrument.");
             var state = await host.CallAsync<StateBlob>(Ops.GetState, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
             var device = new ChainDevice("instrument", path, classId, loaded.Name, loaded.Vendor, state.State);
             lock (Gate)

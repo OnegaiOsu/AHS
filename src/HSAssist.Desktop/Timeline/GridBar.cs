@@ -33,7 +33,7 @@ public sealed class GridBar : StackPanel
         Children.Add(_size);
         Children.Add(_triplet);
         Children.Add(_snap);
-        ToolTip.SetTip(_size, "Grid step, in parts of a beat (Ctrl+1/2, Ctrl+5: Auto)");
+        ToolTip.SetTip(_size, "Grid step (Ctrl+1 / Ctrl+2, Ctrl+5: Auto)");
         ToolTip.SetTip(_triplet, "Triplets: 1/3, 1/6, 1/12 (Ctrl+3)");
         ToolTip.SetTip(_snap, "Snap (Ctrl+4)");
         _size.SelectionChanged += (_, _) => Apply();

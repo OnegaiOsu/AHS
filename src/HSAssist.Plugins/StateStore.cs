@@ -137,7 +137,7 @@ public static class StateStore
             if (from.Length != LengthOf(kept))
             {
                 from.Dispose();
-                throw new InvalidOperationException("A plug-in's settings are not whole in the app's own files.");
+                throw new InvalidOperationException("A plug-in's settings are damaged in AHS's files.");
             }
             Use(file);
             return from;
@@ -145,7 +145,7 @@ public static class StateStore
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             // Not an IOException: trying again does not bring them back.
-            throw new InvalidOperationException("A plug-in's settings are not in the app's own files any more.", e);
+            throw new InvalidOperationException("A plug-in's settings are missing from AHS's files.", e);
         }
     }
 

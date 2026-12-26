@@ -176,7 +176,7 @@ public sealed class FirstStartTests
         {
             Clean();
             var h = Open(d, Gpu.Fit.Fits, null);
-            Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.StartsWith("osu! was not found.", StringComparison.Ordinal) == true);
+            Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.StartsWith("Not found.", StringComparison.Ordinal) == true);
             if (key) h.Press(Key.Escape); else Press(h, "Skip");
             Assert.False(h.Window.IsVisible);
             Assert.True(File.Exists(AppSettings.FilePath));
@@ -262,9 +262,9 @@ public sealed class FirstStartTests
             d.Studio.GraphicsCard = () => Gpu.Fit.OldCard;
             settings.Show(d.Window);
             var h = new Hand(settings);
-            Ui.Until(() => d.Studio.Downloads.Lost is not null && h.Seen<TextBlock>().Any(t => t.Text == "Needs a GTX 16 or RTX card. This PC's is older."), "the page");
+            Ui.Until(() => d.Studio.Downloads.Lost is not null && h.Seen<TextBlock>().Any(t => t.Text == "Needs a GTX 16 or RTX card."), "the page");
             Picture(h, "first start 3 components");
-            Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.StartsWith("No connection. It goes on by itself; the next try is at ", StringComparison.Ordinal) == true);
+            Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.StartsWith("No connection. Next try at ", StringComparison.Ordinal) == true);
             // Settings that are saved now do not lose it.
             Press(h, "Save");
             Assert.Equal(["stem-cleaning"], AppSettings.Load().Downloads);

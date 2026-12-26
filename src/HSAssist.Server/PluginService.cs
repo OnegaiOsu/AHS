@@ -41,7 +41,7 @@ public sealed class PluginService : IDisposable
     public string? HostExe { get; init; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
     /// <summary>The desktop app's main window (--owner, or set by the app), so plug-in windows float over it.</summary>
     public long Owner { get; set; }
-    private const string NoHost = "The plug-in host is not built next to the server (pluginhost\\HSAssist.PluginHost.exe). Build src\\HSAssist.Server again.";
+    private const string NoHost = "A file of AHS is missing. Install AHS again.";
 
     public PluginHostClient Host
     {
@@ -272,7 +272,7 @@ public sealed class PluginService : IDisposable
     public void KeepSettings(CancellationToken cancel = default)
     {
         if (!_editors.IsEmpty) Host.CallAsync(Ops.KeepSettings, new KeepSettingsArgs(), TimeSpan.FromSeconds(10), cancel).GetAwaiter().GetResult();
-        if (!Settings.Flush(TimeSpan.FromSeconds(10))) throw new IOException("The plug-ins' settings could not be saved: another program holds the project's files, or the disk is full.");
+        if (!Settings.Flush(TimeSpan.FromSeconds(10))) throw new IOException("Plug-in settings not saved: the disk is full, or another program uses the project.");
     }
 
     /// <summary>The same for as long as there is time. False: it was not enough, or the plug-ins do not answer.</summary>

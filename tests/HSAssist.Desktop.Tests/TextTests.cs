@@ -133,6 +133,7 @@ public sealed class TextTests
         TextBlock Line(string part) => h.Seen<TextBlock>().Single(t => t.Text?.Contains(part, StringComparison.Ordinal) == true);
         Assert.Same(Look.FlagBrush, Line("dropped").Foreground);
         Assert.Same(Look.InkBrush, Line("No ApproachRate line").Foreground);
+        Assert.Equal("1 note", Line("1 note").Text);
         (dialog.Width, dialog.Height) = (dialog.MinWidth, dialog.MinHeight);
         Look_at(h, "export at its smallest");
         dialog.Close();

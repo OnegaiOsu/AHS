@@ -31,9 +31,9 @@ public static class ProjectRepair
             backup = Newest(folder, out project);
             if (backup is null) return (null, null, new($"{damaged} There is no backup of it."));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, null, new($"Its project file cannot be read now. {e.Message}")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (null, null, new($"Its project file can't be read now. {e.Message}")); }
 
-        string? song = AppState.SongOf(folder, project!), noSong = song is null ? "It does not say which song it belongs to."
+        string? song = AppState.SongOf(folder, project!), noSong = song is null ? "Its song is not known."
             : File.Exists(song) ? null : $"Its song is missing: {song}";
         var trouble = damaged.Length + (noSong?.Length ?? 0) == 0 ? null
             : new ProjectTrouble(string.Join(" ", new[] { damaged, noSong }.Where(t => !string.IsNullOrEmpty(t))), noSong is not null, backup);

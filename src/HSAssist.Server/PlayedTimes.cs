@@ -17,8 +17,8 @@ public sealed record PlayedTimes(int Hits, int Pulled, int Fine, int Joined, dou
 
     /// <summary>For the message after opening; null when no hit was pulled off a line it was put on.</summary>
     public string? Note => Fine == 0 ? null
-        : $"{Fine} hit{(Fine == 1 ? " was" : "s were")} drawn on a finer grid line but played up to {LargestFineMs.ToString("0", CultureInfo.InvariantCulture)} ms beside it. "
-          + $"{(Fine == 1 ? "It still plays" : "They still play")} there, so the project sounds as before: drag {(Fine == 1 ? "it" : "them")} back if you want the line. New hits now stay where you put them.";
+        : $"{Fine} hit{(Fine == 1 ? " plays" : "s play")} up to {LargestFineMs.ToString("0", CultureInfo.InvariantCulture)} ms beside the line {(Fine == 1 ? "it was" : "they were")} drawn on, as before. "
+          + $"Drag {(Fine == 1 ? "it" : "them")} back if you want the line.";
 
     /// <summary>Gives every hit of these lanes the time it played at.</summary>
     public static PlayedTimes Carry(SongCorrections corrections, IEnumerable<string> lanes, BeatGrid grid)

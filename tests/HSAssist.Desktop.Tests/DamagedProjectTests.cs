@@ -51,7 +51,7 @@ public sealed class DamagedProjectTests
         desk.Studio.Show(new OpenJob(desk.Project.AudioPath) { Finished = true, RanOnCpu = true });
         Ui.Pump(50);
         string said = Assert.Single(desk.Said);
-        Assert.StartsWith("This song was separated on the CPU.", said);
-        Assert.Contains("Main's devices now run once on the whole mix", said);
+        Assert.StartsWith("Separated on the CPU in ", said);
+        Assert.Contains("Main's devices now work on the whole mix", said);
     });
 }

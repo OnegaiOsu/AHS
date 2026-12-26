@@ -368,7 +368,7 @@ public sealed class MainWindow : Window
     private async Task SaveAs()
     {
         if (_studio.Project is not { } p) return;
-        if (await Prompt.Ask(this, "Name of the copy (it opens as a new project)", $"{Path.GetFileName(p.OutDir)} copy") is not { Length: > 0 } name) return;
+        if (await Prompt.Ask(this, "Name of the copy", $"{Path.GetFileName(p.OutDir)} copy") is not { Length: > 0 } name) return;
         try { ShowJob(_studio.SaveAs(name)); }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException) { _status.Say(e.Message); }
     }
@@ -594,12 +594,12 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(toStart, "To start (Home)");
         toStart.Click += (_, _) => { if (studio.Project is not null) toStartAction(); };
         _play.Click += (_, _) => studio.PlayStop(_cursor());
-        ToolTip.SetTip(_play, "Play / stop (Space; Ctrl+Space: comes back here after)");
+        ToolTip.SetTip(_play, "Play / stop (Space)");
         ToolTip.SetTip(_loop, "Loop (Ctrl+L)");
         _loop.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) { if (e.Loop is null) e.LoopSelection(_cursor()); else e.SwitchLoop(); } Refresh(); };
         ToolTip.SetTip(_follow, "Follow (F)");
         _follow.Click += (_, _) => { if (_view()?.Timeline.View is { } v) v.Follow = _follow.IsChecked == true; };
-        ToolTip.SetTip(_draw, "Draw hits and notes with a click (B)");
+        ToolTip.SetTip(_draw, "Draw mode (B)");
         _draw.Click += (_, _) => { if (_view()?.Timeline.Editing is { } e) e.DrawMode = _draw.IsChecked == true; ShowSwitches(); };
         ToolTip.SetTip(_click, "Metronome (O)");
         ToolTip.SetTip(_speed, "Playback speed (T: slower / full)");
@@ -615,7 +615,7 @@ public sealed class TransportBar : Border
         };
         ToolTip.SetTip(_recQuantise, "Record quantise");
         _recQuantise.Click += (_, _) => studio.QuantiseRecording = _recQuantise.IsChecked == true;
-        ToolTip.SetTip(_waves, "Stem waveforms behind the lanes (G)");
+        ToolTip.SetTip(_waves, "Stem waveforms (G)");
         _waves.Click += (_, _) => _view()?.Timeline.SetWaveformsShown(_waves.IsChecked == true);
         _reenable.Background = Look.RecordBrush;
         _reenable.Foreground = Look.OnLaneBrush;
@@ -818,7 +818,7 @@ public sealed class TransportBar : Border
         {
             const string key = Studio.GlobalKey;
             var box = new Timeline.DragBox(Timeline.DragBox.DbOf(_studio.LevelOf(key, 1)), Timeline.DragBox.Floor, 6, 0, 0.4, Timeline.DragBox.Db, Timeline.DragBox.VolumeFill,
-                                           "Global volume: song + Main (double-click: 0 dB)") { Width = 44 };
+                                           "Global volume (double-click: 0 dB)") { Width = 44 };
             box.Changed += db => _studio.PreviewLevel(key, Timeline.DragBox.LevelOf(db));
             box.Committed += db => _studio.SetLevel(key, Timeline.DragBox.LevelOf(db));
             _masterBox.Content = box;
@@ -835,8 +835,8 @@ public sealed class TransportBar : Border
     {
         if (_playing != s.Playing) { _playing = s.Playing; _play.Content = Icons.Get(s.Playing ? "stop" : "play", s.Playing ? 14 : 15); }
         if (s.Playing || _studio.Project is not null) ShowCursor(s.Playing ? s.Position : _cursor());
-        _live.Text = s.Output.Rate > 0 ? $"{s.Output.Rate / 1000.0:0.#} kHz · {s.Output.LatencyMs:0} ms · CPU {s.Cpu:0}%{(s.Late + s.Overrun > 0 ? $" · {s.Late + s.Overrun} dropouts" : "")}" : "";
-        ToolTip.SetTip(_live, s.Late + s.Overrun > 0 ? $"{s.Output.Name}: {s.Late} late (longest gap {s.MaxGapMs:0} ms), {s.Overrun} over time" : s.Output.Name);
+        _live.Text = s.Output.Rate > 0 ? $"{s.Output.Rate / 1000.0:0.#} kHz · {s.Output.LatencyMs:0} ms · CPU {s.Cpu:0}%{(s.Late + s.Overrun > 0 ? $" · {s.Late + s.Overrun} dropout{(s.Late + s.Overrun == 1 ? "" : "s")}" : "")}" : "";
+        ToolTip.SetTip(_live, s.Late + s.Overrun > 0 ? $"{s.Output.Name}: {s.Late} late (longest gap {s.MaxGapMs:0} ms), {s.Overrun} overloads" : s.Output.Name);
     }
 
     public void ShowCursor(double seconds)
@@ -933,7 +933,7 @@ public sealed class StatusBar : Border
         DockPanel.SetDock(_download, Dock.Right);
         bar.Children.Add(_download);
         _download.Click += (_, _) => DownloadClicked?.Invoke();
-        ToolTip.SetTip(_download, "Goes on while you work (click: Components)");
+        ToolTip.SetTip(_download, "Click: Components");
         DockPanel.SetDock(_reveal, Dock.Right);
         bar.Children.Add(_reveal);
         _job.Children.Add(_jobText);
@@ -984,14 +984,14 @@ public sealed class StatusBar : Border
         static string N(int n, string one, string more) => $"{n} {(n == 1 ? one : more)}";
         _budget.Content = $"{N(b.Indices, "index", "indices")} · {N(b.SampleFiles, "file", "files")}{(b.Warnings.Count > 0 ? $" · {N(b.Warnings.Count, "warning", "warnings")}" : "")}";
         _budget.Foreground = Look.MutedBrush;
-        ToolTip.SetTip(_budget, "What the osu! export needs (click: what it means)");
+        ToolTip.SetTip(_budget, "Size of the osu! export (click: more)");
     }
 
     private AutomationBudget? _counted;
 
     private static IEnumerable<string> BudgetLines(AutomationBudget b)
     {
-        yield return $"The osu! export would write {b.SampleFiles} hitsound file{(b.SampleFiles == 1 ? "" : "s")} for {b.Moments:N0} moments, numbered with {b.Indices} custom {(b.Indices == 1 ? "index" : "indices")}. Fewer different sounds make a smaller mapset.";
+        yield return $"The export writes {b.SampleFiles} file{(b.SampleFiles == 1 ? "" : "s")} for {b.Moments:N0} moments, with {b.Indices} custom {(b.Indices == 1 ? "index" : "indices")}. Fewer different sounds make fewer files.";
         foreach (string w in b.Warnings) yield return w;
     }
 

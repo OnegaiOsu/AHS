@@ -205,7 +205,7 @@ public sealed class SettingsDialog : Window
         var pages = new (string Name, Control Body)[]
         {
             ("Audio", Page(Heading("Live playback output"), Row("Driver", driver), Row("Device", device), Row("Buffer size", buffer), asioRow)),
-            ("Plug-ins", Page(Heading("Plug-ins"), Row("VST3 folders", vst3Field, "The standard VST3 folder is always searched."), Row("Tail limit (s)", tail, "How long a render may ring after the sample."))),
+            ("Plug-ins", Page(Heading("Plug-ins"), Row("VST3 folders", vst3Field, "The standard VST3 folder is always searched."), Row("Tail limit (s)", tail, "How long a sound may ring on."))),
             ("Folders", Page(Heading("Folders"), Row("osu! Songs", songsField), Row("Sample folders", samplesField))),
             ("Recording", Page(Heading("Recording"), Row("Tap offset (ms)", offset, "Taps land this much earlier."))),
             ("Look", Page(Heading("Look"), Row("Theme", theme, "Applies on restart."))),

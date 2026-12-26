@@ -23,7 +23,7 @@ public static class ProjectFormat
 
     /// <summary>The project was saved by a newer HSAssist.</summary>
     public sealed class NewerFormatException(int found) : InvalidOperationException(
-        $"This project was saved by a newer AHS (project format {found}; this version reads up to {Current}). Update AHS to open it.")
+        "Saved by a newer AHS. Update AHS to open it.")
     {
         public int Found { get; } = found;
     }
@@ -122,12 +122,16 @@ public static class ProjectFormat
         var samples = refine.LaneSamples.Values.SelectMany(v => v).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var missingSamples = samples.Where(s => !File.Exists(s)).ToList();
         return missingSamples.Count == 0 ? null
-            : $"{missingSamples.Count} of this project's {samples.Count} sample file(s) are not on this computer (first: {missingSamples[0]}). Those lanes stay silent until you pick other samples.";
+            : missingSamples.Count == 1 ? $"A sample is missing: {missingSamples[0]}. Its lane is silent until you pick another."
+            : $"{missingSamples.Count} of {samples.Count} samples are missing (first: {missingSamples[0]}). Their lanes are silent until you pick others.";
     }
 
     /// <summary>The same for its plug-ins, whose devices are skipped.</summary>
-    public static string? MissingPlugins(IReadOnlyList<HSAssist.Plugins.ChainDevice> missing) => missing.Count == 0 ? null
-        : $"{missing.Count} plug-in(s) this project uses are not installed: {string.Join(", ", missing.Select(d => d.Name).Distinct())}. Their devices are skipped (an instrument track stays silent) until they are installed.";
+    public static string? MissingPlugins(IReadOnlyList<HSAssist.Plugins.ChainDevice> missing)
+    {
+        var names = missing.Select(d => d.Name).Distinct().ToList();
+        return names.Count == 0 ? null : $"Not installed: {string.Join(", ", names)}. {(names.Count == 1 ? "Its" : "Their")} devices are skipped.";
+    }
 }
 
 /// <summary>A file of a project that cannot be read any more.</summary>

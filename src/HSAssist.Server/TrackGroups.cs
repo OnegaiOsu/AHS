@@ -129,8 +129,8 @@ public static class TrackGroups
         var members = order.Where(tracks.Contains).ToList();
         var whole = groups.Where(g => g.Members.All(tracks.Contains)).ToList();
         var withDevices = whole.Where(g => hasDevices(g.Key)).ToList();
-        why = members.Count == 0 ? "Select tracks first (Ctrl+click or Shift+click their heads)."
-            : withDevices.Count > 1 ? $"{withDevices[0].Name} and {withDevices[1].Name} both have devices: groups do not nest, so ungroup one of them first."
+        why = members.Count == 0 ? "Select tracks first (Ctrl+click)."
+            : withDevices.Count > 1 ? $"{withDevices[0].Name} and {withDevices[1].Name} both have devices. Ungroup one first."
             : whole.Count == 1 && whole[0].Members.Count == members.Count ? $"These are {whole[0].Name} already."
             : null;
         if (why is not null) return null;

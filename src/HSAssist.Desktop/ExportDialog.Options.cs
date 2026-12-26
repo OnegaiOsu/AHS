@@ -16,12 +16,12 @@ public sealed partial class ExportDialog
     {
         var mode = new ComboBox
         {
-            ItemsSource = new[] { "Smart: only objects that get a hitsound change", "Overwrite everything: clear every object's hitsounds first" },
+            ItemsSource = new[] { "Smart: only objects with a hit", "Overwrite all: clear the old hitsounds first" },
             SelectedIndex = s.Mode == CopyMode.Smart ? 0 : 1, MinWidth = 380,
         };
         mode.SelectionChanged += (_, _) => { var m = mode.SelectedIndex == 0 ? CopyMode.Smart : CopyMode.OverwriteEverything; if (m != s.Mode) Update(s with { Mode = m, HitsOnNoObject = m == CopyMode.Smart && s.HitsOnNoObject }); };
-        var noObject = new CheckBox { Content = "Hits off objects play on slider ticks", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
-        ToolTip.SetTip(noObject, "6 dB quieter than the hits. Without a tick at that moment they are dropped");
+        var noObject = new CheckBox { Content = "Play loose hits on slider ticks", IsChecked = s.HitsOnNoObject, IsEnabled = s.Mode == CopyMode.Smart };
+        ToolTip.SetTip(noObject, "6 dB quieter. Dropped where there is no tick");
         noObject.IsCheckedChanged += (_, _) => Update(s with { HitsOnNoObject = noObject.IsChecked == true });
         // Volume: green lines carry it; a quieter sound sharing a moment has its level baked into its file, in these steps.
         double[] tolerances = [0, 0.5, 1, 2];
@@ -30,18 +30,18 @@ public sealed partial class ExportDialog
             ItemsSource = new[] { "Exact", "0.5 dB steps", "1 dB steps", "2 dB steps" },
             SelectedIndex = Math.Max(0, Array.FindIndex(tolerances, t => Math.Abs(t - s.LevelStepDb) < 1e-9)), MinWidth = 160,
         };
-        ToolTip.SetTip(tolerance, "How exactly a quieter sound at one moment keeps its level (off by half a step at most). Finer steps need more files");
+        ToolTip.SetTip(tolerance, "Level steps for quieter sounds at one moment. Finer steps make more files");
         tolerance.SelectionChanged += (_, _) => { double t = tolerances[Math.Max(0, tolerance.SelectedIndex)]; if (Math.Abs(t - s.LevelStepDb) > 1e-9) Update(s with { LevelStepDb = t }); };
         var trimPeaks = new CheckBox { Content = "Trim late peaks (over 5 ms)", IsChecked = s.TrimLatePeaks };
         trimPeaks.IsCheckedChanged += (_, _) => Update(s with { TrimLatePeaks = trimPeaks.IsChecked == true });
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
         var muteSlides = new CheckBox { Content = "Mute slider slides", IsChecked = s.MuteSliderSlides };
-        ToolTip.SetTip(muteSlides, "Adds an empty sliderslide file wherever a slider plays one. Export again after adding sliders. Off: removed on the next write");
+        ToolTip.SetTip(muteSlides, "Adds empty slide files where a slider plays one. Export again after adding sliders");
         muteSlides.IsCheckedChanged += (_, _) => Update(s with { MuteSliderSlides = muteSlides.IsChecked == true });
         // The preview difficulty: every sound on its own object, to hear them in the osu! editor (hs-preview).
-        var preview = new CheckBox { Content = "Write the preview difficulty (hs-preview)", IsChecked = s.PreviewDifficulty };
-        ToolTip.SetTip(preview, "Hear the hitsounds in the osu! editor. Off: removed on the next write");
+        var preview = new CheckBox { Content = "Preview difficulty (hs-preview)", IsChecked = s.PreviewDifficulty };
+        ToolTip.SetTip(preview, "For listening in the osu! editor. Off: removed on the next write");
         preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
 
         // Sample files: WAV as they are, at a lower rate, in mono; or OGG Vorbis (small, keeps the timing).
@@ -60,7 +60,7 @@ public sealed partial class ExportDialog
             ItemsSource = qualities.Select(q => $"Quality {q * 10:0} (~{SampleFormat.OggKbps(q):0} kbps)").ToList(),
             SelectedIndex = Math.Max(0, Array.FindIndex(qualities, q => Math.Abs(q - f.OggQuality) < 0.05)), IsVisible = f.Kind == "ogg",
         };
-        ToolTip.SetTip(quality, "Vorbis quality (stereo at 44.1 kHz; mono takes less)");
+        ToolTip.SetTip(quality, "For stereo at 44.1 kHz. Mono is smaller");
         var centres = new TextBlock { FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap };
         var monoRow = Option("", centres);
         SampleFormat Picked()
@@ -75,11 +75,11 @@ public sealed partial class ExportDialog
             monoRow.IsVisible = picked.Mono;
             int mine = ++_readings;
             // A dry run that is running writes the files again.
-            if (!picked.Mono || _busy || _studio.Job?.What == "osu! dry run") { centres.Text = "Mono centres files that are panned or wide."; return; }
+            if (!picked.Mono || _busy || _studio.Job?.What == "osu! dry run") { centres.Text = "Mono centres panned and wide files."; return; }
             string staged = StagedSounds(p);
             if (MonoText(staged, () => false) is { } known) { centres.Text = known; return; }
             // There may be thousands, so not on this thread.
-            centres.Text = "Mono centres files that are panned or wide: looking for them…";
+            centres.Text = "Looking for panned and wide files…";
             string? text = await Task.Run(() => MonoText(staged, () => mine == Volatile.Read(ref _readings)));
             if (text is not null && mine == _readings) centres.Text = text;
         }
@@ -134,13 +134,13 @@ public sealed partial class ExportDialog
     /// </summary>
     private static string? MonoText(string folder, Func<bool> goOn)
     {
-        const string unknown = "Mono centres files that are panned or wide: a dry run shows how many.";
+        const string unknown = "Mono centres panned and wide files. A dry run counts them.";
         try
         {
             if (ReadWide(folder, goOn) is not { } wide) return Directory.Exists(folder) ? null : unknown;
-            if (wide.WasMono) return "The last dry run was mono, so its pans can't be checked. A dry run in stereo shows what mono would centre.";
-            return wide.Panned > 0 ? $"Mono centres {wide.Panned} of {wide.Total} files that are panned or wide (lane pan, pan automation, stereo devices or samples)."
-                                   : "Mono loses nothing here: no file of the last dry run is panned or wide.";
+            if (wide.WasMono) return "The last dry run was mono. Do one in stereo to count panned and wide files.";
+            return wide.Panned > 0 ? $"Mono centres {wide.Panned} of {wide.Total} files (panned or wide)."
+                                   : "No file is panned or wide, so mono loses nothing.";
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return unknown; }
     }
@@ -153,7 +153,7 @@ public sealed partial class ExportDialog
         bool there = file is not null && File.Exists(file);
         var name = new TextBlock { Text = file is null ? "Pick a sample…" : Path.GetFileName(file), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 };
         var pick = new Button { Content = name };
-        ToolTip.SetTip(pick, "Plays under hits that have no hitnormal, such as a lone snare or clap. Without one the player's skin's plays; here you hear yours");
+        ToolTip.SetTip(pick, "Plays under hits without a hitnormal, instead of the player's skin");
         pick.Click += async (_, _) =>
         {
             if (await SamplePicking.Pick(this, _studio, "Default hitnormal") is { } path && !_busy) Update(OsuEndpoints.WithHitnormal(P, Settings, path));
@@ -161,10 +161,10 @@ public sealed partial class ExportDialog
         if (file is null) return pick;
         var remove = new Button { Content = "Remove" };
         remove.Click += (_, _) => Update(OsuEndpoints.WithHitnormal(P, Settings, null));
-        if (!there) return Row(pick, remove, new TextBlock { Text = "not there any more: the skin's plays", FontSize = TextSize.Text, Foreground = Look.FlagBrush, VerticalAlignment = VerticalAlignment.Center });
+        if (!there) return Row(pick, remove, new TextBlock { Text = "Missing: the skin's plays", FontSize = TextSize.Text, Foreground = Look.FlagBrush, VerticalAlignment = VerticalAlignment.Center });
         var play = new Button { Content = "Play" };
         play.Click += (_, _) => _studio.Preview(file, gainDb: 20 * Math.Log10(Settings.Hitnormal.Level));
-        var level = new NumberField("Volume of the default hitnormal", s.Hitnormal.Level * 100, 1, 100, 5, 1, v => $"{v:0} %", "Volume, against the loudest sound at that moment (drag, wheel or type)")
+        var level = new NumberField("Volume of the default hitnormal", s.Hitnormal.Level * 100, 1, 100, 5, 1, v => $"{v:0} %", "Volume against the loudest sound there")
         { Bar = true, MinWidth = 64, Plain = v => $"{v:0}", VerticalAlignment = VerticalAlignment.Center };
         // The window is built again: the new field takes the keyboard, so the wheel and the arrow keys go on.
         level.Committed += v => { Update(Settings with { Hitnormal = Settings.Hitnormal with { Level = Math.Round(v) / 100 } }); _level?.Focus(); };
@@ -175,8 +175,8 @@ public sealed partial class ExportDialog
 
     private CheckBox UnderSynths(OsuEndpoints.OsuSettings s)
     {
-        var under = new CheckBox { Content = "Also quietly under clicks with only a synth", IsChecked = s.Hitnormal.UnderSynths, IsEnabled = s.Hitnormal.Sample is not null };
-        ToolTip.SetTip(under, $"{-DefaultHitnormal.UnderSynthsDb:0} dB quieter than under the other hits");
+        var under = new CheckBox { Content = DefaultHitnormal.UnderSynthsTick, IsChecked = s.Hitnormal.UnderSynths, IsEnabled = s.Hitnormal.Sample is not null };
+        ToolTip.SetTip(under, $"{-DefaultHitnormal.UnderSynthsDb:0} dB quieter there");
         under.IsCheckedChanged += (_, _) => Update(Settings with { Hitnormal = Settings.Hitnormal with { UnderSynths = under.IsChecked == true } });
         return under;
     }

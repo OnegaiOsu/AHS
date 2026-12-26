@@ -40,7 +40,7 @@ internal sealed class SizeGauge : Grid
         SetColumn(_legend, 1);
         Children.AddRange([_bar, _figure, _legend]);
         MinHeight = 32;
-        ToolTip.SetTip(this, "The mapset packed as a .osz, the way osu! measures it.\nThe limit: 5 MB, and 10 MB for every minute up to the last object. At most 100 MB.\nNot played: sounds that no difficulty and no storyboard uses, such as those of an earlier export. They count too");
+        ToolTip.SetTip(this, "Size as a packed .osz. Unused sounds count too.\nLimit: 5 MB plus 10 MB per minute of map, at most 100 MB");
     }
 
     /// <summary>The parts stand beside the figure, or under it where the two don't fit on one line.</summary>

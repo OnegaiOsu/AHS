@@ -155,7 +155,7 @@ public sealed class NativeEngine : IDisposable
 
     private void ThrowIfRendering()
     {
-        if (_state.Rendering) throw new InvalidOperationException("A file is being rendered; it plays again when that is done (or stopped).");
+        if (_state.Rendering) throw new InvalidOperationException("Playback waits for the render to finish.");
     }
 
     public EngineStatus State()

@@ -42,7 +42,7 @@ public sealed class MidiImportDialogTests
         foreach (string name in new[] { "Layer 2", "Layer 30", "Layer 55" }) Click(h, Track(h, name));
         Click(h, Drums(h, "Layer 55"));
         Assert.Equal("A MIDI track each (2)", Split(h));
-        Assert.True(Says(h, "Drums become hits on your Sample lanes."));
+        Assert.True(Says(h, "Drums become hits."));
         Assert.True(list.Offset.Y > 0);
         Click(h, h.Seen<Button>().Single(b => b.Content as string == "Import"));
         var options = answer()!;
@@ -65,7 +65,7 @@ public sealed class MidiImportDialogTests
         var (h, answer) = Open(file);
         if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, "midi gm.png"));
         Assert.Equal((false, true), (Drums(h, "Lead").IsChecked, Drums(h, "Kit").IsChecked));
-        Assert.True(Says(h, "Drums become hits on your Sample lanes. 3 of 3 kinds of drums have a lane."));
+        Assert.True(Says(h, "Drums become hits. 3 of 3 kinds have a lane."));
         Click(h, Track(h, "Lead"));
         Click(h, h.Seen<Button>().Single(b => b.Content as string == "Import"));
 

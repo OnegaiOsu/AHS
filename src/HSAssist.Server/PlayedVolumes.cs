@@ -19,9 +19,9 @@ public sealed record PlayedVolumes(int Boxes, double LargestDb, IReadOnlyList<st
         get
         {
             string text = Boxes == 0 ? ""
-                : $"Volume boxes now say what osu! plays: a track turned down by 6 dB came out at -4 dB there. {(Boxes == 1 ? "One box was" : $"{Boxes} boxes were")} set to that "
-                  + $"(up to {LargestDb.ToString("0.0", CultureInfo.InvariantCulture)} dB louder), so your map keeps its volumes and playback sounds like it.";
-            if (Unfrozen.Count > 0) text += $" {string.Join(", ", Unfrozen)}: not frozen any more, as the volume curve in the audio was the old one. Freeze again if you like.";
+                : $"Volume boxes now show what osu! plays. {(Boxes == 1 ? "One box was" : $"{Boxes} boxes were")} adjusted "
+                  + $"(up to {LargestDb.ToString("0.0", CultureInfo.InvariantCulture)} dB), so your map sounds the same.";
+            if (Unfrozen.Count > 0) text += $" No longer frozen: {string.Join(", ", Unfrozen)}.";
             return text.Length == 0 ? null : text.TrimStart();
         }
     }

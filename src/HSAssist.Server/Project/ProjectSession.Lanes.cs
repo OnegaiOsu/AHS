@@ -21,7 +21,7 @@ public sealed partial class ProjectSession
 
     private InstrumentEntry Entry(string id) =>
         Lanes.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase))
-        ?? throw new ArgumentException("That lane is not in this project any more.");
+        ?? throw new ArgumentException("That lane is gone.");
 
     public string TypeOf(string id) => Entry(id).Type;
 

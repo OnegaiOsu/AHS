@@ -22,12 +22,12 @@ public sealed record ExportSummary(int Files, int New, int Replaced, int Removed
     /// <summary>The tracks that have a sound in one of those, the worst first.</summary>
     public IReadOnlyList<LimitedTrack> LimitedTracks { get; init; } = [];
 
-    /// <summary>"484 files are limited, typically by 2.6 dB and by 8.2 dB at worst" (null: none).</summary>
+    /// <summary>"484 files limited, usually by 2.6 dB, at most 8.2 dB" (null: none).</summary>
     public string? LimitedText => Limited switch
     {
         (0, _, _) => null,
-        (1, _, var worst) => $"1 file is limited, by {Db(worst)}",
-        var (files, typical, worst) => Db(typical) == Db(worst) ? $"{N(files)} files are limited, by {Db(worst)}" : $"{N(files)} files are limited, typically by {Db(typical)} and by {Db(worst)} at worst",
+        (1, _, var worst) => $"1 file limited, by {Db(worst)}",
+        var (files, typical, worst) => Db(typical) == Db(worst) ? $"{N(files)} files limited, by {Db(worst)}" : $"{N(files)} files limited, usually by {Db(typical)}, at most {Db(worst)}",
     };
 
     public static string Db(double db) => db.ToString("0.0", CultureInfo.InvariantCulture) + " dB";
@@ -44,8 +44,9 @@ public sealed record ExportSummary(int Files, int New, int Replaced, int Removed
         string where = plan.Options.HitsOnNoObject ? "no object or slider tick" : "no object";
         double[] limited = [.. plan.Sounds.Select(s => s.LimitedDb).Where(db => db > 0).Order()];
         return new(plan.Files.Count, Count("new"), Count("replace"), Count("remove"), bytes, read.Sum(d => d.Matched), read.Sum(d => d.OnTicks), losing.Sum(d => d.Dropped),
-            [.. losing.Select(d => $"{d.Version}: {N(d.Dropped)} of {N(d.SourceHits)} hits land on {where} and are dropped")],
-            [.. plan.Warnings.Where(w => w.Code != OnNoObject).OrderBy(w => w.Note)])
+            [.. losing.Select(d => $"{d.Version}: {N(d.Dropped)} of {N(d.SourceHits)} hits dropped ({where} there)")],
+            // In a list, without the full stop that some have where they are said alone.
+            [.. plan.Warnings.Where(w => w.Code != OnNoObject).OrderBy(w => w.Note).Select(w => w with { Text = w.Text.TrimEnd('.') })])
         {
             Limited = limited.Length == 0 ? default : (limited.Length, limited[limited.Length / 2], limited[^1]),
             LimitedTracks = [.. plan.Sounds.Where(s => s.LimitedDb > 0).SelectMany(s => s.Parts.SelectMany(p => p.Tracks).Distinct(StringComparer.OrdinalIgnoreCase).Select(t => (Track: t, s.LimitedDb)))

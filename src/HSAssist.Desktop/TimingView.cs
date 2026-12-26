@@ -49,9 +49,9 @@ public sealed class TimingView : ScrollViewer
 
         _root.Children.Add(H("Difficulty"));
         if (candidates.Count == 0)
-            _root.Children.Add(Hint(timing?.OsuFile is { } old ? $"The timing came from {Path.GetFileNameWithoutExtension(old)}, which is not on this computer. It stays as it is."
-                : timing is null ? "No osu! mapset for this song: the grid follows the detected beats. Pick a mapset in Export to follow one of its difficulties."
-                : "This project's timing does not come from a difficulty. Pick a mapset in Export to follow one of its difficulties."));
+            _root.Children.Add(Hint(timing?.OsuFile is { } old ? $"From {Path.GetFileNameWithoutExtension(old)}, which is missing. The timing stays."
+                : timing is null ? "The grid follows the detected beats. Pick a mapset in Export to follow a difficulty."
+                : "Follows no difficulty. Pick a mapset in Export."));
         else
         {
             int now = timing?.OsuFile is { } own ? candidates.ToList().FindIndex(c => string.Equals(c.Path, own, StringComparison.OrdinalIgnoreCase)) : -1;
@@ -59,8 +59,8 @@ public sealed class TimingView : ScrollViewer
             var follow = B("Follow this difficulty", () => { if (pick.SelectedIndex >= 0) _follower.Follow(candidates[pick.SelectedIndex].Path); }, enabled: false);
             pick.SelectionChanged += (_, _) => follow.IsEnabled = pick.SelectedIndex >= 0 && pick.SelectedIndex != now;
             _root.Children.Add(Row(pick, follow));
-            if (gone) _root.Children.Add(Hint($"{Path.GetFileNameWithoutExtension(timing!.OsuFile!)} is gone or renamed. Choose the difficulty to follow."));
-            else if (now < 0) _root.Children.Add(Hint(timing is null ? "The grid follows the detected beats until a difficulty is chosen." : "This project's timing does not come from one of these difficulties."));
+            if (gone) _root.Children.Add(Hint($"{Path.GetFileNameWithoutExtension(timing!.OsuFile!)} is missing. Choose a difficulty to follow."));
+            else if (now < 0) _root.Children.Add(Hint(timing is null ? "The grid follows the detected beats until you choose one." : "Follows none of these."));
         }
 
         if (timing is not null)
@@ -73,7 +73,7 @@ public sealed class TimingView : ScrollViewer
             _root.Children.Add(Row(B("Update from map", _follower.Update, changed)));
 
             _root.Children.Add(H("Audio offset"));
-            _root.Children.Add(Hint("Milliseconds between the song as AHS plays it and osu!'s clock. Hits move with the grid."));
+            _root.Children.Add(Hint("Shifts the song against osu!'s clock. Hits move with the grid."));
             var offset = new NumericUpDown { Value = (decimal)timing.AudioOffsetMs, Increment = 0.5m, Width = 130, FormatString = "0.#" };
             var apply = B("Apply", () => _follower.Offset((double)(offset.Value ?? 0)), enabled: false);
             offset.ValueChanged += (_, _) => apply.IsEnabled = offset.Value is { } v && (double)v != timing.AudioOffsetMs;
@@ -89,9 +89,9 @@ public sealed class TimingView : ScrollViewer
             try
             {
                 var s = TimingEndpoints.ScoresOf(p, timing);
-                return $"Against the beats heard in the song: {s.MedianErrorMs:0.#} ms off, {s.Within10Ms * 100:0} % within 10 ms"
+                return $"Detected beats: {s.MedianErrorMs:0.#} ms off, {s.Within10Ms * 100:0} % within 10 ms"
                     + (s.OnObjects is { } o ? $" · {o * 100:0} % of hits on objects of {s.ObjectsFile}" : "")
-                    + (s.SuggestedOffsetMs is { } so ? $" · these beats suggest an offset of {so:0.#} ms" : "");
+                    + (s.SuggestedOffsetMs is { } so ? $" · suggested offset {so:0.#} ms" : "");
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or IOException or UnauthorizedAccessException) { return e.Message; }
         }).ContinueWith(t => Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (t.IsCompletedSuccessfully) scores.Text = t.Result; }), TaskScheduler.Default);

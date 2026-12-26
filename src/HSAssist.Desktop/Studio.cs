@@ -31,16 +31,16 @@ public sealed class Studio : IDisposable
         Plugins.Settings.Write = History.Keep;
         Plugins.Settings.Refused += (folder, lane, device) =>
         {
-            if (Project is { } p && p.OutDir == folder) Say($"{DeviceName(p, lane, device)} does not hand over its settings: the ones saved last stay in the project.");
+            if (Project is { } p && p.OutDir == folder) Say($"{DeviceName(p, lane, device)} gives no settings. The last saved ones stay.");
         };
-        Plugins.Settings.Failed += why => Say(why is null ? "The plug-in settings are saved now." : $"The plug-in settings are not saved yet: {why}", info: why is null);
+        Plugins.Settings.Failed += why => Say(why is null ? "Plug-in settings saved." : $"Plug-in settings not saved yet: {why}", info: why is null);
         Updates = new Updater(this);
         Downloads = new PackDownloads(this);
         Plugins.Crashed += Crashed;
         Plugins.Slow += slow => Dispatcher.UIThread.Post(() => { SlowPlugin = slow; SlowChanged?.Invoke(); });
         Engine.Failed += failed =>
         {
-            if (Project is { } p) Say(string.Join(" ", failed.Select(x => $"{DeviceName(p, x.Lane, x.Device)} {x.Why.TrimEnd('.')}.")) + (failed.Count == 1 ? " Playback goes without it." : " Playback goes without them."));
+            if (Project is { } p) Say(string.Join(" ", failed.Select(x => $"{DeviceName(p, x.Lane, x.Device)} {x.Why.TrimEnd('.')}.")) + (failed.Count == 1 ? " Playing without it." : " Playing without them."));
         };
         Engine.LeftOut.Changed += () => Dispatcher.UIThread.Post(() => DevicesChanged?.Invoke());
         _ = Task.Run(PollEngine);
@@ -75,7 +75,7 @@ public sealed class Studio : IDisposable
             {
                 if (Project is { } p && slow.Lane.Length > 0 && HSAssist.Plugins.PluginSlow.Loads(slow.Step)) Engine.LeaveOut(p, slow.Lane, slow.Device, StoppedAfter(slow.Seconds, slow.Step));
             }
-            if (!Plugins.StopSlow(slow, LeaveOut)) Say($"{slow.Name} is through now: nothing was stopped.", info: true);
+            if (!Plugins.StopSlow(slow, LeaveOut)) Say($"{slow.Name} is done. Nothing was stopped.", info: true);
         }, "Stopping a plug-in");
     }
 
@@ -83,7 +83,7 @@ public sealed class Studio : IDisposable
 
     /// <summary>Why a device is not heard, as in "Serum 2 …" (null: it is, or it is switched off).</summary>
     internal string? NotHeard(string lane, HSAssist.Plugins.ChainDevice d) =>
-        d.Bypass ? null : !HSAssist.Plugins.LaneChain.Installed(d) ? "is not installed on this computer" : Engine.LeftOut.Why(lane, d);
+        d.Bypass ? null : !HSAssist.Plugins.LaneChain.Installed(d) ? "is not installed" : Engine.LeftOut.Why(lane, d);
 
     /// <summary>Playback has a plug-in again that it went without, or says once more why not. Waits for the plug-in.</summary>
     public void TryAgain(string lane, HSAssist.Plugins.ChainDevice d)
@@ -111,22 +111,22 @@ public sealed class Studio : IDisposable
             // It was being loaded: the next time would end the same way.
             if (Project is { } open && crash.Record?.Ui is { Plugin: { } loading, Step: var step } && HSAssist.Plugins.PluginSlow.Loads(step) && crash.Likely is [var likely] && likely == loading
                 && crash.Stuck is not { Cancelled: true } && (crash.Stuck is { ByUser: true } stopped ? Engine.LeaveOut(open, loading.Lane, loading.Device, StoppedAfter(stopped.Seconds, step))
-                    : Engine.LeaveOut(open, loading.Lane, loading.Device, "took the plug-in process down as it was loaded", crashed: crash.At)))
-                what += " Playback goes without it.";
+                    : Engine.LeaveOut(open, loading.Lane, loading.Device, "crashed while loading", crashed: crash.At)))
+                what += " Playing without it.";
             void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
             if (crash.Stuck is null or { In: HSAssist.Plugins.StuckIn.Window } && crash.Record?.Ui is { Step: HSAssist.Plugins.HostStep.SettingsOut, Plugin: { } asked })
             {
                 Plugins.AskAtEnd(asked.Path);
-                what += $" It happened as AHS saved the settings of {asked.Name}: from now on they are saved when its window closes.";
+                what += $" From now on AHS saves {asked.Name}'s settings when its window closes.";
             }
             var windows = Project is { } p ? Plugins.TakeLost().Where(w => w.OutDir == p.OutDir).ToList() : [];
             bool playing = Engine.Playing || Engine.GaveUpAfter > 0;
             if (!playing && windows.Count == 0) { Tell(""); return; }
-            Tell(" Loading the plug-ins again.");
+            Tell(" Reloading the plug-ins.");
             bool goesOn = playing && Engine.AfterCrash(crash.At);
             if (playing && Engine.FellAgain) { Plugins.StillLost(windows); return; }          // the next one says how it goes on
             string then = !playing ? "" : goesOn ? " Playback goes on."
-                : Engine.GaveUpAfter > 0 ? $" That was {Engine.GaveUpAfter} times in a row, so playback stopped: turn a plug-in off, then press Play." : "";
+                : Engine.GaveUpAfter > 0 ? $" It happened {Engine.GaveUpAfter} times in a row, so playback stopped. Turn a plug-in off, then press Play." : "";
             Tell(then + (Engine.GaveUpAfter > 0 ? "" : Reopen(windows)));
         }
     }
@@ -325,7 +325,7 @@ public sealed class Studio : IDisposable
     public OpenJob ImportSong(string path)
     {
         if (State.Sessions.Device == HSAssist.Core.Inference.InferenceDevice.Cpu && AppSettings.Load().SeparateStems)
-            Say("Separating on the CPU: this takes several minutes (Settings > Components).", info: true);
+            Say("Separating on the CPU. This takes several minutes.", info: true);
         return Watch(State.NewProject(path));
     }
 
@@ -377,7 +377,7 @@ public sealed class Studio : IDisposable
     /// <summary>The project uses plug-ins that the list of installed ones does not have: they come in once the scan has found them.</summary>
     private async Task LookFor(ProjectSession p)
     {
-        Say("Looking for this project's plug-ins in your plug-in folders…", info: true);
+        Say("Looking for missing plug-ins…", info: true);
         var missing = await Task.Run(() => { Plugins.AwaitList(p); return PluginService.NotInstalled(p); });
         Dispatcher.UIThread.Post(() =>
         {
@@ -386,7 +386,7 @@ public sealed class Studio : IDisposable
             Changed();
             DevicesChanged?.Invoke();
             if (ProjectFormat.MissingPlugins(missing) is { } text) Say(text);
-            else Say("This project's plug-ins were found.", info: true);
+            else Say("All plug-ins found.", info: true);
             Background(() => Engine.Prepare(p), "Getting live playback ready");
         });
     }
@@ -394,9 +394,9 @@ public sealed class Studio : IDisposable
     /// <summary>What the status bar says after a song was separated on the CPU.</summary>
     internal static string CpuNotice(OpenJob job) =>
         (job.CpuReason is { } why
-            ? $"No usable NVIDIA GPU was found ({(why.Length > 110 ? why[..110] + "…" : why)}), so this song was separated on the CPU. "
-            : "This song was separated on the CPU. ")
-        + $"That took {job.Seconds / 60:0.#} min; a GPU does it several times faster (Settings > Components).";
+            ? $"No usable NVIDIA GPU ({(why.Length > 110 ? why[..110] + "…" : why)}). "
+            : "")
+        + $"Separated on the CPU in {job.Seconds / 60:0.#} min. A GPU is several times faster (Settings > Components).";
 
     /// <summary>
     /// Main's devices used to run once per lane; now they run once on everything summed. A project that has some
@@ -412,7 +412,7 @@ public sealed class Studio : IDisposable
             // Every project is marked at its first open in this version, so only one that already had Main devices is told.
             File.WriteAllText(marker, "Main's devices run once on everything summed (as in a DAW), not once per lane.");
             if (HSAssist.Server.Chains.Read(p).Of(MainTrack.Id).Devices.Count == 0) return null;
-            return "Main's devices now run once on the whole mix, so a limiter or compressor there sounds different. The export still applies them to each sound.";
+            return "Main's devices now work on the whole mix, so limiters and compressors there sound different. The export still applies them per sound.";
         }
         catch (IOException) { return null; /* noted next time */ }
     }
@@ -800,7 +800,7 @@ public sealed class Studio : IDisposable
         if (taken || DateTime.UtcNow - _notTaken < TimeSpan.FromSeconds(10)) return true;
         _notTaken = DateTime.UtcNow;
         // It went down instead: that change went with it, and there is a message about it. (The call ends a moment before the windows are let go of.)
-        if (Plugins.Host.Running && Plugins.JustTouched(p.OutDir)) Say("A plug-in is busy, so its last change cannot be undone yet. Press again to undo the edit before it.", info: true);
+        if (Plugins.Host.Running && Plugins.JustTouched(p.OutDir)) Say("A plug-in is busy, so its change can't be undone yet. Press again to skip it.", info: true);
         return false;
     }
 

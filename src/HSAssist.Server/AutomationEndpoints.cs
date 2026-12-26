@@ -109,10 +109,10 @@ public static class AutomationEndpoints
         var (moments, indices, sampleFiles) = StandardExport.Estimate(layers, levelStepDb: settings.LevelStepDb, strictHitnormals: settings.StrictHitnormals, baseBeatmapPath: OsuEndpoints.BaseMapOf(settings),
             defaultHitnormal: OsuEndpoints.HitnormalOf(p, settings) is { } own && File.Exists(own.Path) ? own : null);
         var warnings = new List<string>();
-        if (indices >= 90) warnings.Add($"{indices} custom indices: Mapping Tools starts slider tick and slide samples at 100");
-        else if (indices >= 60) warnings.Add($"{indices} custom indices: getting close to the 100 that slider tick and slide samples start at");
+        if (indices >= 90) warnings.Add($"{indices} custom indices. Stay under 100: Mapping Tools keeps the rest for slider sounds");
+        else if (indices >= 60) warnings.Add($"{indices} custom indices, close to the limit of 100");
         foreach (var lane in lanes.Where(l => l.Sounds > 24))
-            warnings.Add($"{TrackNames.Of(p, lane.Lane)}: {lane.Sounds} distinct sounds; a coarser pan, pitch or plug-in parameter step would need fewer files");
+            warnings.Add($"{TrackNames.Of(p, lane.Lane)}: {lane.Sounds} different sounds. A coarser automation step makes fewer files");
         return new AutomationBudget(lanes, moments, indices, sampleFiles, layers.Count, warnings);
     }
 }

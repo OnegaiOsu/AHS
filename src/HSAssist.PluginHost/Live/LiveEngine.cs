@@ -390,7 +390,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             var plan = OutputRecovery.Decide(_troubles.Count, choice.Driver == "asio", _askedBuffer, choice.Driver == "asio" && _bufferOverride is null ? PreferredBuffer(choice) : 0, _bufferOverride is not null);
             if (plan.Action == OutputRecovery.Step.GiveUp)
             {
-                Say($"Audio output stopped: {why}, and reopening did not help. Press Play to try again.");
+                Say($"Audio output stopped: {why}. Press Play to try again.");
                 _mixer.Stop();
                 return;
             }

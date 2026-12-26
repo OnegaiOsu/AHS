@@ -26,8 +26,8 @@ public static class RecycleBin
         return problem;
     }
 
-    private const string InUse = "a file in it is in use by another program.";
-    private const string NoBin = "its drive has no Recycle Bin that can take it, and AHS does not delete a project for good.";
+    private const string InUse = "another program uses it.";
+    private const string NoBin = "its drive has no Recycle Bin.";
 
     /// <summary>Why the bin cannot take the folder, as far as Windows says beforehand (null: it should).</summary>
     private static string? Unavailable(string folder)
@@ -42,7 +42,7 @@ public static class RecycleBin
             // The bin's own properties: "don't move files to the Recycle Bin", and its size in MB.
             using var key = Registry.CurrentUser.OpenSubKey($@"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{name[open..(close + 1)]}");
             if (key?.GetValue("NukeOnDelete") is int and not 0) return NoBin;
-            if (key?.GetValue("MaxCapacity") is int size && size >= 0 && SizeOf(folder) > size * 1048576L) return "it is larger than the Recycle Bin, and AHS does not delete a project for good.";
+            if (key?.GetValue("MaxCapacity") is int size && size >= 0 && SizeOf(folder) > size * 1048576L) return "it is too large for the Recycle Bin.";
         }
         return null;
     }

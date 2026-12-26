@@ -35,14 +35,14 @@ public static class OsuFiles
         }
         catch (Exception ex)
         {
-            return (null, $"Mapping Tools cannot read this file ({ex.GetType().Name}: {ex.Message})", []);
+            return (null, $"Mapping Tools can't read this file ({ex.GetType().Name}: {ex.Message})", []);
         }
 
         var notes = new List<string>();
         if (!ApproachRateLine.IsMatch(text) && beatmap.Difficulty.TryGetValue("OverallDifficulty", out var od))
         {
             beatmap.Difficulty["ApproachRate"] = new StringValue(od.Value);
-            notes.Add($"No ApproachRate line (old format): written as ApproachRate:{od.Value}, the same as its OD, so play does not change");
+            notes.Add($"No ApproachRate line, so ApproachRate:{od.Value} is written. Play stays the same");
         }
         return (beatmap, null, notes);
     }

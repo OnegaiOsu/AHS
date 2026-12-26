@@ -14,7 +14,7 @@ public sealed class InstalledOnlyTests : IDisposable
     private void Refused(string op, object args)
     {
         var e = Assert.ThrowsAny<Exception>(() => _rig.Get(op, args));
-        Assert.Contains("not one of the plug-ins installed", e.Message);
+        Assert.Contains("is not an installed plug-in", e.Message);
         Assert.Empty(StandIn.Log);
     }
 

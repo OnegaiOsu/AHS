@@ -92,11 +92,11 @@ public sealed class KnobMoves : IDisposable
         var curve = file.Devices.GetValueOrDefault(move.Lane)?.GetValueOrDefault(key);
         string overrideKey = AutomationFile.DeviceKeyOf(move.Lane, key), label = $"{device.Name}: {move.Title}";
         bool plays = curve is not null && !file.Overridden.Contains(overrideKey), shown = _timeline.ShowsAutomation(move.Lane);
-        if (shown && !move.Automatable) { _studio.Say($"{label} cannot be automated: the plug-in does not allow it.", info: true); return; }
+        if (shown && !move.Automatable) { _studio.Say($"{label} can't be automated.", info: true); return; }
         _turns[(move.Lane, key)] = new Turn { Label = label, Curve = curve, Take = new(move.From, move.Steps), Shown = shown, Overrides = !shown && plays && move.ByHand };
         if (shown)
         {
-            if (plays && move.Points.All(x => x.Time is null)) _studio.Say($"{label} goes back to its curve when the song plays or the playhead moves. Turn it while playing to record.", info: true);
+            if (plays && move.Points.All(x => x.Time is null)) _studio.Say($"{label} follows its curve again on play. Turn it while playing to record.", info: true);
         }
         else if (plays && move.ByHand)
         {

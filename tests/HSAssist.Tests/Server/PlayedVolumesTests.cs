@@ -61,7 +61,7 @@ public sealed class PlayedVolumesTests : IDisposable
         // What osu! never hears stays.
         Assert.Equal((-9, -3, -6), (Box(p, "song"), Box(p, "global"), Box(p, "stem:kick")), new Three());
         Assert.Equal((2, 2.0), (p.CarriedVolumes!.Boxes, Math.Round(p.CarriedVolumes.LargestDb, 2)));
-        Assert.Contains("2 boxes were set", p.CarriedVolumes.Note);
+        Assert.Contains("2 boxes were adjusted (up to 2.0 dB), so your map sounds the same.", p.CarriedVolumes.Note);
 
         // Once only.
         var levels = new Dictionary<string, double>(p.Refine.Levels);
@@ -99,7 +99,7 @@ public sealed class PlayedVolumesTests : IDisposable
         var p = Open(Old(2, ("midi:m1", -6)));
         Assert.Equal(-4, Box(p, "midi:m1"), 0.01);
         Assert.False(Assert.Single(MidiTracks.Load(p).Tracks).Frozen);
-        Assert.Contains("Keys: not frozen any more", p.CarriedVolumes!.Note);
+        Assert.Contains("No longer frozen: Keys.", p.CarriedVolumes!.Note);
         // Without a curve the audio is as it plays now, and stays.
         AutomationEndpoints.Change(first, f => { f.Set("midi:m1", AutomationParameter.Volume, new AutomationCurve([], 0)); return true; });
         MidiTracks.SaveAll(first, [Track(frozen: true)]);

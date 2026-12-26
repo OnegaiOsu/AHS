@@ -65,7 +65,7 @@ public sealed partial class ExportDialog
             double now = Math.Max(0, s.Limits.GetValueOrDefault(key));
             double[] choices = [0, .. Lengths.Append(now).Where(x => x > 0).Distinct().OrderDescending()];
             var box = new ComboBox { ItemsSource = choices.Select(c => LengthText(key, c)).ToList(), SelectedIndex = Array.IndexOf(choices, now), Width = 164 };
-            ToolTip.SetTip(box, "Longer sounds end there with a short fade. Only in the mapset: AHS plays them whole");
+            ToolTip.SetTip(box, "Longer sounds fade out there, only in the mapset");
             box.SelectionChanged += (_, _) =>
             {
                 if (box.SelectedIndex < 0 || choices[box.SelectedIndex] == now) return;
@@ -119,11 +119,11 @@ public sealed partial class ExportDialog
             var instrument = Chains.Read(p).Of(track.Lane).Instrument;
             bool muted = track.Muted || _studio.Mutes.Muted.Contains(track.Lane);
             string what = muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
-            laneRows.Add(Pick(track.Lane, TableRow(Named(track.Name, Look.MidiDefault), Column($"{ExportSummary.N(MidiTracks.Played(track).Count)} notes"), set, sound, Length(track.Lane),
+            laneRows.Add(Pick(track.Lane, TableRow(Named(track.Name, Look.MidiDefault), Column(MidiTracks.Played(track).Count is var notes && notes == 1 ? "1 note" : $"{ExportSummary.N(notes)} notes"), set, sound, Length(track.Lane),
                                   new TextBlock { Text = what, FontSize = TextSize.Text, Foreground = muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = what })));
         }
         ShowPicked();
-        return Card("Tracks", "Hits at one moment are mixed into one file. Higher tracks pick the sample set.", [.. laneRows]);
+        return Card("Tracks", "Hits at one moment share a file. Higher tracks pick the sample set.", [.. laneRows]);
     }
 
     // ---- The mapset's size, and what length limits save -------------------------------------------

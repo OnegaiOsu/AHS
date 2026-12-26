@@ -38,8 +38,8 @@ public static class ComponentsPage
         text.Text = s.Device == HSAssist.Core.Inference.InferenceDevice.Cuda && s.FallbackReason is null
             ? "NVIDIA GPU (CUDA)"
             : s.FallbackReason is { } why
-                ? $"CPU, several times slower. The GPU could not be used: {Short(why)}"
-                : "CPU, several times slower";
+                ? $"CPU (several times slower). GPU not used: {Short(why)}"
+                : "CPU (several times slower)";
         return Frame(new TextBlock { Text = "Stem separation runs on", FontWeight = FontWeight.SemiBold }, text);
     }
 
@@ -83,9 +83,9 @@ public static class ComponentsPage
                 : status.State == PackState.Installed ? null
                 : card switch
                 {
-                    Gpu.Fit.NoCard => "Needs an NVIDIA graphics card, which this PC does not have.",
-                    Gpu.Fit.OldCard => "Needs a GTX 16 or RTX card. This PC's is older.",
-                    Gpu.Fit.OldDriver => $"Needs NVIDIA driver {Gpu.Driver} or newer, so update yours too.",
+                    Gpu.Fit.NoCard => "Needs an NVIDIA graphics card.",
+                    Gpu.Fit.OldCard => "Needs a GTX 16 or RTX card.",
+                    Gpu.Fit.OldDriver => $"Needs NVIDIA driver {Gpu.Driver} or newer.",
                     _ => null,
                 });
             detail.Foreground = error is null ? Look.MutedBrush : Look.ErrorBrush;

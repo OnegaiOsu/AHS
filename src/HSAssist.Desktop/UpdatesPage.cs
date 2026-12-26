@@ -47,7 +47,7 @@ public static class UpdatesPage
             bar.IsVisible = updater.State == Updater.Step.Downloading;
             bar.Value = updater.Progress is { PackSize: > 0 } p ? (double)p.TotalBytes / p.PackSize : 0;
             detail.Text = updater.Error ?? (updater.State == Updater.Step.Downloading && updater.Progress is { } now ? ComponentsPage.Describe(now)
-                : updater.State == Updater.Step.Ready ? "AHS closes, updates and opens again. Projects, settings and components stay." : null);
+                : updater.State == Updater.Step.Ready ? "AHS restarts. Projects and settings stay." : null);
             detail.Foreground = updater.Error is null ? Look.MutedBrush : Look.ErrorBrush;
             detail.IsVisible = detail.Text is not null;
             notes.Text = u?.Notes;

@@ -101,7 +101,7 @@ public sealed class BusSumsTests : IDisposable
         Assert.True(BusSums.Difference(new Limiter(new(-6)).Process(Sum(1, 1)), Heard(layers, 1000)) < 1e-5);
         Assert.StartsWith("kick", Assert.Single(At(layers, 2000)).Name);        // alone the limiter does the same to it either way
         Assert.StartsWith("hat", Assert.Single(At(layers, 3000)).Name);
-        Assert.Contains(notes, n => n.Code == "bus-sum" && n.Text.StartsWith("Main:") && n.Text.Contains("1 files"));
+        Assert.Contains(notes, n => n.Code == "bus-sum" && n.Text.StartsWith("Main: Limiter works on") && n.Text.Contains("(1 file)"));
         // Again: the same files, nothing rendered anew.
         var stamp = File.GetLastWriteTimeUtc(together.SamplePath);
         Assert.Equal(together.SamplePath, Assert.Single(At(Layers(p), 1000)).SamplePath);

@@ -103,9 +103,9 @@ public sealed class ParameterPanel : DockPanel
         _shelf.Columns = Math.Max(_shelf.Columns, ColumnsFor(Rows.Items.Count, _room()));
         Width = _shelf.Columns * ParameterRows.ColumnWidth + ParameterRows.BarWidth;
         _count.Text = all is null ? "" : Rows.Items.Count == all.Count ? $"{all.Count}" : $"{Rows.Items.Count} of {all.Count}";
-        ToolTip.SetTip(_count, all is null ? null : $"{all.Count} parameters · latency {_shelf.Latency} samples{(_shelf.Live ? " · the live instance" : "")}");
+        ToolTip.SetTip(_count, all is null ? null : $"{all.Count} parameter{(all.Count == 1 ? "" : "s")} · latency {_shelf.Latency} samples");
         _note.Text = all is null ? _shelf.Error ?? "Reading the plug-in's parameters…"
-            : Rows.Items.Count > 0 ? "" : _shelf.Search.Trim().Length > 0 ? "Nothing matches" : "No changed parameters. Turn a knob in the plug-in or search.";
+            : Rows.Items.Count > 0 ? "" : _shelf.Search.Trim().Length > 0 ? "Nothing matches" : "Nothing changed yet. Turn a knob or search.";
         _note.IsVisible = _note.Text.Length > 0;
         Rows.InvalidateVisual();
     }

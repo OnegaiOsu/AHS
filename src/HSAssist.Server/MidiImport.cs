@@ -129,7 +129,7 @@ public static class MidiImport
         try { file = Read(path); }
         catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException)
         {
-            throw new InvalidOperationException($"Could not read it as a MIDI file: {e.Message}", e);
+            throw new InvalidOperationException($"Not a readable MIDI file: {e.Message}", e);
         }
         if (file.Parts.Count == 0) throw new InvalidOperationException("The MIDI file has no notes.");
         var chosen = file.Parts.Select((part, i) => (Part: part, Drums: options.Drums?.Contains(i) ?? part.Drums, In: options.Parts?.Contains(i) ?? true)).Where(x => x.In).ToList();

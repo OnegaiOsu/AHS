@@ -27,7 +27,6 @@ public sealed class ParameterShelf
         public int Columns { get; set; } = 1;
         public List<ParameterInfo>? List { get; internal set; }
         public int Latency { get; internal set; }
-        public bool Live { get; internal set; }
         public string? Error { get; internal set; }
         public bool Loading { get; internal set; }
         internal int Asked;
@@ -110,7 +109,7 @@ public sealed class ParameterShelf
             if (result is not null)
             {
                 shelf.List = result.Parameters;
-                (shelf.Latency, shelf.Live) = (result.LatencySamples, result.Live);
+                shelf.Latency = result.LatencySamples;
                 _byClass[ClassOf(d)] = [.. result.Parameters];
             }
             Changed?.Invoke(lane, d.Id);

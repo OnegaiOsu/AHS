@@ -108,7 +108,7 @@ public static class OsuEndpoints
         var settings = Load(p);
         // Said now: rendering every sound can take minutes.
         if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
-        if (!Directory.Exists(settings.MapsetFolder)) throw new InvalidOperationException($"The mapset is not there any more: {settings.MapsetFolder}");
+        if (!Directory.Exists(settings.MapsetFolder)) throw new InvalidOperationException($"The mapset is missing: {settings.MapsetFolder}");
         if (settings.Difficulties.Count == 0) throw new InvalidOperationException("Tick a difficulty first.");
         plugins.AwaitList(p, cancel);
         plugins.KeepSettings(cancel);     // what open plug-in windows show now
@@ -169,7 +169,7 @@ public static class OsuEndpoints
     {
         ApplyPlan? plan;
         lock (Gate) LastPlans.Remove(p.OutDir, out plan);
-        if (plan is null) throw new InvalidOperationException("Run a dry run first; only what it showed is written.");
+        if (plan is null) throw new InvalidOperationException("Do a dry run first.");
         var written = KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan, progress), edit);
         ExportSize.Written(p, plan.Options.MapsetFolder);
         return written;
@@ -394,12 +394,12 @@ public static class OsuEndpoints
         var groups = TrackGroups.Load(p);
         var all = new List<LanePlaced>();
         if (mutes is { Soloed: true })
-            notes.Add(new("solo-ignored", "A track is soloed: solo is only for listening, so every track that is switched on is exported.", Note: true));
+            notes.Add(new("solo-ignored", "Solo is ignored: every track that is on is exported.", Note: true));
         foreach (var lane in p.Hits.Where(h => !h.Silent).GroupBy(h => h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), StringComparer.OrdinalIgnoreCase))
         {
             if (mutes?.Muted.Contains(lane.Key, StringComparer.OrdinalIgnoreCase) == true)
             {
-                notes.Add(new("lane-muted", $"{TrackNames.Of(p, lane.Key)} is switched off, so its {lane.Count()} hits are not exported.", Note: true));
+                notes.Add(new("lane-muted", $"{TrackNames.Of(p, lane.Key)} is off: {lane.Count()} hit{(lane.Count() == 1 ? "" : "s")} not exported.", Note: true));
                 continue;
             }
             var slot = SlotOf(p, settings, lane.Key);
@@ -544,12 +544,12 @@ public static class OsuEndpoints
             if (played.Count == 0) continue;
             if (track.Muted && !everything || mutes?.Muted.Contains(track.Lane, StringComparer.OrdinalIgnoreCase) == true)
             {
-                notes.Add(new("lane-muted", $"{track.Name} is switched off, so its {played.Count} notes are not exported.", Note: true));
+                notes.Add(new("lane-muted", $"{track.Name} is off: {played.Count} note{(played.Count == 1 ? "" : "s")} not exported.", Note: true));
                 continue;
             }
             if (chain.Instrument is not { Bypass: false } instrument || !LaneChain.Installed(instrument))
             {
-                notes.Add(new("midi-no-instrument", $"{track.Name}: {(chain.Instrument is null ? "no instrument" : $"{chain.Instrument.Name} is off or not installed")}, so its {played.Count} notes are not exported."));
+                notes.Add(new("midi-no-instrument", $"{track.Name}: {(chain.Instrument is null ? "no instrument" : $"{chain.Instrument.Name} is off or not installed")}, {played.Count} note{(played.Count == 1 ? "" : "s")} not exported."));
                 continue;
             }
             var slot = SlotOf(p, settings, track.Lane);
@@ -648,7 +648,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     {
         foreach (var (laneId, chain) in _chains.Lanes)
             foreach (var missing in chain.Missing)
-                notes.Add(new("plugin-missing", $"{TrackNames.Of(p, laneId)}: {missing.Name} is not installed on this computer ({missing.Path}); {(laneId.StartsWith("group:", StringComparison.Ordinal) ? "the group's tracks are" : laneId == Playback.MainTrack.Id ? "every lane is" : "the lane is")} exported without it."));
+                notes.Add(new("plugin-missing", $"{TrackNames.Of(p, laneId)}: exported without {missing.Name}, which is not installed ({missing.Path})."));
     }
 
     /// <summary>

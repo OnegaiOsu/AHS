@@ -139,7 +139,7 @@ public sealed class HostCrashTests : IDisposable
         var few = Record([Plugin("Serum2", "a"), Plugin("Pro-Q 3", "b")]);
         Assert.Equal("A plug-in crashed, most likely Serum2 (a) or Pro-Q 3 (b).", Crash(few).Say(lane => lane));
         var many = Record([.. Enumerable.Range(0, 9).Select(i => Plugin($"p{i}", "a"))]);
-        Assert.Equal("A plug-in crashed: one of the 9 that were loaded.", Crash(many).Say(lane => lane));
+        Assert.Equal("A plug-in crashed, one of 9.", Crash(many).Say(lane => lane));
         Assert.Equal("The plug-in process crashed with no plug-in loaded.", Crash(Record([])).Say(lane => lane));
         Assert.Equal("The plug-in process crashed.", Crash(null).Say(lane => lane));
     }

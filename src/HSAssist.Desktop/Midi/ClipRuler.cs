@@ -122,7 +122,7 @@ public sealed class ClipRuler : SkiaControl
         {
             string over = KindAt(at);
             Cursor = over == "view" ? Move : Ends;
-            _say(over switch { "length" => "Clip end: drag to change its length", "loop" => "Loop end: drag to change the loop", "either" => "Clip end: drag left to shorten the loop, right to lengthen the clip", _ => "" });
+            _say(over switch { "length" => "Drag to change the clip's length", "loop" => "Drag to change the loop's length", "either" => "Drag left: shorter loop. Drag right: longer clip", _ => "" });
             return;
         }
         if (!d.Moved && Math.Abs(at.X - d.Down.X) < 4 && Math.Abs(at.Y - d.Down.Y) < 4) return;
@@ -187,7 +187,7 @@ public sealed class ClipOverview : SkiaControl
         Height = StripHeight;
         Cursor = new Cursor(StandardCursorType.Hand);
         roll.ViewMoved += InvalidateVisual;
-        ToolTip.SetTip(this, "The whole clip (double-click: show it all)");
+        ToolTip.SetTip(this, "Overview (double-click: whole clip)");
     }
 
     /// <summary>The song time and the length the strip covers: the clip, and what the roll shows beside it.</summary>

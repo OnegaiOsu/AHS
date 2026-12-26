@@ -144,7 +144,7 @@ internal static class ChainRenderer
     {
         using var loaded = new LoadedPlugin(device.Path, device.ClassId, rate, block, HostOptions.Offline);
         var (plugin, name) = (loaded.Plugin, loaded.Class.Name);
-        if (plugin.IsInstrument) throw new InvalidOperationException($"{name} is an instrument; a lane's chain takes effects (instruments come with V8).");
+        if (plugin.IsInstrument) throw new InvalidOperationException($"{name} is an instrument. Put it on a MIDI track.");
         if (device.State.Length > 0) loaded.LoadState(device.State);
         using var rendering = Trail.Record.Do(HostStep.Render, loaded.Number);
         foreach (var (id, value) in device.Parameters ?? [])

@@ -40,6 +40,6 @@ public sealed class NamesTests
         d.Press(Key.C);
         Ui.Pump(100);
         Assert.Equal("Only Sample lanes can be armed.", d.Said[^1]);
-        Assert.Contains(d.Seen<TextBlock>(), t => t.Text == "Click: hear it. Samples go on Sample lanes.");
+        Assert.Contains(d.Seen<TextBlock>(), t => t.Text == "Click: hear it");
     });
 }

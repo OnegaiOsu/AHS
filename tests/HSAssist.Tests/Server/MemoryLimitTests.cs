@@ -27,7 +27,7 @@ public sealed class MemoryLimitTests
             await Assert.ThrowsAnyAsync<Exception>(() => host.CallAsync("allocate", new { megabytes = tooMuch ? 1000 : 100 }, TimeSpan.FromSeconds(20)));
             var said = await crashed.Task.WaitAsync(TimeSpan.FromSeconds(20));
             Assert.Equal(tooMuch ? 512L << 20 : 0, said.MemoryLimit);
-            if (tooMuch) Assert.StartsWith("The plug-ins used all the memory AHS lets them have (0.5 GB) and were ended.", said.Say(x => x));
+            if (tooMuch) Assert.StartsWith("The plug-ins went over their memory limit (0.5 GB) and were ended.", said.Say(x => x));
             else Assert.DoesNotContain("memory", said.Say(x => x));
         }
         finally { MemoryLimit.Instead = null; }

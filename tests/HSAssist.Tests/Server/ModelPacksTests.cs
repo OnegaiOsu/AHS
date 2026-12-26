@@ -66,7 +66,7 @@ public sealed class ModelPacksTests : IDisposable
         Assert.Contains("Kit-split pack", kit);
         Assert.Contains("Settings > Components", kit);
         string shipped = state.MissingModelMessage(new ModelMissingException(ModelCatalog.HtDemucsDrums, "x"));
-        Assert.Contains("Reinstalling", shipped);
+        Assert.Contains("Reinstall AHS", shipped);
         Assert.DoesNotContain("FileNotFound", kit + shipped);
     }
 
@@ -80,7 +80,7 @@ public sealed class ModelPacksTests : IDisposable
         for (int i = 0; i < 400 && !job.Finished; i++) Thread.Sleep(25);
         Assert.True(job.Finished);
         Assert.NotNull(job.Error);
-        Assert.Contains("Reinstalling AHS", job.Error);
+        Assert.Contains("Reinstall AHS", job.Error);
         Assert.DoesNotContain(".onnx", job.Error);
     }
 }

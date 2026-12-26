@@ -300,7 +300,7 @@ public static class TimingUpdate
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or ArgumentException)
         {
-            throw new InvalidOperationException($"The timing was not changed: the project could not be backed up first ({e.Message.TrimEnd('.')}).", e);
+            throw new InvalidOperationException($"Timing not changed: the backup failed ({e.Message.TrimEnd('.')}).", e);
         }
     }
 

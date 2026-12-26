@@ -152,7 +152,7 @@ public sealed class PlacedHitsTests : IDisposable
         SameEverywhere(p);
         Assert.Equal((7, 3, 1), (p.Carried!.Pulled, p.Carried.Fine, p.Carried.Joined));
         Assert.Equal(28, p.Carried.LargestFineMs, 0.3);
-        Assert.Contains("3 hits were drawn on a finer grid line", p.Carried.Note);
+        Assert.Contains("3 hits play up to ", p.Carried.Note);
 
         // Once only: opened again nothing is carried, and an edit moves nothing else.
         var again = Open();

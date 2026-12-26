@@ -19,7 +19,7 @@ public sealed class InstalledPluginsTests
         desk.PutChain("kick", new LaneChain([new ChainDevice("d1", file, "a class of its own", "Strange Eq", "", S0)]));
         desk.Said.Clear();
         desk.Reopen();
-        Ui.Until(() => desk.Said.Any(s => s.Contains("not installed: Strange Eq")), "the message about it");
+        Ui.Until(() => desk.Said.Any(s => s.Contains("Not installed: Strange Eq")), "the message about it");
         Ui.Until(() => desk.HostLog().Any(l => l.StartsWith("load", StringComparison.Ordinal)), "the arrangement");
         Ui.Pump(300);
         Assert.All(desk.HostLog(), l => Assert.DoesNotContain("kick/", l));
@@ -46,7 +46,7 @@ public sealed class InstalledPluginsTests
         desk.PutChain("kick", new LaneChain([new ChainDevice("d1", file, "00", "Eq", "", S0)]));
         desk.Said.Clear();
         desk.Reopen();
-        Ui.Until(() => desk.Said.Contains("This project's plug-ins were found."), "the scan");
+        Ui.Until(() => desk.Said.Contains("All plug-ins found."), "the scan");
         Ui.Until(() => Loaded(desk).Contains($"kick/d1={S0}"), "the plug-in in playback");
     });
 

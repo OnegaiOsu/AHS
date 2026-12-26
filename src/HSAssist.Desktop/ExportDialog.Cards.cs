@@ -147,7 +147,7 @@ public sealed partial class ExportDialog
             Grid.SetColumn(times, 2);
             rows.Add(new Grid { ColumnDefinitions = new("150,108,*"), Children = { name, count, times } });
         }
-        return rows.Count == 0 ? null : Card("Clicks without a sound of yours", "A time shows it in the timeline", [.. rows]);
+        return rows.Count == 0 ? null : Card("Clicks without your sounds", "Click a time to see it", [.. rows]);
     }
 
     /// <summary>A moment as the osu! editor writes it: "01:23:456".</summary>
@@ -170,7 +170,7 @@ public sealed partial class ExportDialog
             show.Click += (_, _) => Shell.Reveal(folder);
             backupRows.Add(Row(show, new TextBlock
             {
-                Text = $"The backup {Path.GetFileName(folder)} can't be restored: its list is damaged or missing. While it is there, AHS cleans up no old samples and no older backups. Move the folder elsewhere if you don't need it.",
+                Text = $"{Path.GetFileName(folder)} can't be restored: its list is damaged. Move it away, or AHS cleans up no old sounds and backups.",
                 Foreground = Look.FlagBrush, FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap,
             }));
         }

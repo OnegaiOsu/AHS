@@ -165,7 +165,7 @@ public static class MidiTracks
         try { notes = Read(path); }
         catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException)
         {
-            throw new InvalidOperationException($"Could not read it as a MIDI file: {e.Message}", e);
+            throw new InvalidOperationException($"Not a readable MIDI file: {e.Message}", e);
         }
         if (notes.Count == 0) throw new InvalidOperationException("The MIDI file has no notes.");
         at = Math.Max(0, at);

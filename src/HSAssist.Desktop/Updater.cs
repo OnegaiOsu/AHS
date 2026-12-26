@@ -96,7 +96,7 @@ public sealed class Updater(Studio? studio)
         }
         catch (PackDownloadException e) { Set(Step.Available, e.Message); return; }
         catch (ModelsChangedException e) { Set(Step.Idle, e.Message); return; }          // the next look finds the whole installer
-        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { Set(Step.Ready, "Not installed: permission was not given."); return; }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { Set(Step.Ready, "Not installed: permission denied."); return; }
         catch (Exception e) when (e is Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException) { Set(Step.Ready, e.Message); return; }
         (Avalonia.Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime)?.Shutdown();
     }
@@ -104,7 +104,7 @@ public sealed class Updater(Studio? studio)
     /// <summary>Why AHS can't be replaced right now, or null.</summary>
     private string? Blocked()
     {
-        if (studio?.State.Paths.IsDevelopment == true) return "This copy runs from the source folder. Install from the release page instead.";
+        if (studio?.State.Paths.IsDevelopment == true) return "This copy runs from source. Update from the release page.";
         if (studio?.Job is { } job) return $"{job.What} is still running.";
         if (studio?.State.Job is { Finished: false }) return "A song is still being processed.";
         return OtherWindows() ? "Close the other AHS window first." : null;
@@ -124,7 +124,7 @@ public sealed class Updater(Studio? studio)
         return false;
     }
 
-    private sealed class ModelsChangedException() : Exception("AHS's models are not what they were when the update was found. Check again.");
+    private sealed class ModelsChangedException() : Exception("AHS's models changed since the check. Check again.");
 
     /// <summary>Checks the installer once more (it may have waited a while), a small one against the models that are here, and starts it.</summary>
     internal static void Launch(AppUpdate update)
@@ -134,7 +134,7 @@ public sealed class Updater(Studio? studio)
         // Held open so it can't be exchanged between the check and the start.
         using var hold = new FileStream(setup, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (hold.Length != update.Size || Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(hold)).ToLowerInvariant() != update.Sha256)
-            throw new PackDownloadException("The downloaded installer has changed. Download it again.");
+            throw new PackDownloadException("The installer changed. Download it again.");
         Process.Start(new ProcessStartInfo(setup, UpdateFolder.SetupArguments(Environment.ProcessId)) { UseShellExecute = true })?.Dispose();
     }
 

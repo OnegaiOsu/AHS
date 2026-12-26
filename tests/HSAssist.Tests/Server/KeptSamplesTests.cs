@@ -130,7 +130,7 @@ public sealed class KeptSamplesTests : IDisposable
         OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { MapsetFolder = Mapset, Difficulties = ["A - T (c) [Hard].osu"] });
         Directory.Move(Mapset, Mapset + " away");
         Assert.Equal(["A - T (c) [Hard].osu"], OsuEndpoints.SettingsOf(p).Difficulties);
-        Assert.StartsWith("The mapset is not there any more", Says());
+        Assert.StartsWith("The mapset is missing", Says());
         Directory.Move(Mapset + " away", Mapset);
         OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { MapsetFolder = null });
         Assert.Equal("Pick a mapset first.", Says());

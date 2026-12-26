@@ -95,7 +95,7 @@ public sealed class TimingFollower
     private void Take(TimingMap next)
     {
         if (_studio.Project is not { } p) return;
-        if (_studio.IsRecording) { _studio.Say("Stop recording first, then update the timing.", info: true); return; }
+        if (_studio.IsRecording) { _studio.Say("Stop recording first.", info: true); return; }
         var before = p.Timing;
         var loop = _editing.Loop;
         bool on = _editing.LoopOn;
@@ -128,8 +128,8 @@ public sealed class TimingFollower
 
     private static string Said(TimingPlan plan)
     {
-        string text = plan.Moves ? $"Timing updated: {plan.Moving}, by {plan.LargestMs:0.#} ms at most." : "Timing updated: nothing had to move.";
-        if (plan.LoopsToCheck.Count > 0) text += $" Check the looped MIDI clip{(plan.LoopsToCheck.Count == 1 ? "" : "s")} ({string.Join(", ", plan.LoopsToCheck)}): the tempo changes inside.";
+        string text = plan.Moves ? $"Timing updated: {plan.Moving}, by up to {plan.LargestMs:0.#} ms." : "Timing updated. Nothing moved.";
+        if (plan.LoopsToCheck.Count > 0) text += $" Check the looped clip{(plan.LoopsToCheck.Count == 1 ? "" : "s")}: {string.Join(", ", plan.LoopsToCheck)}.";
         if (plan.Unfrozen.Count > 0) text += $" No longer frozen: {string.Join(", ", plan.Unfrozen)}.";
         return text;
     }

@@ -25,8 +25,7 @@ public sealed class ProjectFormatTests : IDisposable
     {
         var newer = new RefineFile { FormatVersion = ProjectFormat.Current + 1 };
         var e = Assert.Throws<ProjectFormat.NewerFormatException>(() => ProjectFormat.Prepare(_folder, newer));
-        Assert.Contains("newer AHS", e.Message);
-        Assert.Contains($"{ProjectFormat.Current + 1}", e.Message);
+        Assert.Equal("Saved by a newer AHS. Update AHS to open it.", e.Message);
         Assert.False(Directory.Exists(Path.Combine(_folder, ProjectFormat.BackupsFolder)));       // nothing was touched
     }
 
@@ -66,10 +65,13 @@ public sealed class ProjectFormatTests : IDisposable
         string sample = Path.Combine(_folder, "there.wav");
         File.WriteAllBytes(sample, [0]);
         var refine = new RefineFile { LaneSamples = new() { ["kick"] = [sample, @"Z:\gone\kick.wav"], ["snare"] = [@"Z:\gone\snare.wav"] } };
-        Assert.Contains("2 of this project's 3 sample file(s)", ProjectFormat.MissingSamples(refine));
+        Assert.Contains("2 of 3 samples are missing", ProjectFormat.MissingSamples(refine));
+        refine.LaneSamples.Remove("kick");
+        Assert.Equal(@"A sample is missing: Z:\gone\snare.wav. Its lane is silent until you pick another.", ProjectFormat.MissingSamples(refine));
         Assert.Null(ProjectFormat.MissingSamples(new RefineFile()));
-        HSAssist.Plugins.ChainDevice Gone(string id) => new(id, $@"Z:\gone\{id}.vst3", id, "Pro-L 2", "FabFilter", "");
-        Assert.StartsWith("2 plug-in(s) this project uses are not installed: Pro-L 2.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b")]));
+        HSAssist.Plugins.ChainDevice Gone(string id, string name = "Pro-L 2") => new(id, $@"Z:\gone\{id}.vst3", id, name, "FabFilter", "");
+        Assert.Equal("Not installed: Pro-L 2. Its devices are skipped.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b")]));
+        Assert.Equal("Not installed: Pro-L 2, Pro-Q 3. Their devices are skipped.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b", "Pro-Q 3")]));
         Assert.Null(ProjectFormat.MissingPlugins([]));
     }
 }

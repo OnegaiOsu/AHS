@@ -55,7 +55,7 @@ public class App : Avalonia.Application
             {
                 Caught++;
                 NoteCrash($"{e.Exception}");
-                studio.Say($"Something went wrong ({e.Exception.GetType().Name}: {e.Exception.Message}); written to {CrashLog}.", reveal: CrashLog);
+                studio.Say($"Something went wrong: {e.Exception.Message.TrimEnd('.')} (details in {CrashLog})", reveal: CrashLog);
                 e.Handled = true;
             };
             var window = new MainWindow(studio);

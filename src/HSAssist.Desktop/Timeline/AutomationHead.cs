@@ -173,7 +173,7 @@ public sealed class AutomationHead : Panel
         if (_target.AutomatedOnly) return AutomationMenu.Automated(File, Chain, _lane).Count == 0 ? "Nothing automated yet" : null;
         if (Plugin() is not { } plugin) return null;
         var shelf = _studio.Parameters.Of(_lane, plugin.Id);
-        if (shelf.List is not null) return Controls(every: false).Count == 0 ? "No changed parameters. Turn a knob in the plug-in or search." : null;
+        if (shelf.List is not null) return Controls(every: false).Count == 0 ? "Nothing changed yet. Turn a knob or search." : null;
         return shelf.Error ?? "Reading the plug-in's controls…";
     }
 
@@ -213,7 +213,7 @@ public sealed class AutomationHead : Panel
             var (max, by) = native is { Switch: true } ? (1, 1) : AutomationMenu.StepRange(mixer, device);
             double Rounded(double v) => Math.Round(Math.Round(v / by) * by, 4);
             var box = new DragBox(step, 0, Math.Max(max, step), device ? AutomationFile.DefaultDeviceStep : AutomationFile.Range(mixer).Step, max / 100,
-                                  v => StepLabel(AutomationMenu.StepText(mixer, native, device, Rounded(v))), DragBox.PanFill, "Step: values are rounded to it (drag; double-click: default)") { Height = Chooser.FaceHeight, Width = double.NaN, Words = true };
+                                  v => StepLabel(AutomationMenu.StepText(mixer, native, device, Rounded(v))), DragBox.PanFill, "Rounds values to this step (double-click: default)") { Height = Chooser.FaceHeight, Width = double.NaN, Words = true };
             box.Committed += v => _track.SetStep(Rounded(v));
             if (_step is not null) Children.Remove(_step);
             _step = box;

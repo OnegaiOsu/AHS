@@ -89,10 +89,10 @@ public sealed class OpenScreen : Border
         stems.IsCheckedChanged += (_, _) => (AppSettings.Load() with { SeparateStems = stems.IsChecked == true }).Save();
         buttons.Children.Add(stems);
         var rename = new Button { Content = "Rename…" };
-        ToolTip.SetTip(rename, "Rename the selected project (F2)");
+        ToolTip.SetTip(rename, "Rename (F2)");
         rename.Click += (_, _) => { if (Picked() is { } p) _ = Rename(p); };
         var delete = new Button { Content = "Delete…" };
-        ToolTip.SetTip(delete, "Move the selected project to the Recycle Bin (Delete)");
+        ToolTip.SetTip(delete, "Move to the Recycle Bin (Delete)");
         delete.Click += (_, _) => { if (Picked() is { } p) _ = Delete(p); };
         var foot = new DockPanel();
         if (projects.Count > 0)
@@ -160,7 +160,7 @@ public sealed class OpenScreen : Border
             if (TopLevel.GetTopLevel(this) is not Window owner) return;
             if (p.Trouble.Backup is { } backup)
             {
-                if (!await Confirm.Ask(owner, $"Open the backup from {When(backup)}?", $"{p.Trouble.Why} \"{p.Name}\" goes back to how it was then: what you did after that is not in it. The files it has now are kept in its backups folder.", "Open the backup")) return;
+                if (!await Confirm.Ask(owner, $"Open the backup from {When(backup)}?", $"{p.Trouble.Why} \"{p.Name}\" loses what you did after that. Its files of today stay in its backups folder.", "Open the backup")) return;
                 if (!await Mend(p, () => ProjectRepair.Restore(p.Folder, backup))) return;
             }
             if (p.Trouble.NeedsSong)
@@ -168,7 +168,7 @@ public sealed class OpenScreen : Border
                 if (await AskForSong(owner, p) is not { } song) return;
                 bool same = true;
                 if (!await Mend(p, () => same = ProjectRepair.IsItsSong(p.Folder, song))) return;
-                if (!same && !await Confirm.Ask(owner, "Use this file?", $"{Path.GetFileName(song)} is not the very file \"{p.Name}\" was made with. Another recording, or one with silence at its start, does not fit the hits: they stay where they are.", "Use it")) return;
+                if (!same && !await Confirm.Ask(owner, "Use this file?", $"{Path.GetFileName(song)} is not the file \"{p.Name}\" was made with. If it starts at another moment, the hits won't fit.", "Use it")) return;
                 if (!await Mend(p, () => ProjectRepair.UseSong(p.Folder, song))) return;
             }
         }
@@ -207,7 +207,7 @@ public sealed class OpenScreen : Border
     {
         if (_busy || TopLevel.GetTopLevel(this) is not Window owner) return;
         bool open = _studio.State.IsOpen(p.Folder);
-        if (!await Confirm.Ask(owner, $"Delete \"{p.Name}\"?", $"Its folder, with the project's own copy of the song, moves to the Recycle Bin: you can restore it from there.{(open ? " The project is open now and is closed first." : "")} Your osu! map stays as it is.", "Delete")) return;
+        if (!await Confirm.Ask(owner, $"Delete \"{p.Name}\"?", $"Its folder and its copy of the song go to the Recycle Bin.{(open ? " The project closes first." : "")} Your osu! map stays.", "Delete")) return;
         if (await Change(p, null) is null) return;
         Build(null);
         _studio.Say($"{p.Name} is in the Recycle Bin.", info: true);

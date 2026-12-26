@@ -174,7 +174,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                     if ((DateTime.UtcNow - started < BusyLimit || Loading) && op != Ops.LiveState && await AliveAsync(generation).ConfigureAwait(false)) continue;
                     if (_run is { Crashing: false } late && Generation == generation) late.NoAnswer = $"{op} went unanswered for {(DateTime.UtcNow - started).TotalSeconds:0} s";
                     Kill();
-                    throw new PluginHostCrashedException($"The plug-in host did not answer {op} within {(DateTime.UtcNow - started).TotalSeconds:0} s, so it was stopped.");
+                    throw new PluginHostCrashedException($"A plug-in did not answer for {(DateTime.UtcNow - started).TotalSeconds:0} s and was stopped.");
                 }
             }
         }
@@ -188,11 +188,11 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     public async Task<T> CallAsync<T>(string op, object? args, TimeSpan timeout, CancellationToken cancel = default)
     {
         var node = await CallAsync(op, args, timeout, cancel).ConfigureAwait(false);
-        return node.Deserialize<T>(Protocol.Json) ?? throw new PluginHostException($"The plug-in host's answer to {op} was empty.");
+        return node.Deserialize<T>(Protocol.Json) ?? throw new PluginHostException("A plug-in gave no answer.");
     }
 
     private PluginHostCrashedException Crashed(string op, Exception? inner) => _run?.StoppedByUser is { } stopped ? new(stopped, inner) { ByUser = true } :
-        new($"The plug-in host stopped during {op}.{ExitInfo()}{(_run?.NoAnswer is { } why ? $" (stopped by the app: {why})" : "")}", inner);
+        new($"The plug-ins stopped.{ExitInfo()}", inner);
 
     /// <summary>
     /// Whether the host that got a request (its <paramref name="generation"/>) still answers. Never starts a new
@@ -221,7 +221,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             Kill();
             // It is gone before its reader saw it: said here, so nobody takes the next host's windows for lost.
             if (_run is { } before) Gone(before);
-            if (!File.Exists(HostExe)) throw new FileNotFoundException("The plug-in host is missing; build src\\HSAssist.Server again.", HostExe);
+            if (!File.Exists(HostExe)) throw new FileNotFoundException("A file of AHS is missing. Install AHS again.", HostExe);
             string name = $"{Named}{Environment.ProcessId}-{Guid.NewGuid():N}";
             var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             var start = new ProcessStartInfo(HostExe)
@@ -241,7 +241,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                 start.ArgumentList.Add("--record");
                 start.ArgumentList.Add(record = Path.Combine(records, $"{name}{HostRecord.Extension}"));
             }
-            var process = Process.Start(start) ?? throw new PluginHostCrashedException("The plug-in host did not start.");
+            var process = Process.Start(start) ?? throw new PluginHostCrashedException("The plug-ins could not be started.");
             var run = new Run(process, record);
             process.ErrorDataReceived += (_, e) => { if (e.Data is not null) run.Wrote(e.Data); };
             process.BeginErrorReadLine();
@@ -262,7 +262,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                     Kill();
                     Gone(run);
                     if (given) throw;
-                    throw new PluginHostCrashedException("The plug-in host did not connect within 15 s.");
+                    throw new PluginHostCrashedException("The plug-ins could not be started.");
                 }
             }
             var utf8 = new UTF8Encoding(false);
@@ -272,11 +272,11 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             _ = Task.Run(() => ReadLoop(reader, run));
             // Both sides must speak the same protocol, before any other caller's request goes out (they wait on _start).
             var node = await CallAsync(Ops.Hello, null, TimeSpan.FromSeconds(15), cancel, stopWhenLate: false, autoStart: false).ConfigureAwait(false);
-            var hello = node.Deserialize<HelloResult>(Protocol.Json) ?? throw new PluginHostCrashedException("The plug-in host's answer to hello was empty.");
+            var hello = node.Deserialize<HelloResult>(Protocol.Json) ?? throw new PluginHostCrashedException("The plug-ins could not be started.");
             if (hello.Version != Protocol.Version)
             {
                 Kill();
-                throw new PluginHostCrashedException($"The plug-in host speaks protocol {hello.Version}, the app {Protocol.Version}; build them together.");
+                throw new PluginHostCrashedException("AHS's files don't match. Install AHS again.");
             }
             _ready = true;
         }
@@ -284,7 +284,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         {
             if (_run is { } silent) silent.NoAnswer = "it did not answer hello within 15 s";
             Kill();
-            throw new PluginHostCrashedException("The plug-in host did not answer hello within 15 s.");
+            throw new PluginHostCrashedException("The plug-ins could not be started.");
         }
         finally
         {
@@ -319,7 +319,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                     int id = (int?)message["id"] ?? 0;
                     if (!_pending.TryGetValue(id, out var waiting)) continue;     // a call that timed out earlier
                     if ((bool?)message["ok"] == true) waiting.TrySetResult(message["result"]);
-                    else waiting.TrySetException(new PluginHostException((string?)message["error"] ?? "The plug-in host failed."));
+                    else waiting.TrySetException(new PluginHostException((string?)message["error"] ?? "A plug-in failed."));
                 }
                 catch (Exception e) when (e is InvalidOperationException or FormatException) { /* a malformed answer: skipped */ }
             }

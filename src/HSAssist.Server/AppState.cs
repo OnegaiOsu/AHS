@@ -123,8 +123,8 @@ public sealed class AppState
     {
         var pack = Packs.Packs.FirstOrDefault(p => p.Files.Any(f => f.Path.StartsWith(e.ModelId + "/", StringComparison.OrdinalIgnoreCase)));
         return pack is null
-            ? $"A model file AHS needs ({e.ModelId}) is missing, so the song cannot be separated. Reinstalling AHS restores it."
-            : $"The {pack.Title} is not installed, so the song cannot be separated. Download it in Settings > Components.";
+            ? $"A model ({e.ModelId}) is missing. Reinstall AHS to restore it."
+            : $"{pack.Title} is not installed. Get it in Settings > Components.";
     }
 
     private static readonly string[] SongExtensions = [".flac", ".mp3", ".wav", ".ogg", ".m4a", ".aac"];
@@ -168,7 +168,7 @@ public sealed class AppState
         string file = Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName);
         if (!File.Exists(file)) throw new FileNotFoundException("No project in that folder.", file);
         var (parsed, song, trouble) = ProjectRepair.Look(folder);
-        if (trouble is not null) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" cannot be opened. {trouble.Why}");
+        if (trouble is not null) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" can't be opened. {trouble.Why}");
         ProjectFormat.RequireReadable(parsed!);
         return StartOpen(song!, folder);
     }
@@ -285,7 +285,7 @@ public sealed class AppState
     public OpenJob StartOpen(string audioPath, string? projectFolder = null)
     {
         if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
-        if (!File.Exists(audioPath)) throw new FileNotFoundException($"The song file is missing: {audioPath}. Put it back there, or copy it into the project folder as {Path.GetFileName(audioPath)}.", audioPath);
+        if (!File.Exists(audioPath)) throw new FileNotFoundException($"Song missing: {audioPath}. Put it back, or into the project folder as {Path.GetFileName(audioPath)}.", audioPath);
         var job = new OpenJob(audioPath);
         Job = job;
         string folder = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(audioPath))) ?? "song";

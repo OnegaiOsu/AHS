@@ -112,11 +112,11 @@ public sealed class PianoRollView : DockPanel
         DockPanel.SetDock(play, Dock.Right);
         var top = new DockPanel { HorizontalSpacing = 4, Children = { play, name } };
         double beat = 1.0 / p.Grid.BeatsPerBar;
-        NumberField Length(string label, double value, string tip) => new(label, value, beat, 1024, 1, beat, InBars, $"{tip} (drag, wheel or type; Shift: a beat)") { Plain = v => Math.Round(v, 2).ToString("0.##", CultureInfo.InvariantCulture) };
+        NumberField Length(string label, double value, string tip) => new(label, value, beat, 1024, 1, beat, InBars, $"{tip} (Shift: a beat)") { Plain = v => Math.Round(v, 2).ToString("0.##", CultureInfo.InvariantCulture) };
         double Whole(MidiClip x) => BarsOf(p.Grid, x.Start, x.Length);
         var length = Length("Clip length", Whole(clip), "Length in bars");
         var loopOn = new ToggleButton { Content = "Loop", IsChecked = clip.Loop > 0, Height = Line, MinHeight = 0, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(loopOn, "Repeat the clip's first bars over its length");
+        ToolTip.SetTip(loopOn, "Loop the clip's first bars");
         var loop = Length("Loop length", clip.Loop > 0 ? BarsOf(p.Grid, clip.Start, clip.Loop) : Whole(clip), "Loop length in bars");
         void SetLength(double bars, bool done) => roll.ChangeClip(was => was with { Length = SecondsOf(p.Grid, was.Start, bars) }, done);
         void SetLoop(double bars, bool done) => roll.ChangeClip(was => was with { Loop = Math.Min(was.Length, SecondsOf(p.Grid, was.Start, bars)) }, done);
@@ -128,7 +128,7 @@ public sealed class PianoRollView : DockPanel
 
         // ---- Notes ----
         var count = new TextBlock { FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center };
-        var velocity = new NumberField("Velocity", 100, 1, 127, 1, 1, v => $"{Math.Round(v)}", "Velocity of the selected notes, or with none selected of the next note (drag, wheel or type)") { Bar = true };
+        var velocity = new NumberField("Velocity", 100, 1, 127, 1, 1, v => $"{Math.Round(v)}", "Velocity of the selected notes, or of the next one") { Bar = true };
         double? from = null;
         void SetVelocity(double v, bool done)
         {
@@ -143,24 +143,24 @@ public sealed class PianoRollView : DockPanel
         var pitch = new Control[] { Small("−12", "Down an octave (Shift+Down)", () => roll.Transpose(-12)), Small("−1", "Down a semitone (Down)", () => roll.Transpose(-1)),
                                     Small("+1", "Up a semitone (Up)", () => roll.Transpose(1)), Small("+12", "Up an octave (Shift+Up)", () => roll.Transpose(12)) };
         foreach (var b in pitch) ((Button)b).Padding = default;       // four of them share the line
-        var quantise = Small("Quantise", "Start the notes on the grid (Ctrl+U): the selected ones, or all", roll.Quantise);
-        var legato = Small("Legato", "Hold each note until the next: the selected ones, or all", roll.Legato);
+        var quantise = Small("Quantise", "Snap note starts to the grid (Ctrl+U)", roll.Quantise);
+        var legato = Small("Legato", "Hold each note until the next", roll.Legato);
 
         // ---- Key and chords ----
         var root = Picker("Key", Scales.Roots, () => Scales.Of(editing.Key) is { } k ? Scales.Roots[k.Root] : null);
         var scale = Picker("Scale", Scales.Names, () => Scales.Of(editing.Key) is null ? Scales.None : editing.Key![(editing.Key!.IndexOf(' ') + 1)..]);
         var chord = Picker("Chord", Chords.Names, () => PianoRoll.Chord);
         var inversion = Picker("Inversion", Chords.Inversions, () => Chords.Inversions[Math.Clamp(PianoRoll.Inversion, 0, Chords.Inversions.Length - 1)]);
-        var make = Small("Make chords", "Turn each selected note into this chord", roll.MakeChords);
+        var make = Small("Make chords", "Turn the selected notes into chords", roll.MakeChords);
         void ShowKey()
         {
             bool keyed = Scales.Of(editing.Key) is not null;
-            root.Show(keyed ? Scales.Roots[Scales.Of(editing.Key)!.Value.Root] : "C", faint: !keyed, tip: "The key's root: its rows are tinted, the rows outside the key darkened");
+            root.Show(keyed ? Scales.Roots[Scales.Of(editing.Key)!.Value.Root] : "C", faint: !keyed, tip: "Root of the key");
             scale.Show(keyed ? editing.Key![(editing.Key!.IndexOf(' ') + 1)..] : Scales.None, faint: !keyed, tip: "The key's scale");
             bool chords = PianoRoll.Chord != Chords.Single;
             chord.Show(chords ? PianoRoll.Chord : "Single", tip: "What drawing a note places");
             inversion.IsEnabled = Chords.Size(PianoRoll.Chord) > 1;
-            inversion.Show(Chords.Inversions[Math.Clamp(PianoRoll.Inversion, 0, Chords.Inversions.Length - 1)], faint: !inversion.IsEnabled, tip: "Which of the chord's notes is lowest");
+            inversion.Show(Chords.Inversions[Math.Clamp(PianoRoll.Inversion, 0, Chords.Inversions.Length - 1)], faint: !inversion.IsEnabled, tip: "Lowest note of the chord");
             make.IsEnabled = chords && roll.SelectedCount > 0;
         }
         void SetKey(string newRoot, string newScale)
@@ -232,9 +232,9 @@ public sealed class PianoRollView : DockPanel
         notes.ScrollChanged += (_, _) => { if (placed) roll.Remember(); };
 
         // ---- The tools ----
-        var draw = Switch("draw", "Draw notes with a click (B)", editing.DrawMode);
+        var draw = Switch("draw", "Draw mode (B)", editing.DrawMode);
         draw.Click += (_, _) => editing.DrawMode = draw.IsChecked == true;
-        var fold = Switch("fold", "Fold: only the pitches this clip uses", roll.Fold);
+        var fold = Switch("fold", "Show only the pitches in use", roll.Fold);
         fold.Click += (_, _) => roll.Fold = fold.IsChecked == true;
         var hear = Switch("hear", "Hear notes as you edit them", PianoRoll.Hearing);
         hear.Click += (_, _) => PianoRoll.Hearing = hear.IsChecked == true;

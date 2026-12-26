@@ -470,7 +470,7 @@ public sealed class PianoRoll : SkiaControl
     {
         if (Edited is not { } c) return;
         int moved = Change(n => Math.Abs(OnGridLine(c.Start + n.Time) - c.Start - n.Time) > 0.0005 ? n with { Time = Math.Max(0, OnGridLine(c.Start + n.Time) - c.Start) } : n);
-        _studio.Say($"Quantised: {moved} note{(moved == 1 ? "" : "s")} moved onto the grid.", info: true);
+        _studio.Say($"Quantised {moved} note{(moved == 1 ? "" : "s")}.", info: true);
     }
 
     /// <summary>Legato: each note held until the next one starts (the last until the clip, or its loop, ends).</summary>

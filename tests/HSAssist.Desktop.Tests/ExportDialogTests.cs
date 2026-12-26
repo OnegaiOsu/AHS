@@ -131,7 +131,7 @@ public sealed class ExportDialogTests
         Assert.Equal(1, OsuEndpoints.SettingsOf(d.Project).Limits["hat"]);
         Ui.Until(() => Figure(h).StartsWith("About ", StringComparison.Ordinal), "the size with the limit");
         double about = Megabytes(Figure(h));
-        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "Out of date: something changed since this dry run");
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "Out of date. Run it again");
         Assert.StartsWith("Up to 1 s (−", Row(h, "Closed hat").Length.SelectedItem as string);
         Picture(h, "export 4 limit");
 
@@ -268,7 +268,7 @@ public sealed class ExportDialogTests
         string newest = MapsetApply.Backups(OsuEndpoints.WorkFolder(d.Project))[0].Folder;
         foreach (string file in Directory.GetFiles(Path.Combine(newest, "files"))) File.Delete(file);
         h.Click(Button(h, "Restore the mapset"), 10, 10);
-        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text?.StartsWith("Not restored: The backup has no copy of ", StringComparison.Ordinal) == true), "why not");
+        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text?.StartsWith("Not restored: The backup lacks ", StringComparison.Ordinal) == true), "why not");
         h.Window.Close();
         Assert.False(h.Window.IsVisible);
     });
@@ -321,7 +321,7 @@ public sealed class ExportDialogTests
         HSAssist.Core.Audio.AudioFile.WriteWav(sample, sound);
         HSAssist.Core.Audio.AudioFile.WriteWav(other, sound);
         var h = Open(d);
-        CheckBox Under() => h.Seen<CheckBox>().Single(c => (c.Content as string)?.StartsWith("Also quietly", StringComparison.Ordinal) == true);
+        CheckBox Under() => h.Seen<CheckBox>().Single(c => (c.Content as string)?.StartsWith("Also under", StringComparison.Ordinal) == true);
         Button Named(string name) => h.Seen<Button>().Single(b => b.Content is TextBlock t && t.Text == name);
         void Press(Control on) { on.BringIntoView(); Ui.Pump(50); h.Click(on, 14, on.Bounds.Height / 2); Ui.Pump(50); }
         Assert.False(Under().IsEnabled);
@@ -353,7 +353,7 @@ public sealed class ExportDialogTests
         Assert.Equal(new(other, 0.35, true), Now());
         File.Delete(other);
         Press(Under());
-        Assert.Single(h.Seen<TextBlock>().Where(t => t.Text == "not there any more: the skin's plays"));
+        Assert.Single(h.Seen<TextBlock>().Where(t => t.Text == "Missing: the skin's plays"));
         Picture(h, "export 10 default hitnormal gone");
         Press(h.Seen<Button>().Single(b => b.Content as string == "Remove"));
         Assert.Equal(new(null, 0.35), Now());
@@ -407,7 +407,7 @@ public sealed class ExportDialogTests
         var h = Open(d);
         Assert.Equal("", Said(h));
         Mono(h);
-        Assert.Equal("Mono centres files that are panned or wide: a dry run shows how many.", Said(h));
+        Assert.Equal("Mono centres panned and wide files. A dry run counts them.", Said(h));
         Mono(h);
         Assert.Equal("", Said(h));
         h.Window.Close();
@@ -478,7 +478,7 @@ public sealed class ExportDialogTests
         var h = Open(d);
         DryRun(h);
         Picture(h, "export limited");
-        Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.StartsWith("1 file is limited, by 5.4 dB.", StringComparison.Ordinal) == true);
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.StartsWith("1 file limited, by 5.4 dB.", StringComparison.Ordinal) == true);
         Assert.Contains(h.Seen<Button>(), b => b.Content as string == "Kick  ·  5.4 dB");
         Assert.DoesNotContain(h.Seen<Button>(), b => (b.Content as string)?.StartsWith("Closed hat  ·", StringComparison.Ordinal) == true);
         h.Click(Button(h, "Snare  ·"), 10, 5);
@@ -551,7 +551,7 @@ public sealed class ExportDialogTests
         using var d = new Desk();
         var h = Waiting(d);
         h.Click(Button(h, "Cancel"), 10, 10);
-        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Dry run cancelled. Nothing was changed."), "the end of it", 8);
+        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Dry run cancelled."), "the end of it", 8);
         Assert.False(Waits(h));
         Assert.Null(d.Studio.Job);
         PlaybackWorks(d);
