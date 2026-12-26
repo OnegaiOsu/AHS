@@ -30,6 +30,7 @@ public sealed class BuiltInEffect
     /// <summary>All of them, in the order the browser lists them.</summary>
     public static IReadOnlyList<BuiltInEffect> All { get; } =
     [
+        new("native:eq", "EQ", "low cut, low, mid, high", Equalizer.Controls, (kind, rate, x) => new Equalizer(kind, rate, x)),
         new("native:reverb", "Short reverb", "size, decay, damping", Reverb.Controls, (kind, rate, x) => new Reverb(kind, rate, x), widens: true, Reverb.Rings),
     ];
 
