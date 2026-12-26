@@ -201,7 +201,7 @@ public sealed class ClipView : DockPanel
 
         var box = new SampleBox(sample, trim);
         // The numbers, and on a click what the peak means.
-        var readout = new Button { FontFamily = Look.Mono, FontSize = 11, Padding = new Thickness(4, 1), Classes = { "flat" } };
+        var readout = new Button { FontFamily = Look.Mono, FontSize = 11, Width = double.NaN, Padding = new Thickness(4, 1), Classes = { "flat" } };       // as wide as its text, not as an icon
         ToolTip.SetTip(readout, "What is kept, and when the sound peaks (click: what it means)");
         readout.Click += (_, _) =>
         {
@@ -262,6 +262,7 @@ public sealed class ClipView : DockPanel
 /// <summary>A sample's waveform with its box: drag the start or end handle; Committed fires on release.</summary>
 public sealed class SampleBox : SkiaControl
 {
+    private readonly AudioBuffer? _audio;
     private readonly float[]? _peaks;
     private readonly double _seconds;
     /// <summary>What stands in the box when there is no wave to show.</summary>
@@ -275,7 +276,7 @@ public sealed class SampleBox : SkiaControl
         AudioBuffer audio;
         try { audio = AudioFile.Read(path); }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { _nothing = "This sample cannot be read"; return; }
-        _seconds = audio.DurationSeconds;
+        (_audio, _seconds) = (audio, audio.DurationSeconds);
         const int bins = 1200;
         _peaks = new float[bins];
         var mono = audio.ToMono();
@@ -298,16 +299,10 @@ public sealed class SampleBox : SkiaControl
     /// <summary>The box in ms, and where its loudest point is after its start (osu! wants it within 5 ms).</summary>
     public (double StartMs, double EndMs, double PeakMs) Readout()
     {
-        if (_peaks is null || _seconds <= 0) return (Trim.StartMs, Trim.EndMs, 0);
-        // The first peak, as the export finds it: where the sound first has half its loudest or more.
-        double total = _seconds * 1000, at = 0;
-        int from = (int)(Trim.StartMs / total * _peaks.Length), to = (int)Math.Ceiling(EndMs / total * _peaks.Length);
-        (from, to) = (Math.Max(0, from), Math.Min(_peaks.Length, to));
-        float best = 0;
-        for (int b = from; b < to; b++) best = Math.Max(best, _peaks[b]);
-        for (int b = from; b < to && best > 0; b++)
-            if (_peaks[b] >= best * 0.5f) { at = (b + 0.5) / _peaks.Length * total - Trim.StartMs; break; }
-        return (Trim.StartMs, EndMs, Math.Max(0, at));
+        if (_audio is not { Length: > 0 } audio) return (Trim.StartMs, Trim.EndMs, 0);
+        // In the sound itself, as the export finds it: a column of the wave is some ms of a long sample.
+        int from = Math.Clamp((int)(Trim.StartMs / 1000 * audio.SampleRate), 0, audio.Length), to = Math.Clamp((int)Math.Ceiling(EndMs / 1000 * audio.SampleRate), from, audio.Length);
+        return (Trim.StartMs, EndMs, SampleChecks.FirstPeakMs(new AudioBuffer(audio.SampleRate, [.. audio.Channels.Select(c => c[from..to])])) ?? 0);
     }
 
     private double EndMs => Trim.EndMs > 0 ? Trim.EndMs : _seconds * 1000;
