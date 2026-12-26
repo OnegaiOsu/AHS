@@ -31,7 +31,7 @@ public static class OggWriter
     {
         int channels = audio.ChannelCount;
         var info = new LibSndFile.Info { SampleRate = audio.SampleRate, Channels = channels, Format = OggVorbis };
-        IntPtr file = sf_wchar_open(path, Writing, ref info);
+        IntPtr file = Open(path, Writing, ref info);
         if (file == IntPtr.Zero) throw new IOException($"Could not write {Path.GetFileName(path)}: {Error(IntPtr.Zero)}");
         try
         {

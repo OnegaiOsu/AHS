@@ -139,6 +139,17 @@ public sealed class PackedSoundTests : IDisposable
     }
 
     [Fact]
+    public void The_folder_may_have_a_long_path()
+    {
+        string folder = Path.Combine([_folder, .. Enumerable.Repeat(new string('n', 60), 5)]), sound = Path.Combine(folder, "a.wav");
+        Assert.True(PackedSound.Write(sound, SoundFiles.Hit()));
+        Assert.Equal(SoundFiles.Hit().Length, AudioFile.Read(sound).Length);
+        Assert.Equal(44100, SoundHeader.Of(sound)!.Rate);
+        string some = new('a', 250);
+        Assert.Equal([@"\\?\C:\" + some, @"\\?\UNC\pc\" + some, @"\\?\C:\" + some, @"C:\a"], new[] { @"C:\" + some, @"\\pc\" + some, @"\\?\C:\" + some, @"C:\a" }.Select(LibSndFile.Whole));
+    }
+
+    [Fact]
     public void A_missing_one_is_missing()
     {
         Assert.False(PackedSound.Exists(Sound));

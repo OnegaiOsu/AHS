@@ -20,7 +20,7 @@ internal static class LibSndFile
         public int SampleRate, Channels, Format, Sections, Seekable;
     }
 
-    [DllImport(Library, CharSet = CharSet.Unicode)] public static extern IntPtr sf_wchar_open(string path, int mode, ref Info info);
+    [DllImport(Library, CharSet = CharSet.Unicode)] private static extern IntPtr sf_wchar_open(string path, int mode, ref Info info);
     [DllImport(Library)] public static extern int sf_command(IntPtr file, int command, ref double data, int size);
     [DllImport(Library)] public static extern long sf_writef_float(IntPtr file, float[] interleaved, long frames);
     [DllImport(Library)] private static extern long sf_readf_float(IntPtr file, float[] interleaved, long frames);
@@ -32,6 +32,13 @@ internal static class LibSndFile
     [DllImport(Library)] public static extern int sf_close(IntPtr file);
     [DllImport(Library)] private static extern IntPtr sf_strerror(IntPtr file);
 
+    /// <summary>Zero: it can't be opened.</summary>
+    public static IntPtr Open(string path, int mode, ref Info info) => sf_wchar_open(OperatingSystem.IsWindows() ? Whole(Path.GetFullPath(path)) : path, mode, ref info);
+
+    /// <summary>A full path as Windows takes it from any program, however long it is: past 259 characters it otherwise finds nothing there (.NET does this by itself).</summary>
+    internal static string Whole(string path) =>
+        path.Length < 250 || path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path : path.StartsWith(@"\\", StringComparison.Ordinal) ? @"\\?\UNC\" + path[2..] : @"\\?\" + path;
+
     /// <summary>What went wrong with a file, or (zero) with opening the last one.</summary>
     public static string? Error(IntPtr file) => Marshal.PtrToStringAnsi(sf_strerror(file));
 
@@ -41,7 +48,7 @@ internal static class LibSndFile
     public static AudioBuffer Read(string path)
     {
         var info = new Info();
-        IntPtr file = sf_wchar_open(path, Reading, ref info);
+        IntPtr file = Open(path, Reading, ref info);
         if (file == IntPtr.Zero) throw new InvalidDataException(Error(IntPtr.Zero));
         try
         {

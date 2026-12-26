@@ -275,10 +275,11 @@ public sealed class ExportCleanUpTests : IDisposable
         string used = File_(Path.Combine(folder, "a.wav")), old = File_(Path.Combine(folder, "b.wav")), note = File_(Path.Combine(notes, "c.wav")), oldNote = File_(Path.Combine(notes, "d.wav"));
         string same = File_(Path.Combine(notes, "e.wav.same")), oldSame = File_(Path.Combine(notes, "f.wav.same")), answer = File_(Path.Combine(folder, "bus-1.txt")), temp = File_(Path.Combine(folder, "tmp", "g.wav"));
         string packed = File_(Path.Combine(folder, "i.wav.flac")), oldPacked = File_(Path.Combine(folder, "j.wav.flac")), other = File_(Path.Combine(folder, "k.flac"));
+        string half = File_(Path.Combine(folder, "l.wav.flac.1.tmp")), oldHalf = File_(Path.Combine(folder, "m.wav.flac.2.tmp")); File.SetLastWriteTimeUtc(oldHalf, DateTime.UtcNow.AddDays(-2));
         string fresh = Path.Combine(folder, "h.wav"); File.WriteAllText(fresh, "x");
         var asked = RenderCache.AskedBy(() => { RenderCache.Ask(used); RenderCache.Ask(note); RenderCache.Ask(Path.Combine(notes, "e.wav")); RenderCache.Ask(Path.Combine(folder, "i.wav")); });
-        Assert.Equal((3, 3L), RenderCache.RemoveUnused(folder, asked, DateTime.UtcNow.AddMinutes(-1)));
-        Assert.All(new[] { used, note, same, answer, temp, fresh, packed, other }, f => Assert.True(File.Exists(f), f));
-        Assert.All(new[] { old, oldNote, oldSame, oldPacked }, f => Assert.False(File.Exists(f), f));
+        Assert.Equal((3, 4L), RenderCache.RemoveUnused(folder, asked, DateTime.UtcNow.AddMinutes(-1)));
+        Assert.All(new[] { used, note, same, answer, temp, fresh, packed, other, half }, f => Assert.True(File.Exists(f), f));
+        Assert.All(new[] { old, oldNote, oldSame, oldPacked, oldHalf }, f => Assert.False(File.Exists(f), f));
     }
 }

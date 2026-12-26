@@ -57,20 +57,20 @@ public sealed class Studio : IDisposable
     /// <summary>Makes a project an earlier version rendered sounds for smaller, once it has been open for a while and whenever nothing else goes on.</summary>
     private void PackSounds()
     {
-        string? done = null;
         ProjectSession? last = null;
+        bool done = false;
         while (!_stop.Token.WaitHandle.WaitOne(PackEvery))
         {
             var p = Project;
-            if (p is not null && p == last && p.OutDir != done && Idle)
-                try { if (SoundPacker.Pack(p, () => Idle && Project == p, _stop.Token).Through) done = p.OutDir; }
+            if (p != last) (last, done) = (p, false);
+            else if (p is not null && !done && Idle)
+                try { done = SoundPacker.Pack(p, () => Idle && Project == p, _stop.Token).Through; }
                 // The sounds are fine as they are: not worth a word to the user, and never the end of the app.
                 catch (Exception e)
                 {
-                    done = p.OutDir;
+                    done = true;
                     if (e is not (IOException or UnauthorizedAccessException)) App.NoteCrash($"Rendered sounds were not packed. {e}");
                 }
-            last = p;
         }
     }
 

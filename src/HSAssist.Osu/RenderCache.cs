@@ -29,6 +29,10 @@ public static class RenderCache
         foreach (string part in new[] { folder, Path.Combine(folder, "notes") }.Where(Directory.Exists))
             foreach (var file in new DirectoryInfo(part).GetFiles())
             {
+                // What was being written when the computer went off, or the app was ended.
+                if (file.Extension == ".tmp" && file.LastWriteTimeUtc < before.ToUniversalTime().AddDays(-1))
+                    try { bytes += file.Length; file.Delete(); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
                 string sound = file.Extension is ".same" or ".apart" ? file.FullName[..^file.Extension.Length] : PackedSound.NameOf(file.FullName);
                 if (Path.GetExtension(sound) != ".wav" || asked.Contains(sound) || file.LastWriteTimeUtc >= before.ToUniversalTime()) continue;
                 long size = file.Length;

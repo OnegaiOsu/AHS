@@ -84,7 +84,7 @@ public static class PackedSound
     {
         int channels = audio.ChannelCount;
         var info = new Info { SampleRate = audio.SampleRate, Channels = channels, Format = Flac24 };
-        IntPtr file = sf_wchar_open(path, Writing, ref info);
+        IntPtr file = Open(path, Writing, ref info);
         if (file == IntPtr.Zero) throw new IOException($"Could not write {name}: {Error(IntPtr.Zero)}");
         int[] samples = ArrayPool<int>.Shared.Rent(Block * channels);
         try
@@ -154,7 +154,7 @@ public static class PackedSound
     private static bool Decode(string path, Func<Info, float[], int, int, bool> take)
     {
         var info = new Info();
-        IntPtr file = sf_wchar_open(path + Ending, Reading, ref info);
+        IntPtr file = Open(path + Ending, Reading, ref info);
         if (file == IntPtr.Zero) throw new InvalidDataException(Error(IntPtr.Zero));
         int channels = info.Channels;
         int[] samples = ArrayPool<int>.Shared.Rent(Block * channels);
