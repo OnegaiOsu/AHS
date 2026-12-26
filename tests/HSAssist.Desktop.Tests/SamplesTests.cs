@@ -41,7 +41,7 @@ public sealed class SamplesTests
         Ui.Until(() => browser.Rows.Any(r => r.Sample is not null), "the mapset's samples");
         Assert.Equal(["broken.ogg", "clap.ogg", "hat 2.mp3", "kick", "ride", "tom.flac"], browser.Rows.Select(r => r.Sample!.Name));
         ListBoxItem Row(string name) => d.Seen<ListBoxItem>().Single(i => (i.DataContext as BrowserRow)?.Sample?.Name == name);
-        string Length(string name) => Row(name).GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("faint")).Text ?? "";
+        string Length(string name) => Row(name).GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("dim")).Text ?? "";
         Ui.Until(() => Length("tom.flac").Length > 0 && Length("kick").Length > 0 && Length("clap.ogg").Length > 0 && Length("ride").Length > 0 && Length("hat 2.mp3").Length > 0, "the lengths");
         foreach (string name in new[] { "kick", "clap.ogg", "ride", "tom.flac" }) Assert.Equal("0.25 s", Length(name));
         Assert.EndsWith(" s", Length("hat 2.mp3"));
