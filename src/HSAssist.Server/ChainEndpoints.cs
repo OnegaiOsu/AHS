@@ -28,6 +28,13 @@ public static class ChainEndpoints
     /// </summary>
     public static long Saves(string path) => HSAssist.Core.IO.AtomicFile.Version(path) + ChainFile.Saves(path);
 
+    /// <summary>Saves the project's changed chains. With a built-in effect in them it is not for the versions that do not know those.</summary>
+    internal static void Save(ProjectSession p, ChainFile chains)
+    {
+        if (chains.Lanes.Values.Any(c => c.Devices.Any(d => BuiltInEffect.Of(d.Path) is not null))) p.NeedsFormat(ProjectFormat.WithEffects);
+        chains.Save(PathOf(p));
+    }
+
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
     public static ChainFile Read(ProjectSession p)
     {
@@ -410,7 +417,7 @@ public static class Chains
             var next = change([.. current.Devices]);
             if (next.Count == 0 && current.Instrument is null) chains.Lanes.Remove(lane);
             else chains.Lanes[lane] = current with { Devices = next };
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
             return chains;
         }
     }
@@ -520,7 +527,7 @@ public static class Chains
                 var chains = Load(p);
                 int note = p.Lanes.FirstOrDefault(l => l.Id.Equals(lane, StringComparison.OrdinalIgnoreCase))?.Note ?? 60;
                 chains.Lanes[lane] = chains.Of(lane) with { Instrument = device, Note = note };
-                chains.Save(ChainEndpoints.PathOf(p));
+                ChainEndpoints.Save(p, chains);
             }
         }
         finally { await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
@@ -541,7 +548,7 @@ public static class Chains
                 WarmupMs = Math.Clamp(request.WarmupMs ?? chain.WarmupMs, 0, 30000),
                 Instrument = instrument with { Bypass = request.Bypass ?? instrument.Bypass },
             };
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
         }
     }
 
@@ -552,7 +559,7 @@ public static class Chains
             var chains = Load(p);
             var chain = chains.Of(lane) with { Instrument = null };
             if (chain.Devices.Count == 0) chains.Lanes.Remove(lane); else chains.Lanes[lane] = chain;
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
         }
     }
 
@@ -564,7 +571,7 @@ public static class Chains
             var chains = Load(p);
             if (!chains.Lanes.TryGetValue(lane, out var chain)) throw new InvalidOperationException("There are no plug-ins here.");
             chains.Lanes[lane] = chain with { Roll = chain.Roll + 1 };
-            chains.Save(ChainEndpoints.PathOf(p));
+            ChainEndpoints.Save(p, chains);
         }
     }
 

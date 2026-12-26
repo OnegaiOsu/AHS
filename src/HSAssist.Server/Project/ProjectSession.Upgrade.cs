@@ -22,6 +22,17 @@ public sealed partial class ProjectSession
         }
     }
 
+    /// <summary>What is saved next can only be read from this version on: the project says so first.</summary>
+    internal void NeedsFormat(int version)
+    {
+        lock (_gate)
+        {
+            if (Refine.FormatVersion >= version) return;
+            Refine.FormatVersion = version;
+            Refine.Save(RefinePath);
+        }
+    }
+
     /// <summary>Brings the project up to <see cref="ProjectFormat.Current"/>, one migration at a time (the project's files were backed up before this).</summary>
     private void Migrate()
     {

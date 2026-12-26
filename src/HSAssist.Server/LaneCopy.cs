@@ -13,7 +13,7 @@ public static class LaneCopy
         lock (ChainEndpoints.Gate)
         {
             var chains = ChainEndpoints.Load(p);
-            if (chains.Lanes.TryGetValue(from, out var chain)) { chains.Lanes[to] = chain; chains.Save(ChainEndpoints.PathOf(p)); }
+            if (chains.Lanes.TryGetValue(from, out var chain)) { chains.Lanes[to] = chain; ChainEndpoints.Save(p, chains); }
         }
 
         AutomationEndpoints.Change(p, automation =>
