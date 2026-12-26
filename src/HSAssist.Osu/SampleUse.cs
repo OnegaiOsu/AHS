@@ -94,11 +94,22 @@ internal sealed partial class SampleUse
     }
 
     /// <summary>The use of a whole mapset as it will be: some of its files with other lines (null: gone), and new ones.</summary>
-    public static SampleUse Of(string mapset, IReadOnlyDictionary<string, string?> changed)
+    public static SampleUse Of(string mapset, IReadOnlyDictionary<string, string?> changed) => Of(Maps(mapset, changed, ".osu", ".osb"));
+
+    /// <summary>The use of some .osu and .osb files together.</summary>
+    public static SampleUse Of(IEnumerable<string> maps)
     {
         var use = new SampleUse();
-        foreach (string path in Maps(mapset, changed, ".osu", ".osb")) use.Add(File.ReadAllLines(path));
+        foreach (string path in maps) use.Add(File.ReadAllLines(path));
         return use;
+    }
+
+    /// <summary>This one, with what another says too.</summary>
+    public SampleUse And(SampleUse other)
+    {
+        _indices.UnionWith(other._indices);
+        _names.UnionWith(other._names);
+        return this;
     }
 
     /// <summary>The files of a mapset with these extensions as they will be: where each one's text is now.</summary>

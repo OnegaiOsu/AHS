@@ -50,6 +50,15 @@ public static class OsuFiles
     /// <summary>Encodes a beatmap as Mapping Tools writes it.</summary>
     public static string Encode(Beatmap beatmap) => new BeatmapEncoder().Encode(beatmap);
 
+    /// <summary>A difficulty's name as its file has it: "Insane" of "artist - title (mapper) [Insane].osu".</summary>
+    public static string VersionOf(string fileName)
+    {
+        string name = Path.GetFileNameWithoutExtension(fileName);
+        // The name may have brackets itself, and a title too.
+        int at = name.EndsWith(']') ? name.IndexOf(") [", StringComparison.Ordinal) : -1;
+        return at < 0 ? name : name[(at + 3)..^1];
+    }
+
     /// <summary>The mapset listed last: each difficulty with the time and size its file had. The export window lists them at every click.</summary>
     private static Dictionary<string, (DateTime Time, long Length, OsuDifficulty Found)> _listed = new(StringComparer.OrdinalIgnoreCase);
 

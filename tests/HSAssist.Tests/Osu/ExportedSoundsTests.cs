@@ -105,6 +105,57 @@ public sealed class ExportedSoundsTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Regression: a project exported to a second mapset for its preview alone wrote 36 hitnormals there which the preview never
+    /// plays. A difficulty of that mapset asks for the numbers they had in the first.
+    /// </summary>
+    [Fact]
+    public void The_preview_alone_brings_only_what_it_plays_into_a_second_mapset()
+    {
+        OsuLayer[] kicks = [.. Enumerable.Range(0, 36).Select(i => new OsuLayer($"kick {i}", OsuSampleSet.Drum, OsuHitsound.Normal, Sample($"kick {i}"), [1000.0 + 250 * i]))];
+        var rest = Lanes("kick", "low kick");
+        Export([.. kicks, .. rest], Options with { PreviewDifficulty = false });
+        Assert.Equal(36, Sounds().Keys.Count(n => n.StartsWith("drum-hitnormal", StringComparison.Ordinal)));
+
+        string second = Path.Combine(_root, "Songs", "2 Made up");
+        Directory.CreateDirectory(second);
+        string guest = Path.Combine(second, "A - T (d) [Guest].osu");
+        File.WriteAllText(guest, Map("Guest", Circles(36), string.Join("\r\n", Enumerable.Range(0, 36).Select(i => $"{1000 + 250 * i},{(i == 0 ? "500" : "-100")},4,3,{i + 1},100,{(i == 0 ? 1 : 0)},0"))));
+        string own = File.ReadAllText(guest);
+        var only = Options with { MapsetFolder = second, Difficulties = [], PreviewDifficulty = true };
+        var plan = Export(rest, only);
+        var written = Directory.GetFiles(second).Select(f => Path.GetFileName(f)!).Except([Path.GetFileName(guest)]).ToList();
+        var played = SampleUse.Of([Path.Combine(second, "A - T (c) [hs-preview].osu")]);
+        Assert.Equal(plan.Files.Select(f => f.Name).Order(), written.Order());
+        Assert.DoesNotContain(written, n => n.Contains("hitnormal"));
+        Assert.All(written.Where(n => n.EndsWith(".wav", StringComparison.Ordinal)), n => Assert.True(played.Uses(n), n));
+        Assert.Equal(own, File.ReadAllText(guest));
+        // The first mapset's sounds are found by their numbers again.
+        Assert.DoesNotContain(MapsetApply.Plan([.. kicks, .. rest], Options with { PreviewDifficulty = false }).Files, f => f.Action != "replace");
+    }
+
+    /// <summary>A difficulty that is not ticked has its sounds from an earlier export: they stay, and are not written again.</summary>
+    [Fact]
+    public void Sounds_only_an_unticked_difficulty_plays_stay_as_they_are()
+    {
+        File.WriteAllText(In(Other), Map("Other", Circles(48)));
+        Export(Lanes(), Options with { Difficulties = [Normal, Other], PreviewDifficulty = false });
+        var before = Sounds();
+        var theirs = SampleUse.Of([In(Other)]);
+        string other = File.ReadAllText(In(Other));
+        var plan = Export(Lanes("kick", "snare", "hat"), Options with { PreviewDifficulty = false });
+        var played = SampleUse.Of([In(Normal)]);
+        Assert.All(plan.Files.Where(f => f.Kind == "sample"), f => Assert.True(played.Uses(f.Name), f.Name));
+        Assert.True(plan.Files.Count(f => f.Kind == "sample") < before.Count);
+        Assert.Equal(other, File.ReadAllText(In(Other)));
+        var after = Sounds();
+        Assert.All(before.Where(f => theirs.Uses(f.Key)), f => Assert.Equal(f.Value, after[f.Key]));
+        Assert.Equal(before.Count, before.Keys.Count(theirs.Uses));
+        // Ticked again, it gets the new ones, and nothing of the old ones is left.
+        Export(Lanes("kick", "snare", "hat"), Options with { Difficulties = [Normal, Other], PreviewDifficulty = false });
+        NothingUnused();
+    }
+
     /// <summary>A map gets sounds that osu! plays and the ranking criteria allow, whatever kind of file a lane has.</summary>
     [Theory]
     [InlineData(SoundFiles.Wav, ".wav", true)]

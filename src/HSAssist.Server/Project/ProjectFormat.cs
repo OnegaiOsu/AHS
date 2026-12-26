@@ -73,8 +73,7 @@ public static class ProjectFormat
     public static List<string> BackedUp(string projectFolder)
     {
         var files = Directory.EnumerateFiles(projectFolder, "*.json").ToList();
-        string export = Path.Combine(projectFolder, "osu", "settings.json");
-        if (files.Count > 0 && File.Exists(export)) files.Add(export);
+        if (files.Count > 0) files.AddRange(new[] { OsuEndpoints.SettingsName, MapsetChoices.FileName }.Select(name => Path.Combine(projectFolder, name)).Where(File.Exists));
         return files;
     }
 
@@ -89,6 +88,7 @@ public static class ProjectFormat
         (ClipEndpoints.FileName, "sample start, end and gain", path => ClipEndpoints.Parse(path)),
         (ProjectSession.TimingName, "timing", path => ProjectSession.ParseTiming(path)),
         (OsuEndpoints.SettingsName, "export settings", path => OsuEndpoints.Parse(path)),
+        (MapsetChoices.FileName, "other mapsets' ticks", path => MapsetChoices.Parse(path)),
     ];
 
     /// <summary>
