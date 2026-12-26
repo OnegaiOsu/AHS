@@ -815,7 +815,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>Main's head: its fader, its meter (the loudest lane), click to see its devices.</summary>
     private Control MainHead()
     {
-        var head = HeadFrame(MainTrack.Id, Look.PlayheadBrush, null, null, HeadName("Main"), Line(null, Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
+        var head = HeadFrame(MainTrack.Id, Look.PlayheadBrush, null, null, HeadName("Main"), Line(Detail(""), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
         ToolTip.SetTip(head, "Main: all tracks");
         SelectOnPress(head, MainTrack.Id);
         head.ContextMenu = new ContextMenu
