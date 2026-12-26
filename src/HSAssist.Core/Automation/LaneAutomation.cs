@@ -10,7 +10,7 @@ public enum AutomationParameter
     Volume,
     /// <summary>Stereo position, -1 (left) to 1 (right). Baked into the bounced sample.</summary>
     Pan,
-    /// <summary>Pitch in semitones, -12 to 12. Baked into the bounced sample.</summary>
+    /// <summary>Pitch in semitones, -24 to 24. Baked into the bounced sample.</summary>
     Pitch,
 }
 
@@ -105,7 +105,7 @@ public sealed class AutomationFile
     {
         AutomationParameter.Volume => (5, 100, 100, 0),     // unquantised: volume rides on green lines
         AutomationParameter.Pan => (-1, 1, 0, 0.5),         // five positions
-        AutomationParameter.Pitch => (-12, 12, 0, 1),       // whole semitones
+        AutomationParameter.Pitch => (-24, 24, 0, 1),       // whole semitones; 0.2.1 and older play what is past 12 as 12
         _ => throw new ArgumentOutOfRangeException(nameof(parameter)),
     };
 

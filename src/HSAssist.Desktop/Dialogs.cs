@@ -179,7 +179,7 @@ public static class NewLaneDialog
         (string, string?)? choice = null;
         var dialog = new Window
         {
-            Title = "New lane", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, Background = Look.SurfaceBrush,
+            Title = "New Sample lane", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, Background = Look.SurfaceBrush,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
         var grid = new WrapPanel { Width = 420 };
@@ -214,7 +214,7 @@ public static class NewLaneDialog
             Margin = new Thickness(16), Spacing = 10,
             Children =
             {
-                Look.Label("New lane: pick its sound", 15, FontWeight.SemiBold),
+                Look.Label("New Sample lane: pick its sound", 15, FontWeight.SemiBold),
                 grid,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { other, add } },
             },

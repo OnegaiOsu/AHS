@@ -12,7 +12,7 @@ public static class MainTrack
 {
     public const string Id = "main";
 
-    /// <summary>A lane's automation values with Main's on top: volumes multiply, pans and pitches add.</summary>
+    /// <summary>A lane's automation values with Main's on top: volumes multiply, pans and pitches add, up to their limits (a sound four octaves down would be 16 times as long).</summary>
     public static AutomationValues Combine(AutomationValues lane, AutomationValues main) =>
-        new(lane.Volume * main.Volume / 100, Math.Clamp(lane.Pan + main.Pan, -1, 1), lane.Pitch + main.Pitch);
+        new(lane.Volume * main.Volume / 100, Math.Clamp(lane.Pan + main.Pan, -1, 1), AutomationFile.Quantise(lane.Pitch + main.Pitch, 0, AutomationParameter.Pitch));
 }

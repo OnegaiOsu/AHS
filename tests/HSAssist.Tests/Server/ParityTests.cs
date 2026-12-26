@@ -152,6 +152,23 @@ public sealed class ParityTests : IDisposable
         Assert.True(apart < -50, $"{apart:0.0} dB apart");
     }
 
+    [Theory]
+    [InlineData(-24, 0, 4)]
+    [InlineData(24, 0, 0.25)]
+    [InlineData(-20, -12, 4)]       // with Main's: no further than the limit
+    [InlineData(30, 0, 0.25)]
+    public void A_sample_goes_two_octaves_down_and_up(double pitch, double main, double times)
+    {
+        var p = Open();
+        p.AddHits("kick", [1]);
+        Automate(p, "kick", AutomationParameter.Pitch, (0, pitch));
+        if (main != 0) Automate(p, MainTrack.Id, AutomationParameter.Pitch, (0, main));
+        var hit = Assert.Single(Live(p).Arrangement.Hits);
+        Assert.Equal(AudioFile.Read(_kick).DurationSeconds * times, AudioFile.Read(hit.Sample!).DurationSeconds, 2);
+        double apart = Residual(Play(Live(p).Arrangement, "kick", 4), Export(p, "kick", 4, trimPeaks: false));
+        Assert.True(apart < -50, $"{apart:0.0} dB apart");
+    }
+
     [Fact]
     public void A_hits_saved_velocity_changes_nothing_live_or_exported()
     {

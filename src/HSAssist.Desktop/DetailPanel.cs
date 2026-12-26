@@ -56,6 +56,7 @@ public sealed class DetailPanel : DockPanel
         _title.Margin = new Thickness(10, 0, 0, 0);
         _title.VerticalAlignment = VerticalAlignment.Center;
         _title.TextTrimming = TextTrimming.CharacterEllipsis;
+        _title[!ToolTip.TipProperty] = _title[!TextBlock.TextProperty];
         var bar = new DockPanel { Height = 28, Margin = new Thickness(8, 0) };
         SetDock(Selectors, Dock.Left);
         _title.MaxWidth = 260;

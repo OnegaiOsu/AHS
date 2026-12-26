@@ -321,7 +321,7 @@ public sealed class MainWindow : Window
                 KeyItem("Loop selection", "Ctrl+L"),
                 On(KeyItem("Draw mode", "B"), v => v.Timeline.Editing.DrawMode)),
             Top("Create",
-                KeyItem("Drum lane…", "Ctrl+T"),
+                KeyItem("Sample lane…", "Ctrl+T"),
                 KeyItem("MIDI track", "Ctrl+Shift+T")),
             Top("View",
                 On(KeyItem("Browser", "Ctrl+Alt+B"), v => v.Browser.IsVisible),

@@ -71,6 +71,32 @@ public sealed class SamplesTests
     });
 
     [Fact]
+    public void Closest_shows_nothing_of_the_lane_before_while_it_matches() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        // WAV only: nothing here has to be decoded by Windows.
+        string mapset = Path.GetDirectoryName(SoundFiles.Write(Path.GetFullPath(Path.Combine(Sample(d, "Songs/2 A - T"), "kick.wav")), SoundFiles.Wav))!;
+        File.WriteAllText(Path.Combine(mapset, "A - T (c) [N].osu"), "osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.mp3\r\n");
+        OsuEndpoints.SetSettings(d.Project, OsuEndpoints.SettingsOf(d.Project) with { MapsetFolder = mapset });
+        var browser = d.Seen<BrowserPanel>().Single();
+        Select(d, "snare");
+        ToggleButton Tab(string name) => d.Seen<ToggleButton>().Single(b => b.Content as string == name);
+        d.Click(Tab("Mapset"), 20, 10);
+        Ui.Until(() => browser.Rows.Any(r => r.Sample is not null), "the mapset's samples");
+        // From the mapset's samples to the closest ones: those are gone at once, and the list says why it is empty.
+        Tab("Closest").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Assert.Equal("Matching Snare…", Assert.Single(browser.Rows).Note);
+        Ui.Until(() => browser.Rows.All(r => r.Note != "Matching Snare…"), "the matches");
+        // Another lane, the same; the same lane once more leaves the list alone.
+        d.Editing.SelectedLane = "kick";
+        Assert.Equal("Matching Kick…", Assert.Single(browser.Rows).Note);
+        Ui.Until(() => browser.Rows.All(r => r.Note != "Matching Kick…"), "the matches");
+        browser.Fill([new(0, Note: "as it was")]);
+        browser.UpdateHint();
+        Assert.Equal("as it was", Assert.Single(browser.Rows).Note);
+    });
+
+    [Fact]
     public void A_file_of_any_kind_dropped_on_a_lane_is_its_sample() => Ui.Run(() =>
     {
         using var d = new Desk();

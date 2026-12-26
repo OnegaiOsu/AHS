@@ -334,6 +334,10 @@ public sealed class BrowserPanel : DockPanel
     }
 
     private int _searchRun;
+    /// <summary>The project and lane the list shows the closest samples of, or is to (null: it shows something else).</summary>
+    private string? _closestTo;
+    /// <summary>The sample that was highlighted when the list was emptied.</summary>
+    private string? _highlight;
 
     private void Search()
     {
@@ -345,6 +349,18 @@ public sealed class BrowserPanel : DockPanel
         bool closest = query.Length == 0 && place == Where.Closest && lane is not null && p is not null && SoundProximity.Applies(p, lane);
         int run = ++_searchRun;
         if (closest) _hint.Text = $"Matching {_studio.NameOf(lane!)}…";
+        // Until they are in, what stands there is another lane's or a search's: not to be clicked as this lane's.
+        string? sought = closest ? $"{p!.OutDir}|{lane}" : null;
+        if (sought != _closestTo)
+        {
+            _closestTo = sought;
+            if (closest)
+            {
+                string? before = (_samples.SelectedItem as BrowserRow)?.Path ?? _highlight;
+                Fill([new(0, Note: _hint.Text!)]);
+                _highlight = before;
+            }
+        }
         _ = Task.Run(() =>
         {
             List<BrowserRow> found;
@@ -396,7 +412,8 @@ public sealed class BrowserPanel : DockPanel
     internal void Fill(List<BrowserRow> found)
     {
         bool focused = _samples.IsKeyboardFocusWithin;
-        string? path = (_samples.SelectedItem as BrowserRow)?.Path;
+        string? path = (_samples.SelectedItem as BrowserRow)?.Path ?? _highlight;
+        _highlight = null;
         _filling = true;
         _folders = found.Any(r => r.Folder is not null);
         try
@@ -420,11 +437,11 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>The list has folders: samples sit under the names, past the arrows.</summary>
     private bool _folders;
 
-    /// <summary>What a double-click does with the selected track: a plug-in goes on any, a sample only on a drum lane.</summary>
+    /// <summary>What a double-click does with the selected track: a plug-in goes on any, a sample only on a Sample lane.</summary>
     internal void UpdateHintOnly()
     {
         string? lane = _lane();
-        _hint.Text = lane is null ? "" : _place == Where.Plugins || TakesSamples(lane) ? $"Double-click: use on {_studio.NameOf(lane)}" : "Click: hear it. Samples go on drum lanes.";
+        _hint.Text = lane is null ? "" : _place == Where.Plugins || TakesSamples(lane) ? $"Double-click: use on {_studio.NameOf(lane)}" : "Click: hear it. Samples go on Sample lanes.";
     }
 
     private bool TakesSamples(string? lane) => lane is not null && _studio.Project?.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase) == true;
@@ -459,9 +476,9 @@ public sealed class BrowserPanel : DockPanel
         // A sample being tried that is not in the list any more (it was filled again) is still the one meant.
         var e = (_samples.SelectedItem as BrowserRow)?.Sample ?? (_studio.Trial is { } t ? new SampleEntry(t.Path, SampleFiles.NameOf(t.Path), Path.GetDirectoryName(t.Path) ?? "", []) : null);
         if (e is null || _studio.Project is not { } p) return;
-        if (p.Lanes.Count == 0) { _studio.Say("Add a lane first (Ctrl+T).", info: true); return; }
+        if (p.Lanes.Count == 0) { _studio.Say("Add a Sample lane first (Ctrl+T).", info: true); return; }
         if (_lane() is not { } lane) return;
-        if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Samples go on drum lanes.", info: true); return; }
+        if (!p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase)) { _studio.Say("Samples go on Sample lanes.", info: true); return; }
         if (!SamplePicking.IsSound(_studio, e.Path)) return;
         var current = p.LaneSamples(lane).Files;
         p.SetLaneSamples(lane, addLayer ? [.. current.Where(f => !string.Equals(f, e.Path, StringComparison.OrdinalIgnoreCase)), e.Path] : [e.Path]);

@@ -61,7 +61,7 @@ public static class Shortcuts
             E("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI size", "case Key.OemPlus or Key.Add when ctrl: StepScale(1)", "case Key.D0 or Key.NumPad0 when ctrl: Scale(1)"),
         ]),
         ("Lanes and tracks", [
-            E("Ctrl+T", "New drum lane (pick its sound)", "case Avalonia.Input.Key.T when ctrl: _ = NewLane()"),
+            E("Ctrl+T", "New Sample lane (pick its sound)", "case Avalonia.Input.Key.T when ctrl: _ = NewLane()"),
             E("Ctrl+Shift+T", "New MIDI track", "case Avalonia.Input.Key.T when ctrl && shift"),
             E("Ctrl+R", "Rename the selected track", "case Avalonia.Input.Key.R when ctrl && !shift"),
             E("Q", "Use the browser's sample on the selected lane", "e.Key == Avalonia.Input.Key.Q && !ctrl"),

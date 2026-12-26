@@ -154,7 +154,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private readonly TextBlock _start = new()
     {
-        Text = "Press Ctrl+T to add your first lane", FontSize = 14, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, IsVisible = false,
+        Text = "Press Ctrl+T to add your first Sample lane", FontSize = 14, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, IsVisible = false,
         Margin = new Thickness(16, 24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
     };
 
@@ -724,9 +724,11 @@ public sealed class TimelinePanel : Grid, IDisposable
             Rebuild();
         });
         // As a lane's head: number, S; volume and pan beside the instrument; clips and notes under it.
+        var plays = Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins");
+        ToolTip.SetTip(plays, plays.Text);
         void PickColour(Control at) => Swatches.Picker(hex => { _studio.Midi.SetColour(track.Id, hex); Rebuild(); }).ShowAt(at);
         var head = HeadFrame(lane, colour, PickColour, Switches(activator, solo, freeze), name,
-            Line(Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins"), Volume(lane, 1), PanBox(lane)),
+            Line(plays, Volume(lane, 1), PanBox(lane)),
             Detail(track.Frozen ? $"frozen · {notes} notes (edits play after unfreezing)" : $"{track.Clips?.Count ?? 0} clips · {notes} notes"));
         SelectOnPress(head, lane, name);
         // The same menu as a sample lane's (the colour is picked by clicking the colour strip).
@@ -1174,7 +1176,13 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     // ---- Track heads (as in Live: colour, name, numbered activator, solo; meter on the right edge) ----
 
-    private static TextBlock HeadName(string text) => new() { Text = text, FontSize = 12.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+    /// <summary>The name in a head. It is cut to fit, so pointing at it shows it whole.</summary>
+    private static TextBlock HeadName(string text)
+    {
+        var name = new TextBlock { Text = text, FontSize = 12.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        name[!ToolTip.TipProperty] = name[!TextBlock.TextProperty];
+        return name;
+    }
 
     private static TextBlock Detail(string text) => new() { Text = text, FontSize = 11, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis };
 
@@ -1826,7 +1834,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void ArmSelected()
     {
-        if (Selected(k => k != MainTrack.Id && !IsGroup(k) && Midi.MidiStore.TrackOf(k) is null, "Only drum lanes can be armed.") is not { Count: > 0 } lanes) return;
+        if (Selected(k => k != MainTrack.Id && !IsGroup(k) && Midi.MidiStore.TrackOf(k) is null, "Only Sample lanes can be armed.") is not { Count: > 0 } lanes) return;
         Switch(Editing.Armed, lanes);
         ArmChanged();
     }

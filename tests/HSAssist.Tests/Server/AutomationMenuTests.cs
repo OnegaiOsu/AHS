@@ -160,6 +160,7 @@ public sealed class AutomationMenuTests
     [InlineData(AutomationParameter.Pan, -0.5, "25L")]
     [InlineData(AutomationParameter.Pan, 1, "50R")]
     [InlineData(AutomationParameter.Pitch, -3, "-3 st")]
+    [InlineData(AutomationParameter.Pitch, 24, "24 st")]
     public void Mixer_values_read_with_their_unit_and_back(AutomationParameter parameter, double value, string text)
     {
         Assert.Equal(text, AutomationMenu.Text(parameter, null, false, value));
