@@ -713,15 +713,20 @@ internal static class Smoke
             if (studio.State.Library.Entries.Count == 0) line("  no sample folders in Settings: closest sounds not checked");
             else Check($"closest sounds to {lane}: {closest.Count} in {proximityClock.ElapsedMilliseconds} ms, best {(closest.Count > 0 ? $"{Path.GetFileName(closest[0].Sample.Path)} ({closest[0].Distance:0.000})" : "none")}, 20th {(closest.Count > 19 ? closest[19].Distance.ToString("0.000") : "-")}",
                   closest.Count > 0);
-            // Reordering: the first lane dragged to the end, one undo step back.
-            var order = p.Instruments.ToList();
-            timeline.MoveUnits([order[0]], int.MaxValue);
-            var reordered = p.Instruments.ToList();
+            // Reordering: the first lane dragged to the end, one undo step back. A lane of a group stays among its tracks: the end is the group's.
+            var order = studio.TrackOrder();
+            string first = order.First(l => !HSAssist.Server.TrackOrder.IsMidi(l));
+            var mates = HSAssist.Server.TrackGroups.Of(HSAssist.Server.TrackGroups.Load(p), first)?.Members ?? [];
+            var expected = order.Where(l => l != first).ToList();
+            int after = expected.FindLastIndex(mates.Contains);
+            expected.Insert(after < 0 ? expected.Count : after + 1, first);
+            timeline.MoveUnits([first], int.MaxValue);
+            var reordered = studio.TrackOrder();
             string moveLabel = p.LastEdit ?? "";
-            studio.Undo();
+            if (!reordered.SequenceEqual(order)) studio.Undo();
             timeline.Rebuild();
-            Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"), undone -> {string.Join(",", p.Instruments)}",
-                  reordered[^1] == order[0] && p.Instruments.SequenceEqual(order));
+            Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"{(after < 0 ? "" : $", {first} is in a group")}), undone -> {string.Join(",", studio.TrackOrder())}",
+                  reordered.SequenceEqual(expected) && studio.TrackOrder().SequenceEqual(order));
             // A group: kick and snare together; its box lowers both, its mute and solo cover both, folding hides them.
             {
                 string ga = p.Instruments[0], gb = p.Instruments[^1];
