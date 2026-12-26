@@ -240,6 +240,24 @@ public sealed class PluginService : IDisposable
         }
     }
 
+    private Task _giving = Task.CompletedTask;
+
+    /// <summary>After an undo: the windows of this project with a plug-in of their own (their track is frozen) show the settings it has now. Returns at once.</summary>
+    public void GiveSettings(ProjectSession p)
+    {
+        foreach (var (key, w) in _editors)
+        {
+            if (w.OutDir != p.OutDir || w.Going || !Host.Running) continue;
+            // One after the other, and each with what the project has by then: the last undo counts.
+            lock (_lost) _giving = _giving.ContinueWith(async _ =>
+            {
+                if (ChainEndpoints.There(p, w.Lane, w.Device) is not { } d || d.ClassId != w.ClassId) return;
+                try { await Host.CallAsync(Ops.GiveSettings, new GivenSettings(key, d.State), TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
+                catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or ObjectDisposedException) { /* the host or the app ends, or the plug-in does not take them: the project has them */ }
+            }, TaskScheduler.Default).Unwrap();
+        }
+    }
+
     private bool Tell(IReadOnlyList<(string Op, object Args)> calls, TimeSpan wait)
     {
         long until = Environment.TickCount64 + (long)wait.TotalMilliseconds;

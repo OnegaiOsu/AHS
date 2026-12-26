@@ -335,6 +335,7 @@ public sealed class ProjectHistory
         _settled = Read(_folder, target, Files) ?? target;
         _settledStamps = _stamps;
         _studio.Changed();
+        _studio.Plugins.GiveSettings(_studio.Project);
         return true;
     }
 

@@ -96,6 +96,9 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     /// <summary>Another window comes to the front.</summary>
     public void Left() => _left = _done;
 
+    /// <summary>What the app has.</summary>
+    public string Stored => stored;
+
     /// <summary>The app loaded these settings into it (an undo).</summary>
     public void Loaded(string state)
     {

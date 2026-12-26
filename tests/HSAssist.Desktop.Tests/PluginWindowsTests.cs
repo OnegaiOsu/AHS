@@ -90,6 +90,29 @@ public sealed class PluginWindowsTests
     });
 
     [Fact]
+    public void Undo_and_redo_reach_the_window_of_a_frozen_track() => Ui.Run(() =>
+    {
+        using var desk = new Desk(midiTracks: 1);
+        desk.AddEffect(Midi, "Pro-Q 3", S0);
+        Freeze(desk);
+        desk.Studio.History.Reset();
+        desk.OpenWindow(Midi);
+        desk.Turn(Midi, "UzE=");
+        Ui.Until(() => desk.Saved(Midi) == "UzE=", "the first turn");
+        desk.Turn(Midi, "UzI=");
+        Ui.Until(() => desk.Saved(Midi) == "UzI=", "the second turn");
+        List<string> Given() => [.. desk.HostLog().Where(l => l.StartsWith("given ", StringComparison.Ordinal))];
+        Assert.True(desk.Studio.Undo());
+        Ui.Until(() => Given().Count == 1, "the settings from before");
+        Assert.True(desk.Studio.Undo());
+        Ui.Until(() => Given().Count == 2, "the ones it had at first");
+        Assert.True(desk.Studio.Redo());
+        Ui.Until(() => Given().Count == 3, "those after it");
+        Assert.Equal([$"given {Midi}/d1=UzE=", $"given {Midi}/d1={S0}", $"given {Midi}/d1=UzE="], Given());
+        Assert.Equal("UzE=", desk.Saved(Midi));
+    });
+
+    [Fact]
     public void The_plug_ins_of_a_track_without_an_instrument_and_of_a_group_with_nothing_else_are_playbacks() => Ui.Run(() =>
     {
         using var desk = new Desk(midiTracks: 2);

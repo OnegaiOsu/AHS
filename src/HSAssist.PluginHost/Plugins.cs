@@ -148,6 +148,7 @@ internal sealed class Plugins : IDisposable
         Ops.LiveRender => LiveRender(Parse<LiveRenderArgs>(args)),
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
         Ops.KeepSettings => KeepSettings(Parse<KeepSettingsArgs>(args)),
+        Ops.GiveSettings => GiveSettings(Parse<GivenSettings>(args)),
         Ops.CloseEditor => CloseEditor(Parse<EditorKey>(args).Key),
         Ops.SavePreset => Preset(Parse<PresetArgs>(args), save: true),
         Ops.DeviceParameters or Ops.SetDeviceParameters => DeviceParameters(Parse<DeviceParametersArgs>(args)),
@@ -254,6 +255,20 @@ internal sealed class Plugins : IDisposable
     private object? KeepSettings(KeepSettingsArgs args)
     {
         foreach (var editor in _editors.Values.ToList()) editor.Settings?.Now(args.Surely);
+        return null;
+    }
+
+    /// <summary>
+    /// The project's settings changed under a window (an undo). One that shows playback's plug-in gets them with the arrangement; the one of
+    /// a frozen track has a plug-in of its own, which no arrangement reaches.
+    /// </summary>
+    private object? GiveSettings(GivenSettings given)
+    {
+        if (!_editors.TryGetValue(given.Key, out var editor) || editor.Shared || editor.Going || editor.Settings is not { } settings || PluginState.Same(settings.Stored, given.State)) return null;
+        // Back to none saved: the ones it had at first.
+        if ((given.State.Length > 0 ? given.State : editor.Initial) is not { Length: > 0 } state) return null;
+        editor.Loaded.LoadState(state);
+        settings.Loaded(given.State);
         return null;
     }
 

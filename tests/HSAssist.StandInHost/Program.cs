@@ -160,6 +160,12 @@ object? Do(string op, JsonNode? sent)
             bool surely = Of<KeepSettingsArgs>().Surely;
             foreach (string key in windows.Keys.ToList()) if (surely || !windows[key].Open.KeepAtEnd) TellLast(key);
             return null;
+        case Ops.GiveSettings:
+            var given = Of<GivenSettings>();
+            if (!windows.TryGetValue(given.Key, out var shows) || shows.State == given.State) return null;
+            windows[given.Key] = shows with { State = given.State };
+            Log($"given {shows.Open.Lane}/{shows.Open.Device}={given.State}");
+            return null;
         case Ops.CloseEditor:
             string closing = Of<EditorKey>().Key;
             if (!windows.TryGetValue(closing, out var closed)) return null;

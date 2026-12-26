@@ -79,6 +79,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
             {
                 FreshValues.Note(Plugin, args.Path, args.ClassId);
                 if (args.State.Length > 0) Loaded.LoadState(args.State);
+                else if (_device.Length > 0) Initial = First(Loaded);
             }
             catch
             {
@@ -94,6 +95,15 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         if (_back is not null) Location = new Point(_back.X, _back.Y);
         FormBorderStyle = FormBorderStyle.FixedSingle;
         Controls.Add(_host);
+    }
+
+    /// <summary>For one of its own with no settings saved: those it had at first (null: it does not hand them over).</summary>
+    public string? Initial { get; }
+
+    private static string? First(LoadedPlugin loaded)
+    {
+        try { return loaded.SaveState(); }
+        catch (Exception e) when (e is not OutOfMemoryException) { return null; }
     }
 
     /// <summary>Shows the window with the plug-in's view attached at its own size; false if it has no editor.</summary>

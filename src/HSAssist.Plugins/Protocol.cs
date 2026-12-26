@@ -97,12 +97,14 @@ public static class Ops
     public const string KnobMoved = "knobMoved";
     /// <summary>Event: a plug-in set several knobs at once in its own window (a <see cref="KnobsSet"/>).</summary>
     public const string KnobsSet = "knobsSet";
+    /// <summary>The settings the project has now, after an undo, for a window with a plug-in of its own (a <see cref="GivenSettings"/>). Playback's get theirs with the arrangement.</summary>
+    public const string GiveSettings = "giveSettings";
     /// <summary>Event: a plug-in does not come back from a call (a <see cref="PluginStuck"/>); the app ends the host then.</summary>
     public const string Stuck = "stuck";
-    public const string Quit = "quit";
-}
     /// <summary>Event: a plug-in takes long over a step that may take long (a <see cref="PluginSlow"/>); the app offers to stop it.</summary>
     public const string Slow = "slow";
+    public const string Quit = "quit";
+}
 
 public sealed record HelloResult(int Version, int ProcessId, string Library);
 
@@ -153,6 +155,8 @@ public sealed record OpenEditorArgs(string Key, string Path, string ClassId, str
                                    string? Lane = null, string? Device = null, EditorPlace? Back = null, bool KeepAtEnd = false);
 
 public sealed record EditorKey(string Key);
+
+public sealed record GivenSettings(string Key, string State);
 
 /// <summary>Where a window is on the screen (its top left corner).</summary>
 public sealed record EditorPlace(string Key, int X, int Y);
