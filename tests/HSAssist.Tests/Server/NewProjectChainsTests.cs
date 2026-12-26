@@ -25,6 +25,25 @@ public sealed class NewProjectChainsTests : IDisposable
     }
 
     [Fact]
+    public void A_switched_on_effect_is_saved_once_and_a_file_with_it_twice_is_still_read()
+    {
+        string path = Path.Combine(_folder, ChainFile.DefaultName), state = Convert.ToBase64String(new byte[3000]);
+        ChainDevice Device(string id, bool off) => new(id, $"native:{id}", id, id, "", state, off);
+        new ChainFile(new() { ["kick"] = new([Device("d1", false), Device("d2", true)]) { Instrument = Device("d0", false) } }).Save(path);
+        string text = File.ReadAllText(path);
+        Assert.Equal(3, text.Split(state).Length - 1);
+        Assert.DoesNotContain("\"active\"", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("\"missing\"", text, StringComparison.OrdinalIgnoreCase);
+        // As up to 0.2.1: every device that is on once more.
+        var older = System.Text.Json.Nodes.JsonNode.Parse(text)!;
+        var kick = older["lanes"]!["kick"]!;
+        kick["active"] = new System.Text.Json.Nodes.JsonArray(kick["devices"]![0]!.DeepClone());
+        kick["missing"] = new System.Text.Json.Nodes.JsonArray();
+        File.WriteAllText(path, older.ToJsonString());
+        Assert.Equal(["d1", "d2"], ChainFile.Load(path).Lanes["kick"].Devices.Select(d => d.Id));
+    }
+
+    [Fact]
     public void The_chains_are_cached_once_the_file_exists_and_re_read_when_it_changes()
     {
         string path = Path.Combine(_folder, ChainFile.DefaultName);

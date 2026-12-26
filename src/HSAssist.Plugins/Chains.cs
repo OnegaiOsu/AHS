@@ -43,10 +43,10 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
     }
 
     /// <summary>The devices that render: switched on, and installed on this computer.</summary>
-    public IReadOnlyList<ChainDevice> Active => Devices.Where(d => !d.Bypass && Installed(d)).ToList();
+    [JsonIgnore] public IReadOnlyList<ChainDevice> Active => Devices.Where(d => !d.Bypass && Installed(d)).ToList();
 
     /// <summary>Active by choice, but missing here (the project came from another computer, or the plug-in was removed).</summary>
-    public IReadOnlyList<ChainDevice> Missing => Devices.Where(d => !d.Bypass && !Installed(d)).ToList();
+    [JsonIgnore] public IReadOnlyList<ChainDevice> Missing => Devices.Where(d => !d.Bypass && !Installed(d)).ToList();
 
     public static bool Installed(ChainDevice d) => IsNative(d) || PluginList.Installed.FileOf(d.Path, d.ClassId) is not null;
 
