@@ -419,7 +419,7 @@ public static class Smoke
                         if (greens.Count > 0 && peaks.Count > 0)
                             line($"    green lines: {greens.Count}, volume min {greens[0]} %, median {greens[greens.Count / 2]} %, max {greens[^1]} %; hitsound file peaks min {peaks[0]:0.0}, median {peaks[peaks.Count / 2]:0.0}, max {peaks[^1]:0.0} dBFS");
                     }
-                    Check($"osu! dry run in {clock.Elapsed.TotalSeconds:0.0} s: {layers.Count} layers, {plan.Export.Moments} moments, {plan.Export.CustomIndices} custom indices, {plan.Export.SampleFiles.Count} hitsound files, {plan.Files.Count} files would change, {plan.Warnings.Count} warnings",
+                    Check($"osu! dry run in {clock.Elapsed.TotalSeconds:0.0} s: {layers.Count} layers, {plan.Export.Moments} moments, {plan.Export.CustomIndices} custom indices, {plan.Export.SampleFiles.Count} hitsound files, {plan.Files.Count} files would change, {plan.Warnings.Count} warnings; {HSAssist.Osu.ExportSummary.Of(plan).LimitedText ?? "none is limited"}",
                           layers.Count > 0 && plan.Export.Moments > 0);
                     // The section hitnormal and slider-end muting against the project's own export settings.
                     if (Environment.GetEnvironmentVariable("HSASSIST_HNEXP") is { Length: > 0 } ownSettings && File.Exists(ownSettings))
