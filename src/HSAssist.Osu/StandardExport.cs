@@ -128,9 +128,9 @@ public static class StandardExport
     /// <summary>Runs the export and writes into <see cref="StandardExportOptions.OutputFolder"/>.</summary>
     /// <param name="layers">What sounds when.</param>
     /// <param name="options">Where it goes, and how.</param>
-    /// <param name="progress">The share of the sample files written.</param>
+    /// <param name="progress">Told of each sample file.</param>
     /// <param name="cancel">Stops between two files.</param>
-    public static StandardExportResult Run(IReadOnlyList<OsuLayer> layers, StandardExportOptions options, Action<double>? progress = null, CancellationToken cancel = default)
+    public static StandardExportResult Run(IReadOnlyList<OsuLayer> layers, StandardExportOptions options, ExportProgress? progress = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(layers);
         ArgumentNullException.ThrowIfNull(options);

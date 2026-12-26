@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HSAssist.Osu;
 using HSAssist.Plugins;
 using HSAssist.Server.Playback;
 
@@ -165,18 +166,27 @@ public sealed class PluginService : IDisposable
     /// <summary>The memory of the app's own host (0: it does not run).</summary>
     internal long HostMemory { get { lock (_lock) return _host?.MemoryBytes ?? 0; } }
 
+    /// <summary>What the app and all its hosts have of memory now, in bytes.</summary>
+    public long MemoryInUse
+    {
+        get
+        {
+            using var app = System.Diagnostics.Process.GetCurrentProcess();
+            return app.PrivateMemorySize64 + HostMemory + (_ahead?.Memory ?? 0);
+        }
+    }
+
     /// <summary>
-    /// For the time of an export: the notes <paramref name="look"/> comes across that are not rendered yet are rendered several
+    /// For the time of an export: its notes that are not rendered yet (<see cref="RenderAhead.Wanted"/>) are rendered several
     /// at once, and <see cref="Render"/> hands them out (<see cref="RenderAhead"/>).
     /// </summary>
     /// <param name="folder">For their files meanwhile, of its own.</param>
-    /// <param name="left">Told how many notes are left: before the first one and after each (from other threads).</param>
-    internal RenderAhead? Ahead(Action look, string folder, CancellationToken cancel, Action<int>? left = null)
+    /// <param name="progress">Told of each note (from other threads).</param>
+    /// <param name="begins">Told what there is to render, before the first note.</param>
+    internal RenderAhead Ahead(IReadOnlyCollection<RenderNoteArgs> notes, string folder, CancellationToken cancel, ExportProgress? progress = null, Action<IReadOnlyList<ExportProgress.Work>>? begins = null)
     {
-        if (Limits.Most < 2 || HostExe is null) return null;
-        var notes = RenderAhead.Wanted(look);
         if (notes.Count > 0) Rendering?.Invoke();       // room first: the memory that is free then says how many can run
-        return _ahead = new RenderAhead(this, notes, folder, cancel, left);       // it hands out nothing more once it is disposed
+        return _ahead = new RenderAhead(this, notes, folder, cancel, progress, begins);       // it hands out nothing more once it is disposed
     }
 
     /// <summary>The devices of this project with an open window.</summary>

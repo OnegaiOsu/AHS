@@ -97,12 +97,12 @@ public static class OsuEndpoints
     /// </summary>
     /// <param name="mutes">Tracks and groups switched off: left out of the export, as they are not heard.</param>
     public static (ApplyPlan Plan, List<OsuLayer> Layers) DryRun(ProjectSession p, PluginService plugins,
-                                                                  IProgress<double>? progress = null, CancellationToken cancel = default, ExportMutes? mutes = null)
+                                                                  ExportProgress? progress = null, CancellationToken cancel = default, ExportMutes? mutes = null)
     {
         lock (Rendered) return DryRunNow(p, plugins, progress, cancel, mutes);
     }
 
-    private static (ApplyPlan Plan, List<OsuLayer> Layers) DryRunNow(ProjectSession p, PluginService plugins, IProgress<double>? progress, CancellationToken cancel, ExportMutes? mutes)
+    private static (ApplyPlan Plan, List<OsuLayer> Layers) DryRunNow(ProjectSession p, PluginService plugins, ExportProgress? progress, CancellationToken cancel, ExportMutes? mutes)
     {
         cancel.ThrowIfCancellationRequested();
         lock (Gate) LastPlans.Remove(p.OutDir);          // its staged files are about to go
@@ -115,30 +115,29 @@ public static class OsuEndpoints
         plugins.KeepSettings(cancel);     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
         using var stops = PluginService.StopsWith(cancel);
+        progress ??= new();
+        using var told = progress.OnThisThread();
         var renderNotes = new List<ApplyWarning>();
-        // Progress: the sounds gone through and the synths' notes rendered beside that (most of the time), then the export on the copies.
-        int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Read(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0, moments = 0, notes = 0, left = 0;
-        double shown = 0;
-        var counted = new Lock();
-        // It only goes up, also when there turns out to be more to do.
-        void Report() => progress?.Report(shown = Math.Max(shown, 0.85 * Math.Min(1, (done + notes - left) / (double)(total + notes))));
         void Step()
         {
             cancel.ThrowIfCancellationRequested();
-            lock (counted) if (++done % 8 == 0) Report();
+            progress.Hit();
         }
-        void Left(int now) { lock (counted) { (notes, left) = (Math.Max(notes, now), now); Report(); } }
         // Lane samples that sit in the mapset are read from the project's copies: this export may write over them.
         var kept = settings.MapsetFolder is { } target && Directory.Exists(target) ? KeptSamples.Keep(p, target) : null;
-        List<OsuLayer> layers;
+        // Gone through once without rendering: what there is to make.
+        List<OsuLayer> layers = [];
+        int hits = 0, moments = 0;
+        var wants = RenderAhead.Wanted(() => layers = Layers(p, settings, render: false, step: () => { cancel.ThrowIfCancellationRequested(); hits++; }, mutes: mutes, moreSteps: more => moments = more, kept: kept));
+        void Begins(IReadOnlyList<ExportProgress.Work> notes) => progress.Render(hits, layers.Select(l => l.SamplePath).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
+            wants.Sounds.ToDictionary(s => s.Key, s => new ExportProgress.Work(s.Value.Through, s.Value.Count, after: s.Key == RenderAhead.Cuts || BusSums.IsBus(s.Key)), StringComparer.OrdinalIgnoreCase), notes);
         // The synths' notes take nearly all the time: they are rendered several at once, beside this.
-        using (var ahead = plugins.Ahead(() => Layers(p, settings, render: false, step: cancel.ThrowIfCancellationRequested, mutes: mutes, moreSteps: more => total += moments = more, kept: kept),
-                                         Path.Combine(WorkFolder(p), SampleBouncer.Folder, "ahead"), cancel, Left))
+        using (var ahead = plugins.Ahead(wants.Notes, Path.Combine(WorkFolder(p), SampleBouncer.Folder, "ahead"), cancel, progress, Begins))
         {
-            layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => { lock (counted) total += more - moments; }, kept);
-            ahead?.Complete();
+            layers = Layers(p, settings, true, plugins, renderNotes, Step, mutes, more => progress.Fewer(moments - more), kept);
+            ahead.Complete();
         }
-        progress?.Report(0.9);
+        progress.Track(null, null);
         if (layers.Count == 0) throw new InvalidOperationException("No hits with a sample to export.");
         var plan = MapsetApply.Plan(layers, new ApplyOptions
         {
@@ -156,23 +155,24 @@ public static class OsuEndpoints
             MuteSliderSlides = settings.MuteSliderSlides,
             LevelStepDb = settings.LevelStepDb,
             TrimLatePeaks = settings.TrimLatePeaks,
-        }, share => progress?.Report(0.9 + 0.1 * share), cancel);
+        }, progress, cancel);
         if (renderNotes.Count > 0) plan = plan with { Warnings = [.. renderNotes.Distinct(), .. plan.Warnings] };
         ExportSize.Keep(p, settings, plan);
-        progress?.Report(1);
+        progress.Finish();
         lock (Gate) LastPlans[p.OutDir] = plan;
         return (plan, layers);
     }
 
     /// <summary>Writes the last dry run into the mapset (backing up every file it replaces or removes).</summary>
     /// <param name="edit">Runs the change this makes in the project itself: lanes play the project's own copies of samples it replaced.</param>
-    public static WriteResult Write(ProjectSession p, IProgress<double>? progress = null, Action<Action>? edit = null)
+    public static WriteResult Write(ProjectSession p, ExportProgress? progress = null, Action<Action>? edit = null)
     {
         ApplyPlan? plan;
         lock (Gate) LastPlans.Remove(p.OutDir, out plan);
         if (plan is null) throw new InvalidOperationException("Do a dry run first.");
         var written = KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan, progress), edit);
         ExportSize.Written(p, plan.Options.MapsetFolder);
+        progress?.Finish();
         return written;
     }
 
@@ -232,11 +232,12 @@ public static class OsuEndpoints
     public static string TextOf(OsuSettings settings) => JsonSerializer.Serialize(settings, Json);
 
     /// <summary>Puts a backup of the mapset back. The last dry run was made for the mapset as it was before: it cannot be written now.</summary>
-    public static BackupManifest Restore(ProjectSession p, string backupFolder, IProgress<double>? progress = null)
+    public static BackupManifest Restore(ProjectSession p, string backupFolder, ExportProgress? progress = null)
     {
         var restored = MapsetApply.Restore(backupFolder, progress);
         lock (Gate) LastPlans.Remove(p.OutDir);
         ExportSize.Restored(p, restored.MapsetFolder);
+        progress?.Finish();
         return restored;
     }
 
@@ -404,6 +405,7 @@ public static class OsuEndpoints
                 continue;
             }
             var slot = SlotOf(p, settings, lane.Key);
+            ExportProgress.Current?.Track(lane.Key, TrackNames.Of(p, lane.Key));
             all.AddRange(Placed(p, sounds, sums, lane.Key, lane.Key, slot, Priority(lane.Key), groups,
                 (namer, first) => DrumSounds(p, namer, lane.Key, lane, render, plugins, notes, first ? step : null)));
         }
@@ -554,6 +556,7 @@ public static class OsuEndpoints
                 continue;
             }
             var slot = SlotOf(p, settings, track.Lane);
+            ExportProgress.Current?.Track(track.Lane, track.Name);
             all.AddRange(Placed(p, sounds, sums, track.Lane, track.Name, slot, priority(track.Lane), groups,
                 (namer, first) => MidiSounds(p, namer, track, instrument, played, render, plugins, notes, first ? step : null)));
         }
@@ -664,7 +667,9 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         var id = (file, v.Pan, v.Pitch, trim, key);
         if (_sounds.TryGetValue(id, out var known)) return known;
         string path = SampleBouncer.PathFor(file, v.Pan, v.Pitch, _bounces, trim, key);
-        Func<string>? render = path == file || File.Exists(path) ? null : key is null
+        bool there = path == file || File.Exists(path);
+        if (!there && RenderAhead.Looking) RenderAhead.Want(lane, Through(lane));
+        Func<string>? render = there ? null : key is null
             ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
             : () =>
             {
@@ -679,10 +684,14 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     {
         var (path, render) = Resolve(lane, file, v, trim, time, seconds);
         if (render is null) return path;
-        string done = render();
+        string done;
+        using (ExportProgress.Current?.Making(lane)) done = render();
         _sounds[(file, v.Pan, v.Pitch, trim, ChainKeyAt(lane, time, seconds ?? (Automates(lane) ? Length(file, trim, v.Pitch) : 0)).Key)] = (done, null);
         return done;
     }
+
+    /// <summary>The plug-ins a lane's sounds go through, by their files.</summary>
+    private string Through(string lane) => string.Join('|', Of(lane).Chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Path));
 
     /// <summary>Whether the devices a lane's sounds go through have automated parameters.</summary>
     internal bool Automates(string lane) => Of(lane) is { Key: not null, Automated.Count: > 0 };

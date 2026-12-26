@@ -28,7 +28,7 @@ internal sealed class BusSums
     private readonly bool _render;
     private readonly List<ApplyWarning> _notes;
     private readonly List<TrackGroup> _groups;
-    private readonly HashSet<string> _summed = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _summed = new(StringComparer.OrdinalIgnoreCase), _looked = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Under this the difference between two sounds is not heard (-40 dB, as power).</summary>
     private const double Same = 1e-4;
@@ -51,6 +51,9 @@ internal sealed class BusSums
     /// <summary>The namer for a lane's sounds with only its own devices (null: the lane meets no such bus, its sounds are whole already).</summary>
     public SoundNamer? OwnSounds(string lane) => BusOf(lane) is null ? null : _own;
 
+    /// <summary>A key of a track that is a group's or Main's.</summary>
+    public static bool IsBus(string key) => key == MainTrack.Id || key.StartsWith("group:", StringComparison.Ordinal);
+
     private string NameOf(string bus) => bus == MainTrack.Id ? "Main" : $"The group \"{_groups.First(g => g.Key == bus).Name}\"";
 
     /// <summary>How many moments <see cref="Combine"/> goes through (for the progress).</summary>
@@ -65,6 +68,7 @@ internal sealed class BusSums
         {
             if (bus.Key is null) { done.AddRange(bus); continue; }
             var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ExportProgress.Current?.Track(bus.Key, TrackNames.Of(_p, bus.Key));
             foreach (var moment in Moments(bus))
             {
                 step?.Invoke();
@@ -113,8 +117,10 @@ internal sealed class BusSums
         if (parts.Count == 0 || loudest <= 1e-5) return null;
         string path = PathOf(bus, parts, time), apart = path + ".apart";
         if (File.Exists(apart)) return null;
+        if (!File.Exists(path) && RenderAhead.Looking && _looked.Add(path)) RenderAhead.Want(bus);
         if (!File.Exists(path) && _render)
         {
+            using var making = ExportProgress.Current?.Making(bus);
             var (together, separate) = Render(parts, time);
             if (Difference(together, separate) < Same)
             {
@@ -239,7 +245,8 @@ internal sealed class BusSums
         string key = ChainFile.StateDigest($"{chain.Key(_sounds.Rules)}|{ValuesOf(values)}");
         string answer = Path.Combine(_sounds.Folder, $"bus-{key[..16].ToLowerInvariant()}.txt");
         if (File.Exists(answer)) return AtomicFile.ReadAllText(answer).Trim() == "sum";
-        if (!native && (!_render || _plugins is null)) return false;        // not known yet: the dry run finds out
+        // Not known yet: the dry run finds out. What it has to do is counted as if it did, so that the count only goes down.
+        if (!native && (!_render || _plugins is null)) return RenderAhead.Looking;
         bool sum = ReactsToTheSum(Renderer(bus, chain, values, 120), _sounds.Rules.Rate, chain.Active.Any(d => BuiltInEffect.Of(d.Path) is not null));
         Directory.CreateDirectory(_sounds.Folder);
         AtomicFile.WriteAllText(answer, sum ? "sum" : "each");

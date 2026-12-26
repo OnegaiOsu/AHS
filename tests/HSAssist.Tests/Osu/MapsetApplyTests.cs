@@ -222,23 +222,27 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.StartsWith("2 hits are under 8 %", Assert.Single(Quiet(0.02, 0.05, 0.3)));
     }
 
-    private sealed class Seen : List<double>, IProgress<double> { public void Report(double value) => Add(value); }
-
     [Fact]
     public void Writing_and_restoring_say_how_far_they_are()
     {
         var before = Snapshot();
-        Seen written = [], restored = [];
+        SeenProgress written = new(), restored = new();
         var plan = MapsetApply.Plan(Layers(), Options());
-        string backup = MapsetApply.Write(plan, written).BackupFolder;
-        MapsetApply.Restore(backup, restored);
+        var done = MapsetApply.Write(plan, written.Progress);
+        MapsetApply.Restore(done.BackupFolder, restored.Progress);
         Assert.Equal(before, Snapshot());
-        Assert.Equal(2 * plan.Files.Count, written.Count);
         foreach (var seen in new[] { written, restored })
         {
-            Assert.Equal(seen.Order(), seen);
-            Assert.Equal((true, 1.0), (seen[0] < 1 || seen.Count == 1, seen[^1]));
+            seen.Progress.Finish();
+            seen.Holds();
         }
+        // It counts what the finished write says it did.
+        Assert.True(done.Created > 0 && done.Replaced > 0);
+        Assert.Equal([ExportStage.BackingUp, ExportStage.Writing], written.Stages);
+        Assert.Equal((done.Replaced + done.Removed, 0), written.Left(ExportStage.BackingUp));
+        Assert.Equal((done.Created + done.Replaced + done.Removed, 0), written.Left(ExportStage.Writing));
+        Assert.Equal([ExportStage.Restoring], restored.Stages);
+        Assert.Equal((done.Created + done.Replaced + done.Removed, 0), restored.Left(ExportStage.Restoring));
     }
 
     [Fact]
@@ -344,15 +348,15 @@ public sealed class MapsetApplyTests : IDisposable
     }
 
     [Theory]
-    [InlineData(0)]           // before it starts
-    [InlineData(0.01)]        // at the first sample file
-    [InlineData(0.9)]         // after the last one, before the difficulties
-    public void A_cancelled_dry_run_leaves_no_staged_files_and_the_mapset_alone(double at)
+    [InlineData(null)]                        // before it starts
+    [InlineData(ExportStage.Mixing)]          // at the first sample file
+    [InlineData(ExportStage.Checking)]        // after the last one, before the difficulties
+    public void A_cancelled_dry_run_leaves_no_staged_files_and_the_mapset_alone(ExportStage? at)
     {
         var before = Snapshot();
         using var cancel = new CancellationTokenSource();
-        if (at == 0) cancel.Cancel();
-        Assert.ThrowsAny<OperationCanceledException>(() => MapsetApply.Plan(Layers(), Options(), share => { if (share >= at) cancel.Cancel(); }, cancel.Token));
+        if (at is null) cancel.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(() => MapsetApply.Plan(Layers(), Options(), new SeenProgress(now => { if (now.Stage == at) cancel.Cancel(); }).Progress, cancel.Token));
         Assert.False(Directory.Exists(Path.Combine(_work, "staging")));
         var after = Snapshot();
         Assert.Equal(before.Keys.Order(), after.Keys.Order());
@@ -571,7 +575,7 @@ public sealed class MapsetApplyTests : IDisposable
     public void A_cancelled_dry_run_stops_while_it_writes_the_files()
     {
         using var cancel = new CancellationTokenSource();
-        Assert.ThrowsAny<OperationCanceledException>(() => MapsetApply.Plan(Layers(), Options(), _ => cancel.Cancel(), cancel.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => MapsetApply.Plan(Layers(), Options(), new SeenProgress(_ => cancel.Cancel()).Progress, cancel.Token));
     }
 
     private static AudioBuffer Burst(int rate, double frequency, float peak)

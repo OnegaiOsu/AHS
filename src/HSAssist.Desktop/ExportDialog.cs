@@ -33,6 +33,8 @@ public sealed partial class ExportDialog : Window
     private bool _busy;
     private readonly ScrollViewer _scroll;
     private readonly ProgressBar _bar = new() { Minimum = 0, Maximum = 1, Height = 6, MinHeight = 6, HorizontalAlignment = HorizontalAlignment.Stretch };
+    /// <summary>The line under that bar.</summary>
+    private readonly ExportStatus _status = new();
     private readonly TimingFollower? _follower;
     /// <summary>The map's timing the user chose to export without: asked again only when the map changes once more.</summary>
     private string? _withoutTiming;
@@ -184,11 +186,11 @@ public sealed partial class ExportDialog : Window
                 var stop = new Button { Content = "Cancel" };
                 stop.Click += (_, _) => _studio.CancelJob();
                 _report.Children.Add(Head("Dry run…", Look.InkBrush, stop));
-                _report.Children.Add(_bar);
+                _report.Children.AddRange([_bar, _status]);
                 break;
             case Result.Changing:
                 _report.Children.Add(Head(_changing, Look.InkBrush));
-                _report.Children.Add(_bar);
+                _report.Children.AddRange([_bar, _status]);
                 break;
             case Result.Stopped: _report.Children.Add(Head(_stopped, Look.ErrorBrush)); break;
             case Result.Ready or Result.OutOfDate when _summary is { } found: Found(found, _result == Result.Ready); break;
@@ -294,16 +296,25 @@ public sealed partial class ExportDialog : Window
 
     // ---- Dry run and write ---------------------------------------------------------------------
 
+    /// <summary>How far the job of this window is, in the bar and in the line under it.</summary>
+    private void ShowJob()
+    {
+        if (_studio.Job is not { } job) return;
+        _bar.Value = job.Fraction;
+        _status.Show(job.Export, job.Memory, job.Cancelling, waits: _studio.SlowPlugin is not null);
+    }
+
     private void DryRun()
     {
         if (!TimingIsSettled()) return;
         _busy = true;
         (_plan, _summary, _written, _allWarnings) = (null, null, null, false);       // nothing old stays to look current
         _bar.Value = 0;
+        _status.Show(null);
         ShowResult(Result.Running);
         var p = P;
         bool cancelled = false;
-        void Moved() { if (_studio.Job is { } j) (_bar.Value, cancelled) = (j.Fraction, cancelled || !j.CanCancel); }
+        void Moved() { cancelled |= _studio.Job is { Cancelling: true }; ShowJob(); }
         _studio.JobChanged += Moved;
         _studio.Start(Run);
         async Task Run()
@@ -311,7 +322,7 @@ public sealed partial class ExportDialog : Window
             var mutes = _studio.Mutes;
             string? error = null;
             string state = "";
-            var result = await _studio.RunJob("osu! dry run", (progress, cancel) =>
+            var result = await _studio.RunExport("osu! dry run", (progress, cancel) =>
             {
                 try
                 {
@@ -336,21 +347,21 @@ public sealed partial class ExportDialog : Window
     /// A change of the mapset as a job like the dry run, with its bar: it may be thousands of files, and a virus scanner looks into each.
     /// It cannot be cancelled halfway. Null: it failed, and the strip and the status bar say why.
     /// </summary>
-    private async Task<T?> Change<T>(string what, string failed, Func<IProgress<double>, T> work) where T : class
+    private async Task<T?> Change<T>(string what, string failed, Func<ExportProgress, T> work) where T : class
     {
         _busy = true;
         _bar.Value = 0;
+        _status.Show(null);
         _changing = $"{what}…";
         ShowResult(Result.Changing);
-        void Moved() { if (_studio.Job is { } j) _bar.Value = j.Fraction; }
-        _studio.JobChanged += Moved;
+        _studio.JobChanged += ShowJob;
         string? error = null;
-        var result = await _studio.RunJob(what, (progress, _) =>
+        var result = await _studio.RunExport(what, (progress, _) =>
         {
             try { return work(progress); }
             catch (Exception e) { error = e.Message; throw; }
         }, canCancel: false);
-        _studio.JobChanged -= Moved;
+        _studio.JobChanged -= ShowJob;
         _busy = false;
         _stopped = $"{failed}: {error ?? "something else is still running. Try again when it is done"}";
         if (result is null) ShowResult(Result.Stopped);

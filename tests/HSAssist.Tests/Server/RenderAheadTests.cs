@@ -98,7 +98,7 @@ public sealed class RenderAheadTests : IDisposable
         return p;
     }
 
-    private ApplyPlan DryRun(ProjectSession p, CancellationToken cancel = default, IProgress<double>? progress = null) => OsuEndpoints.DryRun(p, _plugins, progress, cancel).Plan;
+    private ApplyPlan DryRun(ProjectSession p, CancellationToken cancel = default, ExportProgress? progress = null) => OsuEndpoints.DryRun(p, _plugins, progress, cancel).Plan;
 
     private static string Work(ProjectSession p) => OsuEndpoints.WorkFolder(p);
 
@@ -393,7 +393,8 @@ public sealed class RenderAheadTests : IDisposable
         Assert.Contains(Log(), l => l.StartsWith("load midi:m1", StringComparison.Ordinal));
         using (engine.MakeRoom(p, () => true))
         {
-            var export = Task.Run(() => DryRun(p));
+            var seen = new SeenProgress();
+            var export = Task.Run(() => DryRun(p, progress: seen.Progress));
             Assert.True(SpinWait.SpinUntil(() => MostAtOnce() >= 2, TimeSpan.FromSeconds(20)));
             Assert.Equal("load |no song", Log().Last(l => l.StartsWith("load", StringComparison.Ordinal)));
             engine.Play(p, 0, new("layered", null, false, 1, 1, 1, [], [], [], null));
@@ -401,6 +402,8 @@ public sealed class RenderAheadTests : IDisposable
             Assert.True(engine.State().Playing);
             Assert.NotEmpty((await export).Files);
             Assert.True(engine.State().Playing);
+            seen.Holds();
+            Assert.Equal(24, seen.Left(ExportStage.Rendering).First);
         }
     }
 
@@ -410,11 +413,10 @@ public sealed class RenderAheadTests : IDisposable
         var p = Open("many", Enumerable.Range(40, 24));
         Directory.CreateDirectory(Ahead(p));
         File.WriteAllText(Path.Combine(Ahead(p), "0.wav"), "half");
-        var seen = new Seen();
-        DryRun(p, progress: seen);
-        Assert.Equal(seen.Values.Order(), seen.Values);
-        Assert.Equal(1, seen.Values[^1]);
-        Assert.True(seen.Values.Count > 3);
+        var seen = new SeenProgress();
+        DryRun(p, progress: seen.Progress);
+        seen.Holds();
+        Assert.Equal(Renders().Count(r => r.Begin), seen.Left(ExportStage.Rendering).First);
         NothingIsLeftOf(p);
     }
 
@@ -425,13 +427,85 @@ public sealed class RenderAheadTests : IDisposable
         var chains = ChainEndpoints.Load(p);
         chains.Lanes[HSAssist.Server.Playback.MainTrack.Id] = new LaneChain([new("l1", HSAssist.Osu.Effects.NativeDevices.LimiterPath, "", "Limiter", "HSAssist", "{\"ceilingDb\":-40,\"releaseMs\":60,\"lookaheadMs\":1.5}")]);
         chains.Save(ChainEndpoints.PathOf(p));
-        var seen = new Seen();
-        var plan = DryRun(p, progress: seen);
+        var seen = new SeenProgress();
+        var plan = DryRun(p, progress: seen.Progress);
         Assert.Contains(plan.Warnings, w => w.Code == "bus-sum");
-        Assert.Equal(seen.Values.Order(), seen.Values);
-        // It does not stand at the end of the first part while the second goes on.
-        Assert.InRange(seen.Values.Count(v => v is > 0.8 and < 0.9), 1, 4);
-        Assert.Equal(1, seen.Values[^1]);
+        seen.Holds();
+        // The two synths' notes, each of them through the limiter, and the 24 sums.
+        Assert.Equal((48, 48 + 48 + 24), (Renders().Count(r => r.Begin), seen.Left(ExportStage.Rendering).First));
+    }
+
+    [Theory, InlineData(1), InlineData(4)]
+    public void What_is_left_to_render_is_what_gets_rendered(int most)
+    {
+        _plugins.Limits.Most = most;
+        var p = Open("many", Notes, 60, "synth", "other");
+        var seen = new SeenProgress();
+        var plan = DryRun(p, progress: seen.Progress);
+        seen.Holds();
+        Assert.Equal([ExportStage.Preparing, ExportStage.Rendering, ExportStage.Collecting, ExportStage.Mixing, ExportStage.Checking], seen.Stages);
+        Assert.Equal((Renders().Count(r => !r.Begin), 1), seen.Left(ExportStage.Rendering));
+        Assert.Equal(["synth", "other"], seen.Readings.Select(r => r.Track).OfType<string>().Distinct());
+        Assert.True(seen.Left(ExportStage.Mixing).First >= plan.Files.Count(f => f.Source?.EndsWith(".osu", StringComparison.Ordinal) == false));
+
+        // All there: there is nothing to render, and the hits are gone through.
+        var again = new SeenProgress();
+        DryRun(p, progress: again.Progress);
+        again.Holds();
+        Assert.Equal([ExportStage.Preparing, ExportStage.Collecting, ExportStage.Mixing, ExportStage.Checking], again.Stages);
+        Assert.Equal((2 * Notes.Length, 0), again.Left(ExportStage.Collecting));
+
+        // The write counts what it then says it did.
+        var written = new SeenProgress();
+        var done = OsuEndpoints.Write(p, written.Progress);
+        written.Holds();
+        Assert.Equal((done.Created + done.Replaced + done.Removed, 0), written.Left(ExportStage.Writing));
+        Assert.Equal((done.Replaced + done.Removed, 0), written.Left(ExportStage.BackingUp));
+        var restored = new SeenProgress();
+        OsuEndpoints.Restore(p, done.BackupFolder, restored.Progress);
+        restored.Holds();
+        Assert.Equal(written.Left(ExportStage.Writing), restored.Left(ExportStage.Restoring));
+    }
+
+    [Fact]
+    public void The_time_left_of_a_slow_plugin_is_said_after_some_of_its_notes()
+    {
+        _plugins.Limits.Most = 1;
+        var p = Open("slow", Enumerable.Range(40, 16), 500);
+        var clock = Stopwatch.StartNew();
+        var said = new List<(double At, double Left)>();
+        DryRun(p, progress: new SeenProgress(now => { if (now.SecondsLeft is { } left) said.Add((clock.Elapsed.TotalSeconds, left)); }).Progress);
+        double end = clock.Elapsed.TotalSeconds;
+        Assert.InRange(said[0].At, 2.5, 6);
+        Assert.All(said, s => Assert.InRange(s.Left, 0, (end - s.At) * 1.5 + 2));
+        Assert.InRange(said[0].Left, (end - said[0].At) * 0.6, (end - said[0].At) * 1.5 + 1);
+    }
+
+    [Fact]
+    public void Notes_the_export_has_to_render_itself_after_all_are_still_counted_once()
+    {
+        var p = Open("many", Notes, 60, "one-fail", "synth");
+        var seen = new SeenProgress();
+        DryRun(p, progress: seen.Progress);
+        seen.Holds();
+        Assert.Equal((2 * Notes.Length, 1), seen.Left(ExportStage.Rendering));
+    }
+
+    [Fact]
+    public async Task After_a_cancel_only_the_rest_is_left()
+    {
+        var p = Open("many", Enumerable.Range(40, 24), 150);
+        using var cancel = new CancellationTokenSource();
+        var first = new SeenProgress(now => { if (now is { Stage: ExportStage.Rendering, Left: <= 12 }) cancel.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.Run(() => DryRun(p, cancel.Token, first.Progress)));
+        Assert.All(first.Readings, r => Assert.True(r.Fraction < 1));
+        Assert.Equal(24, first.Left(ExportStage.Rendering).First);
+        Forget();
+        var second = new SeenProgress();
+        DryRun(p, progress: second.Progress);
+        second.Holds();
+        Assert.InRange(second.Left(ExportStage.Rendering).First, 1, 12);
+        Assert.Equal(Renders().Count(r => !r.Begin), second.Left(ExportStage.Rendering).First);
     }
 
     [Fact]
@@ -444,11 +518,5 @@ public sealed class RenderAheadTests : IDisposable
             File.WriteAllText(f, Path.Combine(@"C:\where it was", Path.GetFileName(File.ReadAllText(f))));
         DryRun(p);
         Assert.Equal(before, Renders().Count);
-    }
-
-    private sealed class Seen : IProgress<double>
-    {
-        public List<double> Values { get; } = [];
-        public void Report(double value) => Values.Add(value);
     }
 }

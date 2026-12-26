@@ -27,22 +27,21 @@ internal static class SampleWriter
     /// <param name="sounds">Where the entries' sources are read from (null: only for these files).</param>
     public static IReadOnlyList<string> WriteSchema(IEnumerable<KeyValuePair<string, List<SampleGeneratingArgs>>> schema, string folder,
         SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null, bool trimLatePeaks = false,
-        SampleFormat? format = null, string? renderFolder = null, Action<double>? progress = null, List<LimitedFile>? limited = null, DecodedSounds? sounds = null, CancellationToken cancel = default)
+        SampleFormat? format = null, string? renderFolder = null, ExportProgress? progress = null, List<LimitedFile>? limited = null, DecodedSounds? sounds = null, CancellationToken cancel = default)
     {
         format ??= SampleFormat.Default;
         sounds ??= new();
         effects = [.. (effects ?? []).Where(e => !e.Neutral)];
         var entries = schema.ToList();
         var results = new (string? Name, List<string> Warnings, double LimitedDb)[entries.Count];
-        int done = 0;
+        progress?.Begin(ExportStage.Mixing, entries.Count);
         // An effect keeps state while it runs, so with any of those the files are made one after another.
         try
         {
             Parallel.For(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = effects.Count > 0 ? 1 : Workers, CancellationToken = cancel }, i =>
             {
                 results[i] = WriteEntry(entries[i].Key, entries[i].Value, folder, comparer, effects, trimLatePeaks, format, renderFolder, sounds);
-                // One at a time: it only goes up.
-                if (progress is not null) lock (results) progress(++done / (double)entries.Count);
+                progress?.Step();
             });
         }
         catch (AggregateException e) when (e.InnerException is not null)

@@ -59,7 +59,7 @@ public sealed class NoteCut
     {
         string path = AnswerPath(p, instrument), folder = Path.GetDirectoryName(path)!;
         if (File.Exists(path)) return AtomicFile.ReadAllText(path).Trim() == "one";
-        if (!render || plugins is null) return false;
+        if (!render || plugins is null) return RenderAhead.Looking;       // counted as if it did: the count only goes down
         Directory.CreateDirectory(folder);
         string wav = Path.Combine(folder, $"voices-{Guid.NewGuid():N}.float.wav");
         try
