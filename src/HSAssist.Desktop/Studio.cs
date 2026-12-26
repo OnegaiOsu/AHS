@@ -201,7 +201,10 @@ public sealed class Studio : IDisposable
     public void Say(string text, bool info = false, string? reveal = null) => Dispatcher.UIThread.Post(() => Message?.Invoke(text, info, reveal));
 
     /// <summary>A long export or bounce running now: what, how far (0..1), and whether it can be stopped.</summary>
-    public sealed record JobState(string What, double Fraction, bool CanCancel);
+    /// <param name="Cancelling">It was cancelled, and ends in a moment.</param>
+    /// <param name="Export">Where an osu! export is (<see cref="RunExport"/>).</param>
+    /// <param name="Memory">What AHS and its plug-ins have of memory meanwhile, in bytes.</param>
+    public sealed record JobState(string What, double Fraction, bool CanCancel, bool Cancelling = false, HSAssist.Osu.ExportProgress.Reading? Export = null, long Memory = 0);
 
     /// <summary>The export or bounce running now (shown with a progress bar), or null.</summary>
     public JobState? Job { get; private set; }
@@ -213,7 +216,45 @@ public sealed class Studio : IDisposable
     /// is reported 0..1; Cancel cancels its token, which the work passes on to every step that takes a while.
     /// Returns its result, or default when it failed or was cancelled (said in the status bar).
     /// </summary>
-    public async Task<T?> RunJob<T>(string what, Func<IProgress<double>, CancellationToken, T> work, bool canCancel = true)
+    public Task<T?> RunJob<T>(string what, Func<IProgress<double>, CancellationToken, T> work, bool canCancel = true) => Run<T>(what, change =>
+    {
+        var progress = new Progress<double>(f => change(j => j with { Fraction = Math.Clamp(f, 0, 1) }));
+        return cancel => work(progress, cancel);
+    }, canCancel);
+
+    /// <summary>A dry run, a write or a restore as such a job. The work only counts; where it is is looked at a few times a second, on a thread of its own.</summary>
+    public Task<T?> RunExport<T>(string what, Func<HSAssist.Osu.ExportProgress, CancellationToken, T> work, bool canCancel = true) => Run<T>(what, change => cancel =>
+    {
+        var progress = new HSAssist.Osu.ExportProgress();
+        long memory = 0;
+        void Look()
+        {
+            var now = progress.Now();
+            change(j => j with { Fraction = now.Fraction, Export = now, Memory = memory });
+        }
+        using var over = new CancellationTokenSource();
+        var looks = Task.Run(async () =>
+        {
+            using var next = new PeriodicTimer(TimeSpan.FromMilliseconds(250));
+            for (int i = 0; !over.IsCancellationRequested; i++)
+            {
+                if (i % 4 == 0) memory = Plugins.MemoryInUse;
+                Look();
+                try { await next.WaitForNextTickAsync(over.Token); }
+                catch (OperationCanceledException) { /* it is over */ }
+            }
+        });
+        try { return work(progress, cancel); }
+        finally
+        {
+            over.Cancel();
+            looks.Wait();
+            Look();
+        }
+    }, canCancel);
+
+    /// <param name="work">Gets what changes the job's state while it runs, on the UI thread, and gives what runs off it.</param>
+    private async Task<T?> Run<T>(string what, Func<Action<Func<JobState, JobState>>, Func<CancellationToken, T>> work, bool canCancel)
     {
         if (Job is not null || _jobCancel is not null) { Say($"{Job?.What ?? "An export"} is still running.", info: true); return default; }
         var cancel = new CancellationTokenSource();
@@ -225,10 +266,10 @@ public sealed class Studio : IDisposable
         }
         Job = new JobState(what, 0, canCancel);           // at once, so a second job is refused
         Set(new JobState(what, 0, canCancel));
-        var progress = new Progress<double>(f => { if (Job is { } j && ReferenceEquals(_jobCancel, cancel)) Set(j with { Fraction = Math.Clamp(f, 0, 1) }); });
+        var runs = work(change => Dispatcher.UIThread.Post(() => { if (Job is { } j && ReferenceEquals(_jobCancel, cancel)) Set(change(j)); }));
         try
         {
-            return await Task.Run(() => { cancel.Token.ThrowIfCancellationRequested(); return work(progress, cancel.Token); });
+            return await Task.Run(() => { cancel.Token.ThrowIfCancellationRequested(); return runs(cancel.Token); });
         }
         catch (Exception e) when (cancel.IsCancellationRequested && e is OperationCanceledException or HSAssist.Plugins.PluginHostException)
         {
@@ -277,7 +318,7 @@ public sealed class Studio : IDisposable
         if (_jobCancel is not { } cancel) return;
         cancel.Cancel();
         // Shown at once: a plug-in that is loading gets a moment to end that before the job can stop.
-        if (Job is { CanCancel: true } j) { Job = j with { What = $"{j.What} (cancelling)", CanCancel = false }; JobChanged?.Invoke(); }
+        if (Job is { CanCancel: true } j) { Job = j with { What = $"{j.What} (cancelling)", CanCancel = false, Cancelling = true }; JobChanged?.Invoke(); }
     }
 
     // ---- Opening ---------------------------------------------------------------------------

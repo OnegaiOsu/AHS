@@ -542,7 +542,7 @@ internal static class Smoke
                     var seen = new List<double>();
                     void Watch() { if (studio.Job is { } j) lock (seen) seen.Add(j.Fraction); }
                     Dispatcher.UIThread.Invoke(() => studio.JobChanged += Watch);
-                    var plan = studio.RunJob("osu! dry run", (prog, ct) =>
+                    var plan = studio.RunExport("osu! dry run", (prog, ct) =>
                     {
                         // As the export window does it: with playback's plug-ins loaded, a heavy project leaves no room to render several notes at once.
                         using var room = studio.Engine.MakeRoom(p, () => true);

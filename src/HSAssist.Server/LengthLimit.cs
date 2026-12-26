@@ -42,12 +42,19 @@ internal static class LengthLimit
             }
             result.Add(x);
         }
-        if (render)
-            Parallel.ForEach(cuts.Where(c => !File.Exists(c.Value)), new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, c =>
+        var missing = cuts.Where(c => !File.Exists(c.Value)).ToList();
+        RenderAhead.Want(RenderAhead.Cuts, count: missing.Count);
+        if (render && missing.Count > 0)
+        {
+            var progress = ExportProgress.Current;
+            progress?.Track(RenderAhead.Cuts, null);
+            Parallel.ForEach(missing, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, c =>
             {
                 Directory.CreateDirectory(folder);
                 SampleBouncer.Save(c.Value, Cut(AudioFile.Read(c.Key.File), c.Key.Ms / 1000.0));
+                progress?.Made(RenderAhead.Cuts);
             });
+        }
         return result;
     }
 

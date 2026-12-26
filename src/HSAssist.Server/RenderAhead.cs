@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using HSAssist.Osu;
 using HSAssist.Plugins;
 
 namespace HSAssist.Server;
@@ -73,6 +74,8 @@ internal sealed class RenderAhead : IDisposable
         public string Answer => File + ".json";
         public Stage Stage;
         public RenderResult? Result;
+        /// <summary>What the export's progress counts it in.</summary>
+        public ExportProgress.Work Work = null!;
         public RenderDevice Plugin => Args.Instrument;
         public bool SameSound(Note other) => On(other.Plugin) && Plugin.State == other.Plugin.State;
         public bool On(RenderDevice other) => Plugin.ClassId == other.ClassId && Plugin.Path.Equals(other.Path, StringComparison.OrdinalIgnoreCase);
@@ -83,6 +86,8 @@ internal sealed class RenderAhead : IDisposable
         public readonly PluginHostClient Host = host;
         public Note? Note;
         public long Need, Memory, Started;
+        /// <summary>The plug-ins its process has loaded before.</summary>
+        public readonly HashSet<string> Knows = new(StringComparer.OrdinalIgnoreCase);
     }
 
     private readonly PluginService _plugins;
@@ -90,7 +95,7 @@ internal sealed class RenderAhead : IDisposable
     private readonly string _folder;
     private readonly CancellationTokenSource _stop;
     private readonly int _export = Environment.CurrentManagedThreadId;
-    private readonly Action<int>? _left;
+    private readonly ExportProgress? _progress;
     private readonly object _gate = new();
     private readonly List<Note> _notes = [];
     private readonly Dictionary<string, Note> _byOutput = new(StringComparer.OrdinalIgnoreCase);
@@ -106,17 +111,32 @@ internal sealed class RenderAhead : IDisposable
 
     // ---- Which notes ---------------------------------------------------------------------------
 
-    [ThreadStatic] private static List<RenderNoteArgs>? _wanted;
+    /// <summary>What an export has to render: the notes, in its order, and how many other sounds, by the track (or the bus, or <see cref="Cuts"/>) they are of.</summary>
+    internal sealed class Wants
+    {
+        public List<RenderNoteArgs> Notes { get; } = [];
+        public Dictionary<string, (string Through, int Count)> Sounds { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
 
-    /// <summary>Whether the sounds are only being gone through to see which notes have to be rendered.</summary>
+    /// <summary>The sounds that only have to be cut shorter.</summary>
+    internal const string Cuts = "cuts";
+
+    [ThreadStatic] private static Wants? _wanted;
+
+    /// <summary>Whether the sounds are only being gone through to see what has to be rendered.</summary>
     internal static bool Looking => _wanted is not null;
-    internal static void Want(RenderNoteArgs note) => _wanted?.Add(note);
+    internal static void Want(RenderNoteArgs note) => _wanted?.Notes.Add(note);
+    /// <param name="through">The plug-ins they go through: what they take to render goes by these.</param>
+    internal static void Want(string track, string through = "", int count = 1)
+    {
+        if (_wanted is { } wants && count > 0) wants.Sounds[track] = (through, wants.Sounds.GetValueOrDefault(track).Count + count);
+    }
 
-    /// <summary>The notes <paramref name="look"/> comes across that are not rendered yet, in its order.</summary>
-    internal static List<RenderNoteArgs> Wanted(Action look)
+    /// <summary>What <paramref name="look"/> comes across that is not rendered yet.</summary>
+    internal static Wants Wanted(Action look)
     {
         var before = _wanted;
-        var mine = _wanted = [];
+        var mine = _wanted = new();
         try { look(); return mine; }
         finally { _wanted = before; }
     }
@@ -125,10 +145,11 @@ internal sealed class RenderAhead : IDisposable
     /// Where the notes wait for the export. Whole ones an earlier export left there (it was cancelled) are used if this one needs them;
     /// anything else goes.
     /// </param>
-    /// <param name="told">How many notes are left, said before the first one and after each (by the workers).</param>
-    public RenderAhead(PluginService plugins, IEnumerable<RenderNoteArgs> notes, string folder, CancellationToken cancel, Action<int>? told = null)
+    /// <param name="progress">Told of each note.</param>
+    /// <param name="begins">Told what there is to render, before the first note.</param>
+    public RenderAhead(PluginService plugins, IEnumerable<RenderNoteArgs> notes, string folder, CancellationToken cancel, ExportProgress? progress = null, Action<IReadOnlyList<ExportProgress.Work>>? begins = null)
     {
-        (_plugins, _limits, _most, _left) = (plugins, plugins.Limits, plugins.Limits.Most, told);
+        (_plugins, _limits, _most, _progress) = (plugins, plugins.Limits, plugins.Limits.Most, progress);
         _stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         _folder = folder;
         foreach (var args in notes)
@@ -144,7 +165,14 @@ internal sealed class RenderAhead : IDisposable
             catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { /* rendered again */ }
         CleanUp();
         int left = _notes.Count(n => n.Stage == Stage.Waiting);
-        if (left < 2 || _most < 2 || plugins.HostExe is not { } exe || !File.Exists(exe)) return;
+        bool beside = left >= 2 && _most >= 2 && File.Exists(plugins.HostExe);
+        foreach (var same in _notes.GroupBy(n => (n.Plugin.Path, n.Plugin.ClassId, n.Plugin.State)))
+        {
+            var work = new ExportProgress.Work($"{same.Key.Path}|{same.Key.ClassId}", same.Count(n => n.Stage == Stage.Waiting)) { ByExport = !beside || _limits.Alone(same.First().Plugin) };
+            foreach (var note in same) note.Work = work;
+        }
+        begins?.Invoke([.. _notes.Select(n => n.Work).Distinct()]);
+        if (!beside || plugins.HostExe is not { } exe) return;
         Directory.CreateDirectory(_folder);
         for (int i = 0; i < Math.Min(_most, left); i++)
         {
@@ -154,7 +182,6 @@ internal sealed class RenderAhead : IDisposable
             _workers.Add(worker);
             _threads.Add(new Thread(() => Work(worker)) { IsBackground = true, Name = $"render {i + 1}" });
         }
-        _left?.Invoke(left);
         foreach (var thread in _threads.ToList()) thread.Start();
     }
 
@@ -177,7 +204,7 @@ internal sealed class RenderAhead : IDisposable
     /// <summary>Under _gate, on the export's thread: whether it ends here.</summary>
     private void ThrowIfOver()
     {
-        if (Environment.CurrentManagedThreadId != _export || _ended || !_stop.IsCancellationRequested) return;
+        if (!Exports || _ended || !_stop.IsCancellationRequested) return;
         throw _refused ?? (Exception)new OperationCanceledException(_stop.Token);
     }
 
@@ -187,6 +214,7 @@ internal sealed class RenderAhead : IDisposable
         // Not one of these, or rendered already.
         if (!_byOutput.TryGetValue(args.Output, out var note)) return alone();
         IReadOnlyList<RenderDevice>? own = null;
+        using (Waits())
         lock (_gate)
         {
             while (true)
@@ -211,13 +239,24 @@ internal sealed class RenderAhead : IDisposable
                 Monitor.Wait(_gate, 100);
             }
         }
-        return Meanwhile(own, alone);
+        return Meanwhile(own, () =>
+        {
+            using (Exports ? _progress?.Rendering(note.Work) : null) return alone();
+        });
     }
+
+    /// <summary>This is the export's own thread.</summary>
+    private bool Exports => Environment.CurrentManagedThreadId == _export;
+    private IDisposable? Waits() => Exports ? _progress?.Waiting() : null;
+
+    /// <summary>What the hosts of this export have of memory now.</summary>
+    public long Memory { get { lock (_gate) return _workers.Sum(w => w.Memory); } }
 
     /// <summary>Something else the app's own host does with these plug-ins for the export: with no other copy of them at work.</summary>
     public T Alone<T>(IReadOnlyList<RenderDevice> plugins, Func<T> work)
     {
         IReadOnlyList<RenderDevice>? own = null;
+        using (Waits())
         lock (_gate)
         {
             while (!_ended && !_stop.IsCancellationRequested && (_alone is not null || AtWork(plugins))) Monitor.Wait(_gate, 100);
@@ -315,6 +354,16 @@ internal sealed class RenderAhead : IDisposable
     {
         var host = mine.Host;
         host.CallAsync(Ops.Hello, null, TimeSpan.FromSeconds(15), _stop.Token).GetAwaiter().GetResult();        // started, before the clock runs
+        var running = _progress?.Began(note.Work);
+        bool made = false, first = mine.Knows.Add(note.Plugin.Path);
+        try { made = Rendered(mine, note); }
+        finally { if (running is not null) _progress!.Ended(running, made, first); }
+    }
+
+    /// <summary>False: it is not rendered, and left to another try or to the export.</summary>
+    private bool Rendered(Worker mine, Note note)
+    {
+        var host = mine.Host;
         long before = host.PeakMemoryBytes, most = 0;
         var limit = _limits.NoteLimit + TimeSpan.FromMilliseconds(note.Args.WarmupMs);
         var clock = Stopwatch.StartNew();
@@ -335,34 +384,31 @@ internal sealed class RenderAhead : IDisposable
             if (!tight && clock.Elapsed < limit) continue;
             _ = call.ContinueWith(t => t.Exception, TaskScheduler.Default);
             host.Terminate();
+            mine.Knows.Clear();
             lock (_gate) mine.Memory = 0;
             if (!tight) Leave(note);
-            return;
+            return false;
         }
         RenderResult result;
         try { result = call.GetAwaiter().GetResult(); }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {
             if (!_stop.IsCancellationRequested) Leave(note);
-            return;
+            return false;
         }
         long peak = host.PeakMemoryBytes;
         _limits.Needed(note.Plugin, peak > before ? peak : Math.Max(most, host.MemoryBytes));
         // Nothing to hear: by itself it may play (a plug-in that lets only one copy work).
-        if (result.PeakDb < -100) { Leave(note); return; }
+        if (result.PeakDb < -100) { Leave(note); return false; }
         File.WriteAllText(note.Answer, JsonSerializer.Serialize(result));
-        int left;
-        lock (_gate)
-        {
-            (note.Result, note.Stage) = (result, Stage.Done);
-            left = _notes.Count(n => n.Stage is Stage.Waiting or Stage.Running);
-        }
-        if (!_stop.IsCancellationRequested) _left?.Invoke(left);
+        lock (_gate) (note.Result, note.Stage) = (result, Stage.Done);
+        return true;
     }
 
     private void Leave(Note note)
     {
         _limits.SetAlone(note.Plugin);
+        foreach (var other in _notes) if (other.On(note.Plugin)) other.Work.ByExport = true;
         lock (_gate) note.Stage = Stage.Left;
     }
 

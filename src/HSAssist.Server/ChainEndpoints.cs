@@ -315,6 +315,7 @@ public static class ChainEndpoints
         if (!render) { RenderAhead.Want(note); return path; }
         if (plugins is null) throw new InvalidOperationException("The plug-ins could not be started.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var taking = ExportProgress.Current?.Taking();
         try
         {
             var result = plugins.Render(Ops.RenderNote, note, TimeSpan.FromSeconds(180));
@@ -361,6 +362,7 @@ public static class ChainEndpoints
         if (!render) { RenderAhead.Want(asked); return path; }
         if (plugins is null) throw new InvalidOperationException("The plug-ins could not be started.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var taking = ExportProgress.Current?.Taking();
         try
         {
             var result = plugins.Render(Ops.RenderNote, asked, TimeSpan.FromSeconds(180));

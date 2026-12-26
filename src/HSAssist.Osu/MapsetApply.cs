@@ -183,9 +183,9 @@ public static class MapsetApply
 
     /// <param name="layers">What sounds when.</param>
     /// <param name="options">The mapset, its difficulties and how to export.</param>
-    /// <param name="progress">How far it is, 0 to 1.</param>
+    /// <param name="progress">Told of the stages it comes to, and of each hitsound file.</param>
     /// <param name="cancel">Stops between two files, and the staged ones go; the mapset is not touched either way.</param>
-    public static ApplyPlan Plan(IReadOnlyList<OsuLayer> layers, ApplyOptions options, Action<double>? progress = null, CancellationToken cancel = default)
+    public static ApplyPlan Plan(IReadOnlyList<OsuLayer> layers, ApplyOptions options, ExportProgress? progress = null, CancellationToken cancel = default)
     {
         ArgumentNullException.ThrowIfNull(layers);
         ArgumentNullException.ThrowIfNull(options);
@@ -200,7 +200,7 @@ public static class MapsetApply
         }
     }
 
-    private static ApplyPlan Stage(IReadOnlyList<OsuLayer> layers, ApplyOptions options, Action<double>? progress, CancellationToken cancel)
+    private static ApplyPlan Stage(IReadOnlyList<OsuLayer> layers, ApplyOptions options, ExportProgress? progress, CancellationToken cancel)
     {
         if (!Directory.Exists(options.MapsetFolder))
             throw new DirectoryNotFoundException($"Mapset folder not found: {options.MapsetFolder}");
@@ -239,7 +239,8 @@ public static class MapsetApply
             StrictHitnormals = options.StrictHitnormals,
             DefaultHitnormal = options.DefaultHitnormal,
             Format = options.Format,
-        }, share => progress?.Invoke(0.9 * share), cancel);
+        }, progress, cancel);
+        progress?.Begin(ExportStage.Checking);
         var check = ExportCheck.Run(export, layers);
 
         var firstSamples = OsuFiles.FirstSamples(options.MapsetFolder);
@@ -674,8 +675,8 @@ public static class MapsetApply
     /// Writes a plan into its mapset. Every file that is replaced or removed is copied into a new
     /// backup folder first, and the manifest is saved before anything in the mapset changes.
     /// </summary>
-    /// <param name="progress">How far it is, 0..1: the backup, then the files.</param>
-    public static WriteResult Write(ApplyPlan plan, IProgress<double>? progress = null)
+    /// <param name="progress">Told of each file it backs up, then of each it writes or removes.</param>
+    public static WriteResult Write(ApplyPlan plan, ExportProgress? progress = null)
     {
         string mapset = plan.Options.MapsetFolder;
         if (!Directory.Exists(mapset)) throw new DirectoryNotFoundException(mapset);
@@ -700,12 +701,13 @@ public static class MapsetApply
             throw;
         }
 
-        foreach (var (i, file) in plan.Files.Index())
+        progress?.Begin(ExportStage.Writing, plan.Files.Count);
+        foreach (var file in plan.Files)
         {
             string target = Path.Combine(mapset, file.Name);
             if (file.Action == "remove") File.Delete(target);
             else File.Copy(file.Source!, target, overwrite: true);
-            progress?.Report(0.5 + 0.5 * (i + 1) / plan.Files.Count);
+            progress?.Step();
         }
         SaveManifest(backup, manifest with { Complete = true });
 
@@ -716,14 +718,14 @@ public static class MapsetApply
     }
 
     /// <summary>Copies what a write is about to change into the backup's folder and saves the backup's list there.</summary>
-    private static BackupManifest BackUp(ApplyPlan plan, string mapset, string backup, ExportLedger ledger, IProgress<double>? progress)
+    private static BackupManifest BackUp(ApplyPlan plan, string mapset, string backup, ExportLedger ledger, ExportProgress? progress)
     {
         string saved = Path.Combine(backup, "files");
         Directory.CreateDirectory(saved);
         var manifest = new BackupManifest(mapset, DateTime.Now, [], [], [], Complete: false, Restored: false, Ours: []);
-        foreach (var (i, file) in plan.Files.Index())
+        progress?.Begin(ExportStage.BackingUp, plan.Files.Count(f => File.Exists(Path.Combine(mapset, f.Name))), later: plan.Files.Count);
+        foreach (var file in plan.Files)
         {
-            progress?.Report(0.5 * i / plan.Files.Count);
             string target = Path.Combine(mapset, file.Name);
             bool exists = File.Exists(target);
             if (exists)
@@ -740,6 +742,7 @@ public static class MapsetApply
                 if (ExportLedger.HashOf(file.Source!) is { } hash) ledger.Known[file.Name] = hash; else ledger.Known.Remove(file.Name);
                 if (!exists) ledger.Made.Add(file.Name);
             }
+            if (exists) progress?.Step();
         }
         // What went from the mapset by another hand is not the app's any more.
         ledger.Made.RemoveWhere(n => !manifest.Created.Contains(n) && !File.Exists(Path.Combine(mapset, n)));
@@ -782,7 +785,8 @@ public static class MapsetApply
     }
 
     /// <summary>Puts the mapset back as it was before the write that made <paramref name="backupFolder"/>.</summary>
-    public static BackupManifest Restore(string backupFolder, IProgress<double>? progress = null)
+    /// <param name="progress">Told of each file it removes or puts back.</param>
+    public static BackupManifest Restore(string backupFolder, ExportProgress? progress = null)
     {
         var manifest = ReadManifest(backupFolder);
         if (manifest.Restored) throw new InvalidOperationException("This backup is already restored.");
@@ -790,13 +794,16 @@ public static class MapsetApply
         if (!Directory.Exists(manifest.MapsetFolder)) throw new DirectoryNotFoundException($"The mapset folder is missing: {manifest.MapsetFolder}");
         if (manifest.Replaced.Concat(manifest.Removed).FirstOrDefault(n => !File.Exists(Path.Combine(backupFolder, "files", n))) is { } gone)
             throw new FileNotFoundException($"The backup lacks {gone}. Nothing was restored.");
+        progress?.Begin(ExportStage.Restoring, manifest.Created.Count + manifest.Replaced.Count + manifest.Removed.Count);
         foreach (string name in manifest.Created)
+        {
             File.Delete(Path.Combine(manifest.MapsetFolder, name));
-        List<string> back = [.. manifest.Replaced, .. manifest.Removed];
-        foreach (var (i, name) in back.Index())
+            progress?.Step();
+        }
+        foreach (string name in manifest.Replaced.Concat(manifest.Removed))
         {
             File.Copy(Path.Combine(backupFolder, "files", name), Path.Combine(manifest.MapsetFolder, name), overwrite: true);
-            progress?.Report((i + 1.0) / back.Count);
+            progress?.Step();
         }
         var restored = manifest with { Restored = true };
         SaveManifest(backupFolder, restored);
