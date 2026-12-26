@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using HSAssist.Plugins;
 
@@ -21,11 +20,10 @@ internal static class HistoryFiles
 
     private static string FileOf(Kept kept) => Path.Combine(StateStore.Folder, kept.Digest + ".step");
 
-    /// <summary>Keeps a text. Null when the disk has no room for it.</summary>
-    public static Kept? Keep(ReadOnlySpan<char> text)
+    /// <summary>Keeps a piece. Null when the disk has no room for it.</summary>
+    public static Kept? Keep(ReadOnlySpan<byte> piece)
     {
-        var bytes = MemoryMarshal.AsBytes(text);
-        var kept = new Kept(Convert.ToHexString(SHA256.HashData(bytes)), text.Length);
+        var kept = new Kept(Convert.ToHexString(SHA256.HashData(piece)), piece.Length);
         lock (Gate)
         {
             string file = FileOf(kept);
@@ -33,7 +31,7 @@ internal static class HistoryFiles
             try
             {
                 Directory.CreateDirectory(StateStore.Folder);
-                using (var to = new StreamWriter(file, append: false)) to.Write(text);
+                using (var to = File.Create(file)) to.Write(piece);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
             There.Add(kept);
@@ -41,10 +39,14 @@ internal static class HistoryFiles
         }
     }
 
-    public static string Text(Kept kept) => File.ReadAllText(FileOf(kept));
+    public static void CopyTo(Kept kept, Stream to)
+    {
+        using var from = File.OpenRead(FileOf(kept));
+        from.CopyTo(to);
+    }
 
-    /// <summary>It is there and whole (it is base64 but for its ends: as many bytes as characters).</summary>
-    public static bool Has(Kept kept) => new FileInfo(FileOf(kept)) is { Exists: true } file && file.Length >= kept.Bytes;
+    /// <summary>It is there and whole.</summary>
+    public static bool Has(Kept kept) => new FileInfo(FileOf(kept)) is { Exists: true } file && file.Length == kept.Bytes;
 
     /// <summary>Those no step has any more go.</summary>
     public static void KeepOnly(IEnumerable<Kept> used)

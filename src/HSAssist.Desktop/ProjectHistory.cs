@@ -34,55 +34,129 @@ public sealed class ProjectHistory
     /// <summary>One step: each file's text (null: no such file).</summary>
     private sealed record State(Dictionary<string, FileText?> Texts);
 
+    /// <summary>What texts take, bytes: in memory, and on the disk (the very large pieces).</summary>
+    internal readonly record struct Room(long Memory, long Disk)
+    {
+        public static Room operator +(Room a, Room b) => new(a.Memory + b.Memory, a.Disk + b.Disk);
+    }
+
     /// <summary>
-    /// A file's text in pieces. A plug-in's saved state is one long line of chains.json (up to megabytes), and a step
-    /// that turns one knob changes one of them: the others are the same strings as in the step before, not copies. A very large one (a synth's
-    /// samples) is no string but a file of the app's own (<see cref="HistoryFiles"/>).
+    /// A file's text in pieces of a few kilobytes. An edit changes one or two of them: the others are the same objects as in the step before,
+    /// not copies. Where a piece ends is decided by the text there, not by its place, so what stands after an added or deleted hit is cut as
+    /// before. A very large line (a synth's samples in its settings) is a piece of its own, in a file of the app's (<see cref="HistoryFiles"/>).
     /// </summary>
     internal sealed class FileText
     {
-        private const int Long = 1024;
-        /// <summary>Pieces from this length on are files.</summary>
+        /// <summary>Lines from this length on are files.</summary>
         internal const int Large = StateStore.Large;
-        /// <summary>Strings, and <see cref="HistoryFiles.Kept"/> for the large ones.</summary>
+        /// <summary>A piece is this long at least and at most, and about 5 KB on average, bytes.</summary>
+        internal const int Least = 1024, Most = 32 * 1024;
+        private const ulong Ends = 0xFFF0_0000_0000_0000;
+
+        /// <summary>A part of a text, whole as UTF-8.</summary>
+        private sealed class Piece(byte[] bytes, int hash)
+        {
+            public byte[] Bytes => bytes;
+            public int Hash => hash;
+            public bool Is(Piece other) => ReferenceEquals(this, other) || hash == other.Hash && bytes.AsSpan().SequenceEqual(other.Bytes);
+        }
+
+        /// <summary><see cref="Piece"/>, and <see cref="HistoryFiles.Kept"/> for the very large ones.</summary>
         private readonly object[] _pieces;
 
         private FileText(object[] pieces) => _pieces = pieces;
 
-        public static FileText Of(string text, FileText? earlier)
+        /// <param name="earlier">What it shares its pieces with.</param>
+        public static FileText Of(ReadOnlySpan<byte> text, FileText? earlier)
         {
-            var known = new HashSet<object>(earlier?._pieces ?? []);
+            var known = new Dictionary<int, Piece>();
+            foreach (var piece in (earlier?._pieces ?? []).OfType<Piece>()) known.TryAdd(piece.Hash, piece);
             var pieces = new List<object>();
-            void Add(int from, int to)
+            void Add(ReadOnlySpan<byte> part)
             {
-                if (to <= from) return;
-                object piece = to - from >= Large && HistoryFiles.Keep(text.AsSpan(from, to - from)) is { } kept ? kept : text[from..to];
-                pieces.Add(known.TryGetValue(piece, out var same) ? same : piece);
+                while (part.Length > 0)
+                {
+                    var now = part[..Length(part)];
+                    part = part[now.Length..];
+                    int hash = HashOf(now);
+                    if (known.TryGetValue(hash, out var same) && now.SequenceEqual(same.Bytes)) { pieces.Add(same); continue; }
+                    var piece = new Piece(now.ToArray(), hash);
+                    known.TryAdd(hash, piece);
+                    pieces.Add(piece);
+                }
             }
             int start = 0, line = 0;
-            while (line < text.Length)
+            while (text.Length >= Large && line < text.Length)
             {
-                int end = text.IndexOf('\n', line) is >= 0 and var at ? at + 1 : text.Length;
-                if (end - line > Long) { Add(start, line); Add(line, end); start = end; }
+                int end = text[line..].IndexOf((byte)'\n') is >= 0 and var at ? line + at + 1 : text.Length;
+                if (end - line >= Large && HistoryFiles.Keep(text[line..end]) is { } kept)
+                {
+                    Add(text[start..line]);
+                    pieces.Add(kept);
+                    start = end;
+                }
                 line = end;
             }
-            Add(start, text.Length);
+            Add(text[start..]);
             return new FileText([.. pieces]);
         }
 
-        public override string ToString() => string.Concat(_pieces.Select(p => p is HistoryFiles.Kept kept ? HistoryFiles.Text(kept) : (string)p));
+        /// <summary>How long the first piece of a text is: to where its last 64 bytes say so.</summary>
+        private static int Length(ReadOnlySpan<byte> text)
+        {
+            if (text.Length <= Least) return text.Length;
+            var mix = Mix;
+            int most = Math.Min(text.Length, Most);
+            ulong last = 0;
+            for (int i = Least - 64; i < most; i++)
+            {
+                last = (last << 1) + mix[text[i]];
+                if (i >= Least && (last & Ends) == 0) return i + 1;
+            }
+            return most;
+        }
 
-        public bool Same(FileText? other) => other is not null && _pieces.SequenceEqual(other._pieces);
+        /// <summary>A number for each byte, without any pattern.</summary>
+        private static readonly ulong[] Mix = [.. Enumerable.Range(1, 256).Select(i =>
+        {
+            ulong x = unchecked((ulong)i * 0x9E37_79B9_7F4A_7C15);
+            x = unchecked((x ^ (x >> 30)) * 0xBF58_476D_1CE4_E5B9);
+            x = unchecked((x ^ (x >> 27)) * 0x94D0_49BB_1331_11EB);
+            return x ^ (x >> 31);
+        })];
 
-        /// <summary>How many pieces are the very same strings as another's (the checks).</summary>
-        internal int SharedWith(FileText other) => _pieces.Count(p => other._pieces.Any(o => ReferenceEquals(o, p)));
-        internal int Pieces => _pieces.Length;
+        private static int HashOf(ReadOnlySpan<byte> bytes)
+        {
+            var hash = new HashCode();
+            hash.AddBytes(bytes);
+            return hash.ToHashCode();
+        }
+
+        public void WriteTo(Stream to)
+        {
+            foreach (object piece in _pieces) if (piece is HistoryFiles.Kept kept) HistoryFiles.CopyTo(kept, to); else to.Write(((Piece)piece).Bytes);
+        }
+
+        public bool Same(FileText? other)
+        {
+            if (other is null || other._pieces.Length != _pieces.Length) return false;
+            for (int i = 0; i < _pieces.Length; i++)
+                if (!(_pieces[i] is Piece piece ? other._pieces[i] is Piece its && piece.Is(its) : _pieces[i].Equals(other._pieces[i]))) return false;
+            return true;
+        }
+
         internal IEnumerable<HistoryFiles.Kept> Kept => _pieces.OfType<HistoryFiles.Kept>();
 
-        /// <summary>What it takes that the texts looked at before do not have, bytes: in memory, or on the disk for the large ones.</summary>
-        /// <param name="seen">The pieces of those; its own are added.</param>
-        internal long Adds(HashSet<object> seen) =>
-            _pieces.Where(seen.Add).Sum(p => p is HistoryFiles.Kept kept ? kept.Bytes : ((string)p).Length * 2L);
+        /// <summary>What it takes that the texts looked at before do not have.</summary>
+        /// <param name="seen">Those, and their pieces; its own are added.</param>
+        internal Room Adds(HashSet<object> seen)
+        {
+            if (!seen.Add(this)) return default;
+            long memory = _pieces.Length * 8L, disk = 0;
+            foreach (object piece in _pieces)
+                if (seen.Add(piece)) { if (piece is HistoryFiles.Kept kept) disk += kept.Bytes; else memory += ((Piece)piece).Bytes.Length + 64; }
+            return new(memory, disk);
+        }
     }
 
     /// <summary>Something to undo (an edit not taken in yet counts), or to redo.</summary>
@@ -303,17 +377,31 @@ public sealed class ProjectHistory
         Limit();
     }
 
-    /// <summary>All the steps together take no more than this, bytes: the oldest go, but the last one always stays.</summary>
-    internal static long MostBytes { get; set; } = 2L << 30;
+    /// <summary>All the steps together take no more than this, bytes, in memory and on the disk: the oldest go, but the last one always stays.</summary>
+    internal static Room Most { get; set; } = new(256L << 20, 2L << 30);
+
+    /// <summary>What they take now (the checks).</summary>
+    internal Room Taken { get; private set; }
 
     private void Limit()
     {
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
-        long Adds(State? state) => state?.Texts.Values.Sum(t => t?.Adds(seen) ?? 0) ?? 0;
-        long all = Adds(_settled) + _redo.Sum(Adds);
+        Room Adds(State? state)
+        {
+            Room all = default;
+            if (state is not null) foreach (var text in state.Texts.Values) if (text is not null) all += text.Adds(seen);
+            return all;
+        }
+        var all = Adds(_settled);
+        foreach (var state in _redo) all += Adds(state);
         int keep = 0;
         for (int i = _undo.Count - 1; i >= 0; i--, keep++)
-            if ((all += Adds(_undo[i])) > MostBytes && keep > 0) break;
+        {
+            var with = all + Adds(_undo[i]);
+            if ((with.Memory > Most.Memory || with.Disk > Most.Disk) && keep > 0) break;
+            all = with;
+        }
+        Taken = all;
         if (keep < _undo.Count) _undo.RemoveRange(0, _undo.Count - keep);
         // Files that belong to no step any more.
         if (HistoryFiles.Any)
@@ -330,7 +418,7 @@ public sealed class ProjectHistory
             var old = earlier?.Texts.GetValueOrDefault(name);
             try
             {
-                var text = File.Exists(path) ? FileText.Of(File.ReadAllText(path), old) : null;
+                var text = File.Exists(path) ? FileText.Of(File.ReadAllBytes(path), old) : null;
                 texts[name] = text is not null && text.Same(old) ? old : text;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
@@ -346,7 +434,7 @@ public sealed class ProjectHistory
             var text = state.Texts.GetValueOrDefault(name);
             if (text is null) { if (File.Exists(path)) File.Delete(path); continue; }
             if (text.Same(now.Texts.GetValueOrDefault(name))) continue;
-            HSAssist.Core.IO.AtomicFile.WriteAllText(path, text.ToString());
+            HSAssist.Core.IO.AtomicFile.Write(path, temp => { using var to = File.Create(temp); text.WriteTo(to); });
         }
     }
 
