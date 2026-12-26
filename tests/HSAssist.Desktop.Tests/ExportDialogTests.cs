@@ -273,6 +273,52 @@ public sealed class ExportDialogTests
         Assert.False(h.Window.IsVisible);
     });
 
+    /// <summary>Regression: every click in the window read the list of every backup again, thousands of names each.</summary>
+    [Fact]
+    public void A_click_reads_no_backups_list_again() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        Mapset(d);
+        for (int i = 0; i < 2; i++)
+        {
+            OsuEndpoints.DryRun(d.Project, d.Studio.Plugins);
+            OsuEndpoints.Write(d.Project);
+            d.Project.AddHits("kick", [20.1 + i]);
+        }
+        var read = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        void Read(string folder) => read.Enqueue(folder);
+        MapsetApply.ListRead += Read;
+        try
+        {
+            var h = Open(d);
+            int once = read.Count;
+            Assert.InRange(once, 0, 2);
+            foreach (string option in new[] { "Trim late peaks (over 5 ms)", "Mute slider slides", "Mute slider slides" })
+            {
+                var box = h.Seen<CheckBox>().Single(b => b.Content as string == option);
+                box.BringIntoView();
+                Ui.Pump(50);
+                h.Click(box, 8, box.Bounds.Height / 2);
+                Ui.Pump(50);
+            }
+            Assert.False(OsuEndpoints.SettingsOf(d.Project).TrimLatePeaks);
+            Assert.Equal(once, read.Count);
+            // A write makes a new backup, and a restore changes its list: those are read, the other ones are not.
+            DryRun(h);
+            h.Click(Button(h, "Write "), 10, 10);
+            Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Written"), "the write");
+            Ui.Pump(100);
+            string newest = MapsetApply.Backups(OsuEndpoints.WorkFolder(d.Project))[0].Folder;
+            Assert.All(read.Skip(once), folder => Assert.Equal(newest, folder));
+            Assert.Equal(3, h.Seen<Button>().Count(b => b is { Content: "Restore" }));
+            h.Click(Button(h, "Restore the mapset"), 10, 10);
+            Ui.Until(() => h.Seen<Button>().Any(b => b is { Content: "Restored", IsEnabled: false }), "the restored backup");
+            Assert.All(read.Skip(once), folder => Assert.Equal(newest, folder));
+            h.Window.Close();
+        }
+        finally { MapsetApply.ListRead -= Read; }
+    });
+
     [Fact]
     public void Numbers_over_a_thousand_have_their_comma() => Ui.Run(() =>
     {
