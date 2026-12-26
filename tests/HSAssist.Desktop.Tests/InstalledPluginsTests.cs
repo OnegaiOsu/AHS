@@ -29,6 +29,9 @@ public sealed class InstalledPluginsTests
         Assert.Equal(file, HSAssist.Server.Chains.Read(desk.Project).Of("kick").Devices[0].Path);
     });
 
+    /// <summary>For 250 ms the list is taken for the one from before, which has another test's "Eq".</summary>
+    private static void ListIsLookedAtAgain() => Ui.Pump(300);
+
     [Theory]
     [InlineData("")]
     [InlineData("{ \"version\": 1, \"modules\": [ {")]
@@ -36,6 +39,7 @@ public sealed class InstalledPluginsTests
     {
         using var desk = new Desk();
         File.WriteAllText(PluginList.Installed.File, list);
+        ListIsLookedAtAgain();
         string file = Path.Combine(desk.PluginFolder, "Eq.vst3");
         File.WriteAllText(file, "");
         desk.AddEffect("hat", "Pro-Q 3", S0);
@@ -51,6 +55,7 @@ public sealed class InstalledPluginsTests
     {
         using var desk = new Desk();
         File.Delete(PluginList.Installed.File);
+        ListIsLookedAtAgain();
         string file = Path.Combine(desk.PluginFolder, "Eq.vst3");
         File.WriteAllText(file, "");
         desk.AddEffect("hat", "Pro-Q 3", S0);
