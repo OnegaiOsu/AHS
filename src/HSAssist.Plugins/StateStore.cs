@@ -40,31 +40,47 @@ public static class StateStore
 
     private static string Own()
     {
-        string own = Own(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist", "states"));
+        string own = Own(Everyones);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Remove(own);
         return own;
     }
 
-    /// <summary>This process's folder, named by its number: several copies of the app may run. Those of ones that do not run any more go.</summary>
+    private static string Everyones => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist", "states");
+
+    /// <summary>This process's folder, named by its number: several copies of the app may run.</summary>
     internal static string Own(string all)
     {
         string own = Path.Combine(all, Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
         // One of a program that had this number before.
         Remove(own);
+        return own;
+    }
+
+    /// <summary>The folders of copies of the app that do not run any more go: one that crashed left hundreds of megabytes. Done as the app starts, beside everything else.</summary>
+    public static void Tidy() => Tidy(Everyones);
+
+    internal static void Tidy(string all)
+    {
         try
         {
             if (Directory.Exists(all))
                 foreach (string folder in Directory.EnumerateDirectories(all))
-                    if (int.TryParse(Path.GetFileName(folder), NumberStyles.None, CultureInfo.InvariantCulture, out int app) && !Runs(app)) Remove(folder);
+                    if (int.TryParse(Path.GetFileName(folder), NumberStyles.None, CultureInfo.InvariantCulture, out int app) && !Runs(app, folder)) Remove(folder);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* another time */ }
-        return own;
     }
 
-    private static bool Runs(int id)
+    /// <summary>The program that wrote into the folder still runs. One that was started after that only has its number.</summary>
+    private static bool Runs(int id, string folder)
     {
-        try { using var process = Process.GetProcessById(id); return true; }
+        try
+        {
+            using var process = Process.GetProcessById(id);
+            return process.StartTime.ToUniversalTime() < Directory.GetLastWriteTimeUtc(folder) + TimeSpan.FromSeconds(1);
+        }
         catch (ArgumentException) { return false; }
+        // It ended just now, or tells nobody when it began.
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return true; }
     }
 
     private static void Remove(string folder)
@@ -126,7 +142,7 @@ public static class StateStore
     /// <summary>SHA-256 of the settings' base64: what names the sounds rendered with them (<see cref="ChainFile.StateDigest"/>).</summary>
     internal static string DigestOf(string kept) => kept.Substring(Mark.Length, 64);
 
-    private static long LengthOf(string kept) => long.Parse(kept.AsSpan(Mark.Length + 65), NumberStyles.None, CultureInfo.InvariantCulture);
+    public static long LengthOf(string kept) => long.Parse(kept.AsSpan(Mark.Length + 65), NumberStyles.None, CultureInfo.InvariantCulture);
 
     private static FileStream Open(string kept)
     {
@@ -186,12 +202,21 @@ public static class StateStore
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
+    /// <summary>Among the converters of a text that has the names in it (<see cref="ChainFile.ToNamed"/>). It converts nothing: options that are otherwise the same are taken for each other.</summary>
+    internal static readonly JsonConverter ByName = new Marker();
+    private sealed class Marker : JsonConverterFactory
+    {
+        public override bool CanConvert(Type type) => false;
+        public override JsonConverter? CreateConverter(Type type, JsonSerializerOptions options) => null;
+    }
+
     /// <summary>In a project's file the settings are whole, whatever their size, as they always were.</summary>
     internal sealed class InFile : JsonConverter<string>
     {
         public override string Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
         {
             if (reader.TokenType != JsonTokenType.String) throw new JsonException("Settings that are not text.");
+            if (options.Converters.Contains(ByName)) return reader.GetString()!;
             long length = reader.HasValueSequence ? reader.ValueSequence.Length : reader.ValueSpan.Length;
             if (length < Large / 3 * 4L) return Named(reader.GetString()!);
             // Not from the pool, which would keep it.
@@ -205,7 +230,7 @@ public static class StateStore
 
         public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options)
         {
-            if (!IsKept(value)) { writer.WriteStringValue(value); return; }
+            if (!IsKept(value) || options.Converters.Contains(ByName)) { writer.WriteStringValue(value); return; }
             using var from = Open(value);
             byte[] piece = ArrayPool<byte>.Shared.Rent(Piece);
             try

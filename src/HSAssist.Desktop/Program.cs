@@ -77,6 +77,8 @@ public class App : Avalonia.Application
     protected virtual void Begin(Studio studio, MainWindow window, bool first)
     {
         if (first) window.Opened += (_, _) => _ = FirstStart.Show(studio, window);
+        // What a crash left on the disk.
+        _ = Task.Run(HSAssist.Plugins.StateStore.Tidy);
         studio.Downloads.AtStart();
         _ = studio.Updates.AtStart();
     }

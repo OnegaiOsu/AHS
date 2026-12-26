@@ -295,8 +295,12 @@ public sealed class AppState
             int created = Sessions.SessionsCreated;
             try
             {
+                string? before = Session?.OutDir;
                 Session = ProjectSession.Open(audioPath, outDir, PipelineNow(), new SyncProgress<PipelineProgress>(job.Report),
                                               Stems, CancellationToken.None);
+                // Another window of the app that opens the project left now has to find its last edit.
+                try { if (before is not null) ChainEndpoints.Written(before); }
+                catch (IOException) { /* it is told, and tried again */ }
                 _hold?.Dispose();
                 _hold = new ProjectHold(outDir);
             }

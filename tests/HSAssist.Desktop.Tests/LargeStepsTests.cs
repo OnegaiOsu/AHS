@@ -1,4 +1,5 @@
 using HSAssist.Core.Refinement;
+using HSAssist.Osu;
 using HSAssist.Plugins;
 using HSAssist.Server;
 
@@ -28,22 +29,42 @@ public sealed class LargeStepsTests : IDisposable
     public void Steps_to_undo_share_them_and_come_back_whole()
     {
         string first = StateStore.Keep(Settings(6, StateStore.Large)), second = StateStore.Keep(Settings(7, StateStore.Large));
-        byte[] Text(params string[] states) { With(states).Save(ChainsPath); return File.ReadAllBytes(ChainsPath); }
-        byte[] before = Text(first, "AAAA"), after = Text(first, "BBBB"), other = Text(second, "BBBB");
-        var one = ProjectHistory.FileText.Of(before, null);
-        var two = ProjectHistory.FileText.Of(after, one);
-        var three = ProjectHistory.FileText.Of(other, two);
-        Assert.Equal(before, Whole(one));
-        Assert.Equal(after, Whole(two));
-        Assert.Equal(other, Whole(three));
+        ProjectHistory.FileText Step(ProjectHistory.FileText? earlier, params string[] states)
+        {
+            With(states).Save(ChainsPath);
+            var (text, names) = ChainEndpoints.NamedText(_folder)!.Value;
+            return ProjectHistory.FileText.Of(text, earlier, names);
+        }
+        var one = Step(null, first, "AAAA");
+        var two = Step(one, first, "BBBB");
+        var three = Step(two, second, "BBBB");
+        var saved = new[] { (one, first, "AAAA"), (two, first, "BBBB"), (three, second, "BBBB") };
+        foreach (var (step, large, small) in saved)
+        {
+            With(large, small).Save(ChainsPath);
+            byte[] whole = File.ReadAllBytes(ChainsPath);
+            File.Delete(ChainsPath);
+            ChainEndpoints.PutBack(_folder, Whole(step));
+            ChainEndpoints.Written(_folder);
+            Assert.Equal(whole, File.ReadAllBytes(ChainsPath));
+        }
         Assert.False(two.Same(three));
-        Assert.True(two.Same(ProjectHistory.FileText.Of(after, null)));
-        var seen = new HashSet<object>(ReferenceEqualityComparer.Instance);
+        Assert.True(two.Same(Step(null, first, "BBBB")));
+        var seen = ProjectHistory.FileText.Seen();
         var (adds, more, last) = (one.Adds(seen), two.Adds(seen), three.Adds(seen));
-        Assert.InRange(adds.Disk, StateStore.Large, StateStore.Large * 2L);
+        Assert.Equal(StateStore.Large, adds.Disk);
         Assert.Equal(0, more.Disk);
-        Assert.InRange(last.Disk, StateStore.Large, StateStore.Large * 2L);
+        Assert.Equal(StateStore.Large, last.Disk);
         Assert.InRange(adds.Memory + more.Memory + last.Memory, 0, 10_000);
+    }
+
+    /// <summary>A text that has the names is never taken for the file's own.</summary>
+    [Fact]
+    public void A_text_with_names_in_it_is_another_than_the_same_as_a_file()
+    {
+        byte[] text = "{ }"u8.ToArray();
+        Assert.False(ProjectHistory.FileText.Of(text, null).Same(ProjectHistory.FileText.Of(text, null, ["@state:x:1"])));
+        Assert.True(ProjectHistory.FileText.Of(text, null, []).Same(ProjectHistory.FileText.Of(text, null, ["@state:x:1"])));
     }
 
     /// <summary>A project's file with many hits, as it is after each of many edits.</summary>
@@ -130,25 +151,26 @@ public sealed class LargeStepsTests : IDisposable
         chains.Save(ChainEndpoints.PathOf(p));
         LaneCopy.Copy(p, "snare", "snare2");
         Assert.Equal(name, ChainEndpoints.Read(p).Of("snare2").Devices[0].State);
+        ChainEndpoints.Written(desk.Folder);
         File.Delete(Path.Combine(StateStore.Folder, ChainFile.StateDigest(name) + ".state"));
         Assert.Equal(name, ChainEndpoints.Read(p).Of("snare2").Devices[0].State);
         Assert.Equal(Settings(40, StateStore.Large), StateStore.Bytes(name));
     });
 
     [Fact]
-    public void Undo_goes_back_as_far_as_there_is_room_and_the_files_go_with_the_steps() => Ui.Run(() =>
+    public void Undo_goes_back_as_far_as_there_is_room() => Ui.Run(() =>
     {
         using var desk = new Desk();
         string[] states = [.. Enumerable.Range(20, 5).Select(i => StateStore.Keep(Settings(i, StateStore.Large)))];
         desk.AddEffect("snare", "Serum 2", states[0]);
         desk.Studio.History.Reset();
         var most = ProjectHistory.Most;
-        ProjectHistory.Most = most with { Disk = StateStore.Large * 5L };          // the settings now and two before them, as text
+        ProjectHistory.Most = most with { Disk = StateStore.Large * 3L };          // the settings now and two before them
         try
         {
             foreach (string state in states.Skip(1)) desk.Studio.History.Keep(desk.Folder, [new("snare", "d1", null, state)]);
             Assert.Equal(states[4], desk.Saved("snare"));
-            Assert.Equal(3, Directory.GetFiles(StateStore.Folder, "*.step").Length);
+            Assert.Equal(StateStore.Large * 3L, desk.Studio.History.Taken.Disk);
             Assert.True(desk.Studio.History.Undo());
             Assert.Equal(states[3], desk.Saved("snare"));
             Assert.True(desk.Studio.History.Undo());
@@ -161,15 +183,15 @@ public sealed class LargeStepsTests : IDisposable
         finally { ProjectHistory.Most = most; }
     });
 
-    /// <summary>Settings may take the place of the last step's without a step of their own: the room and the files are looked after then too.</summary>
+    /// <summary>Settings may take the place of the last step's without a step of their own: the room is looked after then too.</summary>
     [Fact]
-    public void Settings_that_make_no_step_are_counted_and_leave_no_files_behind() => Ui.Run(() =>
+    public void Settings_that_make_no_step_are_counted() => Ui.Run(() =>
     {
         using var desk = new Desk();
         string[] states = [.. Enumerable.Range(50, 5).Select(i => StateStore.Keep(Settings(i, StateStore.Large)))];
         var history = desk.Studio.History;
         void Set(int i) => ChainEndpoints.SetStates(desk.Folder, [new("snare", "d1", null, states[i])]);
-        int Files() => Directory.GetFiles(StateStore.Folder, "*.step").Length;
+        long Files() => history.Taken.Disk / StateStore.Large;
         desk.AddEffect("snare", "Serum 2", states[0]);
         history.Reset();
         Assert.Equal(1, Files());
@@ -192,7 +214,7 @@ public sealed class LargeStepsTests : IDisposable
         history.Keep(desk.Folder, [new("snare", "d1", null, states[4])]);
         Assert.Equal(3, Files());
         var most = ProjectHistory.Most;
-        ProjectHistory.Most = most with { Disk = StateStore.Large * 3L };          // the settings now and one before them, as text
+        ProjectHistory.Most = most with { Disk = StateStore.Large * 2L };          // the settings now and one before them
         try
         {
             history.Aside(() => { Set(0); return 0; });
@@ -202,6 +224,125 @@ public sealed class LargeStepsTests : IDisposable
             Assert.False(history.CanUndo);
         }
         finally { ProjectHistory.Most = most; }
+    });
+
+    /// <summary>What the project says it has now: before its file has it.</summary>
+    private static (string State, bool Bypass) Now(Desk desk) { var d = Chains.Read(desk.Project).Of("snare").Devices[0]; return (d.State, d.Bypass); }
+
+    [Fact]
+    public void Undo_and_redo_right_after_edits_go_by_what_was_edited_not_by_the_file() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        var history = desk.Studio.History;
+        string[] states = [.. Enumerable.Range(100, 3).Select(i => StateStore.Keep(Settings(i, StateStore.Large)))];
+        desk.AddEffect("snare", "Serum 2", states[0]);
+        history.Reset();
+        void Off(bool off) { Chains.ChangeDevice(desk.Project, "snare", "d1", off, null, null); history.Commit(); }
+        for (int round = 0; round < 3; round++)
+        {
+            // Nothing here waits for a save: each of these comes while the ones before it are not in the file.
+            Off(true);
+            history.Keep(desk.Folder, [new("snare", "d1", null, states[1])]);
+            Off(false);
+            history.Keep(desk.Folder, [new("snare", "d1", null, states[2])]);
+            Assert.Equal((states[2], false), Now(desk));
+            (string, bool)[] steps = [(states[1], false), (states[1], true), (states[0], true), (states[0], false)];
+            foreach (var step in steps) { Assert.True(desk.Studio.Undo()); Assert.Equal(step, Now(desk)); }
+            Assert.False(history.CanUndo);
+            foreach (var step in steps.Reverse().Skip(1).Append((states[2], false))) { Assert.True(desk.Studio.Redo()); Assert.Equal(step, Now(desk)); if (round == 1) Ui.Pump(200); }
+            Assert.False(history.CanRedo);
+            while (history.CanUndo) Assert.True(desk.Studio.Undo());
+            if (round == 2) break;
+            Assert.Equal(states[0], desk.Saved("snare"));
+        }
+        // Closed while the last of it is written, and opened again.
+        desk.Reopen();
+        Assert.Equal((states[0], false), Now(desk));
+        Assert.Equal(states[0], desk.Saved("snare"));
+    });
+
+    /// <summary>A save that ends is no edit: the redo that is there stays, and playback does not load the project again.</summary>
+    [Fact]
+    public void Nothing_changes_once_the_file_is_written() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        desk.AddEffect("snare", "Serum 2", StateStore.Keep(Settings(103, StateStore.Large)));
+        desk.Studio.History.Reset();
+        Chains.ChangeDevice(desk.Project, "snare", "d1", true, null, null);
+        desk.Studio.History.Commit();
+        Assert.True(desk.Studio.Undo());
+        string stamps = ProjectHistory.StampsOf(desk.Folder);
+        Assert.True(desk.Studio.History.CanRedo);
+        ChainEndpoints.Written(desk.Folder);
+        Ui.Pump(600);
+        Assert.Equal(stamps, ProjectHistory.StampsOf(desk.Folder));
+        Assert.True(desk.Studio.History.CanRedo);
+        Assert.True(desk.Studio.Redo());
+        Assert.True(Now(desk).Bypass);
+    });
+
+    [Fact]
+    public void Closing_the_app_waits_until_the_last_edit_is_in_the_file() => Ui.Run(() =>
+    {
+        string state = StateStore.Keep(Settings(104, StateStore.Large)), folder;
+        using (var desk = new Desk())
+        {
+            folder = desk.Folder;
+            desk.AddEffect("snare", "Serum 2", "AAAA");
+            Chains.Load(desk.Project);
+            ChainEndpoints.SetStates(folder, [new("snare", "d1", null, state)]);
+        }
+        Assert.Equal(state, ChainFile.Load(Path.Combine(folder, ChainFile.DefaultName)).Of("snare").Devices[0].State);
+    });
+
+    /// <summary>One of an undo's files cannot be written: none is changed, it is said, and the same undo works once it can.</summary>
+    [Fact]
+    public void An_undo_that_cannot_be_written_changes_nothing() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        var p = desk.Project;
+        string state = StateStore.Keep(Settings(105, StateStore.Large)), clips = Path.Combine(desk.Folder, "clips.json");
+        desk.AddEffect("snare", "Serum 2", state);
+        ClipEndpoints.Save(p, "kick", new SampleTrim { GainDb = -3 });
+        desk.Studio.History.Reset();
+        desk.Studio.History.Join(() =>
+        {
+            p.SetLevels(new() { ["kick"] = 0.25 });
+            Chains.ChangeDevice(p, "snare", "d1", true, null, null);
+            File.Delete(clips);
+        });
+        string before = File.ReadAllText(p.RefinePath);
+        Directory.CreateDirectory(Path.Combine(clips, "in the way"));
+        Assert.False(desk.Studio.Undo());
+        Ui.Pump();
+        Assert.Contains(desk.Said, s => s.StartsWith("Undo failed: ", StringComparison.Ordinal));
+        Assert.Equal(before, File.ReadAllText(p.RefinePath));
+        Assert.Equal((state, true), Now(desk));
+        Assert.Empty(Directory.GetFiles(desk.Folder, "*.tmp"));
+        Directory.Delete(clips, recursive: true);
+        Assert.True(desk.Studio.Undo());
+        Assert.Equal((state, false), Now(desk));
+        Assert.True(File.Exists(clips));
+        Assert.NotEqual(0.25, desk.Studio.LevelOf("kick"));
+        Assert.True(desk.Studio.Redo());
+        Assert.Equal((state, true), Now(desk));
+        Assert.False(File.Exists(clips));
+        Assert.Equal(0.25, desk.Studio.LevelOf("kick"));
+    });
+
+    /// <summary>Settings that only a step has are in use: they are not the ones that go when the app's folder is full.</summary>
+    [Fact]
+    public void Settings_of_a_step_stay_in_use() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        string first = StateStore.Keep(Settings(106, StateStore.Large)), second = StateStore.Keep(Settings(107, StateStore.Large));
+        string file = Path.Combine(StateStore.Folder, ChainFile.StateDigest(first) + ".state");
+        desk.AddEffect("snare", "Serum 2", first);
+        desk.Studio.History.Reset();
+        desk.Studio.History.Keep(desk.Folder, [new("snare", "d1", null, second)]);
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(-9));
+        desk.Studio.History.Hold(always: true);
+        Assert.InRange(File.GetLastWriteTimeUtc(file), DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddMinutes(1));
     });
 
     /// <summary>Playback's plug-in has the settings it told already: the arrangement after it names them, and does not bring them.</summary>

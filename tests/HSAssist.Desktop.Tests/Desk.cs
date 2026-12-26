@@ -154,8 +154,12 @@ internal sealed class Desk : Hand, IDisposable
         work.GetAwaiter().GetResult();
     }
 
-    /// <summary>A lane's effect's settings as the project's file has them.</summary>
-    public string Saved(string lane) => ChainFile.Load(Path.Combine(Folder, ChainFile.DefaultName)).Of(lane).Devices[0].State;
+    /// <summary>A lane's effect's settings as the project's file has them, once every edit is in it.</summary>
+    public string Saved(string lane)
+    {
+        ChainEndpoints.Written(Folder);
+        return ChainFile.Load(Path.Combine(Folder, ChainFile.DefaultName)).Of(lane).Devices[0].State;
+    }
 
     /// <summary>What the stand-in wrote down.</summary>
     public List<string> HostLog()

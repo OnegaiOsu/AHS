@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using HSAssist.Core.IO;
 using HSAssist.Core.Refinement;
+using HSAssist.Plugins;
 
 namespace HSAssist.Server;
 
@@ -43,6 +44,7 @@ public static class ProjectFolders
         if (from == to) return from;
         RequireProject(from);
         RequireFree(from);
+        ChainEndpoints.Written(from);
         try { Directory.Move(from, to); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new IOException($"\"{Path.GetFileName(from)}\" was not renamed: another program uses it.", e); }
         foreach (string file in Directory.EnumerateFiles(to, "*.json", SearchOption.AllDirectories)) Repoint(file, from, to);
@@ -65,6 +67,19 @@ public static class ProjectFolders
                 any = true;
                 return to + Path.DirectorySeparatorChar + full[inside.Length..];
             }
+            // Its time stays: the list of projects goes by when one was worked on.
+            var time = File.GetLastWriteTimeUtc(file);
+            if (Path.GetFileName(file).Equals(ChainFile.DefaultName, StringComparison.OrdinalIgnoreCase) && new FileInfo(file).Length >= StateStore.Large)
+            {
+                // With a synth's samples in it, hundreds of megabytes: only the plug-ins' own files are paths.
+                var chains = ChainFile.Load(file);
+                ChainDevice Moved(ChainDevice d) => New(d.Path) is var path && path == d.Path ? d : d with { Path = path };
+                var moved = new ChainFile(chains.Lanes.ToDictionary(kv => kv.Key, kv => kv.Value with { Devices = [.. kv.Value.Devices.Select(Moved)], Instrument = kv.Value.Instrument is { } i ? Moved(i) : null }));
+                if (!any) return;
+                moved.Save(file);
+                File.SetLastWriteTimeUtc(file, time);
+                return;
+            }
             JsonNode? Walk(JsonNode? node) => node switch
             {
                 JsonObject o => new JsonObject(o.Select(kv => KeyValuePair.Create(New(kv.Key), Walk(kv.Value)))),
@@ -74,12 +89,10 @@ public static class ProjectFolders
             };
             var next = Walk(JsonNode.Parse(File.ReadAllText(file)));
             if (!any || next is null) return;
-            // Its time stays: the list of projects goes by when one was worked on.
-            var time = File.GetLastWriteTimeUtc(file);
             AtomicFile.WriteAllText(file, next.ToJsonString(new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
             File.SetLastWriteTimeUtc(file, time);
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ArgumentException) { /* opening finds the song and the samples by their names */ }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { /* opening finds the song and the samples by their names */ }
     }
 
     /// <summary>Moves a project to the Recycle Bin, or throws and leaves it whole. The project must not be open.</summary>
@@ -90,7 +103,11 @@ public static class ProjectFolders
         string full = Full(folder);
         RequireProject(full);
         RequireFree(full);
+        // One that cannot be saved any more can still be deleted.
+        try { ChainEndpoints.Written(full); }
+        catch (IOException) { }
         if (recycle(full) is { } problem) throw new IOException($"\"{Path.GetFileName(full)}\" was not deleted: {problem}");
+        ChainSaves.Forget(Path.Combine(full, ChainFile.DefaultName));
     }
 
     private static void RequireProject(string folder)

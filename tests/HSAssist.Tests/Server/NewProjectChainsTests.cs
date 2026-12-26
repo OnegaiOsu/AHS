@@ -12,7 +12,7 @@ public sealed class NewProjectChainsTests : IDisposable
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
-    private readonly FileCache<ChainFile> _files = new(ChainFile.Load, version: ChainFile.Saves);
+    private readonly FileCache<ChainFile> _files = new(ChainFile.Load, stamp: path => FileStamp.Of(path, ChainFile.Saves(path)));
 
     [Fact]
     public void A_project_without_chains_json_reads_as_empty_chains()

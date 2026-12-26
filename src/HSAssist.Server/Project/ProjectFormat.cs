@@ -55,6 +55,7 @@ public static class ProjectFormat
     /// <summary>The same into backups\&lt;name&gt; (or name-2, ... when that is taken).</summary>
     public static string? Backup(string projectFolder, string name)
     {
+        ChainEndpoints.Written(projectFolder);
         var files = BackedUp(projectFolder);
         if (files.Count == 0) return null;
         string folder = Path.Combine(projectFolder, BackupsFolder, name);
@@ -81,7 +82,7 @@ public static class ProjectFormat
     /// <summary>A project's files besides refine.json: what each one holds, as a message says it, and its reader (which throws when it is damaged).</summary>
     private static readonly (string File, string Holds, Action<string> Read)[] Parts =
     [
-        (HSAssist.Plugins.ChainFile.DefaultName, "plug-ins", path => HSAssist.Plugins.ChainFile.Load(path)),
+        (HSAssist.Plugins.ChainFile.DefaultName, "plug-ins", path => ChainSaves.Open(path)),
         (MidiTracks.FileName, "MIDI tracks", path => MidiTracks.Parse(path)),
         (HSAssist.Core.Automation.AutomationFile.DefaultName, "automation", path => HSAssist.Core.Automation.AutomationFile.Parse(path)),
         (TrackGroups.FileName, "groups", path => TrackGroups.Parse(path)),

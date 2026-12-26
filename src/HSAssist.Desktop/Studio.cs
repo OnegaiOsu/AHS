@@ -33,7 +33,8 @@ public sealed class Studio : IDisposable
         {
             if (Project is { } p && p.OutDir == folder) Say($"{DeviceName(p, lane, device)} gives no settings. The last saved ones stay.");
         };
-        Plugins.Settings.Failed += why => Say(why is null ? "Plug-in settings saved." : $"Plug-in settings not saved yet: {why}", info: why is null);
+        Plugins.Settings.Failed += SayNotSaved;
+        ChainEndpoints.NotSaved += DevicesNotSaved;
         Updates = new Updater(this);
         Downloads = new PackDownloads(this);
         Plugins.Crashed += Crashed;
@@ -45,6 +46,9 @@ public sealed class Studio : IDisposable
         Engine.LeftOut.Changed += () => Dispatcher.UIThread.Post(() => DevicesChanged?.Invoke());
         _ = Task.Run(PollEngine);
     }
+
+    private void SayNotSaved(string? why) => Say(why is null ? "Plug-in settings saved." : $"Plug-in settings not saved yet: {why}", info: why is null);
+    private void DevicesNotSaved(string file, string? why) => SayNotSaved(why);
 
     /// <summary>What plug-ins are there, or which of them playback goes without, is other than before: the heads and cards show it (on the UI thread).</summary>
     public event Action? DevicesChanged;
@@ -298,7 +302,8 @@ public sealed class Studio : IDisposable
             if (Plugins.HasWindows(State.Session!.OutDir)) throw new InvalidOperationException($"\"{called}\" has plug-in windows open: close them first.");
             Trial = null;
             Engine.MarkStopped();
-            await Task.Run(() => { Engine.Stop(); Plugins.Settings.Flush(TimeSpan.FromSeconds(10)); });       // a window closed just now is saved before the project goes
+            // A window closed just now is saved before the project goes, and so is every edit of its devices (a project to delete may be one that cannot be saved).
+            await Task.Run(() => { Engine.Stop(); Plugins.Settings.Flush(TimeSpan.FromSeconds(10)); if (name is not null) ChainEndpoints.Written(State.Session!.OutDir); });
             State.Close();
             Midi.Load();
             History.Reset();
@@ -836,8 +841,12 @@ public sealed class Studio : IDisposable
     {
         if (Project is not { } p) return;
         p.Flush();
-        if (!Plugins.HasWindows(p.OutDir)) { Say("Project saved.", info: true); return; }
-        Background(() => { Plugins.KeepSettings(); Say("Project saved.", info: true); }, "Save");
+        Background(() =>
+        {
+            if (Plugins.HasWindows(p.OutDir)) Plugins.KeepSettings();
+            ChainEndpoints.Written(p.OutDir);
+            Say("Project saved.", info: true);
+        }, "Save");
     }
 
     /// <summary>
@@ -851,6 +860,9 @@ public sealed class Studio : IDisposable
         App.Trace("settings");
         try { if (!Plugins.TryKeepSettings(TimeSpan.FromSeconds(3))) App.Trace("the settings of the plug-in windows were not all saved in 3 s"); }
         catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
+        // With a synth's samples in them they take a moment to write; the window is closed already.
+        if (!ChainEndpoints.AllWritten(TimeSpan.FromSeconds(60))) App.NoteCrash("The last changes to the plug-ins could not be saved as AHS closed.");
+        ChainEndpoints.NotSaved -= DevicesNotSaved;
         App.Trace("stop");
         var closing = Task.Run(() =>
         {

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using HSAssist.Core.Refinement;
+using HSAssist.Plugins;
 using HSAssist.Server;
 
 namespace HSAssist.Tests.Server;
@@ -48,6 +49,23 @@ public sealed class ProjectFoldersTests : IDisposable
         var plan = JsonSerializer.Deserialize<Dictionary<string, string[]>>(File.ReadAllText(Path.Combine(now, "osu", "plan.json")))!;
         Assert.Equal([Path.Combine(now, "osu", "b.wav"), "x"], plan[Path.Combine(now, "osu", "a.wav")]);
         Assert.Equal("{ not json", File.ReadAllText(Path.Combine(now, "broken.json")));
+    }
+
+    /// <summary>With a synth's samples in it the file is too large to be taken apart as text.</summary>
+    [Fact]
+    public void Very_large_settings_stay_whole_and_a_plugin_in_the_folder_is_found()
+    {
+        string old = Project("synth");
+        byte[] all = new byte[StateStore.Large];
+        new Random(95).NextBytes(all);
+        string state = StateStore.Keep(all), plugin = Path.Combine(old, "own.vst3");
+        var chains = ChainFile.Empty();
+        chains.Lanes["kick"] = new([new ChainDevice("d1", @"C:\VST3\synth.vst3", "c", "Synth", "", state)]) { Instrument = new("instrument", plugin, "c", "Own", "", state), Note = 41 };
+        ChainSaves.Save(Path.Combine(old, ChainFile.DefaultName), chains);
+        ChainEndpoints.Written(old);
+        string now = ProjectFolders.Rename(old, "renamed");
+        var chain = ChainFile.Load(Path.Combine(now, ChainFile.DefaultName)).Of("kick");
+        Assert.Equal((@"C:\VST3\synth.vst3", state, Path.Combine(now, "own.vst3"), state, 41), (chain.Devices[0].Path, chain.Devices[0].State, chain.Instrument!.Path, chain.Instrument.State, chain.Note));
     }
 
     [Fact]
