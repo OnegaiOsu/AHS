@@ -155,9 +155,6 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
 
     private bool _draining, _checking;
 
-    /// <summary>For tests: instances waiting to be freed.</summary>
-    internal int Retiring => _retiring.Count + _staleUntilSwap.Count;
-
     /// <summary>
     /// A live instance has other settings, changed on it (in its window, or a value the app set): they are its own from here on, and an
     /// arrangement made before the app had them does not put it back. Returns when (<see cref="DeviceSettings.At"/>).

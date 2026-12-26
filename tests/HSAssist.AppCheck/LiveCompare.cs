@@ -2,16 +2,18 @@ using HSAssist.Core.Audio;
 using HSAssist.Core.Drums;
 using HSAssist.Osu;
 using HSAssist.Plugins;
+using HSAssist.Server;
+using HSAssist.Server.Playback;
 
-namespace HSAssist.Server.Playback;
+namespace HSAssist.Desktop.AppCheck;
 
 /// <summary>
-/// The live versus export check, for the tests: one stretch of the song, track by track, played the live way (the arrangement
+/// The live versus export check: one stretch of the song, track by track, played the live way (the arrangement
 /// playback is sent, that track alone, in the host's offline engine) and the export way (each hit's own rendered file, as osu!
 /// plays it), each with its own faders. Reports each track's level both ways and how far apart they are
 /// (the difference signal, in dB under the export's level).
 /// </summary>
-public static class LiveCompare
+internal static class LiveCompare
 {
     public sealed record LaneResult(string Lane, int Hits, double LiveDb, double ExportDb, double LevelDifferenceDb, double ResidualDb);
 
