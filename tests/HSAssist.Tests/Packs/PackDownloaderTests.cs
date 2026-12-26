@@ -48,6 +48,8 @@ public sealed class PackDownloaderTests : IDisposable
         _ = Task.Run(Serve);
     }
 
+    private long _endlessSent;
+
     public void Dispose()
     {
         _listener.Close();
@@ -75,6 +77,11 @@ public sealed class PackDownloaderTests : IDisposable
             {
                 case "/good.bin": Send(ctx, _good); break;
                 case "/corrupt.bin": Send(ctx, _good.Select(b => (byte)(b ^ 0x55)).ToArray()); break;
+                case "/endless.bin":
+                    ctx.Response.SendChunked = true;
+                    for (int i = 0; i < 400; i++) { ctx.Response.OutputStream.Write(_good); Interlocked.Add(ref _endlessSent, _good.Length); Thread.Sleep(5); }
+                    ctx.Response.Close();
+                    break;
                 case "/missing.bin": ctx.Response.StatusCode = 404; ctx.Response.Close(); break;
                 case "/pack.zip": Send(ctx, _zip); break;
                 case "/badpack.zip": Send(ctx, _zip.Select(b => (byte)(b ^ 0x55)).ToArray()); break;
@@ -168,6 +175,15 @@ public sealed class PackDownloaderTests : IDisposable
         Assert.Contains("checksum", e.Message);
         Assert.False(File.Exists(Dest));
         Assert.False(File.Exists(Dest + ".part"));
+    }
+
+    [Fact]
+    public async Task A_download_that_goes_past_its_size_is_ended()
+    {
+        // A page that never ends would fill the disk; the next source gets its turn.
+        await Fast().InstallAsync(Pack("endless.bin", "good.bin"), Target);
+        Assert.Equal(_good, await File.ReadAllBytesAsync(Dest));
+        Assert.True(Interlocked.Read(ref _endlessSent) < 200L * _good.Length);
     }
 
     [Fact]

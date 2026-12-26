@@ -882,12 +882,7 @@ public sealed class Studio : IDisposable
                     reported = true;
                     var waiting = Engine.Waiting;
                     string what = waiting.Count == 0 ? "no plug-in host request was waiting" : string.Join(", ", waiting.Select(w => $"{w.Op} for {w.Seconds:0.0} s"));
-                    try
-                    {
-                        Directory.CreateDirectory(AppSettings.Folder);
-                        File.AppendAllText(App.CrashLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} The window did not respond for 2 s; {what}; playing {(_status?.Playing == true ? "yes" : "no")}.{Environment.NewLine}{Environment.NewLine}");
-                    }
-                    catch (IOException) { }
+                    App.NoteCrash($"The window did not respond for 2 s; {what}; playing {(_status?.Playing == true ? "yes" : "no")}.");
                 }
                 if (ok) reported = false;
                 await answered.Task;          // the next check once it answers again

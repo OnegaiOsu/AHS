@@ -14,7 +14,7 @@ using HSAssist.Plugins;
 // Playback goes without a plug-in called Broken… until a file with .mended after its name is there, one called Heavy… takes the process down
 // as it is loaded a second time, and one called Endless… is never loaded.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
-using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 pipe.Connect(10_000);
 var utf8 = new UTF8Encoding(false);
 using var reader = new StreamReader(pipe, utf8);

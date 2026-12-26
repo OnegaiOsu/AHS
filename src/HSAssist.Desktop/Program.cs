@@ -43,6 +43,18 @@ public sealed class App : Avalonia.Application
     /// <summary>%LocalAppData%\HSAssist\crash.log (or the test instance's settings folder).</summary>
     public static string CrashLog => Path.Combine(HSAssist.Server.AppSettings.Folder, "crash.log");
 
+    /// <summary>Writes something into crash.log. Past <paramref name="most"/> bytes it starts again; the one before stays as crash.old.log.</summary>
+    internal static void NoteCrash(string text, long most = 4 << 20)
+    {
+        try
+        {
+            Directory.CreateDirectory(HSAssist.Server.AppSettings.Folder);
+            if (new FileInfo(CrashLog) is { Exists: true } log && log.Length > most) log.MoveTo(Path.ChangeExtension(CrashLog, ".old.log"), overwrite: true);
+            File.AppendAllText(CrashLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}{Environment.NewLine}{Environment.NewLine}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -54,8 +66,7 @@ public sealed class App : Avalonia.Application
             Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
             {
                 Caught++;
-                try { Directory.CreateDirectory(HSAssist.Server.AppSettings.Folder); File.AppendAllText(CrashLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {e.Exception}{Environment.NewLine}{Environment.NewLine}"); }
-                catch (IOException) { }
+                NoteCrash($"{e.Exception}");
                 studio.Say($"Something went wrong ({e.Exception.GetType().Name}: {e.Exception.Message}); written to {CrashLog}.", reveal: CrashLog);
                 e.Handled = true;
             };

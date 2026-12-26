@@ -7,18 +7,23 @@ namespace HSAssist.Core.Inference;
 public sealed record Gpu(string Name, int UsedMiB, int TotalMiB, int UtilizationPercent)
 {
     /// <summary>The first line nvidia-smi says about the cards (the errors it has come on the same way).</summary>
-    private static string Ask(string fields)
+    private static string Ask(string fields, int seconds) => FirstLine("nvidia-smi", $"--query-gpu={fields} --format=csv,noheader,nounits", seconds);
+
+    /// <summary>What a program says first. One that says nothing for so long is stopped: a driver that hangs must not take AHS along.</summary>
+    /// <exception cref="IOException">It said nothing in that time.</exception>
+    internal static string FirstLine(string program, string arguments, int seconds)
     {
-        var info = new ProcessStartInfo("nvidia-smi", $"--query-gpu={fields} --format=csv,noheader,nounits")
+        using var process = Process.Start(new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true });
+        if (process is null) return "";
+        var line = process.StandardOutput.ReadLineAsync();
+        if (line.Wait(TimeSpan.FromSeconds(seconds)))
         {
-            RedirectStandardOutput = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        using var process = Process.Start(info);
-        string line = process?.StandardOutput.ReadLine() ?? "";
-        process?.WaitForExit(2000);
-        return line;
+            process.WaitForExit(2000);
+            return line.Result ?? "";
+        }
+        try { process.Kill(entireProcessTree: true); }
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException) { /* it just ended, or can't be */ }
+        throw new IOException($"{program} did not answer for {seconds} s.");
     }
 
     /// <summary>What stands between this computer and the GPU pack.</summary>
@@ -31,7 +36,7 @@ public sealed record Gpu(string Name, int UsedMiB, int TotalMiB, int Utilization
     /// <summary>Whether the GPU pack runs here.</summary>
     public static Fit FitNow()
     {
-        try { return FitOf(Ask("driver_version,compute_cap")); }
+        try { return FitOf(Ask("driver_version,compute_cap", 10)); }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { return Fit.NoCard; }        // no NVIDIA driver tools
     }
 
@@ -48,7 +53,7 @@ public sealed record Gpu(string Name, int UsedMiB, int TotalMiB, int Utilization
     {
         try
         {
-            string line = Ask("name,memory.used,memory.total,utilization.gpu");
+            string line = Ask("name,memory.used,memory.total,utilization.gpu", 2);
             var f = line.Split(',', StringSplitOptions.TrimEntries);
             return f.Length < 4 ? null : new Gpu(f[0],
                 int.Parse(f[1], CultureInfo.InvariantCulture), int.Parse(f[2], CultureInfo.InvariantCulture),

@@ -212,7 +212,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             if (_run is { } before) Gone(before);
             if (!File.Exists(HostExe)) throw new FileNotFoundException("The plug-in host is missing; build src\\HSAssist.Server again.", HostExe);
             string name = $"{Named}{Environment.ProcessId}-{Guid.NewGuid():N}";
-            var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
             var start = new ProcessStartInfo(HostExe)
             {
                 ArgumentList = { "--pipe", name, "--parent", $"{Environment.ProcessId}", "--states", StateStore.Folder, "--plugins", PluginList.Installed.File },

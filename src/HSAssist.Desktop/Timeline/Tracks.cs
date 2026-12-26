@@ -276,7 +276,8 @@ public sealed class LaneTrack : SkiaControl
         // there and fades towards it, so a dense run reads as edges and not as one block.
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
         using var fade = new SKPaint { IsAntialias = false };
-        fade.Shader = SKShader.CreateLinearGradient(new(0, 0), new(width, 0), [colour.WithAlpha(150), colour.WithAlpha(40)], SKShaderTileMode.Clamp);
+        using var gradient = SKShader.CreateLinearGradient(new(0, 0), new(width, 0), [colour.WithAlpha(150), colour.WithAlpha(40)], SKShaderTileMode.Clamp);
+        fade.Shader = gradient;
         using var front = new SKPaint { Color = Lighter(colour), IsAntialias = false };
         float full = Math.Max(4, h - 8);
         var shown = hits.Select(hit => (X: (float)((hit.OutputTime - start) * pps), hit.Silent)).Where(s => s.X >= -width && s.X <= w + width + 2).OrderBy(s => s.X).ToArray();

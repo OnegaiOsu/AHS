@@ -14,7 +14,7 @@ public sealed class PipeTests
     public async Task A_line_sent_while_the_reader_waits_arrives_at_once()
     {
         string name = $"hsassist-test-{Guid.NewGuid():N}";
-        using var app = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        using var app = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         var waiting = app.WaitForConnectionAsync();
         using var hostEnd = Serve.Connect(name, 5000);         // the host's own way of opening its end
         await waiting;

@@ -230,6 +230,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
             done += read;
             tracker.Received(read);
             tracker.Update(label, done, candidate.Size, host);
+            if (done > candidate.Size) break;       // another file than the one expected, however long it is: no more of it
         }
         tracker.Update(label, done, candidate.Size, host, force: true);
     }

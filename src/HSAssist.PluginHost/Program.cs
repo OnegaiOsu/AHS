@@ -87,7 +87,7 @@ internal sealed class Serve(string name, HostThread thread, Plugins plugins)
     /// <summary>The host's end of the app's pipe, overlapped so a write never waits behind a pending read.</summary>
     internal static NamedPipeClientStream Connect(string pipeName, int timeoutMs = 10_000)
     {
-        var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+        var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         pipe.Connect(timeoutMs);
         return pipe;
     }

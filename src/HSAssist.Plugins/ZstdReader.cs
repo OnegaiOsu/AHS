@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Numerics;
 
 namespace HSAssist.Plugins;
@@ -39,15 +40,22 @@ internal static class ZstdReader
             Left = (length - 1) * 8L + BitOperations.Log2(data[from + length - 1]);
         }
 
-        public ulong Peek(int count)
+        /// <summary>The next bits, at most 32 of them, without taking them.</summary>
+        public readonly ulong Peek(int count)
         {
-            ulong value = 0;
-            for (int i = 0; i < count; i++)
-            {
-                long at = Left - 1 - i;
-                value = value << 1 | (at >= 0 ? (ulong)(_data[_from + (int)(at >> 3)] >> (int)(at & 7) & 1) : 0);
-            }
-            return value;
+            long low = Left - count;
+            // Past the start they are 0.
+            if (low < 0) return Left <= 0 ? 0 : Bits(0, (int)Left) << (int)-low;
+            return Bits(low, count);
+        }
+
+        private readonly ulong Bits(long low, int count)
+        {
+            int at = _from + (int)(low >> 3);
+            ulong eight = 0;
+            if (at + 8 <= _data.Length) eight = BinaryPrimitives.ReadUInt64LittleEndian(_data.AsSpan(at));
+            else for (int i = 0; at + i < _data.Length; i++) eight |= (ulong)_data[at + i] << 8 * i;
+            return eight >> (int)(low & 7) & (1ul << count) - 1;
         }
 
         public ulong Take(int count)
@@ -317,7 +325,14 @@ internal static class ZstdReader
                 used += literal;
                 _done += literal;
                 if (_done + match > size) throw Bad("a copy");
-                for (int k = 0; k < match; k++, _done++) _out[_done] = _out[_done - offset];       // may overlap itself
+                // A copy that overlaps itself repeats: each round has twice as much to copy from.
+                for (int left = match, from = _done - offset; left > 0;)
+                {
+                    int part = Math.Min(left, _done - from);
+                    _out.AsSpan(from, part).CopyTo(_out.AsSpan(_done));
+                    _done += part;
+                    left -= part;
+                }
                 if (i == count - 1) break;
                 l = ll.States[l.Base + (int)bits.Take(l.Bits)];
                 m = ml.States[m.Base + (int)bits.Take(m.Bits)];
