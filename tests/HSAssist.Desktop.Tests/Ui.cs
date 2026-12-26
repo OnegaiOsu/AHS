@@ -31,7 +31,7 @@ internal static class Ui
             AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
             foreach (var work in Work.GetConsumingEnumerable()) work();
         }) { IsBackground = true, Name = "UI" };
-        thread.SetApartmentState(ApartmentState.STA);
+        if (OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
     }
 
