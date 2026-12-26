@@ -45,5 +45,6 @@ public sealed record ExportSummary(int Files, int New, int Replaced, int Removed
         ? $"{(bytes / 1024.0).ToString("0", CultureInfo.InvariantCulture)} KB"
         : $"{(bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)} MB";
 
-    private static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
+    /// <summary>"1,234", as every number in the export window is written.</summary>
+    public static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
 }

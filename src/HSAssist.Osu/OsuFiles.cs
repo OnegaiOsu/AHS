@@ -50,24 +50,35 @@ public static class OsuFiles
     /// <summary>Encodes a beatmap as Mapping Tools writes it.</summary>
     public static string Encode(Beatmap beatmap) => new BeatmapEncoder().Encode(beatmap);
 
-    /// <summary>The difficulties in a mapset folder, sorted by name.</summary>
+    /// <summary>The mapset listed last: each difficulty with the time and size its file had. The export window lists them at every click.</summary>
+    private static Dictionary<string, (DateTime Time, long Length, OsuDifficulty Found)> _listed = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The difficulties in a mapset folder, sorted by name. Only a file that changed since the last time is read again.</summary>
     public static IReadOnlyList<OsuDifficulty> ListDifficulties(string mapsetFolder)
     {
+        var before = _listed;
+        var now = new Dictionary<string, (DateTime Time, long Length, OsuDifficulty Found)>(StringComparer.OrdinalIgnoreCase);
         var list = new List<OsuDifficulty>();
-        foreach (string path in Directory.EnumerateFiles(mapsetFolder, "*.osu").OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+        foreach (var file in new DirectoryInfo(mapsetFolder).EnumerateFiles("*.osu").OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase))
         {
-            string name = Path.GetFileName(path);
-            var (beatmap, error, notes) = Decode(File.ReadAllText(path));
-            if (beatmap is null)
-            {
-                list.Add(new OsuDifficulty(name, name, -1, 0, error, notes));
-                continue;
-            }
-            int mode = beatmap.General.TryGetValue("Mode", out var m) && int.TryParse(m.Value, out int parsed) ? parsed : 0;
-            string version = beatmap.Metadata.TryGetValue("Version", out var v) ? v.Value : name;
-            list.Add(new OsuDifficulty(name, version, mode, beatmap.HitObjects.Count, null, notes));
+            // Its time and size from before it is read: one that is saved meanwhile is read again the next time.
+            var (time, length) = (file.LastWriteTimeUtc, file.Length);
+            var found = before.TryGetValue(file.FullName, out var known) && known.Time == time && known.Length == length ? known.Found : ReadDifficulty(file.FullName);
+            now[file.FullName] = (time, length, found);
+            list.Add(found);
         }
+        _listed = now;
         return list;
+    }
+
+    private static OsuDifficulty ReadDifficulty(string path)
+    {
+        string name = Path.GetFileName(path);
+        var (beatmap, error, notes) = Decode(File.ReadAllText(path));
+        if (beatmap is null) return new OsuDifficulty(name, name, -1, 0, error, notes);
+        int mode = beatmap.General.TryGetValue("Mode", out var m) && int.TryParse(m.Value, out int parsed) ? parsed : 0;
+        string version = beatmap.Metadata.TryGetValue("Version", out var v) ? v.Value : name;
+        return new OsuDifficulty(name, version, mode, beatmap.HitObjects.Count, null, notes);
     }
 
     /// <summary>The songs a mapset's difficulties play, by their file names (none: the folder is no mapset).</summary>

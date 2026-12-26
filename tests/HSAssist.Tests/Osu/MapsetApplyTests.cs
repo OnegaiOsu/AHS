@@ -222,6 +222,48 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.StartsWith("2 hits are set under 8 %", Assert.Single(Quiet(0.02, 0.05, 0.3)));
     }
 
+    private sealed class Seen : List<double>, IProgress<double> { public void Report(double value) => Add(value); }
+
+    [Fact]
+    public void Writing_and_restoring_say_how_far_they_are()
+    {
+        var before = Snapshot();
+        Seen written = [], restored = [];
+        var plan = MapsetApply.Plan(Layers(), Options());
+        string backup = MapsetApply.Write(plan, written).BackupFolder;
+        MapsetApply.Restore(backup, restored);
+        Assert.Equal(before, Snapshot());
+        Assert.Equal(2 * plan.Files.Count, written.Count);
+        foreach (var seen in new[] { written, restored })
+        {
+            Assert.Equal(seen.Order(), seen);
+            Assert.Equal((true, 1.0), (seen[0] < 1 || seen.Count == 1, seen[^1]));
+        }
+    }
+
+    [Fact]
+    public void A_difficulty_is_read_again_only_when_its_file_changed()
+    {
+        var first = OsuFiles.ListDifficulties(_mapset);
+        Assert.True(first.Count > 1);
+        Assert.All(first.Zip(OsuFiles.ListDifficulties(_mapset)), x => Assert.Same(x.First, x.Second));
+        string file = Path.Combine(_mapset, Normal), more = Path.Combine(_mapset, "HSAssist - Test (tester) [More].osu");
+        int objects = first.Single(d => d.FileName == Normal).Objects;
+        File.AppendAllText(file, "256,192,4000,1,0,0:0:0:0:\r\n");
+        File.Copy(file, more);
+        var second = OsuFiles.ListDifficulties(_mapset);
+        Assert.Equal(first.Count + 1, second.Count);
+        Assert.Equal(objects + 1, second.Single(d => d.FileName == Normal).Objects);
+        Assert.All(first.Where(d => d.FileName != Normal), d => Assert.Same(d, second.Single(x => x.FileName == d.FileName)));
+        // Another one of the same size, saved later.
+        var time = File.GetLastWriteTimeUtc(file);
+        File.WriteAllText(file, File.ReadAllText(file).Replace("Version:Normal", "Version:Narmol"));
+        File.SetLastWriteTimeUtc(file, time.AddSeconds(2));
+        File.Delete(more);
+        var third = OsuFiles.ListDifficulties(_mapset);
+        Assert.Equal((first.Count, "Narmol"), (third.Count, third.Single(d => d.FileName == Normal).Version));
+    }
+
     /// <summary>What was planned is the map as the dry run read it: written over a map that was changed in osu! since, it would take the change back.</summary>
     [Fact]
     public void A_map_that_was_changed_since_the_dry_run_is_not_written()

@@ -225,6 +225,72 @@ public sealed class ExportDialogTests
         h.Press(Key.Escape);
     });
 
+    /// <summary>Writing runs beside the window, which says how far it is and stays open until it is done; so does putting the backup back.</summary>
+    [Fact]
+    public void Writing_shows_its_bar_and_keeps_the_window_open_until_it_is_done() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        string mapset = Mapset(d);
+        var h = Open(d);
+        DryRun(h);
+        int undo = d.Studio.History.Steps;
+        void Works(string button, string says)
+        {
+            // As the job says how far it is: it is done soon.
+            var during = new List<(string? What, bool Said, bool Bar, bool Open, bool DryRun)>();
+            void Look()
+            {
+                if (d.Studio.Job is not { } job) return;
+                h.Window.Close();
+                during.Add((job.What, h.Seen<TextBlock>().Any(t => t.Text == says + "…"), h.Seen<ProgressBar>().Any(), h.Window.IsVisible, h.Seen<Button>().Any(b => b is { IsEnabled: true, Content: "Dry run" })));
+            }
+            d.Studio.JobChanged += Look;
+            h.Click(Button(h, button), 10, 10);
+            Ui.Until(() => d.Studio.Job is null, says);
+            Ui.Pump(50);
+            d.Studio.JobChanged -= Look;
+            Assert.NotEmpty(during);
+            Assert.All(during, x => Assert.Equal((says, true, true, true, false), x));
+        }
+        Works("Write ", "Writing into the mapset");
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "Written");
+        Assert.NotEmpty(Directory.GetFiles(mapset, "*.wav"));
+        Assert.Equal(undo, d.Studio.History.Steps);
+        Works("Restore the mapset", "Putting the mapset back");
+        Assert.Empty(Directory.GetFiles(mapset, "*.wav"));
+        Assert.Contains("Mapset restored from the backup.", d.Said);
+        // One that cannot be put back says so in the strip.
+        DryRun(h);
+        h.Click(Button(h, "Write "), 10, 10);
+        Ui.Until(() => d.Studio.Job is null && Directory.GetFiles(mapset, "*.wav").Length > 0, "the second write");
+        Ui.Pump(50);
+        string newest = MapsetApply.Backups(OsuEndpoints.WorkFolder(d.Project))[0].Folder;
+        foreach (string file in Directory.GetFiles(Path.Combine(newest, "files"))) File.Delete(file);
+        h.Click(Button(h, "Restore the mapset"), 10, 10);
+        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text?.StartsWith("Not restored: The backup has no copy of ", StringComparison.Ordinal) == true), "why not");
+        h.Window.Close();
+        Assert.False(h.Window.IsVisible);
+    });
+
+    [Fact]
+    public void Numbers_over_a_thousand_have_their_comma() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        Mapset(d);
+        d.Project.AddHits("kick", [.. Enumerable.Range(0, 1500).Select(i => 0.01 + i * 0.04)]);
+        var (plan, _) = OsuEndpoints.DryRun(d.Project, d.Studio.Plugins, new Progress<double>(), CancellationToken.None, d.Studio.Mutes);
+        var summary = ExportSummary.Of(plan) with { Files = 1234, Warnings = [.. Enumerable.Range(1, 1500).Select(i => $"warning {i}")] };
+        d.Studio.DryRuns[d.Project.OutDir] = new KeptDryRun(plan, summary, KeptDryRun.StateOf(d.Studio, d.Project));
+        var h = Open(d);
+        Assert.NotNull(Button(h, "Write 1,234 files into the mapset"));
+        Assert.NotNull(Button(h, "Show all 1,500"));
+        var texts = h.Seen<TextBlock>().Select(t => t.Text ?? "").ToList();
+        Assert.Contains("1,500 warnings", texts);
+        Assert.Contains(texts, t => t.StartsWith("1,", StringComparison.Ordinal) && t.Length == 5);      // the kick's hits
+        Assert.DoesNotContain(texts, t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^(Up to )?\d{4,} "));
+        h.Window.Close();
+    });
+
     [Fact]
     public void Of_many_clicks_without_a_sound_the_first_show_until_all_are_asked_for() => Ui.Run(() =>
     {

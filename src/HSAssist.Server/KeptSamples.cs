@@ -104,7 +104,8 @@ public static class KeptSamples
     /// Runs an export's write: the lanes' samples in the mapset are copied first if they are not yet, and the lanes point at the
     /// copies after it. If it fails, only those whose file it had already changed do.
     /// </summary>
-    public static T Around<T>(ProjectSession p, string mapset, Func<T> write)
+    /// <param name="edit">Runs the change of the project itself (null: here and now).</param>
+    public static T Around<T>(ProjectSession p, string mapset, Func<T> write, Action<Action>? edit = null)
     {
         var kept = Keep(p, mapset);
         var record = Read(p.OutDir);
@@ -116,8 +117,8 @@ public static class KeptSamples
         {
             bool Changed(string file) => HashOf(file) != before[Path.GetFullPath(file)];
             var now = done ? kept : kept.Where(k => Changed(k.Key)).ToDictionary(StringComparer.OrdinalIgnoreCase);
-            p.UseSamples(now);
-            OsuEndpoints.UseSamples(p, now);
+            void Use() { p.UseSamples(now); OsuEndpoints.UseSamples(p, now); }
+            if (edit is null) Use(); else edit(Use);
             // What this write left in the files copied so far, also those no lane points at any more: undo can bring such a lane back.
             foreach (var (file, was) in record.Files)
                 if (Changed(file) && HashOf(file) is { } hash) was.Written[hash] = was.Copy;

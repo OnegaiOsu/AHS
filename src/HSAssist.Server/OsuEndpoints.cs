@@ -163,12 +163,13 @@ public static class OsuEndpoints
     }
 
     /// <summary>Writes the last dry run into the mapset (backing up every file it replaces or removes).</summary>
-    public static WriteResult Write(ProjectSession p)
+    /// <param name="edit">Runs the change this makes in the project itself: lanes play the project's own copies of samples it replaced.</param>
+    public static WriteResult Write(ProjectSession p, IProgress<double>? progress = null, Action<Action>? edit = null)
     {
         ApplyPlan? plan;
         lock (Gate) LastPlans.Remove(p.OutDir, out plan);
         if (plan is null) throw new InvalidOperationException("Run a dry run first; only what it showed is written.");
-        var written = KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan));
+        var written = KeptSamples.Around(p, plan.Options.MapsetFolder, () => MapsetApply.Write(plan, progress), edit);
         ExportSize.Written(p, plan.Options.MapsetFolder);
         return written;
     }
@@ -208,7 +209,6 @@ public static class OsuEndpoints
     internal static HashSet<string> SoundsOf(ProjectSession p) =>
         RenderCache.AskedBy(() => Layers(p, Load(p), render: false, kept: null, everything: true));
 
-    /// <summary>The project's export settings (saved; a saved dry run no longer matches and is dropped).</summary>
     /// <summary>Whether this is the dry run <see cref="Write"/> would write.</summary>
     public static bool CanWrite(ProjectSession p, ApplyPlan plan) { lock (Gate) return LastPlans.TryGetValue(p.OutDir, out var last) && ReferenceEquals(last, plan); }
 
@@ -230,11 +230,12 @@ public static class OsuEndpoints
     public static string TextOf(OsuSettings settings) => JsonSerializer.Serialize(settings, Json);
 
     /// <summary>Puts a backup of the mapset back. The last dry run was made for the mapset as it was before: it cannot be written now.</summary>
-    public static void Restore(ProjectSession p, string backupFolder)
+    public static BackupManifest Restore(ProjectSession p, string backupFolder, IProgress<double>? progress = null)
     {
-        string mapset = MapsetApply.Restore(backupFolder).MapsetFolder;
+        var restored = MapsetApply.Restore(backupFolder, progress);
         lock (Gate) LastPlans.Remove(p.OutDir);
-        ExportSize.Restored(p, mapset);
+        ExportSize.Restored(p, restored.MapsetFolder);
+        return restored;
     }
 
     public static void SetSettings(ProjectSession p, OsuSettings settings)

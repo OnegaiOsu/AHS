@@ -667,7 +667,8 @@ public static class MapsetApply
     /// Writes a plan into its mapset. Every file that is replaced or removed is copied into a new
     /// backup folder first, and the manifest is saved before anything in the mapset changes.
     /// </summary>
-    public static WriteResult Write(ApplyPlan plan)
+    /// <param name="progress">How far it is, 0..1: the backup, then the files.</param>
+    public static WriteResult Write(ApplyPlan plan, IProgress<double>? progress = null)
     {
         string mapset = plan.Options.MapsetFolder;
         if (!Directory.Exists(mapset)) throw new DirectoryNotFoundException(mapset);
@@ -683,7 +684,7 @@ public static class MapsetApply
 
         string backup = NewBackupFolder(plan.Options.WorkFolder);
         BackupManifest manifest;
-        try { manifest = BackUp(plan, mapset, backup, ledger); }
+        try { manifest = BackUp(plan, mapset, backup, ledger, progress); }
         catch
         {
             // Nothing in the mapset has changed yet, and a backup without its list would only be in the way.
@@ -692,11 +693,12 @@ public static class MapsetApply
             throw;
         }
 
-        foreach (var file in plan.Files)
+        foreach (var (i, file) in plan.Files.Index())
         {
             string target = Path.Combine(mapset, file.Name);
             if (file.Action == "remove") File.Delete(target);
             else File.Copy(file.Source!, target, overwrite: true);
+            progress?.Report(0.5 + 0.5 * (i + 1) / plan.Files.Count);
         }
         SaveManifest(backup, manifest with { Complete = true });
 
@@ -707,13 +709,14 @@ public static class MapsetApply
     }
 
     /// <summary>Copies what a write is about to change into the backup's folder and saves the backup's list there.</summary>
-    private static BackupManifest BackUp(ApplyPlan plan, string mapset, string backup, ExportLedger ledger)
+    private static BackupManifest BackUp(ApplyPlan plan, string mapset, string backup, ExportLedger ledger, IProgress<double>? progress)
     {
         string saved = Path.Combine(backup, "files");
         Directory.CreateDirectory(saved);
         var manifest = new BackupManifest(mapset, DateTime.Now, [], [], [], Complete: false, Restored: false, Ours: []);
-        foreach (var file in plan.Files)
+        foreach (var (i, file) in plan.Files.Index())
         {
+            progress?.Report(0.5 * i / plan.Files.Count);
             string target = Path.Combine(mapset, file.Name);
             bool exists = File.Exists(target);
             if (exists)
@@ -772,7 +775,7 @@ public static class MapsetApply
     }
 
     /// <summary>Puts the mapset back as it was before the write that made <paramref name="backupFolder"/>.</summary>
-    public static BackupManifest Restore(string backupFolder)
+    public static BackupManifest Restore(string backupFolder, IProgress<double>? progress = null)
     {
         var manifest = ReadManifest(backupFolder);
         if (manifest.Restored) throw new InvalidOperationException("This backup has already been restored.");
@@ -782,8 +785,12 @@ public static class MapsetApply
             throw new FileNotFoundException($"The backup has no copy of {gone} any more. Nothing was restored.");
         foreach (string name in manifest.Created)
             File.Delete(Path.Combine(manifest.MapsetFolder, name));
-        foreach (string name in manifest.Replaced.Concat(manifest.Removed))
+        List<string> back = [.. manifest.Replaced, .. manifest.Removed];
+        foreach (var (i, name) in back.Index())
+        {
             File.Copy(Path.Combine(backupFolder, "files", name), Path.Combine(manifest.MapsetFolder, name), overwrite: true);
+            progress?.Report((i + 1.0) / back.Count);
+        }
         var restored = manifest with { Restored = true };
         SaveManifest(backupFolder, restored);
         return restored;
