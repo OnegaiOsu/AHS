@@ -649,7 +649,7 @@ public sealed class DeviceView : ScrollViewer
             var show = new MenuItem { Header = "Show automation" };
             show.Click += (_, _) =>
             {
-                _timeline().ShowDeviceAutomation(_lane, key, new($"{d.Name}: {x.Title}", x.Normalized(NativeDevices.ValueOf(d.Path, state, x.Id)), x.Switch ? 1 : 0) { Drawn = true });
+                _timeline().ShowDeviceAutomation(_lane, key, new($"{d.Name}: {x.Title}", x.Normalized(NativeDevices.ValueOf(d.Path, state, x.Id)), x.Steps) { Drawn = true });
             };
             if (file.HasDevice(_lane, key))
                 _links.Bind(box, _lane, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",

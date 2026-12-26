@@ -2,6 +2,7 @@ using HSAssist.Core.Drums;
 using System.Text.Json;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Automation;
+using HSAssist.Core.Effects;
 using HSAssist.Core.Refinement;
 using HSAssist.Osu;
 using HSAssist.Plugins;
@@ -702,7 +703,8 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     }
 
     /// <summary>What does not change from hit to hit on a lane: its devices all the way through, their cache name, and whose automated parameters count.</summary>
-    private sealed record LaneSounds(LaneChain Chain, string? Key, bool Plugins, List<(string Owner, HashSet<string> Active)> Automated);
+    /// <param name="Rings">How long its built-in reverbs ring on after a sound, seconds.</param>
+    private sealed record LaneSounds(LaneChain Chain, string? Key, bool Plugins, List<(string Owner, HashSet<string> Active)> Automated, double Rings);
     private readonly Dictionary<string, LaneSounds> _lanes = new(StringComparer.OrdinalIgnoreCase);
 
     private LaneSounds Of(string lane)
@@ -714,12 +716,19 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         if (!OwnOnly && TrackGroups.Of(_groups, lane) is { } group) owners.Add(group.Key);
         if (!OwnOnly && !lane.Equals(Playback.MainTrack.Id, StringComparison.OrdinalIgnoreCase)) owners.Add(Playback.MainTrack.Id);
         var automated = owners.Where(Automation.Devices.ContainsKey).Select(o => (o, _chains.Of(o).Active.Select(d => d.Id).ToHashSet())).Where(x => x.Item2.Count > 0).ToList();
-        return _lanes[lane] = new(chain, chain.Key(_rules), chain.Active.Any(d => !LaneChain.IsNative(d)), automated);
+        double rings = Math.Min(_rules.CapSeconds, chain.Active.Sum(d => BuiltInEffect.Of(d.Path)?.Rings(d.State, -_rules.ThresholdDb, AutomatedOf(d.Id)) ?? 0));
+        return _lanes[lane] = new(chain, chain.Key(_rules), chain.Active.Any(d => !LaneChain.IsNative(d)), automated, rings);
+
+        IEnumerable<uint> AutomatedOf(string device) => automated.SelectMany(x => Automation.Devices[x.o].Keys)
+            .Where(key => key.StartsWith(device + ":", StringComparison.Ordinal)).Select(key => uint.TryParse(key[(device.Length + 1)..], out uint id) ? id : uint.MaxValue);
     }
+
+    /// <summary>How long the built-in reverbs a lane's sounds go through ring on, seconds.</summary>
+    internal double Rings(string lane) => Of(lane).Rings;
 
     /// <summary>
     /// The lane's chain key for a sound at a time (null: no active device), with the automated parameters of the
-    /// devices it goes through while it sounds.
+    /// devices it goes through while it sounds and rings on.
     /// </summary>
     internal (string? Key, List<DeviceMotion> Automation) ChainKeyAt(string lane, double time, double seconds)
     {
@@ -727,7 +736,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         if (sounds.Key is null) return (null, []);
         var automation = new List<DeviceMotion>();
         foreach (var (owner, active) in sounds.Automated)
-            foreach (var motion in Automation.DeviceMotionAt(owner, time, seconds))
+            foreach (var motion in Automation.DeviceMotionAt(owner, time, seconds > 0 ? seconds + sounds.Rings : 0))
                 if (active.Contains(motion.Key[..Math.Max(0, motion.Key.IndexOf(':'))])) automation.Add(motion);
         // A chain with plug-ins renders at the song's tempo there (tempo-synced delays and LFOs follow it).
         string tempo = sounds.Plugins ? FormattableString.Invariant($"|t{ChainEndpoints.MusicalAt(p, time).Bpm}") : "";

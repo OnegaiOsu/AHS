@@ -1,5 +1,6 @@
 using System.Text.Json;
 using HSAssist.Core.Audio;
+using HSAssist.Core.Effects;
 
 namespace HSAssist.Osu.Effects;
 
@@ -109,7 +110,7 @@ public sealed class Limiter(LimiterSettings settings) : ISampleEffect
     }
 }
 
-/// <summary>The built-in devices a lane's chain can hold, by the device path that names them.</summary>
+/// <summary>The built-in devices a lane's chain can hold, by the device path that names them: Utility and Limiter, and the effects (<see cref="BuiltInEffect"/>).</summary>
 public static class NativeDevices
 {
     public const string UtilityPath = "native:utility";
@@ -123,34 +124,26 @@ public static class NativeDevices
     {
         UtilityPath => new Utility(Parse(state, new UtilitySettings())),
         LimiterPath => new Limiter(Parse(state, new LimiterSettings())),
-        _ => throw new ArgumentException($"No built-in device {path}."),
+        _ => new StreamedEffect(Effect(path), state),
     };
+
+    private static BuiltInEffect Effect(string path) => BuiltInEffect.Of(path) ?? throw new ArgumentException($"No built-in device {path}.");
 
     public static string DefaultState(string path) => path switch
     {
         UtilityPath => JsonSerializer.Serialize(new UtilitySettings(), Json),
         LimiterPath => JsonSerializer.Serialize(new LimiterSettings(), Json),
-        _ => throw new ArgumentException($"No built-in device {path}."),
+        _ => Effect(path).DefaultState,
     };
 
-    public static string NameOf(string path) => path == UtilityPath ? "Utility" : path == LimiterPath ? "Limiter" : path;
+    public static string NameOf(string path) => path == UtilityPath ? "Utility" : path == LimiterPath ? "Limiter" : BuiltInEffect.Of(path)?.Name ?? path;
 
-    /// <summary>
-    /// A built-in device's automatable parameter: its id (as a plug-in parameter's, so curves are
-    /// "deviceId:id"), and the range a curve's 0..1 spans (a switch: on from 0.5). The live engine
-    /// (HSAssist.PluginHost NativeProcessor.Set) uses the same table.
-    /// </summary>
-    public sealed record NativeParameter(uint Id, string Title, double Min, double Max, string Units, bool Switch = false)
-    {
-        public double Value(double normalized) => Switch ? (normalized >= 0.5 ? 1 : 0) : Min + Math.Clamp(normalized, 0, 1) * (Max - Min);
-        public double Normalized(double value) => Switch ? (value >= 0.5 ? 1 : 0) : Math.Clamp((value - Min) / (Max - Min), 0, 1);
-    }
-
+    /// <summary>A device's automatable controls. The live engine (HSAssist.PluginHost NativeProcessor) has the same.</summary>
     public static IReadOnlyList<NativeParameter> Parameters(string path) => path switch
     {
-        UtilityPath => [new(0, "Gain", -36, 12, "dB"), new(1, "Width", 0, 2, ""), new(2, "Mono", 0, 1, "", Switch: true)],
-        LimiterPath => [new(0, "Ceiling", -24, 0, "dB"), new(1, "Release", 1, 1000, "ms")],     // look-ahead sets latency: not automated
-        _ => [],
+        UtilityPath => [new(0, "Gain", -36, 12, "dB"), new(1, "Width", 0, 2, "") { Default = 1 }, new(2, "Mono", 0, 1, "", Switch: true)],
+        LimiterPath => [new(0, "Ceiling", -24, 0, "dB") { Default = -0.3 }, new(1, "Release", 1, 1000, "ms") { Default = 60 }],     // look-ahead sets latency: not automated
+        _ => BuiltInEffect.Of(path)?.Parameters ?? [],
     };
 
     /// <summary>A parameter's value in a device's settings (JSON state).</summary>
@@ -158,7 +151,7 @@ public static class NativeDevices
     {
         UtilityPath => Parse(state, new UtilitySettings()) is var u ? id switch { 0 => u.GainDb, 1 => u.Width, 2 => u.Mono ? 1 : 0, _ => 0 } : 0,
         LimiterPath => Parse(state, new LimiterSettings()) is var l ? id switch { 0 => l.CeilingDb, 1 => l.ReleaseMs, _ => 0 } : 0,
-        _ => 0,
+        _ => BuiltInEffect.Of(path)?.Settings(state) is { } values && id < values.Length ? values[id] : 0,
     };
 
     /// <summary>The device's settings with automated parameters (id to 0..1) applied: what a hit renders with.</summary>
@@ -173,7 +166,7 @@ public static class NativeDevices
                 ? u with { GainDb = V(0, u.GainDb), Width = V(1, u.Width), Mono = V(2, u.Mono ? 1 : 0) >= 0.5 } : u, Json),
             LimiterPath => JsonSerializer.Serialize(Parse(state, new LimiterSettings()) is var l
                 ? l with { CeilingDb = V(0, l.CeilingDb), ReleaseMs = V(1, l.ReleaseMs) } : l, Json),
-            _ => state,
+            _ => BuiltInEffect.Of(path) is { } effect ? effect.State([.. effect.Settings(state).Select((now, id) => V((uint)id, now))]) : state,
         };
     }
 
@@ -181,9 +174,18 @@ public static class NativeDevices
     /// A sound through a device whose automated parameters move while it plays: <paramref name="start"/> are their values
     /// (0..1) as it starts, <paramref name="moves"/> the ones after that, each from a time (seconds) on.
     /// </summary>
+    /// <param name="tail">How long it may ring on (null: as <see cref="Tail"/> has it).</param>
+    /// <param name="cut">Told when it still rang as that was up.</param>
     public static AudioBuffer Process(string path, string state, IReadOnlyDictionary<uint, double> start,
-                                      IReadOnlyList<(double Seconds, uint Id, double Value)> moves, AudioBuffer audio)
+                                      IReadOnlyList<(double Seconds, uint Id, double Value)> moves, AudioBuffer audio, Tail? tail = null, Action? cut = null)
     {
+        if (BuiltInEffect.Of(path) is { } kind)
+        {
+            var effect = new StreamedEffect(kind, state, tail);
+            var output = effect.Process(audio, start, [.. moves.Select(m => (Frame: (int)(m.Seconds * audio.SampleRate), m.Id, m.Value)).OrderBy(m => m.Frame)]);
+            if (effect.Cut) cut?.Invoke();
+            return output;
+        }
         if (moves.Count == 0) return Create(path, WithParameters(path, state, start)).Process(audio);
         var now = new Dictionary<uint, double>(start);
         var changes = new List<(int Frame, string State)> { (0, WithParameters(path, state, now)) };

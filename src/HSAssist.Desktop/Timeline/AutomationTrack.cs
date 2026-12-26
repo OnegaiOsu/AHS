@@ -185,6 +185,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (name is not null && target.Knobs.GetValueOrDefault(target.DeviceKey!) is { } turned && (recording || points.Count == 0))
             name += $"  {AutomationMenu.Text(target.Parameter, AutomationMenu.NativeOf(Chains.Read(p).Of(lane), target.DeviceKey), true, turned.Value)}";
         var parameter = target.Parameter;
+        var choices = Native?.Choices;
         var picked = Picked(points);
         var band = _band;
         string? label = recording ? null : Label;
@@ -212,6 +213,14 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             float X(double t) => (float)((t - start) * pps);
             using var line = new SKPaint { Color = Paints.LineStrong };
             c.DrawRect(0, (float)Math.Round(Y(def)), w, 1, line);
+            // Each choice's name at its height, when there is room for them all.
+            for (int i = 0; choices is not null && i < choices.Count && Y(0) - Y(1) >= 11 * (choices.Count - 1); i++)
+            {
+                using var faint = new SKPaint { Color = Paints.Muted, IsAntialias = true };
+                float y = (float)Math.Round(Y(i / (double)(choices.Count - 1)));
+                c.DrawRect(0, y, w, 1, line);
+                c.DrawText(choices[i], w - Paints.Small.MeasureText(choices[i]) - 6, Math.Clamp(y - 2, 10, h - 3), Paints.Small, faint);
+            }
             using var stroke = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
             using var path = new SKPath();
             if (points.Count == 0) { path.MoveTo(0, Y(def)); path.LineTo(w, Y(def)); }
@@ -280,6 +289,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     {
         double h = Bounds.Height;
         double value = Math.Clamp(min + (h - 6 - p.Y) / (h - 12 - Names(h)) * (max - min), min, max);
+        // One of several choices: nothing lies between two of them.
+        if (Native is { Choices: not null } list) value = list.Normalized(list.Value(value));
         return (Math.Clamp(editing.SnapTime(view.Time(p.X)), 0, view.Duration), value);
     }
 
@@ -356,7 +367,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         // Inserted in time order, after any point at the same time (a stable order: points that share
         // a time, a vertical step, keep the order they were made in).
         int insert = points.FindLastIndex(pt => pt.Time <= t) + 1;
-        points.Insert(insert, new AutomationPoint(t, v));
+        // From one choice a slide would pass through those between: it stays until the next point.
+        points.Insert(insert, new AutomationPoint(t, v, Hold: Native is { Choices: not null }));
         _drag = insert;
         _drawing = draw;
         _dragFile = loaded;
@@ -514,7 +526,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         InvalidateVisual();
     }
 
-    private Osu.Effects.NativeDevices.NativeParameter? Native => AutomationMenu.NativeOf(Chains.Read(studio.Project!).Of(lane), target.DeviceKey);
+    private Core.Effects.NativeParameter? Native => AutomationMenu.NativeOf(Chains.Read(studio.Project!).Of(lane), target.DeviceKey);
     internal string TextOf(double value) => AutomationMenu.Text(target.Parameter, Native, target.DeviceKey is not null, value);
 
     /// <summary>A point's value as typed, with or without its unit.</summary>
@@ -583,7 +595,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         {
             var (t, v) = At(at, min, max);
             points.RemoveAll(pt => Math.Abs(pt.Time - t) < 1e-6);
-            var drawn = new AutomationPoint(t, v);
+            var drawn = new AutomationPoint(t, v, Hold: Native is { Choices: not null });
             points.Add(drawn);
             _label = drawn;
             Save(points);

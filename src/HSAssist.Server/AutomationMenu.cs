@@ -1,5 +1,6 @@
 using System.Globalization;
 using HSAssist.Core.Automation;
+using HSAssist.Core.Effects;
 using HSAssist.Osu.Effects;
 using HSAssist.Plugins;
 
@@ -169,7 +170,7 @@ public static class AutomationMenu
     // ---- Values as text ---------------------------------------------------------------------------
 
     /// <summary>A built-in device's parameter behind a curve's key (null: a plug-in's).</summary>
-    public static NativeDevices.NativeParameter? NativeOf(LaneChain chain, string? key)
+    public static NativeParameter? NativeOf(LaneChain chain, string? key)
     {
         if (key is null || chain.Devices.FirstOrDefault(d => d.Id == DeviceOf(key)) is not { } d || !LaneChain.IsNative(d)) return null;
         return NativeDevices.Parameters(d.Path).FirstOrDefault(x => key == $"{d.Id}:{x.Id}");
@@ -178,12 +179,9 @@ public static class AutomationMenu
     private static string Number(double v, string format = "0.##") => (Math.Abs(v) < 0.005 ? 0 : v).ToString(format, CultureInfo.InvariantCulture);
 
     /// <summary>A point's value with its unit: volume in %, pan as 50L to 50R, pitch in st, a built-in's own unit, a plug-in's in % of its range.</summary>
-    public static string Text(AutomationParameter mixer, NativeDevices.NativeParameter? native, bool device, double value)
+    public static string Text(AutomationParameter mixer, NativeParameter? native, bool device, double value)
     {
-        if (device)
-            return native is null ? $"{Number(value * 100, "0.#")} %"
-                : native.Switch ? (value >= 0.5 ? "On" : "Off")
-                : $"{Number(native.Value(value))}{(native.Units.Length > 0 ? " " + native.Units : "")}";
+        if (device) return native?.Text(native.Value(value)) ?? $"{Number(value * 100, "0.#")} %";
         return mixer switch
         {
             AutomationParameter.Pan => Math.Round(value * 50, 1) switch { 0 => "C", < 0 and var l => $"{Number(-l, "0.#")}L", var r => $"{Number(r, "0.#")}R" },
@@ -193,11 +191,11 @@ public static class AutomationMenu
     }
 
     /// <summary>What was typed for a point, as its value (with or without the unit), held in range; null when it is not a value.</summary>
-    public static double? Parse(AutomationParameter mixer, NativeDevices.NativeParameter? native, bool device, string? typed)
+    public static double? Parse(AutomationParameter mixer, NativeParameter? native, bool device, string? typed)
     {
+        if (device && native is not null) return native.Parse(typed) is { } own ? native.Normalized(own) : null;
         string text = (typed ?? "").Trim().ToLowerInvariant().Replace(',', '.');
         if (text.Length == 0) return null;
-        if (device && native is { Switch: true }) return text switch { "on" or "1" => 1, "off" or "0" => 0, _ => null };
         bool pan = !device && mixer == AutomationParameter.Pan;
         if (pan && text is "c" or "center" or "centre") return 0;
         int sign = 1;
@@ -206,9 +204,9 @@ public static class AutomationMenu
         if (!double.TryParse(number, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) || !double.IsFinite(v)) return null;
         // What follows the number must be the unit, not half of another number.
         string rest = text[number.Length..].Trim();
-        string unit = device ? native?.Units.ToLowerInvariant() ?? "%" : pan ? "" : mixer == AutomationParameter.Pitch ? "st" : "%";
+        string unit = pan ? "" : mixer == AutomationParameter.Pitch ? "st" : "%";
         if (rest.Length > 0 && rest != unit) return null;
-        if (device) return native is null ? Math.Clamp(v / 100, 0, 1) : native.Normalized(v);
+        if (device) return Math.Clamp(v / 100, 0, 1);
         var (min, max, _, _) = AutomationFile.Range(mixer);
         return Math.Clamp(pan ? sign * v / 50 : v, min, max);
     }
@@ -217,12 +215,15 @@ public static class AutomationMenu
     /// A curve's step (its values are rounded to it) as the box in the head shows it: in the unit of the values it rounds; 0 is
     /// "Smooth", not rounded.
     /// </summary>
-    public static string StepText(AutomationParameter mixer, NativeDevices.NativeParameter? native, bool device, double step)
+    public static string StepText(AutomationParameter mixer, NativeParameter? native, bool device, double step)
     {
         if (step <= 1e-9) return "Smooth";
         if (device)
-            return native is null ? $"{Number(step * 100, "0.#")} %"
-                : native.Switch ? "On/Off"
+            return native is { Switch: true } ? "On/Off"
+                : native is { Choices: not null } ? "By choice"
+                // The higher a frequency, the more Hz a step is: it is so many octaves everywhere.
+                : native is { Log: true, Units: "Hz" } ? $"{Number(step * Math.Log2(native.Max / native.Min))} oct"
+                : native is null or { Log: true } ? $"{Number(step * 100, "0.#")} %"
                 : Number(step * (native.Max - native.Min), step * (native.Max - native.Min) >= 10 ? "0" : "0.##") + (native.Units.Length > 0 ? " " + native.Units : "");
         return mixer switch
         {
@@ -233,8 +234,8 @@ public static class AutomationMenu
     }
 
     /// <summary>The step box's range and the least it changes by, in the curve's own values.</summary>
-    public static (double Max, double By) StepRange(AutomationParameter mixer, bool device) =>
-        device ? (0.5, 0.005) : mixer switch { AutomationParameter.Pan => (1, 0.02), AutomationParameter.Pitch => (12, 0.5), _ => (50, 1) };
+    public static (double Max, double By) StepRange(AutomationParameter mixer, NativeParameter? native, bool device) =>
+        native is { Steps: > 0 } ? (1.0 / native.Steps, 1.0 / native.Steps) : device ? (0.5, 0.005) : mixer switch { AutomationParameter.Pan => (1, 0.02), AutomationParameter.Pitch => (12, 0.5), _ => (50, 1) };
 
     /// <summary>A name has a typed word in it; a typed number stands for that number only (1 is not in "Band 12").</summary>
     public static bool Matches(string name, string word)

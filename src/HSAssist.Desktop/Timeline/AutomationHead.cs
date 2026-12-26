@@ -210,9 +210,9 @@ public sealed class AutomationHead : Panel
             bool device = _target.DeviceKey is not null;
             var mixer = _target.Parameter;
             var native = AutomationMenu.NativeOf(Chain, _target.DeviceKey);
-            var (max, by) = native is { Switch: true } ? (1, 1) : AutomationMenu.StepRange(mixer, device);
+            var (max, by) = AutomationMenu.StepRange(mixer, native, device);
             double Rounded(double v) => Math.Round(Math.Round(v / by) * by, 4);
-            var box = new DragBox(step, 0, Math.Max(max, step), device ? AutomationFile.DefaultDeviceStep : AutomationFile.Range(mixer).Step, max / 100,
+            var box = new DragBox(step, 0, Math.Max(max, step), native is { Steps: > 0 } ? max : device ? AutomationFile.DefaultDeviceStep : AutomationFile.Range(mixer).Step, max / 100,
                                   v => StepLabel(AutomationMenu.StepText(mixer, native, device, Rounded(v))), DragBox.PanFill, "Step: values are rounded to it (drag; double-click: default)") { Height = Chooser.FaceHeight, Width = double.NaN };
             box.Committed += v => _track.SetStep(Rounded(v));
             if (_step is not null) Children.Remove(_step);
@@ -261,7 +261,7 @@ public sealed class AutomationHead : Panel
     {
         if (AutomationMenu.NativeOf(Chain, key) is { } native && ChainEndpoints.Find(Chain, control.Device) is { } d)
         {
-            _target.Knobs[key] = new($"{d.Name}: {native.Title}", native.Normalized(Osu.Effects.NativeDevices.ValueOf(d.Path, d.State, native.Id)), native.Switch ? 1 : 0) { Drawn = true };
+            _target.Knobs[key] = new($"{d.Name}: {native.Title}", native.Normalized(Osu.Effects.NativeDevices.ValueOf(d.Path, d.State, native.Id)), native.Steps) { Drawn = true };
             return;
         }
         if (ChainEndpoints.Find(Chain, control.Device) is not { } plugin || !uint.TryParse(key[(control.Device.Length + 1)..], out uint id)) return;

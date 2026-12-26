@@ -145,7 +145,9 @@ internal sealed class BusSums
             string stamp = file.FullName.StartsWith(Path.GetFullPath(_sounds.Folder), StringComparison.OrdinalIgnoreCase) || !file.Exists ? "" : $"{file.Length}|{file.LastWriteTimeUtc.Ticks}";
             text.Append(CultureInfo.InvariantCulture, $"|{file.FullName.ToLowerInvariant()}|{stamp}|{x.Group}|{x.Db:0.##}|{x.GroupGain:0.####}|{x.OffsetMs}");
         }
-        foreach (string owner in parts.Select(x => x.Group).OfType<string>().Distinct().Append(MainTrack.Id)) text.Append('|').Append(_own.ChainKeyAt(owner, time, _own.Automates(owner) ? parts.Max(x => x.OffsetMs / 1000 + _own.Length(x.Sound.OwnFile!)) : 0).Key);
+        // Main also hears what rings on in the groups.
+        double Longest(bool main) => parts.Max(x => x.OffsetMs / 1000 + _own.Length(x.Sound.OwnFile!) + (main && x.Group is { } g ? _own.Rings(g) : 0));
+        foreach (string owner in parts.Select(x => x.Group).OfType<string>().Distinct().Append(MainTrack.Id)) text.Append('|').Append(_own.ChainKeyAt(owner, time, _own.Automates(owner) ? Longest(owner == MainTrack.Id) : 0).Key);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..16].ToLowerInvariant();
         string label = string.Concat((bus == MainTrack.Id ? "main" : _groups.First(g => g.Key == bus).Name).Where(char.IsLetterOrDigit).Take(16));
         return RenderCache.Ask(Path.Combine(_sounds.Folder, $"sum-{label}-{hash}.wav"));
