@@ -297,7 +297,9 @@ public sealed class SettingsDialog : Window
     internal static Control Row(string label, Control control, string? note = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("140,*") };
-        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = TextSize.Text, VerticalAlignment = note is not null || control is TextBox { AcceptsReturn: true } or FolderField ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, note is not null || control is TextBox { AcceptsReturn: true } ? 8 : 0, 8, 0) };
+        // Beside the first line of a control that can have more under it.
+        bool top = note is not null || control is FolderField;
+        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = TextSize.Text, VerticalAlignment = top ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, top ? 8 : 0, 8, 0) };
         grid.Children.Add(name);
         Control right = control;
         if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap } } };

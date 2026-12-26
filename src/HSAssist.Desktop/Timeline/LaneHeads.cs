@@ -64,6 +64,9 @@ public sealed class DragBox : Control
 
     public double Value => _value;
 
+    /// <summary>What it says now, and in which font: the number font is for numbers.</summary>
+    internal (string Text, FontFamily Font) Face => (_format(_value), Words || Switch ? Look.Ui : Look.Mono);
+
     private void TakeOver()
     {
         if (_automated != Automated.On) return;
@@ -96,7 +99,8 @@ public sealed class DragBox : Control
             context.FillRectangle(_fill, new Rect(x0, 0, Math.Max(x1 - x0, from > 0 ? 1 : 0), r.Height), 2);
         }
         context.DrawRectangle(new Pen(Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
-        var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Words || Switch ? Look.Ui : Look.Mono), TextSize.Small, IsEnabled ? Look.InkBrush : Look.FaintBrush);
+        var (says, font) = Face;
+        var text = new FormattedText(says, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(font), TextSize.Small, IsEnabled ? Look.InkBrush : Look.FaintBrush);
         context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
         if (_automated != Automated.None)
             context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Look.FieldLineBrush, 0.8), new Point(4, 4), 2.6, 2.6);

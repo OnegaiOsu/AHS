@@ -239,8 +239,8 @@ public static class Look
         Set("RepeatButton", "Background", ["PointerOver"], ButtonHoverBrush);
         Set("ComboBox", "Background", ["PointerOver"], ButtonHoverBrush);
         Set("TextControl", "BorderBrush", ["Focused"], AccentBrush);
-        Set("TextControl", "PlaceholderForeground", rest, FaintBrush);
-        Set("ComboBox", "PlaceHolderForeground", rest, FaintBrush);
+        Set("TextControl", "PlaceholderForeground", rest, MutedBrush);
+        Set("ComboBox", "PlaceHolderForeground", rest, MutedBrush);
         foreach (string button in new[] { "Button", "ToggleButton" })
         {
             Set(button, "Background", rest, ButtonBrush);
