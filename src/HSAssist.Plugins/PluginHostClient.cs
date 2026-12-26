@@ -8,7 +8,11 @@ using System.Text.Json.Nodes;
 namespace HSAssist.Plugins;
 
 /// <summary>The host process stopped (crashed, was killed, or hung past the time limit).</summary>
-public sealed class PluginHostCrashedException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class PluginHostCrashedException(string message, Exception? inner = null) : Exception(message, inner)
+{
+    /// <summary>The user did not wait for a plug-in any longer: the message says which one, and needs nothing before it.</summary>
+    public bool ByUser { get; init; }
+}
 
 /// <summary>The host answered with an error (the plug-in refused, or the request was wrong).</summary>
 public sealed class PluginHostException(string message) : Exception(message);
@@ -40,6 +44,8 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         public volatile string? NoAnswer;
         /// <summary>The app ends it because one of its plug-ins hangs.</summary>
         public volatile PluginStuck? Stuck;
+        /// <summary>The user did not wait for a plug-in any longer: which, and after how long, as a sentence.</summary>
+        public volatile string? StoppedByUser;
         /// <summary>The app ends it because it needs no host any more.</summary>
         public volatile bool Ending;
         /// <summary>It is crashing: Windows keeps the process for some seconds to look at it, and it answers nothing meanwhile.</summary>
@@ -115,7 +121,10 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         return null;
     }
 
-    /// <summary>Sends one request and waits for its answer, starting the host first if needed.</summary>
+    /// <summary>
+    /// Sends one request and waits for its answer, starting the host first if needed. <paramref name="cancel"/> ends the wait, but not that for
+    /// a render with a name once the host has the request: it writes a file until it is through with it, and is told to stop by that name.
+    /// </summary>
     /// <remarks>Never resumes on the caller's context: the engine waits on these calls from the app's UI thread.</remarks>
     public Task<JsonNode?> CallAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel = default) =>
         CallAsync(op, args, timeout, cancel, stopWhenLate: true, autoStart: true);
@@ -135,22 +144,24 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         int id = Interlocked.Increment(ref _nextId);
         var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = answer;
-        _waitingOps[id] = (op, DateTime.UtcNow);
+        _waitingOps[id] = (op, DateTime.UtcNow, (args as INamedRender)?.Name);
         try
         {
             await _write.WaitAsync(cancel).ConfigureAwait(false);
+            // From here on the request goes out whole: the rest of half a line would be the beginning of the next one.
             try
             {
                 // The host may have been stopped meanwhile (Kill clears the writer under this same gate).
                 var writer = _writer;
                 if (writer is null || !_connected || Generation != generation) throw Crashed(op, null);
-                await writer.WriteLineAsync(Protocol.Request(id, op, args).AsMemory(), cancel).ConfigureAwait(false);
-                await writer.FlushAsync(cancel).ConfigureAwait(false);
+                await writer.WriteLineAsync(Protocol.Request(id, op, args)).ConfigureAwait(false);
+                await writer.FlushAsync().ConfigureAwait(false);
             }
             catch (IOException e) { throw Crashed(op, e); }
             catch (ObjectDisposedException e) { throw Crashed(op, e); }
             catch (InvalidOperationException e) { throw Crashed(op, e); }
             finally { _write.Release(); }
+            if (args is INamedRender { Name: not null }) cancel = CancellationToken.None;
             var started = DateTime.UtcNow;
             while (true)
             {
@@ -180,7 +191,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         return node.Deserialize<T>(Protocol.Json) ?? throw new PluginHostException($"The plug-in host's answer to {op} was empty.");
     }
 
-    private PluginHostCrashedException Crashed(string op, Exception? inner) =>
+    private PluginHostCrashedException Crashed(string op, Exception? inner) => _run?.StoppedByUser is { } stopped ? new(stopped, inner) { ByUser = true } :
         new($"The plug-in host stopped during {op}.{ExitInfo()}{(_run?.NoAnswer is { } why ? $" (stopped by the app: {why})" : "")}", inner);
 
     /// <summary>
@@ -343,10 +354,32 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             || now.Step != slow.Step && !(PluginSlow.Loads(now.Step) && PluginSlow.Loads(slow.Step)) || (plugin.Name, plugin.Lane, plugin.Device) != (slow.Name, slow.Lane, slow.Device)) return false;
         before?.Invoke();
         run.Stuck = new(StuckIn.Window, slow.Seconds) { ByUser = true };
-        run.NoAnswer = $"the user stopped {slow.Name} after {slow.Seconds} s of {PluginSlow.Doing(slow.Step)}";
+        run.StoppedByUser = slow.Stopped;
+        run.NoAnswer = $"the user stopped {slow.Name} {PluginSlow.After(slow.Seconds, slow.Step)}";
         if (ReferenceEquals(run, _run)) Kill();
         return true;
     }
+
+    /// <summary>
+    /// The user cancelled a render, and the host, which was told, does not come back from it: a plug-in hangs in it, or takes long over
+    /// something that cannot be stopped. The host is ended, and what else was in it comes back as after a crash. False: it is still at
+    /// something asked for before, and nothing was done. It does not begin that render any more.
+    /// </summary>
+    /// <param name="name">What the render is called (<see cref="INamedRender"/>).</param>
+    public bool EndRender(string name)
+    {
+        var asked = _waitingOps.ToList();
+        if (_run is not { } run || !Running || asked.FirstOrDefault(w => w.Value.Render == name) is not { Key: > 0 } mine) return true;       // it is over
+        if (asked.Any(w => w.Key < mine.Key && !Ops.AtOnce(w.Value.Op))) return false;
+        int seconds = (int)(DateTime.UtcNow - mine.Value.Since).TotalSeconds;
+        run.Stuck = new(StuckIn.Window, seconds) { ByUser = true, Cancelled = true };
+        run.NoAnswer = $"the user cancelled {mine.Value.Op}, which had not ended after {seconds} s";
+        if (ReferenceEquals(run, _run)) Kill();
+        return true;
+    }
+
+    /// <summary>The host was ended because the user did not wait for one of its plug-ins, and none was started since.</summary>
+    public bool EndedByUser => !Running && _run is { Stuck.ByUser: true };
 
     /// <summary>Nothing gets a plug-in out of a call it hangs in but the end of its process. What was in it comes back as after a crash.</summary>
     private void EndStuck(Run run, PluginStuck stuck)
@@ -436,7 +469,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     /// <summary>The requests waiting for an answer now, and since when (a freeze report).</summary>
     public IReadOnlyList<(string Op, double Seconds)> Waiting =>
         _waitingOps.Select(kv => (kv.Value.Op, (DateTime.UtcNow - kv.Value.Since).TotalSeconds)).ToList();
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, (string Op, DateTime Since)> _waitingOps = new();
+    private readonly ConcurrentDictionary<int, (string Op, DateTime Since, string? Render)> _waitingOps = new();
 
     private void Kill()
     {

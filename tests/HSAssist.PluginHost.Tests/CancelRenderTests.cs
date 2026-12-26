@@ -59,3 +59,49 @@ public sealed class CancelRenderTests : IDisposable
         Assert.False(engine.Playing);
     }
 }
+
+/// <summary>The same for the sounds of an osu! export, which load plug-ins of their own. Regression: those heard no cancel.</summary>
+[Collection("NativeSeams")]
+public sealed class CancelSoundTests : IDisposable
+{
+    private readonly Rig _rig = new();
+    private readonly string _in, _out;
+
+    public CancelSoundTests()
+    {
+        _in = Path.Combine(Path.GetDirectoryName(_rig.File("fx"))!, "in.wav");
+        _out = Path.ChangeExtension(_in, ".out.wav");
+        using var writer = new NAudio.Wave.WaveFileWriter(_in, NAudio.Wave.WaveFormat.CreateIeeeFloatWaveFormat(44100, 2));
+        writer.WriteSamples(new float[200_000], 0, 200_000);
+    }
+
+    public void Dispose() => _rig.Dispose();
+
+    private RenderArgs Sound(string? name) => new([new(_rig.File("fx"), StandIn.ClassId, "")], _in, _out, new RenderRules(), Name: name);
+    private void Cancel(string name) => _rig.Plugins.HandleFast(Ops.CancelRender, new JsonObject { ["name"] = name });
+
+    [Fact]
+    public void A_sound_ends_at_the_block_the_cancel_comes_in_and_writes_no_file()
+    {
+        int blocks = 0;
+        StandIn.OnProcess = _ => { if (++blocks == 30) Cancel("a"); };
+        Assert.Throws<OperationCanceledException>(() => _rig.Get(Ops.Render, Sound("a")));
+        Assert.Equal(30, blocks);
+        Assert.False(File.Exists(_out));
+        Assert.Contains("1 gone", StandIn.Log);                 // its plug-in went with it
+        _rig.Get(Ops.Render, Sound("b"));
+        _rig.Get(Ops.Render, Sound(null));
+        Assert.True(File.Exists(_out));
+    }
+
+    [Fact]
+    public void One_cancelled_while_it_waits_loads_no_plugin()
+    {
+        Cancel("a");
+        Assert.Throws<OperationCanceledException>(() => _rig.Get(Ops.Render, Sound("a")));
+        var note = new RenderNoteArgs(new(_rig.File("synth"), StandIn.ClassId, ""), 60, 0.8, 0.1, _out, new RenderRules(), Name: "b");
+        Cancel("b");
+        Assert.Throws<OperationCanceledException>(() => _rig.Get(Ops.RenderNote, note));
+        Assert.Empty(StandIn.Log);
+    }
+}

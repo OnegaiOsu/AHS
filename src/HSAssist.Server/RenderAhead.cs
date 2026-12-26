@@ -20,6 +20,8 @@ public sealed class RenderLimits
     public long FirstGuess { get; set; } = 3L << 29;
     /// <summary>A note that takes longer than this (and its load time) hangs.</summary>
     public TimeSpan NoteLimit { get; set; } = TimeSpan.FromMinutes(2);
+    /// <summary>What a plug-in may take to end a sound after a cancel, or to be loaded that far, before its process is ended.</summary>
+    public TimeSpan StopLimit { get; set; } = TimeSpan.FromSeconds(5);
     /// <summary>The memory Windows can still give out.</summary>
     internal Func<long> FreeMemory { get; set; } = SystemMemory.Free;
 
@@ -97,6 +99,8 @@ internal sealed class RenderAhead : IDisposable
     private int _most;
     private long _starts;
     private bool _ended, _complete;
+    /// <summary>The user stopped a plug-in that took long: the export has no sound of it, so it ends.</summary>
+    private PluginHostCrashedException? _refused;
     /// <summary>The plug-ins the app's own host renders with for the export now: no worker takes them meanwhile.</summary>
     private IReadOnlyList<RenderDevice>? _alone;
 
@@ -145,6 +149,8 @@ internal sealed class RenderAhead : IDisposable
         for (int i = 0; i < Math.Min(_most, left); i++)
         {
             var worker = new Worker(new PluginHostClient(exe));
+            worker.Host.HostEvent += (name, message) => { if (name == Ops.Slow) _plugins.TakesLong(worker, PluginService.SlowIn(message), (slow, before) => Refuse(worker, slow, before)); };
+            worker.Host.HostStopped += () => _plugins.TakesLong(worker, null);
             _workers.Add(worker);
             _threads.Add(new Thread(() => Work(worker)) { IsBackground = true, Name = $"render {i + 1}" });
         }
@@ -152,7 +158,28 @@ internal sealed class RenderAhead : IDisposable
         foreach (var thread in _threads.ToList()) thread.Start();
     }
 
+    /// <summary>The user does not wait any longer for a plug-in that a worker loads. False: the worker is through with that note.</summary>
+    private bool Refuse(Worker worker, PluginSlow slow, Action? before)
+    {
+        lock (_gate)
+        {
+            if (worker.Note is null) return false;
+            before?.Invoke();
+            _refused ??= new PluginHostCrashedException(slow.Stopped) { ByUser = true };
+        }
+        _stop.Cancel();
+        lock (_gate) Monitor.PulseAll(_gate);
+        return true;
+    }
+
     // ---- The export's side ---------------------------------------------------------------------
+
+    /// <summary>Under _gate, on the export's thread: whether it ends here.</summary>
+    private void ThrowIfOver()
+    {
+        if (Environment.CurrentManagedThreadId != _export || _ended || !_stop.IsCancellationRequested) return;
+        throw _refused ?? (Exception)new OperationCanceledException(_stop.Token);
+    }
 
     /// <summary>A note as the export asks for it: the one rendered here (waited for), or else by <paramref name="alone"/>, with no other copy of the plug-in at work.</summary>
     public RenderResult Render(RenderNoteArgs args, Func<RenderResult> alone)
@@ -165,12 +192,8 @@ internal sealed class RenderAhead : IDisposable
             while (true)
             {
                 // Playback may ask too, on its own thread: a cancelled export is nothing to it.
-                if (_ended) note.Stage = Stage.Gone;
-                else if (_stop.IsCancellationRequested)
-                {
-                    if (Environment.CurrentManagedThreadId == _export) throw new OperationCanceledException(_stop.Token);
-                    note.Stage = Stage.Gone;
-                }
+                ThrowIfOver();
+                if (_ended || _stop.IsCancellationRequested) note.Stage = Stage.Gone;
                 if (note.Stage == Stage.Gone) break;
                 if (note.Stage == Stage.Done)
                 {
@@ -198,6 +221,7 @@ internal sealed class RenderAhead : IDisposable
         lock (_gate)
         {
             while (!_ended && !_stop.IsCancellationRequested && (_alone is not null || AtWork(plugins))) Monitor.Wait(_gate, 100);
+            ThrowIfOver();
             if (_alone is null) _alone = own = plugins;
         }
         return Meanwhile(own, work);
@@ -317,7 +341,11 @@ internal sealed class RenderAhead : IDisposable
         }
         RenderResult result;
         try { result = call.GetAwaiter().GetResult(); }
-        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { Leave(note); return; }
+        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
+        {
+            if (!_stop.IsCancellationRequested) Leave(note);
+            return;
+        }
         long peak = host.PeakMemoryBytes;
         _limits.Needed(note.Plugin, peak > before ? peak : Math.Max(most, host.MemoryBytes));
         // Nothing to hear: by itself it may play (a plug-in that lets only one copy work).

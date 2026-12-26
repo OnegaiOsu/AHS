@@ -29,12 +29,14 @@ public sealed class ExportRoomTests : IDisposable
 
     public void Dispose()
     {
+        _plugins.Host.Terminate();              // one that hangs would be asked to close its output, and waited for
         _engine.Dispose();
         _plugins.Dispose();
         Directory.Delete(_folder, recursive: true);
     }
 
-    private ProjectSession Open(int kickNote = 60)
+    /// <param name="kick">The plug-in that plays the kick.</param>
+    private ProjectSession Open(int kickNote = 60, string kick = "synth")
     {
         const int rate = 8000;
         var silence = new AudioBuffer(rate, [new float[rate * 4], new float[rate * 4]]);
@@ -52,7 +54,7 @@ public sealed class ExportRoomTests : IDisposable
         };
         var p = ProjectSession.FromResult(Path.Combine(_folder, "song.wav"), _folder, result, refine, new StemCache(Path.Combine(_folder, "stems")));
         var chains = ChainEndpoints.Load(p);
-        chains.Lanes["kick"] = new LaneChain([]) { Instrument = Device("k1", "Sw=="), Note = kickNote };
+        chains.Lanes["kick"] = new LaneChain([]) { Instrument = Device("k1", "Sw==") with { Path = Plugin(kick), Name = kick }, Note = kickNote };
         chains.Lanes["hat"] = new LaneChain([Device("h1", "SA==")]);
         chains.Lanes["main"] = new LaneChain([Device("m1", "TQ==")]);
         chains.Save(ChainEndpoints.PathOf(p));
@@ -60,6 +62,13 @@ public sealed class ExportRoomTests : IDisposable
     }
 
     private ChainDevice Device(string id, string state) => new(id, _plugin, "c", "Synth", "", state);
+
+    private string Plugin(string name)
+    {
+        string file = Path.Combine(_folder, name + ".vst3");
+        File.WriteAllText(file, "");
+        return file;
+    }
 
     private void Render(ProjectSession p) => ChainEndpoints.NoteFile(p, _plugins, "kick", render: true);
 
@@ -237,5 +246,154 @@ public sealed class ExportRoomTests : IDisposable
         }
         Restored();
         Assert.Equal("load hat/h1=TkVX kick/k1=Sw== main/m1=TQ==|song", Loads()[^1]);
+    }
+
+    // ---- A plug-in that hangs, or takes long ---------------------------------------------------------------
+
+    /// <summary>A part of an export on a thread of its own, as the app runs it.</summary>
+    private Task Export(ProjectSession p, CancellationToken cancel, Action? part = null) => Task.Run(() =>
+    {
+        using var room = _engine.MakeRoom(p, () => true, cancel);
+        using var stops = PluginService.StopsWith(cancel);
+        (part ?? (() => Render(p)))();
+    });
+
+    private void Until(Func<bool> done, string what) => Assert.True(SpinWait.SpinUntil(done, TimeSpan.FromSeconds(20)), what);
+
+    private async Task IsCancelled(Task export, CancellationTokenSource cancel, double within = 5)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        _ = export.ContinueWith(_ => clock.Stop(), TaskContinuationOptions.ExecuteSynchronously);        // this test may have to wait for the others before it goes on
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => export.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.True(clock.Elapsed.TotalSeconds < within, $"{clock.Elapsed}");
+    }
+
+    private static void NothingIsHalfDone(ProjectSession p) =>
+        Assert.Empty(Directory.GetFiles(OsuEndpoints.WorkFolder(p), "*.wav", SearchOption.AllDirectories).Where(f => f.Contains(".float.", StringComparison.Ordinal) || Path.GetFileName(Path.GetDirectoryName(f)) == "tmp"));
+
+    /// <summary>Regression: the export waited for the plug-in without end, and Cancel only said "cancelling".</summary>
+    [Theory, InlineData(0), InlineData(1L << 40)]       // playback's plug-ins made room, or stayed as there was enough
+    public async Task Cancel_ends_a_plugin_that_never_loads_and_playbacks_come_back(long roomFrom)
+    {
+        var p = Open(kick: "Never");
+        _engine.Prepare(p);
+        (_engine.RoomFrom, _plugins.Limits.StopLimit) = (roomFrom, TimeSpan.FromSeconds(0.5));
+        PluginSlow? slow = null;
+        _plugins.Slow += now => slow = now;
+        using var cancel = new CancellationTokenSource();
+        var export = Export(p, cancel.Token);
+        Until(() => slow is not null, "the plug-in takes long");
+        Assert.Equal(("Never", "", 30), (slow!.Name, slow.Lane, slow.Seconds));
+        await IsCancelled(export, cancel);
+        Assert.Null(slow);
+        NothingIsHalfDone(p);
+        Restored();
+        Assert.Equal(2, _plugins.Host.Generation);
+        Assert.Equal(roomFrom == 0 ? [All, None, All] : [All, All], Loads());
+        _engine.Play(p, 0, Mix);
+        Assert.Equal("play", Log()[^1]);
+        Assert.Equal(2, _plugins.Host.Generation);
+    }
+
+    [Fact]
+    public async Task An_effect_that_never_loads_is_ended_as_well()
+    {
+        var p = Open();
+        _engine.Prepare(p);
+        _plugins.Limits.StopLimit = TimeSpan.FromSeconds(0.5);
+        using var cancel = new CancellationTokenSource();
+        var chain = new LaneChain([Device("e1", "") with { Path = Plugin("Never"), Name = "Never" }]);
+        var export = Export(p, cancel.Token, () => ChainEndpoints.Renderer(_plugins, "Hat", chain, ChainEndpoints.Rules(), Path.Combine(OsuEndpoints.WorkFolder(p), "tmp"), [], [], 120)(new AudioBuffer(44100, [new float[441], new float[441]])));
+        Until(() => Log().Contains("effects Never"), "the render");
+        await IsCancelled(export, cancel);
+        NothingIsHalfDone(p);
+        Restored();
+        Assert.Equal(All, Loads()[^1]);
+    }
+
+    /// <summary>One that works hears the cancel: its process, and all playback has in it, stays.</summary>
+    [Fact]
+    public async Task A_plugin_that_works_is_stopped_without_ending_its_process()
+    {
+        var p = Open(kick: "Patient");
+        _engine.Prepare(p);
+        _engine.RoomFrom = 1L << 40;
+        using var cancel = new CancellationTokenSource();
+        var export = Export(p, cancel.Token);
+        Until(() => Log().Contains("render with 3 loaded"), "the render");
+        await IsCancelled(export, cancel, within: 3);
+        Assert.Equal((1, true), (_plugins.Host.Generation, _plugins.Host.Running));
+        Assert.Null(_engine.Restoring);
+        Assert.Equal([All], Loads());
+    }
+
+    [Fact]
+    public async Task Stopped_by_the_user_the_export_says_which_plugin_and_playbacks_come_back()
+    {
+        var p = Open(kick: "Never");
+        _engine.Prepare(p);
+        PluginSlow? slow = null;
+        _plugins.Slow += now => slow = now;
+        var export = Export(p, CancellationToken.None);
+        Until(() => slow is not null, "the plug-in takes long");
+        Assert.False(_plugins.StopSlow(slow! with { Name = "Another" }, () => Assert.Fail("it is not that one")));
+        Assert.True(_plugins.StopSlow(slow!));
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => export);
+        Assert.Equal("Never was stopped after 30 s of loading. Turn it off or try again.", e.Message);
+        Assert.Null(slow);
+        NothingIsHalfDone(p);
+        Restored();
+        Assert.Equal(All, Loads()[^1]);
+    }
+
+    /// <summary>Playback's plug-ins are still being loaded, and one of them hangs: that is not the export's, which only stops waiting for it.</summary>
+    [Fact]
+    public async Task Cancel_while_playbacks_own_load_hangs_ends_the_export_only()
+    {
+        var p = Open(kick: "Endless");
+        bool slow = false;
+        _plugins.Slow += now => slow = now is not null;
+        var load = Task.Run(() => _engine.Prepare(p));
+        Until(() => slow, "the load");
+        using var cancel = new CancellationTokenSource();
+        var export = Export(p, cancel.Token);
+        await Task.Delay(300);
+        Assert.False(export.IsCompleted);
+        await IsCancelled(export, cancel, within: 2);
+        Assert.Equal((1, true, false), (_plugins.Host.Generation, _plugins.Host.Running, load.IsCompleted));
+        Assert.True(slow);                                      // it is still said, and can be stopped
+        _plugins.Host.Terminate();
+        await Assert.ThrowsAsync<PluginHostCrashedException>(() => load);
+    }
+
+    [Fact]
+    public async Task A_render_that_waits_behind_playbacks_load_is_dropped_and_the_load_goes_on()
+    {
+        var p = Open();
+        _plugins.Limits.StopLimit = TimeSpan.FromSeconds(0.5);
+        var load = _plugins.Host.CallAsync(Ops.LiveLoad, new LiveArrangement(null, [], [new("snare", [new("d1", Plugin("Endless"), "c", "", false)])], [], [], 4, 1), TimeSpan.FromSeconds(30));
+        Until(() => _plugins.Host.Waiting.Any(w => w.Op == Ops.LiveLoad), "the load");
+        using var cancel = new CancellationTokenSource();
+        var export = Export(p, cancel.Token);
+        Until(() => _plugins.Host.Waiting.Any(w => w.Op == Ops.RenderNote), "the render");
+        await IsCancelled(export, cancel);
+        Assert.Equal((1, true, false), (_plugins.Host.Generation, _plugins.Host.Running, load.IsCompleted));
+        NothingIsHalfDone(p);
+        _plugins.Host.Terminate();
+        await Assert.ThrowsAsync<PluginHostCrashedException>(() => load);
+    }
+
+    [Fact]
+    public async Task Cancel_does_not_wait_for_the_settings_of_open_windows()
+    {
+        var p = Open();
+        _engine.Prepare(p);
+        await Chains.OpenEditor(p, _plugins, _engine, "hat", "h1");
+        await _plugins.Host.CallAsync("turn", new { key = PluginService.EditorKey(p.OutDir, "hat", "h1"), state = "VFVSTkVE", asked = "slow" }, TimeSpan.FromSeconds(10));
+        using var cancel = new CancellationTokenSource();
+        var export = Export(p, cancel.Token, () => _plugins.KeepSettings(cancel.Token));
+        Until(() => _plugins.Host.Waiting.Any(w => w.Op == Ops.KeepSettings), "the request");
+        await IsCancelled(export, cancel, within: 2);
     }
 }

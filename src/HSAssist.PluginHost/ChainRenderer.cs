@@ -13,7 +13,11 @@ namespace HSAssist.PluginHost;
 /// </summary>
 internal static class ChainRenderer
 {
-    public static RenderResult Render(RenderArgs args)
+    /// <summary>Between two blocks of sound: ends the render when the app does not want it any more.</summary>
+    private static void EndIf(Func<bool>? stopped) { if (stopped?.Invoke() == true) throw new OperationCanceledException("Stopped."); }
+
+    /// <param name="stopped">Asked before each block: true ends the render, and no file is written.</param>
+    public static RenderResult Render(RenderArgs args, Func<bool>? stopped = null)
     {
         var watch = Stopwatch.StartNew();
         var (rate, audio) = Read(args.Input);
@@ -22,7 +26,7 @@ internal static class ChainRenderer
         bool capped = false;
         foreach (var device in args.Devices)
         {
-            var result = Process(device, rate, audio, args.BlockSize, args.Rules, args.Bpm > 0 ? args.Bpm : 120);
+            var result = Process(device, rate, audio, args.BlockSize, args.Rules, args.Bpm > 0 ? args.Bpm : 120, stopped);
             audio = result.Audio;
             latencyTrimmed += result.Latency;
             capped |= result.Capped;
@@ -39,7 +43,8 @@ internal static class ChainRenderer
     /// their first process calls), then the note from frame 0 of the result, held, released, and
     /// kept until the tail rules end it. The instrument's latency is removed.
     /// </summary>
-    public static RenderResult RenderNote(RenderNoteArgs args)
+    /// <param name="stopped">Asked before each block: true ends the render, and no file is written.</param>
+    public static RenderResult RenderNote(RenderNoteArgs args, Func<bool>? stopped = null)
     {
         var watch = Stopwatch.StartNew();
         var d = args.Instrument;
@@ -73,6 +78,7 @@ internal static class ChainRenderer
         int settleBlocks = HSAssist.Plugins.RenderSettle.Blocks(d.Parameters?.Count > 0, args.SampleRate, block);
         for (int i = 0; i < Math.Max(args.WarmupBlocks, settleBlocks) || warm.ElapsedMilliseconds < args.WarmupMs; i++)
         {
+            EndIf(stopped);
             loaded.Render(inBlock, outBlock, block);
             if (i >= args.WarmupBlocks) Thread.Sleep(5);      // real time passes for background loading
         }
@@ -90,6 +96,7 @@ internal static class ChainRenderer
         Array.Fill(sent, double.NaN);
         while (true)
         {
+            EndIf(stopped);
             int pastEnd = position - (length + latency);
             if (pastEnd >= 0 && quiet >= hold) break;
             if (pastEnd >= cap) { capped = true; break; }
@@ -133,7 +140,7 @@ internal static class ChainRenderer
         return new Vst3MusicalContext(playing, samples, beats, bar, bpm, beatsPerBar, 4);
     }
 
-    private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm)
+    private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm, Func<bool>? stopped)
     {
         using var loaded = new LoadedPlugin(device.Path, device.ClassId, rate, block, HostOptions.Offline);
         var (plugin, name) = (loaded.Plugin, loaded.Class.Name);
@@ -165,7 +172,11 @@ internal static class ChainRenderer
         int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), HSAssist.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
         // The song's tempo for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
         plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, 4, playing: false));
-        for (int warm = 0; warm < warmBlocks; warm++) loaded.Render(inBlock, outBlock, block);
+        for (int warm = 0; warm < warmBlocks; warm++)
+        {
+            EndIf(stopped);
+            loaded.Render(inBlock, outBlock, block);
+        }
         int quiet = 0, position = 0;
         bool capped = false;
         // Automated parameters that move during the sound are sent as often as live playback sends them.
@@ -175,6 +186,7 @@ internal static class ChainRenderer
         if (ramps.Count > 0) block = Math.Min(block, Live.LiveMixer.Chunk);
         while (true)
         {
+            EndIf(stopped);
             // Past the input and its latency: stop after a quiet hold, or at the cap.
             int pastEnd = position - (length + latency);
             if (pastEnd >= 0 && quiet >= hold) break;

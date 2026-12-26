@@ -80,6 +80,18 @@ public static class ChainEndpoints
         NativeDevices.Process(d.Path, d.State, moving.ToDictionary(x => x.Id, x => x.Motion.Start),
                               [.. moving.SelectMany(x => x.Motion.Moves.Skip(1).Select(m => (m.Seconds, x.Id, m.Value)))], audio);
 
+    /// <summary>Why there is no sound: what failed, and what the host says about it; or only that the user stopped a plug-in.</summary>
+    internal static InvalidOperationException NotRendered(string what, Exception e) =>
+        new(e is PluginHostCrashedException { ByUser: true } ? $"{e.Message} Turn it off or try again." : $"{what}: {e.Message}", e);
+
+    /// <summary>A file the host was rendering into goes. A process that was ended just before may still hold on to it for a moment.</summary>
+    internal static void Discard(string file)
+    {
+        for (int i = 0; ; i++)
+            try { File.Delete(file); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { if (i == 10) return; Thread.Sleep(50); }
+    }
+
     private static AudioBuffer RenderInHost(PluginService? plugins, string lane, List<ChainDevice> run, RenderRules rules,
                                             string folder, List<ApplyWarning> notes, AudioBuffer audio,
                                             Dictionary<string, List<(uint Id, DeviceMotion Motion)>> moving, double bpm)
@@ -106,12 +118,12 @@ public static class ChainEndpoints
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {
-            throw new InvalidOperationException($"{lane}: rendering through {names} failed: {e.Message}", e);
+            throw NotRendered($"{lane}: rendering through {names} failed", e);
         }
         finally
         {
-            File.Delete(input);
-            File.Delete(output);
+            Discard(input);
+            Discard(output);
         }
     }
 
@@ -300,9 +312,9 @@ public static class ChainEndpoints
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {
-            throw new InvalidOperationException($"{TrackNames.Of(p, lane)}: {instrument.Name} failed to play its note: {e.Message}", e);
+            throw NotRendered($"{TrackNames.Of(p, lane)}: {instrument.Name} failed to play its note", e);
         }
-        finally { File.Delete(temp); }
+        finally { Discard(temp); }
     }
 
     /// <summary>
@@ -344,9 +356,9 @@ public static class ChainEndpoints
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {
-            throw new InvalidOperationException($"{instrument.Name} failed to play note {pitch}: {e.Message}", e);
+            throw NotRendered($"{instrument.Name} failed to play note {pitch}", e);
         }
-        finally { File.Delete(temp); }
+        finally { Discard(temp); }
     }
 
     /// <summary>The lane's first sample as the audition plays it into the plug-in: its sample box, as float WAV.</summary>
@@ -418,7 +430,7 @@ public static class Chains
     /// <summary>Hear: the lane's sample through the lane's chain as the open windows have it now (rendered in about 0.2 s), on the app's output. Returns render notes.</summary>
     public static async Task<List<string>> Audition(ProjectSession p, PluginService plugins, Playback.NativeEngine engine, string lane)
     {
-        await Task.Run(plugins.KeepSettings).ConfigureAwait(false);
+        await Task.Run(() => plugins.KeepSettings()).ConfigureAwait(false);
         var chain = ChainEndpoints.Read(p).Of(lane);
         if (chain.Active.Count == 0) throw new InvalidOperationException("Every device here is off.");
         string input = ChainEndpoints.AuditionSample(p, plugins, lane);
@@ -551,7 +563,7 @@ public static class Chains
     /// <summary>Saves the device's state as a .vstpreset (in the project's presets folder unless a file is given); returns the file.</summary>
     public static async Task<string> SavePreset(ProjectSession p, PluginService plugins, string lane, string id, string? file)
     {
-        await Task.Run(plugins.KeepSettings).ConfigureAwait(false);
+        await Task.Run(() => plugins.KeepSettings()).ConfigureAwait(false);
         var device = Device(p, lane, id);
         string name = string.Concat($"{TrackNames.Of(p, lane)} {device.Name}".Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         file ??= Path.Combine(p.OutDir, "presets", $"{name}.vstpreset");

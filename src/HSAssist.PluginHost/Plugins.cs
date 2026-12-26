@@ -99,7 +99,7 @@ internal sealed class Plugins : IDisposable
     [System.Runtime.InteropServices.DllImport("ntdll.dll", EntryPoint = "RtlFillMemory")]
     private static extern void FillMemory(nint to, nint length, byte with);
 
-    /// <summary>The live engine's state, or Stop, from the pipe thread (see Serve.Fast): both only read or set flags.</summary>
+    /// <summary>The live engine's state, or Stop, from the pipe thread (<see cref="Ops.AtOnce"/>): both only read or set flags.</summary>
     public object? HandleFast(string op, JsonNode? args = null)
     {
         if (op == Ops.LiveState) return Live.State();
@@ -126,8 +126,8 @@ internal sealed class Plugins : IDisposable
         Ops.SetParameter => SetParameter(Parse<SetParameterArgs>(args)),
         Ops.GetState => GetState(Parse<InstanceArgs>(args).Instance),
         Ops.SetState => SetState(Parse<StateBlob>(args)),
-        Ops.Render => ChainRenderer.Render(Parse<RenderArgs>(args)),
-        Ops.RenderNote => ChainRenderer.RenderNote(Parse<RenderNoteArgs>(args)),
+        Ops.Render => Stoppable(Parse<RenderArgs>(args), ChainRenderer.Render),
+        Ops.RenderNote => Stoppable(Parse<RenderNoteArgs>(args), ChainRenderer.RenderNote),
         Ops.Benchmark => ChainRenderer.Benchmark(Parse<BenchmarkArgs>(args)),
         Ops.LiveOpen => Live.Open(Parse<LiveOutput>(args)),
         Ops.AsioInfo => Live.AsioInfo(Parse<AsioArgs>(args).Driver),
@@ -145,7 +145,7 @@ internal sealed class Plugins : IDisposable
         Ops.LivePreview => Live.Preview(Parse<LivePreviewArgs>(args)),
         Ops.LiveNotes => Live.Notes(Parse<LiveNotesArgs>(args)),
         Ops.LiveBounce => Bounce(Parse<LiveBounceArgs>(args)),
-        Ops.LiveRender => LiveRender(Parse<LiveRenderArgs>(args)),
+        Ops.LiveRender => Stoppable(Parse<LiveRenderArgs>(args), LiveRender),
         Ops.OpenEditor => OpenEditor(Parse<OpenEditorArgs>(args)),
         Ops.KeepSettings => KeepSettings(Parse<KeepSettingsArgs>(args)),
         Ops.GiveSettings => GiveSettings(Parse<GivenSettings>(args)),
@@ -415,20 +415,26 @@ internal sealed class Plugins : IDisposable
     /// </summary>
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _stopped = new();
 
+    /// <summary>Runs a render that the app may stop: before it begins nothing is loaded for it, and then at the next block of sound.</summary>
+    private object? Stoppable<T>(T args, Func<T, Func<bool>?, object?> render) where T : INamedRender
+    {
+        if (args.Name is not { } name) return render(args, null);
+        try
+        {
+            if (_stopped.ContainsKey(name)) throw new OperationCanceledException("Stopped.");
+            return render(args, () => _stopped.ContainsKey(name));
+        }
+        finally { _stopped.TryRemove(name, out _); }
+    }
+
     private object? CloseLive() { Live.Close(); return null; }
 
     /// <summary>An arrangement through a throwaway offline engine, so playback on the real output carries on.</summary>
-    private object? LiveRender(LiveRenderArgs args)
+    private object? LiveRender(LiveRenderArgs args, Func<bool>? stopped)
     {
-        Func<bool>? stopped = args.Name is { } name ? () => _stopped.ContainsKey(name) : null;
-        if (stopped?.Invoke() == true) { _stopped.TryRemove(args.Name!, out _); throw new OperationCanceledException("Stopped."); }
         global::HSAssist.PluginHost.Live.LiveEngine.Progress = f => Send(Protocol.Event(Ops.Progress, new { op = Ops.LiveRender, fraction = Math.Round(f, 3) }));
         try { return Render(args, stopped); }
-        finally
-        {
-            global::HSAssist.PluginHost.Live.LiveEngine.Progress = null;
-            if (args.Name is { } done) _stopped.TryRemove(done, out _);
-        }
+        finally { global::HSAssist.PluginHost.Live.LiveEngine.Progress = null; }
     }
 
     private object? Render(LiveRenderArgs args, Func<bool>? stopped)
