@@ -422,7 +422,7 @@ internal sealed class Plugins : IDisposable
         if (args.OnLive && Live.HasMixer && !Live.Playing)
         {
             Live.ReleaseOutput();
-            Live.Load(args.Arrangement);
+            Live.Load(args.Arrangement, strict: true);
             Live.SetMix(args.Mix);
             Live.Stopped = stopped;           // not during the load: playback's own engine always holds a whole arrangement
             try { return Live.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output)); }
@@ -434,7 +434,7 @@ internal sealed class Plugins : IDisposable
         }
         using var engine = new Live.LiveEngine(null) { Stopped = stopped };
         engine.Open(new LiveOutput("offline", SampleRate: args.SampleRate));
-        engine.Load(args.Arrangement);
+        engine.Load(args.Arrangement, strict: true);
         engine.SetMix(args.Mix);
         return engine.Bounce(new LiveBounceArgs(args.From, args.Seconds, args.Output));
     }

@@ -8,13 +8,14 @@ public sealed class HangWatchTests : IDisposable
 {
     private readonly HostRecord _record = HostRecord.InMemory();
     private readonly ConcurrentQueue<PluginStuck> _told = new();
+    private readonly ConcurrentQueue<PluginSlow> _slow = new();
     private readonly List<IDisposable> _open = [];
     public void Dispose() => _open.ForEach(x => x.Dispose());
 
     /// <summary>A look every millisecond at least; a limit of a second takes that many of them.</summary>
     private HangWatch Watch(Func<bool>? answers = null, int looksPerSecond = 1)
     {
-        var watch = new HangWatch(_record, answers ?? (() => false), _told.Enqueue, looksPerSecond, everyMs: 1);
+        var watch = new HangWatch(_record, answers ?? (() => false), _told.Enqueue, _slow.Enqueue, looksPerSecond, everyMs: 1);
         _open.Add(watch);
         return watch;
     }
@@ -95,6 +96,46 @@ public sealed class HangWatchTests : IDisposable
         using var loading = _record.Do(step, plugin);
         Thread.Sleep(1500);                                     // more looks than any other step has
         Assert.Empty(_told);
+    }
+
+    [Theory]
+    [InlineData(HostStep.Load)]
+    [InlineData(HostStep.SettingsIn)]
+    [InlineData(HostStep.WarmUp)]
+    [InlineData(HostStep.OpenWindow)]
+    public void How_long_it_takes_is_told_from_half_a_minute_on_and_its_end(HostStep step)
+    {
+        int plugin = _record.Add("Sampler", "Sampler.vst3", "lead", "d");
+        for (int i = 0; i < 100; i++) using (_record.Do(step, plugin)) { }
+        bool asks = false;
+        Watch(() => Volatile.Read(ref asks));
+        using (_record.Do(step, plugin))
+        {
+            Assert.True(SpinWait.SpinUntil(() => _slow.Count >= 3, 20_000));
+            Volatile.Write(ref asks, true);
+            Assert.True(SpinWait.SpinUntil(() => _slow.Last().Answers, 20_000));
+        }
+        Assert.True(SpinWait.SpinUntil(() => _slow.Last().Seconds == 0, 20_000));
+        var told = _slow.ToList();
+        Assert.Equal([new(step, "Sampler", "lead", "d", 30), new(step, "Sampler", "lead", "d", 40), new(step, "Sampler", "lead", "d", 50)], told.Take(3));
+        Assert.Equal(1, told.Count(x => x.Seconds == 0));
+        Thread.Sleep(200);
+        Assert.Equal(told.Count, _slow.Count);
+    }
+
+    [Fact]
+    public void A_click_that_hangs_is_told_before_it_is_ended_and_an_open_dialog_is_not()
+    {
+        int plugin = _record.Add("Synth", "Synth.vst3", "lead", "d"), asked = 0;
+        bool dialog = true;
+        Watch(() => { Interlocked.Increment(ref asked); return Volatile.Read(ref dialog); });
+        _record.Message(0x0202, plugin);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref asked) >= 8, 60_000));
+        Assert.Empty(_slow);
+        Volatile.Write(ref dialog, false);
+        Assert.True(SpinWait.SpinUntil(() => !_told.IsEmpty, 20_000));
+        Assert.All(_slow, x => Assert.Equal((HostStep.Message, "Synth", false), (x.Step, x.Name, x.Answers)));
+        Assert.NotEmpty(_slow);
     }
 
     [Fact]

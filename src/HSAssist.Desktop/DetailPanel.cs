@@ -446,20 +446,36 @@ public sealed class DeviceView : ScrollViewer
         remove.Click += (_, _) => Run(() => { Chains.RemoveInstrument(p, _lane); return Task.CompletedTask; });
         var power = Icons.On(new ToggleButton { IsChecked = !i.Bypass, Padding = new Thickness(6, 2) }, "power", "On / off", 13);
         power.Click += (_, _) => Run(() => { Chains.InstrumentSettings(p, _lane, new ChainEndpoints.InstrumentSettings(null, null, null, null, !i.Bypass)); return Task.CompletedTask; });
+        var card = new StackPanel
+        {
+            Spacing = 6,
+            Children =
+            {
+                new DockPanel { Children = { new Border { Child = remove, [DockPanel.DockProperty] = Dock.Right }, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { power, new TextBlock { Text = i.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } } } },
+                window,
+                Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed on this computer", 11),
+            },
+        };
+        if (LeftOut(i) is { } without) card.Children.Insert(1, without);
         return Lit(i.Id, new Border
         {
             Width = 240, Background = Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8), BorderBrush = Look.AccentBrush, BorderThickness = new Thickness(1),
-            Child = new StackPanel
-            {
-                Spacing = 6,
-                Children =
-                {
-                    new DockPanel { Children = { new Border { Child = remove, [DockPanel.DockProperty] = Dock.Right }, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { power, new TextBlock { Text = i.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } } } },
-                    window,
-                    Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed on this computer", 11),
-                },
-            },
+            Child = card,
         });
+    }
+
+    /// <summary>On the card of a plug-in that playback goes without: why, and another try (null: it is there).</summary>
+    private Control? LeftOut(ChainDevice d)
+    {
+        if (_studio.Engine.LeftOut.Why(_lane, d) is not { } why) return null;
+        var again = new Button { Content = "Try again", Padding = new Thickness(8, 2) };
+        string lane = _lane;
+        again.Click += (_, _) => { again.IsEnabled = false; Run(() => { _studio.TryAgain(lane, d); return Task.CompletedTask; }); };
+        return new StackPanel
+        {
+            Spacing = 4,
+            Children = { new TextBlock { Text = $"Playback goes without it: it {why.TrimEnd('.')}.", Foreground = Look.FlagBrush, FontSize = 12, TextWrapping = TextWrapping.Wrap }, again },
+        };
     }
 
     /// <summary>The card of a device just added: scrolled to, and lit for a moment.</summary>
@@ -538,6 +554,7 @@ public sealed class DeviceView : ScrollViewer
                 var files = await top.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Load a preset", FileTypeFilter = [new FilePickerFileType("VST3 preset") { Patterns = ["*.vstpreset"] }] });
                 if (files.Count > 0 && files[0].TryGetLocalPath() is { } file) Run(() => Chains.LoadPreset(p, _studio.Plugins, _lane, d.Id, file));
             };
+            if (LeftOut(d) is { } without) body.Children.Add(without);
             body.Children.Add(window);
             body.Children.Add(parameters);
             buttons.Children.AddRange([save, load]);

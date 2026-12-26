@@ -552,11 +552,33 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     private LiveArrangement? _last;
     private int _revision;
 
-    public object? Load(LiveArrangement a)
+    /// <param name="strict">A plug-in that fails is an error (a render), not left out (playback).</param>
+    public object? Load(LiveArrangement a, bool strict = false)
     {
         var unchanged = (a.KeepLanes ?? []).ToHashSet(StringComparer.Ordinal);
         a = ArrangementDelta.Resolve(_last, _revision, a);
-        return LoadResolved(a, unchanged);
+        _leftOut.Clear();
+        return LoadResolved(a, unchanged, strict: strict);
+    }
+
+    /// <summary>The devices of the arrangement loaded last that failed, by key: they are not tried again until the app sends another one with them.</summary>
+    private readonly Dictionary<string, LeftOut> _leftOut = [];
+
+    /// <summary>A device's live instance; null when its plug-in is not there, or failed (<see cref="_leftOut"/>).</summary>
+    private LiveChainDevice? Device(string lane, LiveDevice d, int rate, HashSet<string> used, Dictionary<string, HashSet<uint>> automated, bool strict)
+    {
+        string key = Key(lane, d.Id);
+        if (!Installed(d) || _leftOut.ContainsKey(key)) return null;
+        try { return Live(lane, d, rate, used, automated); }
+        catch (Exception e) when (!strict && e is not OutOfMemoryException)
+        {
+            // One it had before may be in the arrangement that plays now.
+            if (_instances.Remove(key, out var broken)) _staleUntilSwap.Add((broken, false));
+            used.Remove(key);
+            _leftOut[key] = new(lane, d.Id, e is PluginFailedException failed ? failed.What : $"could not be loaded: {e.Message}");
+            HostLog.Line($"left out: {e.Message}");
+            return null;
+        }
     }
 
     /// <summary>
@@ -581,7 +603,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     private LaneHits? _hits;
 
     /// <param name="unchanged">The lanes that are as the last arrangement had them (their devices, notes and hits).</param>
-    private object? LoadResolved(LiveArrangement a, IReadOnlySet<string> unchanged, bool sameRevision = false)
+    private object? LoadResolved(LiveArrangement a, IReadOnlySet<string> unchanged, bool sameRevision = false, bool strict = false)
     {
         var mixer = Mixer;
         // Within one load a file is checked on disk once (an arrangement names the same few samples for thousands of hits).
@@ -601,23 +623,23 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         var automated = Automated(a);
         var used = new HashSet<string>();
         var lanes = new List<LiveLaneState>();
+        LiveChainDevice[] Chain(string owner, IEnumerable<LiveDevice> devices) => [.. devices.Select(d => Device(owner, d, rate, used, automated, strict)).OfType<LiveChainDevice>()];
         var groups = (a.Groups ?? []).Select(grp => new LiveGroupState
         {
             Id = grp.Id,
-            Devices = [.. grp.Devices.Where(d => Installed(d)).Select(d => Live(grp.Id, d, rate, used, automated))],
+            Devices = Chain(grp.Id, grp.Devices),
             L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk],
         }).ToList();
         var main = new LiveGroupState
         {
             Id = MainLane,
-            Devices = [.. (a.Main?.Devices ?? []).Where(d => Installed(d)).Select(d => Live(MainLane, d, rate, used, automated))],
+            Devices = Chain(MainLane, a.Main?.Devices ?? []),
         };
         foreach (var lane in a.Lanes)
         {
             ThrowIfStopped();
-            var devices = lane.Devices.Where(d => Installed(d))
-                .Select(d => Live(lane.Id, d, rate, used, automated)).ToArray();
-            var instrument = lane.Instrument is { } i && Installed(i) ? Live(lane.Id, i, rate, used, automated) : null;
+            var devices = Chain(lane.Id, lane.Devices);
+            var instrument = lane.Instrument is { } i ? Device(lane.Id, i, rate, used, automated, strict) : null;
             lanes.Add(new LiveLaneState
             {
                 Id = lane.Id, Devices = devices, Instrument = instrument, Note = lane.Note,
@@ -658,8 +680,12 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             // While its window is open what it shows stays: knobs turned there are not in the saved state yet.
             if (instance.Automated.Except(now).Any() && instance.Loaded is { Plugin.Watched: false } plugin && back.Length > 0)
             {
-                plugin.LoadState(back);
-                _reloaded.Add(plugin.Plugin);
+                try
+                {
+                    plugin.LoadState(back);
+                    _reloaded.Add(plugin.Plugin);
+                }
+                catch (PluginFailedException e) when (!strict) { HostLog.Line($"a knob stays where its automation left it: {e.Message}"); }
             }
             instance.Automated = now;
         }
@@ -738,7 +764,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         _hits = laneHits;
         _alignedFor = Latencies();
         int revision = sameRevision ? _revision : ++_revision;
-        return new { maxLatency, hits = hits.Length, lanes = lanes.Count, instances = _instances.Count, revision };
+        return new { maxLatency, hits = hits.Length, lanes = lanes.Count, instances = _instances.Count, revision, leftOut = _leftOut.Values.ToList() };
     }
 
     /// <summary>The parameters the arrangement automates, by instance.</summary>
@@ -809,6 +835,8 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         {
             FreshValues.Note(instance, d.Path, d.ClassId);
             if (d.State.Length > 0) loaded.LoadState(d.State);
+            // Here, off the audio thread, so its first block in the callback is an ordinary one.
+            loaded.WarmUp(LiveMixer.Chunk);
         }
         catch
         {
@@ -820,14 +848,6 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             Id = d.Id, Plugin = instance, Number = loaded.Number, Bypass = d.Bypass,
             Rest = new() { After = DeviceRest.AfterFor(instance.TailSamples, (int)Math.Max(0, instance.LatencySamples), rate) },
         };
-        // A plug-in's first process calls often set things up (allocate, build tables): they happen
-        // here, off the audio thread, so its first block in the callback is an ordinary one.
-        // Silence only: a signal would leave a tail (a reverb's) that is heard when the device is added.
-        var silentL = new float[LiveMixer.Chunk];
-        var silentR = new float[LiveMixer.Chunk];
-        using (Trail.Record.Do(HostStep.WarmUp, loaded.Number))
-            for (int i = 0; i < 16; i++) instance.ProcessStereo(silentL, silentR, LiveMixer.Chunk, silentInput: true);
-        if (instance.IsInstrument) instance.ResetEventSchedule();
         instance.LatencyChanged += (_, _) => LatencyChanged();
         string? initial = null;
         if (d.State.Length == 0)

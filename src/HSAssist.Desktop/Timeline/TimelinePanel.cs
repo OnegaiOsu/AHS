@@ -1104,6 +1104,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(Volume(group.Key, 1));
         right.Children.Add(Switches(mute, solo));
+        if (NotHeard(group.Key) is { } mark) { DockPanel.SetDock(mark, Dock.Left); line.Children.Add(mark); }
         DockPanel.SetDock(right, Dock.Right);
         line.Children.Add(right);
         line.Children.Add(name);
@@ -1221,6 +1222,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var first = new Panel { Height = TargetSize, Margin = new Thickness(0, 0, 0, -3), Children = { fill, top } };
         if (controls is not null) { DockPanel.SetDock(controls, Dock.Right); top.Children.Add(controls); }
         Action<IBrush?>? arrow = null;
+        if (NotHeard(key) is { } mark) { DockPanel.SetDock(mark, Dock.Left); top.Children.Add(mark); }
         if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); arrow = ink => fold.Child = Icons.Get(Folded(key) ? "fold-shut" : "fold-open", 10, ink ?? Look.MutedBrush); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); top.Margin = new Thickness(-5, 0, 0, 0); }
         else if (selectable) fill.Margin = new Thickness(-4, 0, 0, 0);      // the fill starts a little before the name
         top.Children.Add(name);
@@ -1272,6 +1274,15 @@ public sealed class TimelinePanel : Grid, IDisposable
             }
         };
         return head;
+    /// <summary>The mark of a track, group or Main with plug-ins that are not heard, and which those are (null: all are).</summary>
+    private Border? NotHeard(string key)
+    {
+        if (_studio.Project is not { } p || HSAssist.Server.Chains.Read(p).Lanes.GetValueOrDefault(key) is not { } chain) return null;
+        string[] why = [.. chain.Devices.Append(chain.Instrument).OfType<HSAssist.Plugins.ChainDevice>().Select(d => _studio.NotHeard(key, d) is { } x ? $"{d.Name} {x.TrimEnd('.')}." : null).OfType<string>()];
+        return why.Length == 0 ? null : new Border { Classes = { NotHeardClass }, Background = Brushes.Transparent, Margin = new Thickness(0, 0, 4, 0), Child = Icons.Get("warning", 12, Look.FlagBrush), [ToolTip.TipProperty] = string.Join("\n", why) };
+    }
+    internal const string NotHeardClass = "not-heard";
+
     }
 
     /// <summary>A track's fold arrow (as Live's): folded, the row is one line high; unfolded, it gets its height back.</summary>

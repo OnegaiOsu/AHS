@@ -37,7 +37,52 @@ public sealed class Studio : IDisposable
         Updates = new Updater(this);
         Downloads = new PackDownloads(this);
         Plugins.Crashed += Crashed;
+        Plugins.Slow += slow => Dispatcher.UIThread.Post(() => { SlowPlugin = slow; SlowChanged?.Invoke(); });
+        Engine.Failed += failed =>
+        {
+            if (Project is { } p) Say(string.Join(" ", failed.Select(x => $"{DeviceName(p, x.Lane, x.Device)} {x.Why.TrimEnd('.')}.")) + (failed.Count == 1 ? " Playback goes without it." : " Playback goes without them."));
+        };
+        Engine.LeftOut.Changed += () => Dispatcher.UIThread.Post(() => DevicesChanged?.Invoke());
         _ = Task.Run(PollEngine);
+    }
+
+    /// <summary>What plug-ins are there, or which of them playback goes without, is other than before: the heads and cards show it (on the UI thread).</summary>
+    public event Action? DevicesChanged;
+
+    /// <summary>The plug-in that takes long just now, and for how long already (null: none does).</summary>
+    public HSAssist.Plugins.PluginSlow? SlowPlugin { get; private set; }
+    public event Action? SlowChanged;
+
+    /// <summary>"Serum 2 (Lead) has been loading for 40 s."</summary>
+    internal string SlowText(HSAssist.Plugins.PluginSlow s) =>
+        $"{s.Name}{(s.Lane.Length > 0 ? $" ({NameOf(s.Lane)})" : "")} has been {HSAssist.Plugins.PluginSlow.Doing(s.Step)} for {s.Seconds} s.{(s.Answers ? " It may be asking something in a window of its own." : "")}";
+
+    /// <summary>The user does not wait any longer for that plug-in: its process ends, and the rest comes back; without it, if it was being loaded.</summary>
+    public void StopSlow()
+    {
+        if (SlowPlugin is not { } slow) return;
+        SlowPlugin = null;
+        SlowChanged?.Invoke();
+        Background(() =>
+        {
+            void LeaveOut()
+            {
+                if (Project is { } p && slow.Lane.Length > 0 && HSAssist.Plugins.PluginSlow.Loads(slow.Step)) Engine.LeaveOut(p, slow.Lane, slow.Device, StoppedAfter(slow.Seconds, slow.Step));
+            }
+            if (!Plugins.Host.Stop(slow, LeaveOut)) Say($"{slow.Name} is through now: nothing was stopped.", info: true);
+        }, "Stopping a plug-in");
+    }
+
+    private static string StoppedAfter(int seconds, HSAssist.Plugins.HostStep step) => $"was stopped after {seconds} s of {HSAssist.Plugins.PluginSlow.Doing(step)}";
+
+    /// <summary>Why a device is not heard, as in "Serum 2 …" (null: it is, or it is switched off).</summary>
+    internal string? NotHeard(string lane, HSAssist.Plugins.ChainDevice d) =>
+        d.Bypass ? null : !HSAssist.Plugins.LaneChain.Installed(d) ? "is not installed on this computer" : Engine.LeftOut.Why(lane, d);
+
+    /// <summary>Playback has a plug-in again that it went without, or says once more why not. Waits for the plug-in.</summary>
+    public void TryAgain(string lane, HSAssist.Plugins.ChainDevice d)
+    {
+        if (Project is { } p && Engine.TryAgain(p, lane, d.Id) is null) Say($"{d.Name} ({NameOf(lane)}) is loaded.", info: true);
     }
 
     private readonly object _crashes = new();
@@ -57,6 +102,11 @@ public sealed class Studio : IDisposable
         {
             string? report = PluginCrashes.Write(crash, AboutPage.Version, NameOf);
             string what = crash.Say(NameOf);
+            // It was being loaded: the next time would end the same way.
+            if (Project is { } open && crash.Record?.Ui is { Plugin: { } loading, Step: var step } && HSAssist.Plugins.PluginSlow.Loads(step) && crash.Likely is [var likely] && likely == loading
+                && (crash.Stuck is { ByUser: true } stopped ? Engine.LeaveOut(open, loading.Lane, loading.Device, StoppedAfter(stopped.Seconds, step))
+                    : Engine.LeaveOut(open, loading.Lane, loading.Device, "took the plug-in process down as it was loaded", crashed: crash.At)))
+                what += " Playback goes without it.";
             void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
             if (crash.Stuck is null or { In: HSAssist.Plugins.StuckIn.Window } && crash.Record?.Ui is { Step: HSAssist.Plugins.HostStep.SettingsOut, Plugin: { } asked })
             {
@@ -67,7 +117,9 @@ public sealed class Studio : IDisposable
             bool playing = Engine.Playing || Engine.GaveUpAfter > 0;
             if (!playing && windows.Count == 0) { Tell(""); return; }
             Tell(" Loading the plug-ins again.");
-            string then = !playing ? "" : Engine.AfterCrash() ? " Playback goes on."
+            bool goesOn = playing && Engine.AfterCrash(crash.At);
+            if (playing && Engine.FellAgain) { Plugins.StillLost(windows); return; }          // the next one says how it goes on
+            string then = !playing ? "" : goesOn ? " Playback goes on."
                 : Engine.GaveUpAfter > 0 ? $" That was {Engine.GaveUpAfter} times in a row, so playback stopped: turn a plug-in off, then press Play." : "";
             Tell(then + (Engine.GaveUpAfter > 0 ? "" : Reopen(windows)));
         }
@@ -84,7 +136,7 @@ public sealed class Studio : IDisposable
         foreach (var w in windows)
         {
             if (Project is not { } p || p.OutDir != w.OutDir) return "";
-            if (ChainEndpoints.There(p, w.Lane, w.Device) is null) continue;
+            if (ChainEndpoints.There(p, w.Lane, w.Device) is not { } d || Engine.LeftOut.Why(w.Lane, d) is not null) continue;
             restored.Add($"{DeviceName(p, w.Lane, w.Device)} {(Plugins.Settings.SavedAt(w.Place.Key) is { } at ? $"from {at.ToLocalTime():HH:mm:ss}" : "as it was opened")}");
             if (!open) continue;
             _reopened = DateTime.UtcNow;
@@ -326,6 +378,7 @@ public sealed class Studio : IDisposable
     }
 
     /// <summary>What the status bar says after a song was separated on the CPU.</summary>
+            DevicesChanged?.Invoke();
     internal static string CpuNotice(OpenJob job) =>
         (job.CpuReason is { } why
             ? $"No usable NVIDIA GPU was found ({(why.Length > 110 ? why[..110] + "…" : why)}), so this song was separated on the CPU. "
@@ -733,8 +786,8 @@ public sealed class Studio : IDisposable
         bool taken = Plugins.JustTouched(p.OutDir) ? Plugins.TryKeepSettings(TimeSpan.FromSeconds(1.5), surely: false) : Plugins.Settings.Flush(TimeSpan.FromSeconds(1.5));
         if (taken || DateTime.UtcNow - _notTaken < TimeSpan.FromSeconds(10)) return true;
         _notTaken = DateTime.UtcNow;
-        // It went down instead: that change went with it, and there is a message about it.
-        if (Plugins.JustTouched(p.OutDir)) Say("A plug-in is busy, so its last change cannot be undone yet. Press again to undo the edit before it.");
+        // It went down instead: that change went with it, and there is a message about it. (The call ends a moment before the windows are let go of.)
+        if (Plugins.Host.Running && Plugins.JustTouched(p.OutDir)) Say("A plug-in is busy, so its last change cannot be undone yet. Press again to undo the edit before it.");
         return false;
     }
 

@@ -11,6 +11,8 @@ using HSAssist.Plugins;
 // does that while another process renders with it. What a hand does in a plug-in's window is the request "turn" (Turn).
 // Every file that is looked at goes into scan.log beside it, with the process. One called falls takes the process down, falls-later only one
 // that looked at others before, fails is answered with an error, and hangs never.
+// Playback goes without a plug-in called Broken… until a file with .mended after its name is there, one called Heavy… takes the process down
+// as it is loaded a second time, and one called Endless… is never loaded.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
 pipe.Connect(10_000);
@@ -99,16 +101,28 @@ object? Do(string op, JsonNode? sent)
         case Ops.LiveLoad:
             held = ArrangementDelta.Resolve(held, revision, Of<LiveArrangement>());
             Record();
+            if (Devices().Where(x => Path.GetFileName(x.Device.Path).StartsWith("Endless", StringComparison.Ordinal)).Select(x => $"{x.Lane}/{x.Device.Id}").FirstOrDefault() is { } endless)
+            {
+                _ = record.Do(HostStep.Load, recorded[endless]);
+                var (called2, on, at) = record.Of(recorded[endless])!.Value;
+                writer.WriteLine(Protocol.Event(Ops.Slow, new PluginSlow(HostStep.Load, called2, on, at, 30)));
+                return nothing;
+            }
+            var broken = Devices().Where(x => Path.GetFileName(x.Device.Path).StartsWith("Broken", StringComparison.Ordinal) && !File.Exists(x.Device.Path + ".mended")).ToList();
             // It goes down as it is loaded a second time.
             foreach (var (_, d) in Devices().Where(x => Path.GetFileName(x.Device.Path).StartsWith("Heavy", StringComparison.Ordinal)))
             {
-                if (File.Exists(d.Path + ".loaded")) Environment.Exit(6);
+                if (File.Exists(d.Path + ".loaded"))
+                {
+                    _ = record.Do(HostStep.Load, recorded[Devices().Where(x => x.Device == d).Select(x => $"{x.Lane}/{x.Device.Id}").First()]);
+                    Environment.Exit(6);
+                }
                 File.WriteAllText(d.Path + ".loaded", "");
             }
             if (held.Settings > 0) Log($"settings {held.Settings}");
             var holds = Holds().ToList();
             Log($"load {string.Join(' ', holds.Select(h => h.Text))}|{(held.Song is null ? "no song" : "song")}", holds.Select(h => h.Path).FirstOrDefault());
-            return new LiveLoadResult(++revision);
+            return new LiveLoadResult(++revision, [.. broken.Select(x => new LeftOut(x.Lane, x.Device.Id, "could not be loaded: it is broken"))]);
         case Ops.LiveAt: Log($"at {Of<LivePlayArgs>().From}"); return null;
         case Ops.LivePlay: (from, since, playing) = (Of<LivePlayArgs>().From, Stopwatch.GetTimestamp(), true); Log("play"); return null;
         case Ops.LiveStop: (from, playing) = (Place(), false); Log("stop"); return null;

@@ -237,6 +237,17 @@ public sealed unsafe class HostRecord : IDisposable
         if (plugin >= 0 && name.Length > 0) lock (_gate) Put(name, PluginAt(plugin)->Name, 72);
     }
 
+    /// <summary>A plug-in's name, its track and its place there (null: it is not in the record any more).</summary>
+    public (string Name, string Lane, string Device)? Of(int plugin)
+    {
+        if (plugin < 0) return null;
+        lock (_gate)
+        {
+            var p = PluginAt(plugin);
+            return p->State == 1 ? (Text(p->Name, 72), Text(p->Lane, 64), Text(p->Device, 40)) : null;
+        }
+    }
+
     public void Gone(int plugin)
     {
         if (plugin < 0) return;

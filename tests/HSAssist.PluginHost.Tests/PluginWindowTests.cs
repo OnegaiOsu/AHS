@@ -201,7 +201,7 @@ public sealed class PluginWindowTests : IDisposable
     public void A_plug_in_that_refuses_its_settings_is_let_go_again()
     {
         _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
-        Assert.ThrowsAny<Exception>(() => Rig.Done(_rig.Load(_rig.Device("a", "bm90IGEgYnVuZGxl")), "the arrangement"));
+        Rig.Done(_rig.Load(_rig.Device("a", LeftOutTests.NoSettings)), "the arrangement");
         Assert.Equal("file a; 1 created; 1 gone", Log);
     }
 

@@ -141,6 +141,8 @@ public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, str
     /// <summary>What happened, in one sentence for the user.</summary>
     public string Say(Func<string, string> nameOf)
     {
+        if (Stuck is { ByUser: true })
+            return $"{(Likely.Count > 0 ? Names(Likely, nameOf) : "The plug-in")} was stopped after {Stuck.Seconds} s of {PluginSlow.Doing(Record?.Ui.Step ?? HostStep.None)}.";
         string what = NoAnswer is not null ? "stopped responding and was ended" : "crashed";
         int count = Likely.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         if (MemoryLimit > 0)

@@ -259,19 +259,63 @@ public sealed class NativeEngine : IDisposable
             ThrowIfBusy();
             Error = null;
             mix = Newest(p, mix);
-            _project = p;
+            Use(p);
             _mix = mix;
             _recoveries = GaveUpAfter = 0;
             _fellLoading = false;
             _light = false;
-            Open();
-            // The levels first, so nothing new is ever heard at the old ones.
-            Call(Ops.LiveMix, LiveMixOf(p, mix));
-            // The arrangement is already in the host unless the project, its files, or what the mix
-            // plays (mode, stems, trial sample) changed: a seek, a loop or a replay starts at once.
-            if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
+            while (true)
+            {
+                int without = LeftOut.Count;
+                try
+                {
+                    Open();
+                    // The levels first, so nothing new is ever heard at the old ones.
+                    Call(Ops.LiveMix, LiveMixOf(p, mix));
+                    // The arrangement is already in the host unless the project, its files, or what the mix
+                    // plays (mode, stems, trial sample) changed: a seek, a loop or a replay starts at once.
+                    if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
+                    break;
+                }
+                // The user stopped a plug-in that did not get loaded: the rest is what they want to hear.
+                catch (PluginHostCrashedException) when (LeftOut.Count > without && !Outdated(ticket)) { }
+            }
             StartHost(from, stops);
         }
+    }
+
+    /// <summary>Under _gate: the project that is played from here on.</summary>
+    private void Use(ProjectSession p)
+    {
+        if (ReferenceEquals(p, _project)) return;
+        _project = p;
+        LeftOut.Clear();
+    }
+
+    /// <summary>What playback goes without.</summary>
+    public LeftOutPlugins LeftOut { get; } = new();
+
+    /// <summary>
+    /// A plug-in took the host down as it was loaded, or the user did not wait for it: playback goes on without it. False: the project
+    /// does not have it there (any more).
+    /// </summary>
+    /// <param name="why">As in "Serum 2 …".</param>
+    /// <param name="crashed">When the host went down by itself: it counts if playback's plug-ins were being loaded then, not an export's.</param>
+    public bool LeaveOut(ProjectSession p, string lane, string device, string why, DateTime? crashed = null)
+    {
+        if (crashed is { } at && !(at >= _loadFrom && at <= _loadFell + TimeSpan.FromSeconds(3))) return false;
+        if (!ReferenceEquals(p, _project) || ChainEndpoints.There(p, lane, device) is not { } d || LaneChain.IsNative(d)) return false;
+        LeftOut.Add(lane, ArrangementBuilder.Live(d), why);
+        _fellLoading = false;           // the next load is another one
+        return true;
+    }
+
+    /// <summary>Loads a plug-in again that was left out. Null: playback has it now; else why it does not.</summary>
+    public string? TryAgain(ProjectSession p, string lane, string device)
+    {
+        LeftOut.Forget(lane, device);
+        if (Playing) Sync(); else Prepare(p);
+        return ChainEndpoints.There(p, lane, device) is { } d ? LeftOut.Why(lane, d) : null;
     }
 
     /// <summary>The mix to use: a newer one (a mute pressed while this Play waited) is not undone by an older.</summary>
@@ -314,7 +358,7 @@ public sealed class NativeEngine : IDisposable
             var mix = _mix ??= new MixState("layered", null, false, 0.72, 1, 0.9, [], [], [], null);
             // Something else is playing (another project closing): this one must not take over its transport.
             if (Playing && _project is not null && !ReferenceEquals(_project, p)) Stop();
-            _project = p;
+            Use(p);
             _light = false;
             if (Host.Running && Host.Generation == _generation && _fingerprint == Fingerprint(p, mix)) return;
             Open();
@@ -477,18 +521,27 @@ public sealed class NativeEngine : IDisposable
     /// After the host went down: returns when the song plays again (true), or when it does not go on, because it was stopped or has
     /// given up (<see cref="GaveUpAfter"/>). Loading the plug-ins again can take a while.
     /// </summary>
-    public bool AfterCrash()
+    /// <param name="at">When it went down.</param>
+    public bool AfterCrash(DateTime at)
     {
+        if (at >= _loadFrom) _awaitsWhy = false;
         // The timer's watch may be at it, or have looked just before it went down.
-        lock (_gate) { Watch(); return Playing; }
+        lock (_gate) { Watch(); return Playing && !_fellLoading; }
     }
 
     // Restarts after a crash: a plug-in that takes the host down every time stops playback after a few, not in a loop forever.
     private const int MostRecoveries = 3;
     private int _recoveries;
     private DateTime _recoveredAt;
-    /// <summary>It went down again before it had the plug-ins back: once more would end the same way.</summary>
-    private bool _fellLoading;
+    /// <summary>It went down again before it had the plug-ins back: once more would end the same way, unless one is left out (<see cref="LeaveOut"/>).</summary>
+    private volatile bool _fellLoading;
+    /// <summary>Which plug-in that was is found out in a moment, and told with <see cref="LeaveOut"/> and <see cref="AfterCrash"/>.</summary>
+    private volatile bool _awaitsWhy;
+    /// <summary>When the last load began, and when one ended with the host going down.</summary>
+    private DateTime _loadFrom, _loadFell;
+    private static readonly TimeSpan WhyTakes = TimeSpan.FromSeconds(10);
+    /// <summary>It went down as the plug-ins were loaded after a crash, and playback has not given up yet.</summary>
+    public bool FellAgain => _fellLoading && GaveUpAfter == 0;
     /// <summary>So many times in a row the host went down until playback stopped (0: it goes on, or was started again since).</summary>
     public int GaveUpAfter { get; private set; }
     // An arrangement that failed to load is tried again when something changed, or after a while.
@@ -536,7 +589,7 @@ public sealed class NativeEngine : IDisposable
                 Open();
                 Call(Ops.LiveMix, LiveMixOf(p, mix));
                 try { if (_fingerprint != Fingerprint(p, mix)) Load(p, mix); }
-                catch (PluginHostCrashedException) when (crashed) { _fellLoading = true; throw; }
+                catch (PluginHostCrashedException) when (crashed) { _awaitsWhy = _fellLoading = true; throw; }
                 StartHost(from, stops);
                 return;
             }
@@ -559,6 +612,7 @@ public sealed class NativeEngine : IDisposable
     /// <summary>Whether to start the crashed host again: not when it went down several times in a row, or as it loaded the plug-ins again.</summary>
     private bool Recovering()
     {
+        if (_fellLoading && _awaitsWhy && DateTime.UtcNow - _loadFell < WhyTakes) return false;
         if (DateTime.UtcNow - _recoveredAt > TimeSpan.FromSeconds(60)) _recoveries = 0;
         if (_fellLoading || _recoveries >= MostRecoveries)
         {
@@ -591,7 +645,7 @@ public sealed class NativeEngine : IDisposable
             File(Path.Combine(p.OutDir, name));
         File(Path.Combine(OsuEndpoints.WorkFolder(p), "settings.json"));
         if (OsuEndpoints.BaseMapOf(p) is { } map) File(map);        // the sample sets it is on, for the skin's hitnormals
-        text.Append("|installed").Append(PluginList.Installed.Version);
+        text.Append("|installed").Append(PluginList.Installed.Version).Append("|tried").Append(LeftOut.Version);
         text.Append("|chains").Append(ChainFile.Saves(ChainEndpoints.PathOf(p)));
         foreach (string lane in p.Instruments) text.Append('|').Append(lane).Append('=').AppendJoin(';', p.LaneSamples(lane).Files);
         foreach (var track in MidiTracks.Read(p).Tracks) if (track.Frozen) File(MidiTracks.FrozenPath(p, track.Id));
@@ -662,17 +716,19 @@ public sealed class NativeEngine : IDisposable
             // Before the build: an edit during it is seen as one after it. Kept only once the host has it: a load that fails is tried again.
             string made = Fingerprint(p, mix);
             _fingerprint = _loadedMix = "";
+            _loadFrom = DateTime.UtcNow;
             double at;
             lock (_transport) at = _at;
             if (!Playing) Call(Ops.LiveAt, new LivePlayArgs(at));
             var live = LiveCurves(p);
             var builder = Builder(p, mix, _rate, live is not null);
-            SendArrangement(_light ? Light(builder.Build(), _plugins.Windows(p.OutDir)) : builder.Build());
+            SendArrangement(LeftOut.Without(_light ? Light(builder.Build(), _plugins.Windows(p.OutDir)) : builder.Build()));
             LoadedSong = $"{mix.Mode}: {builder.SongFile ?? "none"}";
             _fingerprint = made;
             _loadedMix = MixKey(mix);
             _missing = (p, builder.MissingNotes);
         }
+        catch (PluginHostCrashedException) { _loadFell = DateTime.UtcNow; throw; }
         finally { Loads++; LastLoadMs = clock.Elapsed.TotalMilliseconds; }
     }
 
@@ -851,6 +907,7 @@ public sealed class NativeEngine : IDisposable
                 PatchSends++;
                 LastKeptLanes = patch.KeepLanes?.Count ?? 0;
                 _sent = new(stamps, groups, result.Revision, generation, fill);
+                Without(result);
                 return;
             }
             catch (PluginHostException e) when (e.Message.Contains(ArrangementDelta.NeedFull, StringComparison.Ordinal)) { /* the host holds something else: the whole one */ }
@@ -860,7 +917,18 @@ public sealed class NativeEngine : IDisposable
         FullSends++;
         LastKeptLanes = 0;
         _sent = new(stamps, groups, result.Revision, generation, fill);
+        Without(result);
+
+        // The host did not get these loaded and plays the rest: the next arrangement does not ask for them.
+        void Without(LiveLoadResult result)
+        {
+            var now = (result.LeftOut ?? []).Where(x => LeftOutPlugins.Find(arrangement, x.Lane, x.Device) is { } d && LeftOut.Add(x.Lane, d, x.Why)).ToList();
+            if (now.Count > 0) Failed?.Invoke(now);
+        }
     }
+
+    /// <summary>Plug-ins that could not be loaded: playback goes without them (not on the UI thread).</summary>
+    public event Action<IReadOnlyList<LeftOut>>? Failed;
 
     /// <summary>
     /// Everything heard, rendered as playback plays it (the lanes' chains and automation, MIDI tracks,

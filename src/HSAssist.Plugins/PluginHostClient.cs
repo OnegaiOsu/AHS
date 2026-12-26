@@ -158,8 +158,9 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                 catch (TimeoutException)
                 {
                     if (!stopWhenLate) throw;
-                    // Busy, not stuck: the host still answers at once on its pipe thread. Wait on.
-                    if (DateTime.UtcNow - started < BusyLimit && op != Ops.LiveState && await AliveAsync(generation).ConfigureAwait(false)) continue;
+                    // Busy, not stuck: the host still answers at once on its pipe thread. Wait on. A plug-in that is being loaded has all the
+                    // time it needs: the user is told how long it takes by now, and may stop it (Stop).
+                    if ((DateTime.UtcNow - started < BusyLimit || Loading) && op != Ops.LiveState && await AliveAsync(generation).ConfigureAwait(false)) continue;
                     if (_run is { Crashing: false } late && Generation == generation) late.NoAnswer = $"{op} went unanswered for {(DateTime.UtcNow - started).TotalSeconds:0} s";
                     Kill();
                     throw new PluginHostCrashedException($"The plug-in host did not answer {op} within {(DateTime.UtcNow - started).TotalSeconds:0} s, so it was stopped.");
@@ -325,6 +326,26 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             }
             Gone(run);
         }
+    }
+
+    /// <summary>What the host's windows' thread is in now (null: it is not known).</summary>
+    private RecordedMark? Doing => _run?.Record is { } file ? HostRecord.Read(file)?.Ui : null;
+    private bool Loading => Doing is { Plugin: not null, Step: var step } && PluginSlow.Loads(step);
+
+    /// <summary>
+    /// The user does not wait any longer for a plug-in: the host is ended, and what was in it comes back as after a crash. False: it is
+    /// out of that step by now, and nothing was done.
+    /// </summary>
+    /// <param name="before">Called just before, when it is still in it.</param>
+    public bool Stop(PluginSlow slow, Action? before = null)
+    {
+        if (_run is not { } run || !Running || Doing is not { Plugin: { } plugin } now
+            || now.Step != slow.Step && !(PluginSlow.Loads(now.Step) && PluginSlow.Loads(slow.Step)) || (plugin.Name, plugin.Lane, plugin.Device) != (slow.Name, slow.Lane, slow.Device)) return false;
+        before?.Invoke();
+        run.Stuck = new(StuckIn.Window, slow.Seconds) { ByUser = true };
+        run.NoAnswer = $"the user stopped {slow.Name} after {slow.Seconds} s of {PluginSlow.Doing(slow.Step)}";
+        if (ReferenceEquals(run, _run)) Kill();
+        return true;
     }
 
     /// <summary>Nothing gets a plug-in out of a call it hangs in but the end of its process. What was in it comes back as after a crash.</summary>

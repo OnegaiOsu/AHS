@@ -81,6 +81,13 @@ public sealed class PluginService : IDisposable
         lock (_lost) foreach (var (key, window) in _editors) _lost[key] = (window, DateTime.UtcNow);
         _editors.Clear();
         _touched.Clear();
+        Slow?.Invoke(null);
+    }
+
+    /// <summary>These come back only after the next crash is told.</summary>
+    public void StillLost(IEnumerable<Window> windows)
+    {
+        lock (_lost) foreach (var w in windows) _lost.TryAdd(w.Place.Key, (w, DateTime.UtcNow));
     }
 
     /// <summary>The windows that were open as the host went down, a moment ago; once.</summary>
@@ -156,8 +163,16 @@ public sealed class PluginService : IDisposable
     /// <summary>Several set at once there (a preset, an equaliser's band added): none of them was turned.</summary>
     public event Action<string, KnobsSet>? KnobsSet;
 
+    /// <summary>A plug-in takes long over being loaded, or over something in its window (null: none does now).</summary>
+    public event Action<PluginSlow?>? Slow;
+
     private void OnHostEvent(string name, JsonObject message)
     {
+        if (name == Ops.Slow)
+        {
+            Slow?.Invoke(message.Deserialize<PluginSlow>(Protocol.Json) is { Seconds: > 0 } slow ? slow : null);
+            return;
+        }
         if (name == Ops.KnobMoved)
         {
             if (message.Deserialize<KnobMove>(Protocol.Json) is { } move && _editors.Values.FirstOrDefault(e => e.Lane == move.Lane && e.Device == move.Device) is { OutDir: { } project })

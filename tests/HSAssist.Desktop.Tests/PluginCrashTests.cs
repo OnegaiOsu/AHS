@@ -191,20 +191,22 @@ public sealed class PluginCrashTests
     });
 
     [Fact]
-    public void One_that_goes_down_as_it_is_loaded_again_is_not_loaded_a_third_time() => Ui.Run(() =>
+    public void One_that_goes_down_as_it_is_loaded_again_is_not_loaded_a_third_time_and_the_rest_plays_on() => Ui.Run(() =>
     {
         using var desk = new Desk();
+        desk.AddEffect("kick", "Saturn 2");
         desk.AddEffect("snare", "Heavy");
         desk.Studio.Play(0);
         Ui.Until(() => desk.Studio.Status?.Playing == true, "playback");
+        desk.OpenWindow("kick");
         _ = desk.Studio.Plugins.Host.CallAsync(Ops.DebugCrash, null, TimeSpan.FromSeconds(10)).ContinueWith(t => t.Exception);
-        Ui.Until(() => desk.Said.Any(s => s.Contains("so playback stopped")), "the end of it", 30);
-        string said = desk.Said.Last(s => s.Contains("so playback stopped"));
-        Assert.Contains("Heavy (Snare)", said);
-        Assert.EndsWith("That was 2 times in a row, so playback stopped: turn a plug-in off, then press Play.", said);
+        Ui.Until(() => desk.Said.Any(s => s.Contains("Playback goes on.")), "playback again", 30);
+        Assert.Equal("A plug-in crashed, most likely Heavy (Snare). Playback goes without it. Playback goes on. Settings restored: Saturn 2 (Kick) as it was opened.", desk.Said.Last(s => s.Contains("Playback goes on.")));
         Ui.Pump(1500);
-        Assert.Equal(2, desk.Studio.Plugins.Host.Generation);
-        Assert.False(desk.Studio.Status?.Playing);
+        Assert.Equal(3, desk.Studio.Plugins.Host.Generation);
+        Assert.True(desk.Studio.Status?.Playing);
+        Assert.StartsWith("load kick/d1=|", desk.HostLog().Last(l => l.StartsWith("load ")));
+        Assert.Equal([("kick", "d1")], desk.Studio.Plugins.Windows(desk.Folder));
     });
 
     [Fact]

@@ -60,6 +60,16 @@ public sealed class MainWindow : Window
 
         studio.Message += (text, info, reveal) => _status.Say(text, info, reveal);
         studio.JobChanged += () => _status.ShowJob(studio.Job);
+        studio.SlowChanged += () => _status.ShowSlow(studio.SlowPlugin is { } slow ? studio.SlowText(slow) : null, studio.SlowPlugin is { } at && HSAssist.Plugins.PluginSlow.Loads(at.Step));
+        _status.StopClicked += studio.StopSlow;
+        // Not under a hand that drags something: the rows are built anew.
+        studio.DevicesChanged += () => { if (_pressed) _devicesChanged = true; else (_content.Content as ProjectView)?.Refresh(); };
+        AddHandler(PointerPressedEvent, (_, _) => _pressed = true, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+        AddHandler(PointerReleasedEvent, (_, _) =>
+        {
+            _pressed = false;
+            if (_devicesChanged) Dispatcher.UIThread.Post(() => { _devicesChanged = false; (_content.Content as ProjectView)?.Refresh(); });
+        }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         _status.CancelClicked += studio.CancelJob;
         studio.Updates.Changed += () => _status.ShowUpdate(studio.Updates.Update, studio.Updates.State);
         _status.UpdateClicked += () => ShowSettings("Updates");
@@ -123,6 +133,8 @@ public sealed class MainWindow : Window
     }
 
     private bool _spaceDown;
+    /// <summary>A mouse button is down, and the devices have changed since.</summary>
+    private bool _pressed, _devicesChanged;
 
     private void OnSpaceDown(object? sender, KeyEventArgs e)
     {
@@ -875,6 +887,21 @@ public sealed class StatusBar : Border
     private readonly ProgressBar _jobBar = new() { Width = 160, Height = 6, MinHeight = 6, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _jobCancel = new() { Content = "Cancel", FontSize = 11, Padding = new Thickness(8, 1) };
     public event Action? CancelClicked;
+    // A plug-in that takes long: which, and a way not to wait for it.
+    private readonly StackPanel _slow = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0), IsVisible = false, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _slowText = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _slowStop = new() { Content = "Stop it", FontSize = 11, Padding = new Thickness(8, 1) };
+    public event Action? StopClicked;
+
+    /// <summary>Says which plug-in takes long (null: none does).</summary>
+    /// <param name="loads">It is being loaded: the rest would play without it.</param>
+    public void ShowSlow(string? text, bool loads)
+    {
+        _slow.IsVisible = text is not null;
+        _slowText.Text = text;
+        _slowText.Foreground = Look.FlagBrush;
+        ToolTip.SetTip(_slowStop, loads ? "Stop waiting for it: the other plug-ins are loaded again and play without this one" : "Stop waiting for it: the plug-ins are loaded again with the settings saved last");
+    }
 
     /// <summary>Shows the running export or bounce (null hides it).</summary>
     public void ShowJob(Studio.JobState? job)
@@ -895,6 +922,12 @@ public sealed class StatusBar : Border
         BorderThickness = new Thickness(0, 1, 0, 0);
         Padding = new Thickness(10, 2);
         var bar = new DockPanel();
+        // At the edge, where nothing that comes up beside it moves its button away from under the mouse.
+        _slow.Children.Add(_slowText);
+        _slow.Children.Add(_slowStop);
+        _slowStop.Click += (_, _) => StopClicked?.Invoke();
+        DockPanel.SetDock(_slow, Dock.Right);
+        bar.Children.Add(_slow);
         DockPanel.SetDock(_right, Dock.Right);
         bar.Children.Add(_right);
         DockPanel.SetDock(_budget, Dock.Right);

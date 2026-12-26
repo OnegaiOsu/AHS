@@ -101,6 +101,8 @@ public static class Ops
     public const string Stuck = "stuck";
     public const string Quit = "quit";
 }
+    /// <summary>Event: a plug-in takes long over a step that may take long (a <see cref="PluginSlow"/>); the app offers to stop it.</summary>
+    public const string Slow = "slow";
 
 public sealed record HelloResult(int Version, int ProcessId, string Library);
 
@@ -313,7 +315,11 @@ public sealed record LiveArrangement(string? Song, List<LiveTrack> Stems, List<L
                                      LiveFill? Fill = null, bool KeepFill = false, float Level = 1);
 
 /// <summary>What the host answers to a loaded arrangement: which revision it now holds (a patch names the one it builds on).</summary>
-public sealed record LiveLoadResult(int Revision = 0);
+/// <param name="LeftOut">The plug-ins that could not be loaded: the rest plays without them.</param>
+public sealed record LiveLoadResult(int Revision = 0, List<LeftOut>? LeftOut = null);
+
+/// <summary>A device playback goes without, and why ("it could not be loaded: …").</summary>
+public sealed record LeftOut(string Lane, string Device, string Why);
 
 /// <summary>
 /// Gains (linear, squared from the sliders), lane mutes, the loop and the click. Without <see cref="Limit"/> nothing holds the output
@@ -352,7 +358,31 @@ public sealed record KnobPoint(double? Time, double Value);
 public enum StuckIn { Playback, Render, Window }
 
 /// <summary>A plug-in has been in the same call for so long.</summary>
-public sealed record PluginStuck(StuckIn In, int Seconds);
+public sealed record PluginStuck(StuckIn In, int Seconds)
+{
+    /// <summary>The user stopped it: it may only have been slow.</summary>
+    public bool ByUser { get; init; }
+}
+
+/// <summary>A plug-in has been in one step for so long (0 seconds: it is out of it again).</summary>
+/// <param name="Lane">The track it is on, and <paramref name="Device"/> its place there ("": it is loaded for something else).</param>
+/// <param name="Answers">It lets messages in: it may show a window of its own and wait for the user.</param>
+public sealed record PluginSlow(HostStep Step, string Name, string Lane, string Device, int Seconds, bool Answers = false)
+{
+    /// <summary>Such a step is part of loading a plug-in: without it, the plug-in is not there.</summary>
+    public static bool Loads(HostStep step) => step is HostStep.Load or HostStep.SettingsIn or HostStep.WarmUp;
+
+    /// <summary>What it is at, as in "after 40 s of loading".</summary>
+    public static string Doing(HostStep step) => step switch
+    {
+        HostStep.Load => "loading",
+        HostStep.SettingsIn => "taking its settings",
+        HostStep.WarmUp => "warming up",
+        HostStep.OpenWindow => "opening its window",
+        HostStep.Message => "handling something done in its window",
+        _ => "at work",
+    };
+}
 
 public sealed record LiveNotesArgs(string Lane, int[] Pitches, float Velocity, double Seconds);
 
