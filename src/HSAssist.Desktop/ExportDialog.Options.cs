@@ -39,10 +39,6 @@ public sealed partial class ExportDialog
         var muteSlides = new CheckBox { Content = "Mute slider slides", IsChecked = s.MuteSliderSlides };
         ToolTip.SetTip(muteSlides, "Adds empty slide files where a slider plays one. Export again after adding sliders");
         muteSlides.IsCheckedChanged += (_, _) => Update(s with { MuteSliderSlides = muteSlides.IsChecked == true });
-        // The preview difficulty: every sound on its own object, to hear them in the osu! editor (hs-preview).
-        var preview = new CheckBox { Content = "Preview difficulty (hs-preview)", IsChecked = s.PreviewDifficulty };
-        ToolTip.SetTip(preview, "For listening in the osu! editor. Off: removed on the next write");
-        preview.IsCheckedChanged += (_, _) => Update(s with { PreviewDifficulty = preview.IsChecked == true });
 
         // Sample files: WAV as they are, at a lower rate, in mono; or OGG Vorbis (small, keeps the timing).
         var f = s.Format;
@@ -88,7 +84,7 @@ public sealed partial class ExportDialog
         mono.IsCheckedChanged += (_, _) => SaveFormat();
         quality.SelectionChanged += (_, _) => SaveFormat();
         SayMono();
-        var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, muteSlides, trimPeaks, preview } };
+        var ticks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 18, LineSpacing = 2, Children = { noObject, muteEnds, muteSlides, trimPeaks } };
         return Card("Options", null,
             Option("Objects", mode), Option("", ticks), Option("Default hitnormal", OwnHitnormal(p, s)), Option("", UnderSynths(s)), Option("Volume", tolerance),
             Option("Files", Row(kind, mono, quality)), monoRow);

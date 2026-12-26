@@ -29,20 +29,29 @@ public static class ExportSize
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly FileCache<Measured> Files = new(path => JsonSerializer.Deserialize<Measured>(AtomicFile.ReadAllText(path), Json) ?? throw new JsonException("The file holds nothing."));
 
-    private static string PathOf(ProjectSession p) => Path.Combine(OsuEndpoints.WorkFolder(p), "size.json");
+    private const string FileName = "size.json";
+    /// <summary>The last dry run's; those of other mapsets are put aside (<see cref="PerMapset"/>).</summary>
+    private static string PathOf(ProjectSession p) => Path.Combine(OsuEndpoints.WorkFolder(p), FileName);
 
     /// <summary>The last dry run for a mapset (null: none, or it cannot be read: the next one writes it anew).</summary>
     private static Measured? Last(ProjectSession p, string mapset)
     {
-        string path = PathOf(p);
-        try { return AtomicFile.Exists(path) && Files.Get(path) is { Size: not null, Sounds: not null, Format: not null, Limits: not null } last && string.Equals(last.Mapset, mapset, StringComparison.OrdinalIgnoreCase) ? last : null; }
+        return In(PathOf(p), mapset) ?? In(PerMapset.PathOf(OsuEndpoints.WorkFolder(p), mapset, FileName), mapset);
+    }
+    private static Measured? In(string path, string mapset) => Read(path) is { } last && string.Equals(last.Mapset, mapset, StringComparison.OrdinalIgnoreCase) ? last : null;
+
+    private static Measured? Read(string path)
+    {
+        try { return AtomicFile.Exists(path) && Files.Get(path) is { Size: not null, Sounds: not null, Format: not null, Limits: not null } last ? last : null; }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { return null; }
     }
 
     internal static void Keep(ProjectSession p, OsuEndpoints.OsuSettings settings, ApplyPlan plan)
     {
-        if (plan.Size is { } size) Save(p, new(plan.Options.MapsetFolder, size, settings.Format, new(settings.Limits), [.. plan.Sounds], Written: false));
-        else File.Delete(PathOf(p));
+        string mapset = plan.Options.MapsetFolder;
+        if (plan.Size is { } size) Save(p, new(mapset, size, settings.Format, new(settings.Limits), [.. plan.Sounds], Written: false));
+        // It could not be measured, and what was before is not so any more.
+        else foreach (string path in new[] { PathOf(p), PerMapset.PathOf(OsuEndpoints.WorkFolder(p), mapset, FileName) }) if (In(path, mapset) is not null) File.Delete(path);
     }
 
     /// <summary>The last dry run's files are in the mapset now.</summary>
@@ -54,7 +63,13 @@ public static class ExportSize
     // Only a help for the next look at it: a disk that is full must not take the dry run with it.
     private static void Save(ProjectSession p, Measured measured)
     {
-        try { AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(measured, Json)); }
+        string folder = OsuEndpoints.WorkFolder(p);
+        try
+        {
+            if (Read(PathOf(p)) is { } last && !string.Equals(last.Mapset, measured.Mapset, StringComparison.OrdinalIgnoreCase)) PerMapset.PutAside(folder, last.Mapset, FileName);
+            AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(measured, Json));
+            PerMapset.TakenBack(folder, measured.Mapset, FileName);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 

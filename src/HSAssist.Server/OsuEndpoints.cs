@@ -80,7 +80,7 @@ public static class OsuEndpoints
     /// <summary>The lanes switched off (a group's members when the group is), and whether some track is soloed (a way of listening: the export ignores it, and says so).</summary>
     public sealed record ExportMutes(IReadOnlyCollection<string> Muted, bool Soloed);
 
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         WriteIndented = true,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
@@ -110,14 +110,15 @@ public static class OsuEndpoints
         // Said now: rendering every sound can take minutes.
         if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
         if (!Directory.Exists(settings.MapsetFolder)) throw new InvalidOperationException($"The mapset is missing: {settings.MapsetFolder}");
-        if (settings.Difficulties.Count == 0) throw new InvalidOperationException("Tick a difficulty first.");
+        if (settings.Difficulties.Count == 0 && !settings.PreviewDifficulty) throw new InvalidOperationException("Tick a difficulty first.");
         plugins.AwaitList(p, cancel);
         plugins.KeepSettings(cancel);     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
         using var stops = PluginService.StopsWith(cancel);
         progress ??= new();
         using var told = progress.OnThisThread();
-        var renderNotes = new List<ApplyWarning>();
+        List<ApplyWarning> renderNotes = [.. Kept(p).Difficulties.Except(settings.Difficulties, StringComparer.OrdinalIgnoreCase)
+            .Select(gone => new ApplyWarning("tick-gone", $"{OsuFiles.VersionOf(gone)} is missing from the mapset. Tick it again if you renamed it"))];
         void Step()
         {
             cancel.ThrowIfCancellationRequested();
@@ -293,9 +294,12 @@ public static class OsuEndpoints
     internal static readonly string SettingsName = Path.Combine("osu", "settings.json");
     private static string SettingsPath(ProjectSession p) => Path.Combine(p.OutDir, SettingsName);
 
+    /// <summary>The settings as they are saved, with ticks of difficulties that are gone.</summary>
+    private static OsuSettings Kept(ProjectSession p) => HSAssist.Core.IO.DamagedFile.Read(SettingsPath(p), Parse) ?? new();
+
     private static OsuSettings Load(ProjectSession p)
     {
-        var settings = HSAssist.Core.IO.DamagedFile.Read(SettingsPath(p), Parse) ?? new();
+        var settings = Kept(p);
         if (settings.MapsetFolder is null && SuggestedMapset(p) is { } suggested)
             settings = settings with { MapsetFolder = suggested };
         // A difficulty deleted or renamed in osu! is not ticked any more. A folder that is not there now says nothing about its own.
@@ -327,6 +331,7 @@ public static class OsuEndpoints
     {
         Directory.CreateDirectory(WorkFolder(p));
         HSAssist.Core.IO.AtomicFile.WriteAllText(SettingsPath(p), TextOf(settings));
+        MapsetChoices.Keep(p, settings);
     }
 
     /// <summary>The file of the project's own hitnormal (null: none is picked). It may not be there any more.</summary>
@@ -603,9 +608,9 @@ public static class OsuEndpoints
     /// <summary>As <see cref="BaseMapOf(OsuSettings)"/>, by the settings as they are saved (playback asks several times a second).</summary>
     internal static string? BaseMapOf(ProjectSession p) => BaseMapOf(Saved.Get(SettingsPath(p)));
 
-    /// <summary>The difficulty whose timing and sample sets the export goes by (null: none is picked).</summary>
+    /// <summary>The difficulty whose timing and sample sets the export goes by (null: nothing is ticked).</summary>
     internal static string? BaseMapOf(OsuSettings settings) =>
-        settings.MapsetFolder is { } mapset && (settings.BaseDifficulty ?? settings.Difficulties.FirstOrDefault()) is { } difficulty ? Path.Combine(mapset, difficulty) : null;
+        settings.MapsetFolder is { } mapset && (settings.BaseDifficulty ?? settings.Difficulties.FirstOrDefault() ?? (settings.PreviewDifficulty ? MapsetApply.BaseOf(mapset) : null)) is { } difficulty ? Path.Combine(mapset, difficulty) : null;
 }
 
 /// <summary>

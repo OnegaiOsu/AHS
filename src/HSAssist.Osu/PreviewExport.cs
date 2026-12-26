@@ -33,7 +33,9 @@ public static class PreviewExport
         if (beatmap is null) throw new InvalidDataException($"{Path.GetFileName(export.BeatmapPath)}: {error}");
         beatmap.Metadata["Version"] = new StringValue(difficultyName);
         string tags = beatmap.Metadata.TryGetValue("Tags", out var own) ? own.Value : "";
-        beatmap.Metadata["Tags"] = new StringValue($"{tags} {Tag}".Trim());
+        // The map it is built on may be a preview from before.
+        if (!tags.Split(' ').Contains(Tag, StringComparer.OrdinalIgnoreCase)) tags = $"{tags} {Tag}".Trim();
+        beatmap.Metadata["Tags"] = new StringValue(tags);
         // Its own difficulty in the mapset: it must not claim another difficulty's online ID.
         beatmap.Metadata["BeatmapID"] = new StringValue("0");
         Directory.CreateDirectory(outputFolder);

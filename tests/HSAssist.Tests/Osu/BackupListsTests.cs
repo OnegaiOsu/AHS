@@ -3,7 +3,12 @@ using HSAssist.Osu;
 
 namespace HSAssist.Tests.Osu;
 
+/// <summary>The app keeps the lists of one project: tests that look into others' backups at the same moment would push them out.</summary>
+[CollectionDefinition(nameof(BackupListsTests), DisableParallelization = true)]
+public sealed class OneProjectsBackups;
+
 /// <summary>A backup's list is read once, and again only when there is something new in it.</summary>
+[Collection(nameof(BackupListsTests))]
 public sealed class BackupListsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-lists-" + Guid.NewGuid().ToString("N"));

@@ -19,6 +19,12 @@ public sealed record ExportSummary(int Files, int New, int Replaced, int Removed
     /// <summary>The files whose sounds were too loud together and were held down: how many, by how much half of them are (or less), and at worst (dB).</summary>
     public (int Files, double TypicalDb, double WorstDb) Limited { get; init; }
 
+    /// <summary>How many circles the preview has that is written, and whether nothing else gets the hitsounds (null: none is written).</summary>
+    public (int Circles, bool Alone)? Preview { get; init; }
+
+    /// <summary>"hs-preview: 1,234 circles".</summary>
+    public string? PreviewText => Preview is { } preview ? $"{PreviewExport.DefaultDifficultyName}: {N(preview.Circles)} circle{(preview.Circles == 1 ? "" : "s")}" : null;
+
     /// <summary>The tracks that have a sound in one of those, the worst first.</summary>
     public IReadOnlyList<LimitedTrack> LimitedTracks { get; init; } = [];
 
@@ -48,14 +54,15 @@ public sealed record ExportSummary(int Files, int New, int Replaced, int Removed
             // In a list, without the full stop that some have where they are said alone.
             [.. plan.Warnings.Where(w => w.Code != OnNoObject).OrderBy(w => w.Note).Select(w => w with { Text = w.Text.TrimEnd('.') })])
         {
+            Preview = plan.Preview is { } preview && plan.Files.Any(f => f.Source == preview.BeatmapPath) ? (preview.Objects, plan.Difficulties.Count == 0) : null,
             Limited = limited.Length == 0 ? default : (limited.Length, limited[limited.Length / 2], limited[^1]),
             LimitedTracks = [.. plan.Sounds.Where(s => s.LimitedDb > 0).SelectMany(s => s.Parts.SelectMany(p => p.Tracks).Distinct(StringComparer.OrdinalIgnoreCase).Select(t => (Track: t, s.LimitedDb)))
                 .GroupBy(x => x.Track, StringComparer.OrdinalIgnoreCase).Select(g => new LimitedTrack(g.Key, g.Count(), g.Max(x => x.LimitedDb))).OrderByDescending(t => t.WorstDb).ThenByDescending(t => t.Files)],
         };
     }
 
-    /// <summary>"6,120 hits on objects  ·  12 on slider ticks  ·  40 dropped".</summary>
-    public string HitsText => $"{LandedText}  ·  {N(Dropped)} dropped";
+    /// <summary>"6,120 hits on objects  ·  12 on slider ticks  ·  40 dropped"; with only a preview, what that has.</summary>
+    public string HitsText => Preview is { Alone: true } ? PreviewText! : $"{LandedText}  ·  {N(Dropped)} dropped";
 
     /// <summary>The same without the dropped ones, beside <see cref="DroppedLines"/>, which count them.</summary>
     public string LandedText => $"{N(OnObjects)} hits on objects{(OnTicks > 0 ? $"  ·  {N(OnTicks)} on slider ticks" : "")}";

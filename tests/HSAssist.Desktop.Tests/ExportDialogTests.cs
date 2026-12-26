@@ -507,6 +507,52 @@ public sealed class ExportDialogTests
         h.Window.Close();
     });
 
+    /// <summary>One project in two mapsets: a click goes from one to the other, each with its ticks, and the preview alone is enough for a dry run.</summary>
+    [Fact]
+    public void A_click_goes_to_another_mapset_of_the_project_with_its_ticks() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        string first = Mapset(d), second = Path.Combine(d.Project.OutDir, "310934 Some artist with a long name - A song with a much longer name than its artist");
+        Directory.CreateDirectory(second);
+        foreach (string file in Directory.GetFiles(first)) File.Copy(file, Path.Combine(second, Path.GetFileName(file)));
+        var h = Open(d);
+        CheckBox Box(string begins) => h.Seen<CheckBox>().Single(b => (b.Content as string)?.StartsWith(begins, StringComparison.Ordinal) == true);
+        void Go(string folder)
+        {
+            var button = h.Seen<Button>().Single(b => b.Content is TextBlock t && t.Text == Path.GetFileName(folder));
+            h.Click(button, 10, 8);
+            Assert.Equal(folder, OsuEndpoints.SettingsOf(d.Project).MapsetFolder);
+        }
+        // Only one so far: there is nothing to go to.
+        Assert.DoesNotContain(h.Seen<TextBlock>(), t => t.Text == "Used before");
+        OsuEndpoints.SetSettings(d.Project, MapsetChoices.Pick(d.Project, OsuEndpoints.SettingsOf(d.Project), second));
+        h.Window.Close();
+        h = Open(d);
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text == "Tick a difficulty");
+        Assert.False(Button(h, "Dry run").IsEffectivelyEnabled);
+        h.Click(Box("Preview difficulty"), 8, Box("Preview difficulty").Bounds.Height / 2);
+        Assert.Equal((false, true), (Box("hs").IsChecked, Box("Preview difficulty").IsChecked));
+        DryRun(h);
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.Contains("  ·  hs-preview: ", StringComparison.Ordinal) == true);
+        (h.Window.Width, h.Window.Height) = (h.Window.MinWidth, h.Window.MinHeight + 220);
+        Picture(h, "export 11 preview alone");
+        h.Click(Button(h, "Write "), 10, 10);
+        Ui.Until(() => File.Exists(Path.Combine(second, "a - b (c) [hs-preview].osu")) && d.Studio.Job is null, "the write");
+        Ui.Pump(100);
+        // Its preview has its tick box, and is no difficulty to tick.
+        Assert.Single(h.Seen<CheckBox>(), b => (b.Content as string)?.Contains("hs-preview", StringComparison.Ordinal) == true);
+
+        Go(first);
+        Assert.Equal((true, false), (Box("hs").IsChecked, Box("Preview difficulty").IsChecked));
+        DryRun(h);
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.Contains(" hits on objects", StringComparison.Ordinal) == true);
+        Picture(h, "export 12 two mapsets");
+        Go(second);
+        Assert.Equal((false, true), (Box("hs").IsChecked, Box("Preview difficulty").IsChecked));
+        Assert.False(File.Exists(Path.Combine(first, "a - b (c) [hs-preview].osu")));
+        h.Window.Close();
+    });
+
     [Fact]
     public void Limited_sounds_are_listed_by_track_and_a_click_selects_it() => Ui.Run(() =>
     {
