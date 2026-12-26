@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Automation;
+using HSAssist.Core.Effects;
 using HSAssist.Core.IO;
 using HSAssist.Osu;
 using HSAssist.Plugins;
@@ -239,7 +240,7 @@ internal sealed class BusSums
         string answer = Path.Combine(_sounds.Folder, $"bus-{key[..16].ToLowerInvariant()}.txt");
         if (File.Exists(answer)) return AtomicFile.ReadAllText(answer).Trim() == "sum";
         if (!native && (!_render || _plugins is null)) return false;        // not known yet: the dry run finds out
-        bool sum = ReactsToTheSum(Renderer(bus, chain, values, 120), _sounds.Rules.Rate);
+        bool sum = ReactsToTheSum(Renderer(bus, chain, values, 120), _sounds.Rules.Rate, chain.Active.Any(d => BuiltInEffect.Of(d.Path) is not null));
         Directory.CreateDirectory(_sounds.Folder);
         AtomicFile.WriteAllText(answer, sum ? "sum" : "each");
         return sum;
@@ -249,17 +250,21 @@ internal sealed class BusSums
     /// Two different sounds through the chain one by one and together: a chain that only filters, delays or scales gives the sum
     /// of the two, and a quiet sound quietly. One that sounds a little different every time is held to its own difference.
     /// </summary>
-    internal static bool ReactsToTheSum(Func<AudioBuffer, AudioBuffer> chain, int rate)
+    /// <param name="shapes">Also a hit in a sound that goes on evenly: a transient shaper goes by how the level moves, which two hits at once do alike.</param>
+    internal static bool ReactsToTheSum(Func<AudioBuffer, AudioBuffer> chain, int rate, bool shapes = false)
     {
         const double quiet = 0.02;
         AudioBuffer a = Burst(rate, 1), b = Burst(rate, 2);
         AudioBuffer aloneA = chain(a), aloneB = chain(b), together = chain(Mix([(a, 1, 0), (b, 1, 0)])), low = chain(Mix([(a, quiet, 0)])), again = chain(a);
         double own = Math.Max(Same, 4 * Difference(aloneA, again));
-        return Difference(together, Mix([(aloneA, 1, 0), (aloneB, 1, 0)])) > own || Difference(Mix([(aloneA, quiet, 0)]), low) > Math.Max(10 * Same, own);
+        if (Difference(together, Mix([(aloneA, 1, 0), (aloneB, 1, 0)])) > own || Difference(Mix([(aloneA, quiet, 0)]), low) > Math.Max(10 * Same, own)) return true;
+        if (!shapes) return false;
+        var even = Burst(rate, 2, falls: false);
+        return Difference(chain(Mix([(even, 1, 0), (a, 1, 12)])), Mix([(chain(even), 1, 0), (aloneA, 1, 12)])) > own;
     }
 
     /// <summary>A drum-like test sound, loud (0.9): a falling tone under a burst of noise.</summary>
-    private static AudioBuffer Burst(int rate, int seed)
+    private static AudioBuffer Burst(int rate, int seed, bool falls = true)
     {
         var random = new Random(seed);
         int n = rate * 3 / 10;
@@ -267,7 +272,7 @@ internal sealed class BusSums
         double peak = 0;
         for (int i = 0; i < n; i++)
         {
-            double t = i / (double)rate, tone = Math.Sin(2 * Math.PI * (seed == 1 ? 90 : 700) * t) * Math.Exp(-t * 9), fall = Math.Exp(-t * (seed == 1 ? 40 : 18));
+            double t = i / (double)rate, gone = falls ? t : 0, tone = Math.Sin(2 * Math.PI * (seed == 1 ? 90 : 700) * t) * Math.Exp(-gone * 9), fall = Math.Exp(-gone * (seed == 1 ? 40 : 18));
             left[i] = (float)(tone + 0.6 * fall * (random.NextDouble() * 2 - 1));
             right[i] = (float)(tone + 0.6 * fall * (random.NextDouble() * 2 - 1));
             peak = Math.Max(peak, Math.Max(Math.Abs(left[i]), Math.Abs(right[i])));
