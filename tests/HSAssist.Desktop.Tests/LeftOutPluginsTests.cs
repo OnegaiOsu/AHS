@@ -194,6 +194,31 @@ public sealed class LeftOutPluginsTests
         finally { PluginHostClient.BusyLimit = limit; }
     });
 
+    /// <summary>An export's plug-in that is slow to load is waited for as well; only the user ends that.</summary>
+    [Fact]
+    public void A_render_waits_for_its_plugin_until_the_user_cancels_it() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        var host = desk.Studio.Plugins.Host;
+        var limit = PluginHostClient.BusyLimit;
+        PluginHostClient.BusyLimit = TimeSpan.FromSeconds(1);
+        try
+        {
+            var never = desk.Plugin("i", "Never");
+            var render = host.CallAsync(Ops.RenderNote, new RenderNoteArgs(new(never.Path, never.ClassId, ""), 60, 0.8, 0.1, Path.Combine(desk.Folder, "note.wav"), new RenderRules(), Name: "one"), TimeSpan.FromMilliseconds(400));
+            Ui.Pump(3000);
+            Assert.False(render.IsCompleted);
+            Assert.True(host.EndRender("another"));             // that one is over: nothing is done
+            Assert.True(host.Running);
+            Assert.False(host.EndedByUser);
+            Assert.True(host.EndRender("one"));
+            Ui.Until(() => render.IsCompleted, "the end of it");
+            Assert.IsType<PluginHostCrashedException>(render.Exception?.InnerException);
+            Assert.True(host.EndedByUser);
+        }
+        finally { PluginHostClient.BusyLimit = limit; }
+    });
+
     [Fact]
     public void One_that_is_through_by_then_is_not_stopped() => Ui.Run(() =>
     {

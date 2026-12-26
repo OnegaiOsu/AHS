@@ -72,6 +72,12 @@ public static class Ops
     public const string Progress = "progress";
     /// <summary>Stops a render by its name (<see cref="CancelRenderArgs"/>), whether it runs, waits or is still to come (answered at once, on the pipe thread).</summary>
     public const string CancelRender = "cancelRender";
+
+    /// <summary>
+    /// Requests that only read the live engine's state, stop it, play it, set its mix, sound a sample or notes, or stop a render: the host answers
+    /// them at once, on its pipe thread. Everything else waits its turn on the thread the plug-ins are called on.
+    /// </summary>
+    public static bool AtOnce(string op) => op is LiveState or LiveStop or CancelRender or LivePlay or LiveAt or LiveMix or LivePreview or LiveNotes;
     public const string LiveBounce = "liveBounce";
     public const string LiveRender = "liveRender";
     public const string OpenEditor = "openEditor";
@@ -140,7 +146,8 @@ public sealed record RenderDevice(string Path, string ClassId, string State, Dic
 /// <see cref="Output"/> (32-bit float WAV), each device's latency removed and its tail kept by the rules.
 /// </summary>
 /// <param name="Bpm">The song's tempo where the sound plays: tempo-synced effects (delays, LFOs) follow it, on a transport that runs with the sound.</param>
-public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512, double Bpm = 120);
+/// <param name="Name">What <see cref="Ops.CancelRender"/> calls it (null: it is not stopped).</param>
+public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512, double Bpm = 120, string? Name = null) : INamedRender;
 
 public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds);
 
@@ -205,10 +212,11 @@ public sealed record DeviceParametersResult(List<ParameterInfo> Parameters, stri
 /// tempo-synced LFO moves through the note as it does in the song. <see cref="Ramps"/> change automated
 /// parameters during the note (each from the note's start, seconds), on top of the values at its start.
 /// </summary>
+/// <param name="Name">What <see cref="Ops.CancelRender"/> calls it (null: it is not stopped).</param>
 public sealed record RenderNoteArgs(RenderDevice Instrument, int Note, double Velocity, double LengthSeconds, string Output,
                                     RenderRules Rules, int SampleRate = 44100, int BlockSize = 512, bool Musical = true, double Bpm = 120,
                                     int WarmupBlocks = 2, int WarmupMs = 0, double PhaseBeats = 0, int BeatsPerBar = 4,
-                                    List<ParameterRamp>? Ramps = null);
+                                    List<ParameterRamp>? Ramps = null, string? Name = null) : INamedRender;
 
 /// <summary>An automated parameter's values during a rendered sound: <see cref="Values"/>[i] from <see cref="Seconds"/>[i] (after the sound's start) on.</summary>
 public sealed record ParameterRamp(uint Id, double[] Seconds, double[] Values)
@@ -366,6 +374,8 @@ public sealed record PluginStuck(StuckIn In, int Seconds)
 {
     /// <summary>The user stopped it: it may only have been slow.</summary>
     public bool ByUser { get; init; }
+    /// <summary>The user cancelled what waited for it, and meant no plug-in: it is not left out for that.</summary>
+    public bool Cancelled { get; init; }
 }
 
 /// <summary>A plug-in has been in one step for so long (0 seconds: it is out of it again).</summary>
@@ -384,8 +394,15 @@ public sealed record PluginSlow(HostStep Step, string Name, string Lane, string 
         HostStep.WarmUp => "warming up",
         HostStep.OpenWindow => "opening its window",
         HostStep.Message => "handling something done in its window",
+        HostStep.Render => "rendering",
         _ => "at work",
     };
+
+    /// <summary>What is said when the user does not wait for it any longer.</summary>
+    public string Stopped => $"{Name} was stopped {After(Seconds, Step)}.";
+
+    /// <summary>When it was stopped: "after 40 s of loading".</summary>
+    public static string After(int seconds, HostStep step) => Doing(step) is var doing && doing != Doing(HostStep.None) ? $"after {seconds} s of {doing}" : $"after {seconds} s";
 }
 
 public sealed record LiveNotesArgs(string Lane, int[] Pitches, float Velocity, double Seconds);
@@ -405,9 +422,12 @@ public sealed record LiveBounceArgs(double From, double Seconds, string Output, 
 /// <param name="OnLive">Render on playback's own engine and plug-ins (playback stopped: its output is let go, and the next Play opens it), not a second set of instances.</param>
 /// <param name="SampleRate">The separate engine's rate, which the arrangement's audio files are at.</param>
 /// <param name="Name">What <see cref="Ops.CancelRender"/> calls it (null: it is not stopped).</param>
-public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output, bool OnLive = false, int SampleRate = 48000, string? Name = null);
+public sealed record LiveRenderArgs(LiveArrangement Arrangement, LiveMix Mix, double From, double Seconds, string Output, bool OnLive = false, int SampleRate = 48000, string? Name = null) : INamedRender;
 
-/// <summary>The render to stop, by its <see cref="LiveRenderArgs.Name"/>.</summary>
+/// <summary>A render into a file that can be stopped by its name. The host writes the file until it is through with it, stopped or not.</summary>
+public interface INamedRender { string? Name { get; } }
+
+/// <summary>The render to stop, by its <see cref="INamedRender.Name"/>.</summary>
 public sealed record CancelRenderArgs(string Name);
 
 /// <summary>How long a render lets automated parameter values settle before its sound starts.</summary>

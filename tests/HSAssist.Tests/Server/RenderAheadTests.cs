@@ -225,6 +225,47 @@ public sealed class RenderAheadTests : IDisposable
         Assert.False(_plugins.Limits.Alone(new(Path.Combine(_root, "synth.vst3"), "c", "")));
     }
 
+    /// <summary>Regression: a plug-in that hangs while it is loaded held the export for good. One by one the first to meet it is the question whether it plays one note at a time.</summary>
+    [Theory, InlineData(1), InlineData(4)]
+    public async Task Cancel_ends_an_export_whose_plugin_never_loads(int most)
+    {
+        (_plugins.Limits.Most, _plugins.Limits.StopLimit) = (most, TimeSpan.FromSeconds(0.5));
+        var p = Open("many", Notes, 60, "Endless", "synth");
+        PluginSlow? slow = null;
+        _plugins.Slow += now => slow = now;
+        using var cancel = new CancellationTokenSource();
+        var export = Task.Run(() => DryRun(p, cancel.Token));
+        Assert.True(SpinWait.SpinUntil(() => slow is not null, TimeSpan.FromSeconds(20)));
+        Assert.Equal("Endless", slow!.Name);
+        var clock = Stopwatch.StartNew();
+        _ = export.ContinueWith(_ => clock.Stop(), TaskContinuationOptions.ExecuteSynchronously);
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => export.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"{clock.Elapsed}");
+        Assert.Null(slow);
+        Assert.Empty(Hosts());
+        NothingIsHalfDoneIn(p);
+    }
+
+    [Theory, InlineData(1), InlineData(4)]
+    public async Task A_plugin_the_user_does_not_wait_for_ends_the_export_and_is_named(int most)
+    {
+        _plugins.Limits.Most = most;
+        var p = Open("many", Notes, 60, "synth", "Endless");
+        PluginSlow? slow = null;
+        _plugins.Slow += now => slow = now;
+        var export = Task.Run(() => DryRun(p));
+        Assert.True(SpinWait.SpinUntil(() => slow is not null, TimeSpan.FromSeconds(20)));
+        Assert.True(_plugins.StopSlow(slow!));
+        var e = await Assert.ThrowsAsync<InvalidOperationException>(() => export.WaitAsync(TimeSpan.FromSeconds(20)));
+        Assert.Equal("Endless was stopped after 30 s of loading. Turn it off or try again.", e.Message);
+        Assert.Null(slow);
+        Assert.Empty(Hosts());
+        NothingIsHalfDoneIn(p);
+        // It says nothing about how the plug-in does beside others.
+        Assert.False(_plugins.Limits.Alone(new(Path.Combine(_root, "Endless.vst3"), "c", "")));
+    }
+
     [Fact]
     public async Task After_a_cancel_the_next_export_uses_the_notes_that_were_finished()
     {

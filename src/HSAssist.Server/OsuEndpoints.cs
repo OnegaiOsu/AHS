@@ -111,8 +111,9 @@ public static class OsuEndpoints
         if (!Directory.Exists(settings.MapsetFolder)) throw new InvalidOperationException($"The mapset is not there any more: {settings.MapsetFolder}");
         if (settings.Difficulties.Count == 0) throw new InvalidOperationException("Tick a difficulty first.");
         plugins.AwaitList(p, cancel);
-        plugins.KeepSettings();     // what open plug-in windows show now
+        plugins.KeepSettings(cancel);     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
+        using var stops = PluginService.StopsWith(cancel);
         var renderNotes = new List<ApplyWarning>();
         // Progress: the sounds gone through and the synths' notes rendered beside that (most of the time), then the export on the copies.
         int total = Math.Max(1, p.Hits.Count(h => !h.Silent) + MidiTracks.Read(p).Tracks.Where(t => !t.Muted).Sum(t => MidiTracks.Played(t).Count)), done = 0, moments = 0, notes = 0, left = 0;

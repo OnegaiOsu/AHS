@@ -576,7 +576,7 @@ public sealed class NativeEngine : IDisposable
     {
         cancel.ThrowIfCancellationRequested();
         _plugins.AwaitList(p, cancel);
-        _plugins.KeepSettings();            // as open plug-in windows have them now
+        _plugins.KeepSettings(cancel);            // as open plug-in windows have them now
         int rate = SaneRate(AppSettings.Load().EngineRate);
         var tracks = MidiTracks.Load(p).Tracks;
         var track = tracks.FirstOrDefault(t => t.Id == trackId) ?? throw new InvalidOperationException("No such MIDI track.");
@@ -622,7 +622,7 @@ public sealed class NativeEngine : IDisposable
 
     // ---- Room for an export ------------------------------------------------------------------
 
-    /// <summary>Under _gate: exports under way that asked for room.</summary>
+    /// <summary>Exports under way that asked for room. Not under _gate: an export neither begins nor ends behind a load, which takes as long as it takes.</summary>
     private int _rooms;
 
     /// <summary>Below this the host's plug-ins stay loaded during an export: little would be won.</summary>
@@ -639,10 +639,11 @@ public sealed class NativeEngine : IDisposable
     /// has played for <see cref="ReleaseAfter"/>.
     /// </summary>
     /// <param name="open">Whether the project is still the open one, asked at the end: a closed one is not loaded again.</param>
-    public IDisposable MakeRoom(ProjectSession p, Func<bool> open)
+    /// <param name="cancel">The export's: it waits for no room any more.</param>
+    public IDisposable MakeRoom(ProjectSession p, Func<bool> open, CancellationToken cancel = default)
     {
-        lock (_gate) _rooms++;
-        return new Room(this, p, open);
+        Interlocked.Increment(ref _rooms);
+        return new Room(this, p, open, cancel);
     }
 
     private sealed class Room : IDisposable
@@ -650,34 +651,39 @@ public sealed class NativeEngine : IDisposable
         private readonly NativeEngine _engine;
         private readonly ProjectSession _project;
         private readonly Func<bool> _open;
+        private readonly CancellationToken _cancel;
+        /// <summary>The host playback's plug-ins were in as the export began (0: they were in none).</summary>
+        private readonly int _held;
         private bool? _worth;
         private int _disposed;
 
-        public Room(NativeEngine engine, ProjectSession project, Func<bool> open)
+        public Room(NativeEngine engine, ProjectSession project, Func<bool> open, CancellationToken cancel)
         {
-            (_engine, _project, _open) = (engine, project, open);
+            (_engine, _project, _open, _cancel) = (engine, project, open, cancel);
+            _held = engine.There ? engine._state.Host : 0;
             engine._plugins.Rendering += Clear;
         }
 
         private void Clear()
         {
             bool first = _worth is null;
-            if (_worth ??= _engine.Host.MemoryBytes >= _engine.RoomFrom) _engine.Unload(_project, atOnce: first);
+            if (_worth ??= _engine.Host.MemoryBytes >= _engine.RoomFrom) _engine.Unload(_project, atOnce: first, _cancel);
         }
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _engine._plugins.Rendering -= Clear;
-            _engine.Leave(_project, _open);
+            _engine.Leave(_project, _open, _held);
         }
     }
 
-    private void Unload(ProjectSession p, bool atOnce)
+    private void Unload(ProjectSession p, bool atOnce, CancellationToken cancel)
     {
         bool Quiet() => atOnce ? _state.Now.What == Heard.Nothing : _state.QuietFor > ReleaseAfter;
         if (!Quiet()) return;
-        lock (_gate)
+        while (!Monitor.TryEnter(_gate, 100)) if (cancel.IsCancellationRequested) return;
+        try
         {
             // Another project's, or a host that holds nothing of ours: not this export's to change.
             if (_state.OnlyWindows || _disposed || _state.Rendering || !Quiet() || !ReferenceEquals(p, _project) || _mix is not { } mix || !There) return;
@@ -693,11 +699,14 @@ public sealed class NativeEngine : IDisposable
             // The export goes on without the room; what is missing is loaded at its end.
             catch (Exception e) when (e is PluginHostException or PluginHostCrashedException or IOException or InvalidOperationException) { NoRoom = e; }
         }
+        finally { Monitor.Exit(_gate); }
     }
 
-    private void Leave(ProjectSession p, Func<bool> open)
+    private void Leave(ProjectSession p, Func<bool> open, int held)
     {
-        lock (_gate) if (--_rooms > 0 || !_state.OnlyWindows) return;
+        // The host they were in was ended with a plug-in the export waited for, and the user did not: they come back too.
+        bool Ended() => held > 0 && held == Host.Generation && Host.EndedByUser;
+        if (Interlocked.Decrement(ref _rooms) > 0 || !_state.OnlyWindows && !Ended()) return;
         Restoring = Task.Run(() =>
         {
             try
@@ -705,9 +714,13 @@ public sealed class NativeEngine : IDisposable
                 lock (_gate)
                 {
                     // Another export began, Play or a window loaded them already, or another project is here.
-                    if (_rooms > 0 || !_state.OnlyWindows || _disposed || !ReferenceEquals(p, _project) || !open()) return;
-                    // A host that went down is started by the next Play.
-                    if (!There) { _state.OnlyWindows = false; return; }
+                    if (_rooms > 0 || _disposed || !ReferenceEquals(p, _project) || !open()) return;
+                    if (!Ended())
+                    {
+                        if (!_state.OnlyWindows) return;
+                        // A host that went down by itself is started by the next Play.
+                        if (!There) { _state.OnlyWindows = false; return; }
+                    }
                     Prepare(p);
                 }
             }
@@ -823,7 +836,7 @@ public sealed class NativeEngine : IDisposable
     {
         cancel.ThrowIfCancellationRequested();
         _plugins.AwaitList(p, cancel);
-        _plugins.KeepSettings();            // as open plug-in windows have them now
+        _plugins.KeepSettings(cancel);            // as open plug-in windows have them now
         int rate = SaneRate(AppSettings.Load().EngineRate);
         double seconds = p.Mix.DurationSeconds + 2;           // tails ring out
         var renderMix = LiveMixOf(p, mix with { Loop = null, Metronome = false, Speed = 1 }, limit: false);
@@ -864,19 +877,7 @@ public sealed class NativeEngine : IDisposable
     public event Action<double>? RenderProgress;
 
     private void RenderInHost(LiveRenderArgs args, CancellationToken cancel) =>
-        StoppableRender.Run(name => Host.CallAsync(Ops.LiveRender, args with { Name = name }, TimeSpan.FromSeconds(1800)), StopRender, cancel);
-
-    /// <summary>Tells the host to stop a render. False: it could not be told now (it is still starting).</summary>
-    private bool StopRender(string name)
-    {
-        try
-        {
-            if (!Host.Running) return false;
-            Call(Ops.CancelRender, new CancelRenderArgs(name));
-            return true;
-        }
-        catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { return false; }
-    }
+        _plugins.Stoppable(name => Host.CallAsync(Ops.LiveRender, args with { Name = name }, TimeSpan.FromSeconds(1800), cancel), cancel);
 
     private sealed record Curves(string Project, AutomationFile File);
     private volatile Curves? _live;

@@ -12,7 +12,8 @@ using HSAssist.Plugins;
 // Every file that is looked at goes into scan.log beside it, with the process. One called falls takes the process down, falls-later only one
 // that looked at others before, fails is answered with an error, and hangs never.
 // Playback goes without a plug-in called Broken… until a file with .mended after its name is there, one called Heavy… takes the process down
-// as it is loaded a second time, and one called Endless… is never loaded.
+// as it is loaded a second time, and one called Endless… is never loaded: what is asked for after it waits too. One called Never… is loaded
+// for playback, but never for a render. A note of one called Patient… ends only when the render is stopped by its name.
 // While a file with .held after a plug-in's name is there, what loads or renders that plug-in waits, and the rest is answered meanwhile.
 // The request "rate" is an output that runs at another rate by itself.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
@@ -38,6 +39,8 @@ string? log = null;
 var waiting = new List<string>();
 var windows = new Dictionary<string, Window>();
 var nothing = new object();         // no answer
+bool hangs = false;
+var patient = new Dictionary<string, int>();
 int looked = 0;
 var one = new object();             // one request at a time, also those that waited
 
@@ -56,12 +59,19 @@ void Log(string line, string? plugin = null)
     waiting.Clear();
 }
 
-// Several of these processes may write at once.
+// Several of these processes may write at once: one after the other (Windows alone sees to that, other systems do not).
 static void Append(string file, IEnumerable<string> lines)
 {
-    for (int i = 0; ; i++)
-        try { File.AppendAllLines(file, lines); return; }
-        catch (IOException) when (i < 500) { Thread.Sleep(2); }
+    using var one = new Mutex(false, "hsassist-standin-log");
+    try { one.WaitOne(); }
+    catch (AbandonedMutexException) { /* it ended in the middle: it is ours */ }
+    try
+    {
+        for (int i = 0; ; i++)
+            try { File.AppendAllLines(file, lines); return; }
+            catch (IOException) when (i < 500) { Thread.Sleep(2); }
+    }
+    finally { one.ReleaseMutex(); }
 }
 
 static FileStream? Only(string plugin)
@@ -101,8 +111,22 @@ void TellLast(string key)
     writer.WriteLine(Protocol.Event(Ops.EditorTouched, new EditorTouched(key, false)));
 }
 
-object? Do(string op, JsonNode? sent)
+// Loaded without end, said as the real host says it after half a minute.
+object Endless(int number)
 {
+    _ = record.Do(HostStep.Load, number);
+    var (called, on, at) = record.Of(number)!.Value;
+    writer.WriteLine(Protocol.Event(Ops.Slow, new PluginSlow(HostStep.Load, called, on, at, 30)));
+    hangs = true;
+    return nothing;
+}
+
+object? EndlessFor(RenderDevice d) =>
+    Path.GetFileName(d.Path) is var called && (called.StartsWith("Endless", StringComparison.Ordinal) || called.StartsWith("Never", StringComparison.Ordinal)) ? Endless(record.Add(Path.GetFileNameWithoutExtension(d.Path), d.Path, "", "")) : null;
+
+object? Do(string op, JsonNode? sent, int id)
+{
+    if (hangs && !Ops.AtOnce(op)) return nothing;
     T Of<T>() => sent.Deserialize<T>(Protocol.Json)!;
     switch (op)
     {
@@ -113,12 +137,7 @@ object? Do(string op, JsonNode? sent)
             held = ArrangementDelta.Resolve(held, revision, Of<LiveArrangement>());
             Record();
             if (Devices().Where(x => Path.GetFileName(x.Device.Path).StartsWith("Endless", StringComparison.Ordinal)).Select(x => $"{x.Lane}/{x.Device.Id}").FirstOrDefault() is { } endless)
-            {
-                _ = record.Do(HostStep.Load, recorded[endless]);
-                var (called2, on, at) = record.Of(recorded[endless])!.Value;
-                writer.WriteLine(Protocol.Event(Ops.Slow, new PluginSlow(HostStep.Load, called2, on, at, 30)));
-                return nothing;
-            }
+                return Endless(recorded[endless]);
             var broken = Devices().Where(x => Path.GetFileName(x.Device.Path).StartsWith("Broken", StringComparison.Ordinal) && !File.Exists(x.Device.Path + ".mended")).ToList();
             // It goes down as it is loaded a second time.
             foreach (var (_, d) in Devices().Where(x => Path.GetFileName(x.Device.Path).StartsWith("Heavy", StringComparison.Ordinal)))
@@ -206,6 +225,8 @@ object? Do(string op, JsonNode? sent)
             {
                 bool crowded = kind.StartsWith("one-", StringComparison.Ordinal) && only is null;
                 Append(renders, [$"{Environment.ProcessId} begin {note.Note}"]);
+                if (EndlessFor(note.Instrument) is { } never) return never;
+                if (kind.StartsWith("Patient", StringComparison.Ordinal)) { patient[note.Name ?? ""] = id; return nothing; }
                 if (crowded && kind == "one-exit") Environment.Exit(1);
                 if (crowded && kind == "one-hang") Thread.Sleep(60_000);
                 Thread.Sleep(note.WarmupMs);
@@ -221,6 +242,7 @@ object? Do(string op, JsonNode? sent)
         // Whether the synth plays one note at a time is asked with one of these: it hears nothing.
         case Ops.LiveRender:
             var live = Of<LiveRenderArgs>();
+            if (live.Arrangement.Lanes[0].Instrument is { } sounds && EndlessFor(new(sounds.Path, sounds.ClassId, sounds.State)) is { } unheard) return unheard;
             if (live.Arrangement.Lanes[0].Instrument is { } asked && Path.GetFileName(asked.Path).StartsWith("one-", StringComparison.Ordinal))
             {
                 using var only = Only(asked.Path);
@@ -229,6 +251,17 @@ object? Do(string op, JsonNode? sent)
             }
             Wav(live.Output, (int)(live.Seconds * 44100), null);
             return null;
+        case Ops.CancelRender:
+            if (patient.Remove(Of<CancelRenderArgs>().Name, out int waits)) writer.WriteLine(Protocol.Failure(waits, "Stopped."));
+            Log("cancel");
+            return null;
+        // Its effects change nothing.
+        case Ops.Render:
+            var effects = Of<RenderArgs>();
+            Log($"effects {string.Join(' ', effects.Devices.Select(d => Path.GetFileNameWithoutExtension(d.Path)))}", effects.Devices[0].Path);
+            foreach (var d in effects.Devices) if (EndlessFor(d) is { } endlessly) return endlessly;
+            File.Copy(effects.Input, effects.Output, overwrite: true);
+            return new RenderResult(441, 44100, 2, 0, 0, false, -6, 1);
         case Ops.Scan:
             string file = Of<ScanArgs>().Path, called = Path.GetFileNameWithoutExtension(file);
             Append(Path.Combine(Path.GetDirectoryName(file)!, "scan.log"), [$"{Environment.ProcessId} {called}"]);
@@ -279,7 +312,7 @@ void Run(int id, string op, JsonNode? args)
         string answer;
         try
         {
-            object? done = Do(op, args);
+            object? done = Do(op, args, id);
             if (ReferenceEquals(done, nothing)) return;
             answer = Protocol.Answer(id, done);
         }

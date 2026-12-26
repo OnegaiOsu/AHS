@@ -35,14 +35,14 @@ public sealed class ExportCancelTests : IDisposable
     /// <summary>The plug-in host as an export sees it: it renders until it is told to stop that very render, and can be told only once it is up.</summary>
     private sealed class FakeHost
     {
-        private readonly TaskCompletionSource _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<bool> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private string? _name;
         public int Refusals { get; init; }
         public int Asked { get; private set; }
         public string? Stopped { get; private set; }
         public bool Rendering => _name is not null;
 
-        public Task Render(string name) { _name = name; return _answer.Task; }
+        public Task<bool> Render(string name) { _name = name; return _answer.Task; }
 
         public bool Stop(string name)
         {
@@ -53,6 +53,9 @@ public sealed class ExportCancelTests : IDisposable
         }
     }
 
+    private static bool Run(Func<string, Task<bool>> render, Func<string, bool> stop, CancellationToken cancel, Func<string, bool>? end = null, double patience = 30) =>
+        StoppableRender.Run(render, stop, end ?? (_ => throw new InvalidOperationException("the host was ended")), TimeSpan.FromSeconds(patience), cancel);
+
     [Fact]
     public void A_cancel_before_the_export_starts_renders_nothing()
     {
@@ -62,7 +65,7 @@ public sealed class ExportCancelTests : IDisposable
         Assert.ThrowsAny<OperationCanceledException>(() => SongExport.WriteMp3(_mp3, wav => { rendered = true; AudioFile.WriteWav(wav, Tone(0.5)); }, cancel.Token));
         Assert.False(rendered);
         var host = new FakeHost();
-        Assert.ThrowsAny<OperationCanceledException>(() => StoppableRender.Run(host.Render, host.Stop, cancel.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => Run(host.Render, host.Stop, cancel.Token));
         Assert.False(host.Rendering);
         OnlyTheOldMp3IsThere();
     }
@@ -77,7 +80,7 @@ public sealed class ExportCancelTests : IDisposable
         {
             wav = file;
             File.WriteAllText(file, "half a render");
-            StoppableRender.Run(name => { var answer = host.Render(name); cancel.Cancel(); return answer; }, host.Stop, cancel.Token);
+            Run(name => { var answer = host.Render(name); cancel.Cancel(); return answer; }, host.Stop, cancel.Token);
         }, cancel.Token));
         // The wait only bounds a failure: a cancel that is lost leaves the render running for good.
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => export.WaitAsync(TimeSpan.FromSeconds(30)));
@@ -91,12 +94,36 @@ public sealed class ExportCancelTests : IDisposable
     public void A_host_that_fails_or_finishes_after_the_cancel_still_counts_as_cancelled()
     {
         using var cancel = new CancellationTokenSource();
-        Assert.ThrowsAny<OperationCanceledException>(() => StoppableRender.Run(
-            _ => { cancel.Cancel(); return Task.FromException(new PluginHostCrashedException("gone")); }, _ => false, cancel.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => Run(
+            _ => { cancel.Cancel(); return Task.FromException<bool>(new PluginHostCrashedException("gone")); }, _ => false, cancel.Token));
         using var late = new CancellationTokenSource();
-        Assert.ThrowsAny<OperationCanceledException>(() => StoppableRender.Run(_ => { late.Cancel(); return Task.CompletedTask; }, _ => false, late.Token));
+        Assert.ThrowsAny<OperationCanceledException>(() => Run(_ => { late.Cancel(); return Task.FromResult(true); }, _ => false, late.Token));
         // Without a cancel a failure stays what it is.
-        Assert.Throws<PluginHostException>(() => StoppableRender.Run(_ => Task.FromException(new PluginHostException("no")), _ => true, CancellationToken.None));
+        Assert.Throws<PluginHostException>(() => Run(_ => Task.FromException<bool>(new PluginHostException("no")), _ => true, CancellationToken.None));
+    }
+
+    /// <summary>A plug-in that hangs hears no cancel: the host gets a moment, then it is ended, and the export with it.</summary>
+    [Fact]
+    public void A_host_that_does_not_come_back_from_the_render_is_ended()
+    {
+        using var cancel = new CancellationTokenSource();
+        var answer = new TaskCompletionSource<bool>();
+        int told = 0;
+        string? ended = null, asked = null;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Assert.ThrowsAny<OperationCanceledException>(() => Run(name => { asked = name; cancel.Cancel(); return answer.Task; }, _ => { told++; return true; }, cancel.Token,
+            name => { ended = name; answer.SetException(new PluginHostCrashedException("ended")); return true; }, patience: 0.3));
+        Assert.Equal((asked, 1), (ended, told));
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0.29, 10);
+    }
+
+    [Fact]
+    public void A_render_the_host_has_not_begun_is_not_waited_for()
+    {
+        using var cancel = new CancellationTokenSource();
+        var never = new TaskCompletionSource<bool>();
+        Assert.ThrowsAny<OperationCanceledException>(() => Run(_ => { cancel.Cancel(); return never.Task; }, _ => true, cancel.Token, _ => false, patience: 0.1));
+        Assert.False(never.Task.IsCompleted);
     }
 
     [Fact]

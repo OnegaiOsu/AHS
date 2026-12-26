@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using HSAssist.Core.Audio;
 using HSAssist.Osu;
+using HSAssist.Plugins;
 using HSAssist.Server;
 using HSAssist.Tests;
 
@@ -512,6 +513,81 @@ public sealed class ExportDialogTests
         Assert.Equal(OsuHitsound.Clap, Slot("kick").Sound);
         Assert.Equal(OsuHitsound.Clap, Slot("hat").Sound);
         Assert.Equal(before, Slot("snare"));
+        h.Window.Close();
+    });
+
+    // ---- A plug-in that hangs ------------------------------------------------------------------------
+
+    /// <summary>A dry run that waits for a plug-in, which playback has loaded and an export never gets; its window says so.</summary>
+    private static Hand Waiting(Desk d)
+    {
+        d.PutChain("kick", new LaneChain([]) { Instrument = d.Plugin("instrument", "Never") });
+        d.AddEffect("snare", "Saturn 2");
+        d.Studio.Plugins.Limits.StopLimit = TimeSpan.FromSeconds(0.5);
+        Desk.Done(Task.Run(() => d.Studio.Engine.Prepare(d.Project)), "playback's plug-ins");
+        Mapset(d);
+        var h = Open(d);
+        h.Click(Button(h, "Dry run"), 10, 10);
+        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Never has been loading for 30 s."), "which plug-in it waits for");
+        Picture(h, "export-waits");
+        Assert.Contains(d.Seen<TextBlock>(), t => t.Text == "Never has been loading for 30 s.");          // the main window says it as before
+        return h;
+    }
+
+    private static bool Waits(Hand h) => h.Seen<Button>().Any(b => b.Content is "Stop it");
+
+    private static void PlaybackWorks(Desk d)
+    {
+        Ui.Until(() => d.HostLog().Count(l => l.StartsWith("load kick/instrument= snare/d1=|", StringComparison.Ordinal)) == 2, "playback's plug-ins again");
+        d.Studio.Play(0);
+        Ui.Until(() => d.Studio.Status?.Playing == true, "playback");
+        Assert.Equal(2, d.Studio.Plugins.Host.Generation);
+    }
+
+    /// <summary>Regression: Cancel said "cancelling", and that was all until AHS was closed.</summary>
+    [Fact]
+    public void Cancel_ends_a_dry_run_that_waits_for_a_plugin_and_playbacks_come_back() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        var h = Waiting(d);
+        h.Click(Button(h, "Cancel"), 10, 10);
+        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Dry run cancelled. Nothing was changed."), "the end of it", 8);
+        Assert.False(Waits(h));
+        Assert.Null(d.Studio.Job);
+        PlaybackWorks(d);
+        // Which plug-in it was is said, but the user meant the export: playback keeps it.
+        Ui.Until(() => d.Said.Any(s => s.StartsWith("Never was stopped after ", StringComparison.Ordinal)), "what is said about it", 30);
+        Assert.Equal(0, d.Studio.Engine.LeftOut.Count);
+        h.Window.Close();
+    });
+
+    [Fact]
+    public void Stop_it_in_the_export_window_ends_the_dry_run_and_says_which_plugin_it_was() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        var h = Waiting(d);
+        Assert.Equal("Ends the export", ToolTip.GetTip(h.Seen<Button>().Single(b => b.Content is "Stop it")));
+        h.Click(Button(h, "Stop it"), 10, 10);
+        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "The dry run failed: Never was stopped after 30 s of loading. Turn it off or try again."), "the end of it", 8);
+        Assert.False(Waits(h));
+        PlaybackWorks(d);
+        h.Window.Close();
+    });
+
+    /// <summary>Playback's own plug-in hangs while the window is open: it can be stopped from there, as from the status bar behind it.</summary>
+    [Fact]
+    public void A_plugin_of_playbacks_that_takes_long_can_be_stopped_from_the_export_window() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        d.AddEffect("snare", "Endless");
+        Mapset(d);
+        var h = Open(d);
+        d.Studio.Play(0);
+        Ui.Until(() => Waits(h), "the plug-in");
+        Assert.Equal("Stop waiting and play without it", ToolTip.GetTip(h.Seen<Button>().Single(b => b.Content is "Stop it")));
+        h.Click(Button(h, "Stop it"), 10, 10);
+        Ui.Until(() => d.Studio.Status?.Playing == true && !Waits(h), "playback without it", 30);
+        Assert.Equal("was stopped after 30 s of loading", d.Studio.Engine.LeftOut.Why("snare", Chains.Load(d.Project).Of("snare").Devices[0]));
         h.Window.Close();
     });
 }
