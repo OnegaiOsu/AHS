@@ -423,7 +423,7 @@ public sealed class PlaybackTests : IDisposable
         _engine.Play(p, 0, Mix);
         Hold("Kick");
         Put(p, "kick", Device("k1", "Kick", "TkVX"));
-        var sync = Task.Run(() => Sync(2));
+        var sync = Task.Run(_engine.Sync);
         UntilAsked(Ops.LiveLoad);
         var again = Task.Run(() => _engine.TryAgain(p, "hat", "h1"));
         Stays(() => !again.IsCompleted, 0.3);
