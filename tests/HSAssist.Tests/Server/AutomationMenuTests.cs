@@ -182,6 +182,30 @@ public sealed class AutomationMenuTests
         Assert.Equal(0.375, AutomationMenu.Parse(default, null, true, "37,5"));
     }
 
+    [Fact]
+    public void An_effects_frequencies_times_and_choices_read_as_people_write_them()
+    {
+        var chain = new LaneChain([new("f", "native:filter", "", "Filter", "HSAssist", ""), new("r", "native:reverb", "", "Short reverb", "HSAssist", "")]);
+        var type = AutomationMenu.NativeOf(chain, "f:0");
+        var cutoff = AutomationMenu.NativeOf(chain, "f:1");
+        var decay = AutomationMenu.NativeOf(chain, "r:1");
+        Assert.Equal(["Type", "Cutoff", "Resonance"], AutomationMenu.Controls(File(), chain, "kick", "f").Select(c => c.Name));
+        Assert.Equal(["20 Hz", "632 Hz", "20 kHz"], ((double[])[0, 0.5, 1]).Select(v => AutomationMenu.Text(default, cutoff, true, v)));
+        Assert.Equal(0.5, AutomationMenu.Parse(default, cutoff, true, "632.456")!.Value, 5);
+        Assert.Equal(1, AutomationMenu.Parse(default, cutoff, true, "20 kHz"));
+        Assert.Equal(["100 ms", "447 ms", "2 s"], ((double[])[0, 0.5, 1]).Select(v => AutomationMenu.Text(default, decay, true, v)));
+        Assert.Equal(1, AutomationMenu.Parse(default, decay, true, "2 s"));
+        Assert.Equal(["Low pass", "Band pass", "High pass"], ((double[])[0, 0.5, 1]).Select(v => AutomationMenu.Text(default, type, true, v)));
+        Assert.Equal(0.5, AutomationMenu.Parse(default, type, true, "band"));
+        Assert.Null(AutomationMenu.Parse(default, type, true, "notch"));
+        // A step is as wide everywhere on the scale: octaves for a frequency, a share of the range for a time.
+        Assert.Equal("1.25 oct", AutomationMenu.StepText(default, cutoff, true, 0.1254));
+        Assert.Equal("12.5 %", AutomationMenu.StepText(default, decay, true, 0.125));
+        Assert.Equal("By choice", AutomationMenu.StepText(default, type, true, 0.5));
+        Assert.Equal((0.5, 0.5), AutomationMenu.StepRange(default, type, true));
+        Assert.Equal((0.5, 0.005), AutomationMenu.StepRange(default, cutoff, true));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("loud")]

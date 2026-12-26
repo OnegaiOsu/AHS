@@ -55,7 +55,7 @@ public sealed record NativeParameter(uint Id, string Title, double Min, double M
         return Units switch
         {
             "Hz" => Math.Round(value) >= 1000 ? $"{Figures(value / 1000)} kHz" : $"{Figures(value)} Hz",
-            "ms" when Log && Math.Round(value) >= 1000 => $"{Figures(value / 1000)} s",
+            "ms" when Log => Math.Round(value) >= 1000 ? $"{Figures(value / 1000)} s" : $"{Figures(value)} ms",
             "" => Number(value),
             _ => $"{Number(value)} {Units}",
         };
