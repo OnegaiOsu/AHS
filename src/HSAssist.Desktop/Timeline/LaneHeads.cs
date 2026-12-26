@@ -70,7 +70,7 @@ public sealed class DragBox : Control
     public double Value => _value;
 
     /// <summary>What it says now, and in which font: the number font is for numbers.</summary>
-    internal (string Text, FontFamily Font) Face => (_format(_value), Words || Switch ? Look.Ui : Look.Mono);
+    internal (string Text, FontFamily Font) Face => _format(_value) is var text && (Words || Switch || text == "Off") ? (text, Look.Ui) : (text, Look.Mono);
 
     private void TakeOver()
     {

@@ -587,6 +587,9 @@ public sealed class DeviceView : ScrollViewer
     /// <summary>The unfolded parameters now, by device (the checks).</summary>
     internal IEnumerable<ParameterPanel> Unfolded => this.GetVisualDescendants().OfType<ParameterPanel>();
 
+    /// <summary>The built-in devices' boxes that follow a curve (the checks).</summary>
+    internal AutomationLinks? Links => _links;
+
     /// <summary>The lane's curves of built-in devices: their boxes are linked to them as the view is built, so one more (or less) builds it anew.</summary>
     private (string Curves, int Overridden) NativeCurves()
     {

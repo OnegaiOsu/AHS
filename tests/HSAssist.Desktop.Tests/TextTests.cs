@@ -5,6 +5,7 @@ using Avalonia.Media;
 using Avalonia.VisualTree;
 using HSAssist.Core.Audio;
 using HSAssist.Core.Automation;
+using HSAssist.Core.Effects;
 using HSAssist.Core.Inference;
 using HSAssist.Desktop.Timeline;
 using HSAssist.Osu;
@@ -58,7 +59,8 @@ public sealed class TextTests
     public void Every_text_in_the_main_window_has_one_of_the_four_sizes_and_is_whole() => Ui.Run(() =>
     {
         using var d = new Desk(midiTracks: 1);
-        d.PutChain("kick", new LaneChain([d.Plugin("d1", "Saturn 2"), new ChainDevice("d2", NativeDevices.LimiterPath, "", "Limiter", "AHS", NativeDevices.DefaultState(NativeDevices.LimiterPath))]));
+        d.PutChain("kick", new LaneChain([d.Plugin("d1", "Saturn 2"), new ChainDevice("d2", NativeDevices.LimiterPath, "", "Limiter", "AHS", NativeDevices.DefaultState(NativeDevices.LimiterPath)),
+            .. BuiltInEffect.All.Select((x, i) => new ChainDevice($"e{i}", x.Path, "", x.Name, "AHS", x.DefaultState))]));
         d.PutCurve("kick", "Volume", new AutomationPoint(0, 0.5), new AutomationPoint(8, 1));
         d.Editing.AutomationShown.Add("kick");
         d.Studio.Changed();
