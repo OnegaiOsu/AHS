@@ -194,7 +194,7 @@ public static class NewLaneDialog
                 {
                     Children =
                     {
-                        new Border { Height = 3, Width = 40, HorizontalAlignment = HorizontalAlignment.Left, Background = new SolidColorBrush(Color.FromRgb(colour.Red, colour.Green, colour.Blue)) },
+                        new Border { Height = 3, Width = 40, HorizontalAlignment = HorizontalAlignment.Left, Background = Look.Brush(Look.Mark(Color.FromRgb(colour.Red, colour.Green, colour.Blue))) },
                         Look.Label(label, FontWeight.SemiBold),
                         Look.Dim(count == 0 ? "new" : $"{count} already"),
                     },

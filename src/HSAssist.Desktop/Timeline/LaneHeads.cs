@@ -212,7 +212,7 @@ public sealed class DragBox : Control
     public static string Pan(double v) => Math.Round(v) switch { 0 => "C", < 0 => $"{-Math.Round(v)}L", _ => $"{Math.Round(v)}R" };
 
     /// <summary>The value bar of a volume box, and of a pan or parameter box.</summary>
-    public static readonly IBrush VolumeFill = Look.Brush(Look.SurfaceHover), PanFill = Look.Brush(Look.SurfaceHover);
+    public static readonly IBrush VolumeFill = Look.FieldBarBrush, PanFill = Look.FieldBarBrush;
 }
 
 /// <summary>

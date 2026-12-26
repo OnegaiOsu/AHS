@@ -107,7 +107,7 @@ public sealed partial class NumberField : Decorator
         var r = new Rect(Bounds.Size);
         bool on = IsEffectivelyEnabled;
         context.FillRectangle(on && IsPointerOver ? Look.ButtonHoverBrush : Look.FieldBrush, r, 1);
-        if (Bar && on && _max > _min) context.FillRectangle(Look.HoverBrush, new Rect(1, 1, Math.Max(0, (r.Width - 2) * (_value - _min) / (_max - _min)), r.Height - 2));
+        if (Bar && on && _max > _min) context.FillRectangle(Look.FieldBarBrush, new Rect(1, 1, Math.Max(0, (r.Width - 2) * (_value - _min) / (_max - _min)), r.Height - 2));
         context.DrawRectangle(new Pen(IsFocused ? Look.AccentBrush : Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
         Drawn.Text(context, Text, r.Deflate(new Thickness(6, 0)), !on ? Look.FaintBrush : _faint ? Look.MutedBrush : Look.InkBrush, TextSize.Small);
     }

@@ -28,7 +28,7 @@ public sealed class Overview : SkiaControl
         if (_studio.Project is not { } p) return null;
         double duration = Math.Max(0.001, _view.Duration), start = _view.Start, visible = _view.Visible;
         var plan = p.BarPlan();
-        var lanes = p.Lanes.Select(l => (l.Id, Colour: Paints.Of(l))).ToList();
+        var lanes = p.Lanes.Select(l => (l.Id, Colour: Paints.Mark(Paints.Of(l)))).ToList();
         var hits = p.Hits.Where(h => !h.Silent).Select(h => (h.Instrument, h.OutputTime)).ToList();
         return (c, w, h) =>
         {

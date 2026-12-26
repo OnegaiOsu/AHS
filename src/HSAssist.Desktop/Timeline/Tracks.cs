@@ -11,8 +11,14 @@ public static class Paints
 {
     public static SKColor Sk(Color c, byte alpha = 255) => new(c.R, c.G, c.B, alpha);
     public static readonly SKColor Bg = Sk(Look.Bg), Surface = Sk(Look.Surface), Raised = Sk(Look.SurfaceRaised), Sunken = Sk(Look.Sunken),
-        Line = Sk(Look.Line), LineStrong = Sk(Look.LineStrong), Ink = Sk(Look.Ink), Muted = Sk(Look.InkMuted), Accent = Sk(Look.Accent),
+        Line = Sk(Look.Line), LineStrong = Sk(Look.LineStrong), Ink = Sk(Look.Ink), Muted = Sk(Look.InkMuted), Faint = Sk(Look.InkFaint), Accent = Sk(Look.Accent),
         Flag = Sk(Look.Flag), Record = Sk(Look.Record), Original = Sk(Look.Original), Midi = Sk(Look.MidiDefault), OnLane = Sk(Look.OnLane), Playhead = Sk(Look.Playhead);
+    /// <summary><inheritdoc cref="Palette.Mark"/></summary>
+    public static SKColor Mark(SKColor track) => Sk(Look.Mark(Color.FromRgb(track.Red, track.Green, track.Blue)), track.Alpha);
+    /// <summary>Text on a fill of this colour (<see cref="Look.TextOn"/>).</summary>
+    public static SKColor TextOn(SKColor fill) => Sk(Look.TextOn(Color.FromRgb(fill.Red, fill.Green, fill.Blue)));
+    /// <summary>What lifts something off its ground (<see cref="Look.Shine"/>).</summary>
+    public static readonly SKColor Shine = Sk(Look.Shine), Black = Sk(Look.Black);
     /// <summary>Section tint <paramref name="index"/> (the design system's group colours, A to F in turn).</summary>
     public static SKColor Section(int index) => Sk(Look.Group(index));
 
@@ -185,7 +191,7 @@ public sealed class LaneTrack : SkiaControl
             if (muted)
             {
                 // A silenced lane (muted, or not soloed while others are) is drawn faded.
-                using var layer = new SKPaint { Color = SKColors.White.WithAlpha(110) };
+                using var layer = new SKPaint { Color = Paints.Shine.WithAlpha(110) };
                 canvas.SaveLayer(layer);
                 canvas.DrawPicture(_picture);
                 canvas.Restore();
@@ -256,7 +262,7 @@ public sealed class LaneTrack : SkiaControl
             // The stem's waveform, faint, in the lane's colour: under the grid, the clip's tint and the hits.
             c.Save();
             c.Translate(0, 1);
-            wave.Draw(c, start, pps, w, h - 2, colour.WithAlpha(72));
+            wave.Draw(c, start, pps, w, h - 2, Paints.Mark(colour).WithAlpha(72));
             c.Restore();
         }
         using var box = new SKPaint { Color = colour.WithAlpha(22) };
@@ -273,13 +279,13 @@ public sealed class LaneTrack : SkiaControl
                 c.DrawRect(x0 + 0.5f, 0.5f, x1 - x0 - 1, h - 1, edge);
             }
         }
-        // A hit is a bright front edge with a body in the lane's colour. Where the next one touches it, the body ends
+        // A hit is a front edge with a body in the lane's colour. Where the next one touches it, the body ends
         // there and fades towards it, so a dense run reads as edges and not as one block.
         using var fill = new SKPaint { Color = colour, IsAntialias = false };
         using var fade = new SKPaint { IsAntialias = false };
         using var gradient = SKShader.CreateLinearGradient(new(0, 0), new(width, 0), [colour.WithAlpha(150), colour.WithAlpha(40)], SKShaderTileMode.Clamp);
         fade.Shader = gradient;
-        using var front = new SKPaint { Color = Lighter(colour), IsAntialias = false };
+        using var front = new SKPaint { Color = Front(colour), IsAntialias = false };
         float full = Math.Max(4, h - 8);
         var shown = hits.Select(hit => (X: (float)((hit.OutputTime - start) * pps), hit.Silent)).Where(s => s.X >= -width && s.X <= w + width + 2).OrderBy(s => s.X).ToArray();
         for (int i = 0; i < shown.Length; i++)
@@ -308,8 +314,8 @@ public sealed class LaneTrack : SkiaControl
         }
     }
 
-    /// <summary>A hit's front edge: the lane's colour, most of the way to white.</summary>
-    private static SKColor Lighter(SKColor c) => new((byte)(c.Red + (255 - c.Red) * 0.6), (byte)(c.Green + (255 - c.Green) * 0.6), (byte)(c.Blue + (255 - c.Blue) * 0.6));
+    /// <summary>A hit's front edge: the lane's colour, most of the way to white; on a light theme as a mark, which stands out more there.</summary>
+    private static SKColor Front(SKColor c) => Look.Theme.Light ? Paints.Mark(c) : new((byte)(c.Red + (255 - c.Red) * 0.6), (byte)(c.Green + (255 - c.Green) * 0.6), (byte)(c.Blue + (255 - c.Blue) * 0.6));
 
     // ---- Editing -----------------------------------------------------------------------------
 

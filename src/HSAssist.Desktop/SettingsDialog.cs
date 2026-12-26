@@ -161,7 +161,7 @@ public sealed class SettingsDialog : Window
         var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
         var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
         var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
-        var theme = new ComboBox { ItemsSource = Palette.All.Select(t => t.Name).ToList(), Width = 160, SelectedIndex = Math.Max(0, Array.FindIndex(Palette.All, t => t.Id == settings.Theme)) };
+        var theme = new ComboBox { ItemsSource = Palette.All.Select(t => t.Name).ToList(), Width = 160, SelectedIndex = Array.IndexOf(Palette.All, Palette.Of(settings.Theme)) };
         var tail = new NumericUpDown { Minimum = 0.25m, Maximum = 30, Increment = 0.25m, Value = (decimal)settings.TailCapSeconds, FormatString = "0.##", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
         var checkUpdates = new CheckBox { Content = "Check when AHS starts", IsChecked = settings.CheckUpdates };
         var songsField = new FolderField(songs, "The osu! Songs folder");

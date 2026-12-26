@@ -21,11 +21,11 @@ public sealed class GroupTrack(Studio studio, TimelineView view, Editing editing
             {
                 if (studio.Midi.Track(id) is not { } track) continue;
                 var own = track.Colour is { } picked && SKColor.TryParse(Look.Shown(picked), out var parsed) ? parsed : Paints.Midi;
-                lines.Add((own.WithAlpha((byte)(off || track.Muted ? 90 : 230)), [],
+                lines.Add((Paints.Mark(own).WithAlpha((byte)(off || track.Muted ? 90 : 230)), [],
                     [.. (track.Clips ?? []).Where(c => c.Start < end && c.Start + c.Length > start).Select(c => ((float)((c.Start - start) * pps), (float)((c.Start + c.Length - start) * pps)))]));
             }
             else if (p.Lanes.FirstOrDefault(l => l.Id.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } lane)
-                lines.Add((Paints.Of(lane).WithAlpha((byte)(off ? 90 : 230)),
+                lines.Add((Paints.Mark(Paints.Of(lane)).WithAlpha((byte)(off ? 90 : 230)),
                     [.. p.Hits.Where(h => !h.Silent && h.OutputTime >= start - 0.1 && h.OutputTime <= end && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase)).Select(h => (float)((h.OutputTime - start) * pps))], []));
         }
         return (c, w, h) =>

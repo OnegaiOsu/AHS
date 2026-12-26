@@ -32,7 +32,7 @@ public sealed partial class ExportDialog
     private static Control Named(string name, Color colour) => new StackPanel
     {
         Orientation = Orientation.Horizontal, Spacing = 8,
-        Children = { new Border { Width = 4, Height = 16, CornerRadius = new CornerRadius(1), Background = Look.Brush(colour) }, new TextBlock { Text = name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } },
+        Children = { new Border { Width = 4, Height = 16, CornerRadius = new CornerRadius(1), Background = Look.Brush(Look.Mark(colour)) }, new TextBlock { Text = name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } },
     };
 
     /// <summary>A muted count or range in a fixed column, so the rows' controls line up.</summary>
@@ -108,7 +108,7 @@ public sealed partial class ExportDialog
             if (muted) sample = "muted (skipped)";
             var sk = Timeline.Paints.Of(lane);
             laneRows.Add(Pick(lane.Id, TableRow(Named(TrackNames.Of(lane), Color.FromRgb(sk.Red, sk.Green, sk.Blue)), Column($"{ExportSummary.N(hits)}"), set, sound, Length(lane.Id),
-                                  new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = TextSize.Text, Foreground = muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = sample })));
+                                  new TextBlock { Text = sample.Length == 0 ? "no sample" : sample, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = sample })));
         }
 
         // MIDI tracks: each note bounced by the track's instrument, placed like a lane's hits.
@@ -120,7 +120,7 @@ public sealed partial class ExportDialog
             bool muted = track.Muted || _studio.Mutes.Muted.Contains(track.Lane);
             string what = muted ? "muted (skipped)" : instrument is null ? "no instrument (skipped)" : instrument.Name;
             laneRows.Add(Pick(track.Lane, TableRow(Named(track.Name, Look.MidiDefault), Column(MidiTracks.Played(track).Count is var notes && notes == 1 ? "1 note" : $"{ExportSummary.N(notes)} notes"), set, sound, Length(track.Lane),
-                                  new TextBlock { Text = what, FontSize = TextSize.Text, Foreground = muted ? Look.FaintBrush : Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = what })));
+                                  new TextBlock { Text = what, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis, [ToolTip.TipProperty] = what })));
         }
         ShowPicked();
         return Card("Tracks", "Hits at one moment share a file. Higher tracks pick the sample set.", [.. laneRows]);
