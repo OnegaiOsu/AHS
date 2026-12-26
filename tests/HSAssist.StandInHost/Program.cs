@@ -13,6 +13,8 @@ using HSAssist.Plugins;
 // that looked at others before, fails is answered with an error, and hangs never.
 // Playback goes without a plug-in called Broken… until a file with .mended after its name is there, one called Heavy… takes the process down
 // as it is loaded a second time, and one called Endless… is never loaded.
+// While a file with .held after a plug-in's name is there, what loads or renders that plug-in waits, and the rest is answered meanwhile.
+// The request "rate" is an output that runs at another rate by itself.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 pipe.Connect(10_000);
@@ -29,12 +31,21 @@ bool playing = false;
 // The song's clock: where it was at a moment, and how fast it goes from there.
 double from = 0, speed = 1;
 long since = 0;
+int rate = 8000;                    // one no project is rendered at: the app does not keep it in its settings
+long previewed = 0;                 // when the preview ends (of the Stopwatch)
 double Place() => playing ? from + Stopwatch.GetElapsedTime(since).TotalSeconds * speed : from;
 string? log = null;
 var waiting = new List<string>();
 var windows = new Dictionary<string, Window>();
 var nothing = new object();         // no answer
 int looked = 0;
+var one = new object();             // one request at a time, also those that waited
+
+void Answer(string line)
+{
+    try { writer.WriteLine(line); }
+    catch (IOException) { Environment.Exit(0); }          // the app went
+}
 
 void Log(string line, string? plugin = null)
 {
@@ -96,8 +107,8 @@ object? Do(string op, JsonNode? sent)
     switch (op)
     {
         case Ops.Hello: return new HelloResult(Protocol.Version, Environment.ProcessId, "stand-in");
-        // A rate no project is rendered at: the app does not keep it in its settings.
-        case Ops.LiveOpen: return new LiveOpenResult(8000, 0, "stand-in");
+        case Ops.LiveOpen: return new LiveOpenResult(rate, 0, "stand-in");
+        case "rate": rate = (int)sent!["to"]!; return null;
         case Ops.LiveLoad:
             held = ArrangementDelta.Resolve(held, revision, Of<LiveArrangement>());
             Record();
@@ -126,6 +137,12 @@ object? Do(string op, JsonNode? sent)
         case Ops.LiveAt: Log($"at {Of<LivePlayArgs>().From}"); return null;
         case Ops.LivePlay: (from, since, playing) = (Of<LivePlayArgs>().From, Stopwatch.GetTimestamp(), true); Log("play"); return null;
         case Ops.LiveStop: (from, playing) = (Place(), false); Log("stop"); return null;
+        case Ops.LivePreview:
+            var heard = Of<LivePreviewArgs>();
+            if (!heard.Over) (from, playing) = (Place(), false);
+            previewed = Stopwatch.GetTimestamp() + (heard.End - heard.Start) * Stopwatch.Frequency / rate;
+            Log("preview");
+            return null;
         case Ops.LiveMix:
             double goes = Of<LiveMix>().Speed;
             if (goes == speed) return null;
@@ -141,7 +158,7 @@ object? Do(string op, JsonNode? sent)
             Environment.Exit(8);
             return null;
         case Ops.LiveRelease: Log("release"); return null;
-        case Ops.LiveState: return new LiveState(true, playing, Place(), 0, 0, 8000, 0, 0, "stand-in", null, false, []);
+        case Ops.LiveState: return new LiveState(true, playing, Place(), 0, 0, rate, 0, 0, "stand-in", null, Stopwatch.GetTimestamp() < previewed, []);
         case Ops.OpenEditor:
             var open = Of<OpenEditorArgs>();
             if (open.Title.StartsWith("Falls", StringComparison.Ordinal) && open.Back is not null) Environment.Exit(4);
@@ -247,16 +264,34 @@ while (reader.ReadLine() is { } line)
     int id = (int)message["id"]!;
     string op = (string)message["op"]!;
     if (op == Ops.Quit) { record.Dispose(); return; }
-    string answer;
-    try
+    if (op is Ops.LiveLoad or Ops.LiveRender && Held(op, message["args"]))
     {
-        object? done = Do(op, message["args"]);
-        if (ReferenceEquals(done, nothing)) continue;
-        answer = Protocol.Answer(id, done);
+        _ = Task.Run(() => { while (Held(op, message["args"])) Thread.Sleep(5); Run(id, op, message["args"]); });
+        continue;
     }
-    catch (Exception e) { answer = JsonSerializer.Serialize(new { id, ok = false, error = e.Message }); }
-    try { writer.WriteLine(answer); }
-    catch (IOException) { return; }          // the app went
+    Run(id, op, message["args"]);
+}
+
+void Run(int id, string op, JsonNode? args)
+{
+    lock (one)
+    {
+        string answer;
+        try
+        {
+            object? done = Do(op, args);
+            if (ReferenceEquals(done, nothing)) return;
+            answer = Protocol.Answer(id, done);
+        }
+        catch (Exception e) { answer = JsonSerializer.Serialize(new { id, ok = false, error = e.Message }); }
+        Answer(answer);
+    }
+}
+
+static bool Held(string op, JsonNode? args)
+{
+    var a = op == Ops.LiveLoad ? args.Deserialize<LiveArrangement>(Protocol.Json)! : args.Deserialize<LiveRenderArgs>(Protocol.Json)!.Arrangement;
+    return a.Lanes.SelectMany(l => l.Devices.Append(l.Instrument)).Concat((a.Groups ?? []).Append(a.Main).SelectMany(g => g?.Devices ?? [])).Any(d => d is not null && File.Exists(d.Path + ".held"));
 }
 
 /// <summary>An open window: how it was opened, the plug-in's settings, and what happens when it is asked for them (null: the app has them).</summary>
