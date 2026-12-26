@@ -83,6 +83,8 @@ public sealed class NativeEngine : IDisposable
 
     // Under _transport:
     private bool _playing;
+    /// <summary>The host (its generation) the song was started in. While another one runs, the song has not ended: it is still to be started there.</summary>
+    private int _playsIn;
     /// <summary>Counts Stops (a Play still loading when one comes does not start) and every change of what plays (a status asked before it is old).</summary>
     private int _stops, _plays;
     private double _lastPosition;
@@ -206,7 +208,7 @@ public sealed class NativeEngine : IDisposable
                 if (plays == _plays && !_busy)
                 {
                     if (state.SampleRate > 0 && _rate > 0 && state.SampleRate != _rate) _moved = true;
-                    else if (_playing && !state.Playing)
+                    else if (_playing && !state.Playing && Host.Generation == _playsIn)
                     {
                         // The song ended by itself.
                         _playing = false;
@@ -285,6 +287,7 @@ public sealed class NativeEngine : IDisposable
             if (_stops == stops)
             {
                 _playing = true;
+                _playsIn = _generation;
                 _now = "song";
                 _nowTag = null;
                 _lastPosition = from;
@@ -475,8 +478,8 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public bool AfterCrash()
     {
-        Watch();
-        lock (_gate) return Playing;         // the timer's watch may have been first
+        // The timer's watch may be at it, or have looked just before it went down.
+        lock (_gate) { Watch(); return Playing; }
     }
 
     // Restarts after a crash: a plug-in that takes the host down every time stops playback after a few, not in a loop forever.
@@ -504,10 +507,10 @@ public sealed class NativeEngine : IDisposable
             if (_disposed || _busy) return;
             bool playing, moved;
             double from;
-            int stops;
+            int stops, playsIn;
             DateTime idle;
             string? now;
-            lock (_transport) { playing = _playing; from = _lastPosition; stops = _stops; idle = _idleSince; now = _now; moved = _moved; }
+            lock (_transport) { playing = _playing; playsIn = _playsIn; from = _lastPosition; stops = _stops; idle = _idleSince; now = _now; moved = _moved; }
             if (!playing)
             {
                 RenderMissingNote();
@@ -520,7 +523,8 @@ public sealed class NativeEngine : IDisposable
             }
             if (_project is not { } p || _mix is not { } mix) return;
             _plugins.CloseGone(p);
-            bool crashed = !Host.Running || Host.Generation != _generation;
+            // A window that opened may have been first to start the next host, and to load it.
+            bool crashed = !Host.Running || Host.Generation != _generation || playing && Host.Generation != playsIn;
             // Stopped: only what an open window shows, on an arrangement that is there already.
             if (!playing && (crashed || moved || _fingerprint.Length == 0 || !_plugins.HasWindows(p.OutDir))) return;
             if (crashed || moved)

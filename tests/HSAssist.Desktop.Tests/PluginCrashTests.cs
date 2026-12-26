@@ -141,6 +141,36 @@ public sealed class PluginCrashTests
         Ui.Until(() => desk.Saved("snare") == "UzI=", "the settings");
     });
 
+    [Theory]
+    [InlineData("status")]
+    [InlineData("window")]
+    public void Playback_goes_on_also_when_something_else_starts_the_next_one_first(string first) => Ui.Run(() =>
+    {
+        using var desk = Playing();
+        var (engine, host, project) = (desk.Studio.Engine, desk.Studio.Plugins.Host, desk.Project);
+        using var done = new ManualResetEventSlim();
+        void Next()
+        {
+            // Not on this thread: whoever starts the next one already may be waiting for it.
+            _ = Task.Run(async () =>
+            {
+                if (first == "window") engine.Prepare(project);
+                else await host.CallAsync(Ops.Hello, null, TimeSpan.FromSeconds(10));
+                engine.State();
+                done.Set();
+            });
+            done.Wait(TimeSpan.FromSeconds(5));
+        }
+        host.HostStopped += Next;
+        string said = Crash(desk);
+        host.HostStopped -= Next;
+        Assert.True(done.IsSet);
+        Assert.EndsWith(" Playback goes on.", said);
+        Ui.Until(() => desk.Studio.Status?.Playing == true, "playback again");
+        Assert.Equal(2, host.Generation);
+        Assert.Equal("play", desk.HostLog()[^1]);
+    });
+
     [Fact]
     public void After_several_in_a_row_playback_stops_and_says_so() => Ui.Run(() =>
     {
