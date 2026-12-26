@@ -7,22 +7,10 @@ namespace HSAssist.Desktop;
 public static class Program
 {
     [STAThread]
-    public static int Main(string[] args) =>
-        args is ["--selftest-import", var song, var log]
-            ? SelfTest.Import(song, log)
-            : args is ["--selftest-update", var updateLog, .. var rest]
-            ? Updater.SelfTest(updateLog, install: rest is ["install"])
-            : Builder(args).StartWithClassicDesktopLifetime(args);
-
-    /// <summary>The unattended check keeps lists and menus inside its window (off to the side): as windows of their own they would open on the user's screen.</summary>
-    private static AppBuilder Builder(string[] args)
-    {
-        var app = AppBuilder.Configure<App>().UsePlatformDetect();
-        return args is ["--smoke", ..] ? app.With(new Win32PlatformOptions { OverlayPopups = true }) : app;
-    }
+    public static int Main(string[] args) => AppBuilder.Configure<App>().UsePlatformDetect().StartWithClassicDesktopLifetime(args);
 }
 
-public sealed class App : Avalonia.Application
+public class App : Avalonia.Application
 {
     public override void Initialize()
     {
@@ -79,23 +67,17 @@ public sealed class App : Avalonia.Application
                 studio.Dispose();     // stops the plug-in host (its pipe threads would keep the process alive)
                 Trace("exit: disposed");
             };
-            // --smoke <project folder> <log file>: opens the project, waits for live playback to be
-            // ready, writes what it saw and closes (a check that needs no one at the screen).
-            if (desktop.Args is ["--smoke", var folder, var log])
-            {
-                // Off to the side and not activated: the check must not take clicks meant for the user's own window.
-                window.ShowActivated = false;
-                window.WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.Manual;
-                window.Position = new PixelPoint(-2400, 40);
-                Smoke.Run(studio, window, folder, log);
-            }
-            else
-            {
-                if (first) window.Opened += (_, _) => _ = FirstStart.Show(studio, window);
-                studio.Downloads.AtStart();
-                _ = studio.Updates.AtStart();
-            }
+            Begin(studio, window, first);
         }
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>The window is about to open: what the app does by itself then.</summary>
+    /// <param name="first">AHS was not started on this computer before.</param>
+    protected virtual void Begin(Studio studio, MainWindow window, bool first)
+    {
+        if (first) window.Opened += (_, _) => _ = FirstStart.Show(studio, window);
+        studio.Downloads.AtStart();
+        _ = studio.Updates.AtStart();
     }
 }
