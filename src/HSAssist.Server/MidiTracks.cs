@@ -161,12 +161,7 @@ public static class MidiTracks
     public static MidiFileModel Import(ProjectSession p, string id, string path, double at)
     {
         if (!File.Exists(path)) throw new InvalidOperationException("No such MIDI file.");
-        List<MidiNote> notes;
-        try { notes = Read(path); }
-        catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException)
-        {
-            throw new InvalidOperationException($"Not a readable MIDI file: {e.Message}", e);
-        }
+        var notes = Read(path);
         if (notes.Count == 0) throw new InvalidOperationException("The MIDI file has no notes.");
         at = Math.Max(0, at);
         double end = BarTime(p.Grid, at + notes.Max(n => n.Time + n.Length), up: true);
@@ -223,9 +218,10 @@ public static class MidiTracks
     }
 
     /// <summary>All note-ons with their note-offs, in seconds through the file's tempo changes.</summary>
-    public static List<MidiNote> Read(string path)
+    public static List<MidiNote> Read(string path) => MidiImport.FromFile(path, NotesOf);
+
+    private static List<MidiNote> NotesOf(MidiFile midi)
     {
-        var midi = new MidiFile(path, false);
         int ppq = midi.DeltaTicksPerQuarterNote;
         var tempos = midi.Events.SelectMany(track => track).OfType<TempoEvent>()
             .Select(t => (t.AbsoluteTime, t.MicrosecondsPerQuarterNote)).OrderBy(t => t.AbsoluteTime).ToList();
