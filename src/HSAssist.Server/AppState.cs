@@ -46,7 +46,8 @@ public sealed class OpenJob
 }
 
 /// <summary>A saved project in the open screen's list.</summary>
-public sealed record SavedProject(string Folder, string Song, string Name, string? Source, List<string>? Instruments, DateTime Saved);
+/// <param name="Trouble">Why it does not open (null: it does).</param>
+public sealed record SavedProject(string Folder, string? Song, string Name, string? Source, List<string>? Instruments, DateTime Saved, ProjectTrouble? Trouble = null);
 
 /// <summary>The app's single-user state: models, the sample library, the open song and the running job.</summary>
 public sealed class AppState
@@ -136,9 +137,7 @@ public sealed class AppState
     public OpenJob NewProject(string sourcePath)
     {
         if (Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
-        if (!File.Exists(sourcePath)) throw new FileNotFoundException("Song not found.", sourcePath);
-        if (!SongExtensions.Contains(Path.GetExtension(sourcePath).ToLowerInvariant()))
-            throw new InvalidOperationException($"AHS opens {string.Join(", ", SongExtensions)} files.");
+        RequireSong(sourcePath);
         string hash;
         using (var stream = File.OpenRead(sourcePath)) hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
         string name = Safe(ProjectName(sourcePath));
@@ -155,16 +154,23 @@ public sealed class AppState
         return StartOpen(song, folder);
     }
 
+    /// <summary>A file AHS can take as a song, or a message that it is none.</summary>
+    internal static void RequireSong(string file)
+    {
+        if (!File.Exists(file)) throw new FileNotFoundException("Song not found.", file);
+        if (!SongExtensions.Contains(Path.GetExtension(file).ToLowerInvariant()))
+            throw new InvalidOperationException($"AHS opens {string.Join(", ", SongExtensions)} files.");
+    }
+
     /// <summary>Opens a saved project folder (its own song copy, or the original song for older projects).</summary>
     public OpenJob OpenProject(string folder)
     {
         string file = Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName);
         if (!File.Exists(file)) throw new FileNotFoundException("No project in that folder.", file);
-        var parsed = HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file));
-        ProjectFormat.RequireReadable(parsed);
-        string song = SongOf(folder, parsed)
-                      ?? throw new InvalidOperationException("The project does not say which song it belongs to.");
-        return StartOpen(song, folder);
+        var (parsed, song, trouble) = ProjectRepair.Look(folder);
+        if (trouble is not null) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" cannot be opened. {trouble.Why}");
+        ProjectFormat.RequireReadable(parsed!);
+        return StartOpen(song!, folder);
     }
 
     /// <summary>
@@ -179,28 +185,25 @@ public sealed class AppState
         return File.Exists(own) ? own : saved;
     }
 
-    /// <summary>Saved projects whose song is still there, most recently changed first.</summary>
+    /// <summary>The saved projects, most recently changed first; one that does not open says why.</summary>
     public List<SavedProject> SavedProjects() =>
         ProjectFolders()
             .Select(dir =>
             {
+                var (project, song, trouble) = ProjectRepair.Look(dir);
                 string file = Path.Combine(dir, HSAssist.Core.Refinement.RefineFile.DefaultName);
-                try { return (Folder: dir, File: file, Project: HSAssist.Core.Refinement.RefineFile.Parse(File.ReadAllText(file))); }
-                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException)
-                { return (Folder: dir, File: file, Project: (HSAssist.Core.Refinement.RefineFile?)null); }
+                // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
+                return new SavedProject(dir, song, DisplayName(dir, project?.SourcePath ?? song), project?.SourcePath,
+                    project?.InstrumentLanes?.Select(TrackNames.Of).ToList() ?? project?.Instruments?.Select(TrackNames.OfId).ToList(),
+                    File.Exists(file) ? File.GetLastWriteTimeUtc(file) : trouble?.Backup?.Made.ToUniversalTime() ?? default, trouble);
             })
-            .Select(x => (x.Folder, x.File, x.Project, Song: x.Project is null ? null : SongOf(x.Folder, x.Project)))
-            .Where(x => x.Song is { } song && File.Exists(song))
-            .OrderByDescending(x => File.GetLastWriteTimeUtc(x.File))
-            // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
-            .Select(x => new SavedProject(x.Folder, x.Song!, DisplayName(x.Folder, x.Project!.SourcePath ?? x.Song),
-                x.Project.SourcePath, x.Project.InstrumentLanes?.Select(TrackNames.Of).ToList() ?? x.Project.Instruments?.Select(TrackNames.OfId).ToList(), File.GetLastWriteTimeUtc(x.File)))
+            .OrderByDescending(p => p.Saved)
             .ToList();
 
-    /// <summary>Every folder holding a project (under projects\).</summary>
+    /// <summary>Every folder holding a project (under projects\), or what is left of one: its backups.</summary>
     public IEnumerable<string> ProjectFolders() =>
         new[] { ProjectsRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
-            .Where(d => File.Exists(Path.Combine(d, HSAssist.Core.Refinement.RefineFile.DefaultName)));
+            .Where(d => File.Exists(Path.Combine(d, HSAssist.Core.Refinement.RefineFile.DefaultName)) || Directory.Exists(Path.Combine(d, ProjectFormat.BackupsFolder)));
 
     /// <summary>
     /// A new project's name: "Artist - Title - Mapper" for a song from an osu! mapset, else the

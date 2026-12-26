@@ -95,10 +95,10 @@ public static class ProjectFolders
 
     private static void RequireProject(string folder)
     {
-        if (!File.Exists(Path.Combine(folder, RefineFile.DefaultName))) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" is not there any more.");
+        if (!Directory.Exists(folder) || !File.Exists(Path.Combine(folder, RefineFile.DefaultName)) && ProjectRepair.Look(folder).Trouble?.Backup is null) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" is not there any more.");
     }
 
-    private static void RequireFree(string folder)
+    internal static void RequireFree(string folder)
     {
         if (ProjectHold.IsHeld(folder)) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" is open in another AHS window: close it there first.");
     }

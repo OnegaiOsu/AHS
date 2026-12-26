@@ -3,11 +3,15 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using HSAssist.Server;
 
 namespace HSAssist.Desktop;
 
-/// <summary>The start screen: saved projects (most recent first; double-click or Enter opens one, a right-click also renames or deletes it) and Import a song.</summary>
+/// <summary>
+/// The start screen: saved projects (most recent first; double-click or Enter opens one, a right-click also renames or deletes it) and
+/// Import a song. A project that does not open is grey and says why; the same double-click then offers what helps.
+/// </summary>
 public sealed class OpenScreen : Border
 {
     private readonly Studio _studio;
@@ -43,14 +47,20 @@ public sealed class OpenScreen : Border
                 row.Children.Add(when);
                 var text = new StackPanel { Spacing = 1 };
                 text.Children.Add(Look.Label(p.Name, 14, FontWeight.SemiBold));
-                text.Children.Add(Look.Dim(p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : "no lanes", 11));
+                text.Children.Add(Look.Dim(p.Trouble?.Why ?? (p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : "no lanes"), 11));
                 row.Children.Add(text);
+                if (p.Trouble is { } trouble)
+                {
+                    text.Children[0].Opacity = when.Opacity = 0.45;
+                    ((TextBlock)text.Children[1]).TextTrimming = TextTrimming.CharacterEllipsis;
+                    ToolTip.SetTip(row, trouble.Why);
+                }
                 row.ContextMenu = Menu(p);
                 return row;
             }),
         };
         SavedProject? Picked() => list.SelectedItem as SavedProject;
-        void OpenSelected() { if (Picked() is { } p) _open(p.Folder); }
+        void OpenSelected() { if (Picked() is { } p) _ = Open(p); }
         list.DoubleTapped += (_, _) => OpenSelected();
         list.KeyDown += (_, e) =>
         {
@@ -65,6 +75,8 @@ public sealed class OpenScreen : Border
 
         var openButton = new Button { Content = "Open", Classes = { "primary" }, IsEnabled = projects.Count > 0 };
         openButton.Click += (_, _) => OpenSelected();
+        list.SelectionChanged += (_, _) => openButton.Content = Opens(Picked());
+        openButton.Content = Opens(Picked());
         var importButton = new Button { Content = Icons.WithLabel("plus", "Import a song…") };
         ToolTip.SetTip(importButton, "The original file is not changed");
         importButton.Click += (_, _) => _import();
@@ -114,12 +126,72 @@ public sealed class OpenScreen : Border
         {
             ItemsSource = new[]
             {
-                Item("Open", Key.Enter, () => _open(p.Folder)),
+                Item(Opens(p), Key.Enter, () => _ = Open(p)),
                 Item("Rename…", Key.F2, () => _ = Rename(p)),
                 Item("Show in folder", null, () => Shell.Reveal(p.Folder)),
                 Item("Delete…", Key.Delete, () => _ = Delete(p)),
             },
         };
+    }
+
+    /// <summary>What opening a project is called: for one that does not open, what helps.</summary>
+    private static string Opens(SavedProject? p) => p?.Trouble switch
+    {
+        { Backup: not null } => "Open its backup…",
+        { NeedsSong: true } => "Find its song…",
+        _ => "Open",
+    };
+
+    private static string When(ProjectBackup backup) => backup.Made.ToString("d MMM yyyy, HH:mm");
+
+    /// <summary>Asks for a project's song (the tests answer in its place).</summary>
+    internal Func<Window, SavedProject, Task<string?>> AskForSong { get; set; } = async (owner, p) =>
+    {
+        var files = await owner.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = $"The song of {p.Name}", FileTypeFilter = [MainWindow.SongFiles] });
+        return files.Count == 0 ? null : files[0].TryGetLocalPath();
+    };
+
+    /// <summary>Opens a project; one that does not open gets its newest backup or its song back first, if the user wants that.</summary>
+    private async Task Open(SavedProject p)
+    {
+        if (_busy) return;
+        if (p.Trouble is { Backup: not null } or { NeedsSong: true })
+        {
+            if (TopLevel.GetTopLevel(this) is not Window owner) return;
+            if (p.Trouble.Backup is { } backup)
+            {
+                if (!await Confirm.Ask(owner, $"Open the backup from {When(backup)}?", $"{p.Trouble.Why} \"{p.Name}\" goes back to how it was then: what you did after that is not in it. The files it has now are kept in its backups folder.", "Open the backup")) return;
+                if (!await Mend(p, () => ProjectRepair.Restore(p.Folder, backup))) return;
+            }
+            if (p.Trouble.NeedsSong)
+            {
+                if (await AskForSong(owner, p) is not { } song) return;
+                bool same = true;
+                if (!await Mend(p, () => same = ProjectRepair.IsItsSong(p.Folder, song))) return;
+                if (!same && !await Confirm.Ask(owner, "Use this file?", $"{Path.GetFileName(song)} is not the very file \"{p.Name}\" was made with. Another recording, or one with silence at its start, does not fit the hits: they stay where they are.", "Use it")) return;
+                if (!await Mend(p, () => ProjectRepair.UseSong(p.Folder, song))) return;
+            }
+        }
+        _open(p.Folder);
+    }
+
+    /// <summary>A step of that, off the window's thread. False: it failed, and that was said. The list shows how far it came.</summary>
+    private async Task<bool> Mend(SavedProject p, Action step)
+    {
+        _busy = true;
+        IsEnabled = false;
+        try { await Task.Run(step); return true; }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
+        {
+            _studio.Say(e.Message);
+            return false;
+        }
+        finally
+        {
+            _busy = false;
+            IsEnabled = true;
+            Build(p.Folder);
+        }
     }
 
     private async Task Rename(SavedProject p)

@@ -439,13 +439,15 @@ public sealed class MainWindow : Window
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _status.Say(e.Message); }
     }
 
+    internal static readonly FilePickerFileType SongFiles = new("Audio") { Patterns = ["*.mp3", "*.ogg", "*.wav", "*.flac", "*.m4a", "*.aac"] };
+
     private async void Import()
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Import a song",
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("Audio") { Patterns = ["*.mp3", "*.ogg", "*.wav", "*.flac", "*.m4a"] }],
+            FileTypeFilter = [SongFiles],
         });
         if (files.Count == 0 || files[0].TryGetLocalPath() is not { } path) return;
         try { ShowJob(_studio.ImportSong(path)); }
