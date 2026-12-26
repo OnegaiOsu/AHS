@@ -8,7 +8,7 @@ namespace HSAssist.Server;
 /// existed reads as 0. Opening a project older than <see cref="Current"/> first copies its JSON files to a
 /// backups folder, then runs the migrations in order (each one in <see cref="ProjectSession"/>), and a
 /// project saved by a newer HSAssist is refused rather than half-read and overwritten. A project only has the version its
-/// contents need: without what came with <see cref="Newest"/> it still opens in the versions before.
+/// contents have needed: one that never had what came with <see cref="Newest"/> still opens in the versions before.
 /// <list type="bullet">
 /// <item>1: every hit is a placed hit (the one-time upgrade of projects that still showed transcribed hits).</item>
 /// <item>2: a hit plays exactly where it is kept (before, it was pulled onto the grid as it played: <see cref="PlayedTimes"/>).</item>

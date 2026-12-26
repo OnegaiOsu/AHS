@@ -810,27 +810,23 @@ public static class MapsetApply
     /// <param name="unreadable">The folders of the backups that have no list, or one that cannot be read. While there is one, nothing old is cleaned up.</param>
     public static IReadOnlyList<(string Folder, BackupManifest Manifest)> Backups(string workFolder, out IReadOnlyList<string> unreadable)
     {
-        var strange = new List<string>();
-        unreadable = strange;
-        string root = Path.Combine(workFolder, "backups");
-        if (!Directory.Exists(root)) return [];
-        var found = new List<(string Folder, BackupManifest Manifest)>();
-        foreach (string folder in Directory.EnumerateDirectories(root).Where(d => !ExportLedger.IsLeftover(d)))
-        {
-            try
-            {
-                found.Add((folder, ReadManifest(folder)));
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { strange.Add(folder); }
-        }
-        return [.. found.OrderByDescending(b => b.Manifest.Time)];
+        var all = Lists.In(Path.Combine(workFolder, "backups"));
+        unreadable = [.. all.Where(b => b.List is null).Select(b => b.Folder)];
+        return [.. all.Where(b => b.List is not null).Select(b => (b.Folder, b.List!)).OrderByDescending(b => b.Item2.Time)];
     }
+
+    private static readonly BackupLists Lists = new(folder => { ListRead?.Invoke(folder); return ReadManifest(folder); });
+    /// <summary>A backup's list is about to be read from its file.</summary>
+    internal static event Action<string>? ListRead;
+
+    /// <summary>The file a backup's list is in.</summary>
+    internal static string ListOf(string folder) => Path.Combine(folder, "manifest.json");
 
     /// <summary>A backup's list. Files are deleted and copied by the names in it, so one with any other than a mapset's is not taken.</summary>
     private static BackupManifest ReadManifest(string folder)
     {
         BackupManifest? manifest;
-        try { manifest = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(Path.Combine(folder, "manifest.json")), Json); }
+        try { manifest = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(ListOf(folder)), Json); }
         catch (JsonException e) { throw new InvalidDataException($"Backup {Path.GetFileName(folder)} is damaged: its list can't be read.", e); }
         if (manifest is not { MapsetFolder.Length: > 0, Created: not null, Replaced: not null, Removed: not null })
             throw new InvalidDataException($"Backup {Path.GetFileName(folder)} is damaged: its list is not whole.");
@@ -841,5 +837,5 @@ public static class MapsetApply
     }
 
     private static void SaveManifest(string folder, BackupManifest manifest) =>
-        AtomicFile.WriteAllText(Path.Combine(folder, "manifest.json"), JsonSerializer.Serialize(manifest, Json));
+        AtomicFile.WriteAllText(ListOf(folder), JsonSerializer.Serialize(manifest, Json));
 }
