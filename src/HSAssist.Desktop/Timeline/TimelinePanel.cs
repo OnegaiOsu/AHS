@@ -221,21 +221,15 @@ public sealed class TimelinePanel : Grid, IDisposable
             _present = null;
             Dispatcher.UIThread.Post(OnEditingChanged);
         }
-        else SaveHeightsSoon();      // a rebuild follows every switch on a head: keep what it shows
         int number = 0;
         _view.Duration = p.Mix.DurationSeconds;
         Editing.Overlay!.Reset(p);
         AddRow("song", SongHead(), new WaveTrack(_studio, _view, Editing, () => (_studio.SongWithoutDrums ? Editing.Overlay.Row("nodrums") : null) ?? Editing.Overlay.Row(StemMap.Song), _studio.SongSilenced || _studio.SongMuted ? Look.LineStrong : Look.Original), SongHeight);
         AddStems(p);
         var groups = HSAssist.Server.TrackGroups.Load(p);
-        // A track that was deleted leaves its group (a group with none left goes, with its devices).
+        // Only shown so: a track leaves its group where it is deleted (DeleteTracks), and drawing changes nothing in the project.
         var known = new HashSet<string>(p.Instruments.Concat(_studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))), StringComparer.OrdinalIgnoreCase);
-        if (groups.Any(g => g.Members.Any(m => !known.Contains(m))))
-        {
-            // Not an edit: as a step of its own it would come back after every undo, and what is before it never would.
-            groups = HSAssist.Server.TrackGroups.Without(groups, known);
-            _studio.History.Aside(() => { HSAssist.Server.TrackGroups.Save(p, groups); return true; });
-        }
+        if (groups.Any(g => g.Members.Any(m => !known.Contains(m)))) groups = HSAssist.Server.TrackGroups.Without(groups, known);
         // A deleted track's mute, solo and arm count no more (a solo left behind would silence every other track).
         var present = new HashSet<string>(known.Concat(groups.Select(g => g.Key)), StringComparer.OrdinalIgnoreCase);
         bool tracksChanged = _present?.SetEquals(present) != true;
@@ -770,6 +764,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             {
                 if (!_studio.Stems.Remove(name)) _studio.Stems[name] = _studio.LevelOf($"stem:{name}", 1);
                 _studio.ApplyMix();
+                SaveHeightsSoon();
                 Rebuild();
             });
             // A stem's volume is kept with the project (levels "stem:name"); on or off is for now only.
@@ -795,6 +790,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             {
                 _studio.SongWithoutDrums = !_studio.SongWithoutDrums;
                 _studio.ApplyMix();
+                SaveHeightsSoon();
                 Rebuild();
             });
         // On and off as a track's number: a stem that is on silences the song, and a click then takes the stems off.
@@ -804,6 +800,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             if (_studio.SongSilenced) { _studio.Stems.Clear(); _studio.SongMuted = false; }
             else _studio.SongMuted = !_studio.SongMuted;
             _studio.ApplyMix();
+            SaveHeightsSoon();
             Rebuild();
         });
         Control second = _studio.SongSilenced
@@ -896,6 +893,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g.Id == folded.Id ? g with { Folded = false } : g)]);
             _studio.Changed();
         }
+        SaveHeightsSoon();
         Rebuild();
         Dispatcher.UIThread.Post(() => _rows.FirstOrDefault(r => string.Equals(r.Key, lane, StringComparison.OrdinalIgnoreCase) && !r.Pinned)?.Head.BringIntoView(), DispatcherPriority.Loaded);
     }
@@ -1104,9 +1102,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(Volume(group.Key, 1));
         right.Children.Add(Switches(mute, solo));
-        if (NotHeard(group.Key) is { } mark) { DockPanel.SetDock(mark, Dock.Left); line.Children.Add(mark); }
         DockPanel.SetDock(right, Dock.Right);
         line.Children.Add(right);
+        if (NotHeard(group.Key) is { } mark) { DockPanel.SetDock(mark, Dock.Left); line.Children.Add(mark); }
         line.Children.Add(name);
         head.Children.Add(line);
         // A group has no colour of its own: a neutral light grey stands for it.
@@ -1222,9 +1220,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         var first = new Panel { Height = TargetSize, Margin = new Thickness(0, 0, 0, -3), Children = { fill, top } };
         if (controls is not null) { DockPanel.SetDock(controls, Dock.Right); top.Children.Add(controls); }
         Action<IBrush?>? arrow = null;
-        if (NotHeard(key) is { } mark) { DockPanel.SetDock(mark, Dock.Left); top.Children.Add(mark); }
         if (selectable && key != MainTrack.Id) { var fold = FoldButton(key); arrow = ink => fold.Child = Icons.Get(Folded(key) ? "fold-shut" : "fold-open", 10, ink ?? Look.MutedBrush); DockPanel.SetDock(fold, Dock.Left); top.Children.Add(fold); top.Margin = new Thickness(-5, 0, 0, 0); }
         else if (selectable) fill.Margin = new Thickness(-4, 0, 0, 0);      // the fill starts a little before the name
+        if (NotHeard(key) is { } mark) { DockPanel.SetDock(mark, Dock.Left); top.Children.Add(mark); }
         top.Children.Add(name);
         var lines = new StackPanel { Margin = new Thickness(8, 1, 6, 4), Spacing = 3, VerticalAlignment = VerticalAlignment.Top, Children = { first } };
         // With its automation shown, the choosers are where the sample or instrument is named, beside the volume and pan.
@@ -1274,6 +1272,8 @@ public sealed class TimelinePanel : Grid, IDisposable
             }
         };
         return head;
+    }
+
     /// <summary>The mark of a track, group or Main with plug-ins that are not heard, and which those are (null: all are).</summary>
     private Border? NotHeard(string key)
     {
@@ -1282,8 +1282,6 @@ public sealed class TimelinePanel : Grid, IDisposable
         return why.Length == 0 ? null : new Border { Classes = { NotHeardClass }, Background = Brushes.Transparent, Margin = new Thickness(0, 0, 4, 0), Child = Icons.Get("warning", 12, Look.FlagBrush), [ToolTip.TipProperty] = string.Join("\n", why) };
     }
     internal const string NotHeardClass = "not-heard";
-
-    }
 
     /// <summary>A track's fold arrow (as Live's): folded, the row is one line high; unfolded, it gets its height back.</summary>
     private Border FoldButton(string key)
@@ -1847,6 +1845,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void ToggleAutomation(string lane)
     {
         if (!Editing.AutomationShown.Remove(lane)) Editing.AutomationShown.Add(lane);
+        SaveHeightsSoon();
         Rebuild();
     }
 

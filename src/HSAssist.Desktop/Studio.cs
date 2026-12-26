@@ -345,6 +345,7 @@ public sealed class Studio : IDisposable
     {
         Version++;
         Midi.Load();
+        if (job.Error is null && Project is { } p) Tidy(p);
         History.Reset();
         Opened?.Invoke(job);
         // One line of the bar holds one message: what there is to know goes into it together.
@@ -361,6 +362,12 @@ public sealed class Studio : IDisposable
         if (notes.Count > 0) Say(string.Join(" ", notes), info: !attention);
     }
 
+    private static void Tidy(ProjectSession p)
+    {
+        try { TrackGroups.Tidy(p); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { App.Trace($"tidying the groups: {e.Message}"); }
+    }
+
     /// <summary>The project uses plug-ins that the list of installed ones does not have: they come in once the scan has found them.</summary>
     private async Task LookFor(ProjectSession p)
     {
@@ -371,6 +378,7 @@ public sealed class Studio : IDisposable
             PluginsFound?.Invoke();
             if (!ReferenceEquals(Project, p)) return;
             Changed();
+            DevicesChanged?.Invoke();
             if (ProjectFormat.MissingPlugins(missing) is { } text) Say(text);
             else Say("This project's plug-ins were found.", info: true);
             Background(() => Engine.Prepare(p), "Getting live playback ready");
@@ -378,7 +386,6 @@ public sealed class Studio : IDisposable
     }
 
     /// <summary>What the status bar says after a song was separated on the CPU.</summary>
-            DevicesChanged?.Invoke();
     internal static string CpuNotice(OpenJob job) =>
         (job.CpuReason is { } why
             ? $"No usable NVIDIA GPU was found ({(why.Length > 110 ? why[..110] + "…" : why)}), so this song was separated on the CPU. "

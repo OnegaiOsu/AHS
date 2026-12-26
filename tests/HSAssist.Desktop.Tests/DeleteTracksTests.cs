@@ -67,17 +67,33 @@ public sealed class DeleteTracksTests
     });
 
     [Fact]
-    public void A_group_that_names_a_track_that_is_gone_is_put_right_without_a_step() => Ui.Run(() =>
+    public void A_group_that_names_a_track_that_is_gone_is_put_right_as_the_project_opens() => Ui.Run(() =>
     {
         using var desk = new Desk(midiTracks: 2);
-        desk.Studio.History.Reset();
-        TrackGroups.Save(desk.Project, [new TrackGroup("g1", "Synths", [Midi, "midi:m9"])]);
-        desk.Studio.History.Commit();
-        desk.Timeline.Rebuild();
-        Ui.Pump(600);
+        TrackGroups.Save(desk.Project, [new TrackGroup("g1", "Synths", [Midi, "midi:m9"]), new TrackGroup("g2", "Gone", ["midi:m8"])]);
+        desk.PutChain("group:g2", new HSAssist.Plugins.LaneChain([desk.Plugin("d2", "Saturn 2", S0)]));
+        desk.Reopen();
         Assert.Equal([Midi], TrackGroups.Load(desk.Project).Single().Members);
-        Step(desk, undo: true);
-        Assert.Empty(TrackGroups.Load(desk.Project));
+        Assert.Empty(Chains.Read(desk.Project).Of("group:g2").Devices);
+        Ui.Pump(600);
+        Assert.False(desk.Studio.History.CanUndo);
+    });
+
+    [Fact]
+    public void Drawing_the_timeline_changes_nothing_in_the_project() => Ui.Run(() =>
+    {
+        using var desk = new Desk(midiTracks: 2);
+        TrackGroups.Save(desk.Project, [new TrackGroup("g1", "Synths", [Midi, "midi:m9"]), new TrackGroup("g2", "Gone", ["midi:m8"])]);
+        desk.Studio.History.Reset();
+        desk.Timeline.Rebuild();                                // these groups are new to it: what is muted is saved with the view
+        Ui.Pump(1500);
+        Dictionary<string, DateTime> Files() => Directory.EnumerateFiles(desk.Folder, "*", SearchOption.AllDirectories).ToDictionary(f => f, File.GetLastWriteTimeUtc);
+        var before = Files();
+        int steps = desk.Studio.History.Steps;
+        for (int i = 0; i < 3; i++) { desk.Timeline.Rebuild(); Ui.Pump(400); }
+        Ui.Pump(1000);
+        Assert.Equal(before, Files());
+        Assert.Equal(steps, desk.Studio.History.Steps);
         Assert.False(desk.Studio.History.CanUndo);
     });
 

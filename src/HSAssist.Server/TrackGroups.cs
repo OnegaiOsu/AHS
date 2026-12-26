@@ -147,6 +147,18 @@ public static class TrackGroups
 
     public static List<string> Move(IReadOnlyList<string> order, IReadOnlyList<TrackGroup> groups, string subject, int index) => Move(order, groups, [subject], index);
 
+    /// <summary>
+    /// As a project opens, before there is anything to undo: tracks that an earlier version deleted leave their groups, and a group with none
+    /// left goes. Not in a project with a damaged file: which tracks it has is not known then.
+    /// </summary>
+    public static void Tidy(ProjectSession p)
+    {
+        if (p.Damaged is { Count: > 0 }) return;
+        var groups = Load(p);
+        var tracks = p.Instruments.Concat(MidiTracks.Read(p).Tracks.Select(t => t.Lane)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (groups.Any(g => g.Members.Any(m => !tracks.Contains(m)))) Save(p, Without(groups, tracks));
+    }
+
     /// <summary>The groups without members that are no longer tracks (a track was deleted); a group left empty goes.</summary>
     public static List<TrackGroup> Without(IEnumerable<TrackGroup> groups, IReadOnlySet<string> existing) =>
         groups.Select(g => g with { Members = [.. g.Members.Where(existing.Contains)] }).Where(g => g.Members.Count > 0).ToList();
