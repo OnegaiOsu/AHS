@@ -5,11 +5,16 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using HSAssist.Desktop.Timeline;
 
-namespace HSAssist.Desktop;
+namespace HSAssist.Desktop.AppCheck;
 
 /// <summary>An unattended check of a build: open a project, get live playback ready, report, close.</summary>
-public static class Smoke
+internal static class Smoke
 {
+    /// <summary>Lines of the log that say FAIL.</summary>
+    public static int Failures { get; private set; }
+    /// <summary>It got to its end.</summary>
+    public static bool Done { get; private set; }
+
     /// <summary>
     /// The timeline's numbers: a picture of the window, then 8 s of playback-style scrolling (the
     /// playhead moving, the page turning) and 5 s of zooming in and out, with frame and draw times.
@@ -612,7 +617,7 @@ public static class Smoke
                           plainCmp.Mean < 0.5 && quietCmp.Mean < 0.5 && quietLevel < plainLevel - 20);
                 }
             }
-            catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e.GetType().Name}: {e.Message}"); }
+            catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e}"); }
             Dispatcher.UIThread.Post(done);
         });
     }
@@ -708,15 +713,20 @@ public static class Smoke
             if (studio.State.Library.Entries.Count == 0) line("  no sample folders in Settings: closest sounds not checked");
             else Check($"closest sounds to {lane}: {closest.Count} in {proximityClock.ElapsedMilliseconds} ms, best {(closest.Count > 0 ? $"{Path.GetFileName(closest[0].Sample.Path)} ({closest[0].Distance:0.000})" : "none")}, 20th {(closest.Count > 19 ? closest[19].Distance.ToString("0.000") : "-")}",
                   closest.Count > 0);
-            // Reordering: the first lane dragged to the end, one undo step back.
-            var order = p.Instruments.ToList();
-            timeline.MoveUnits([order[0]], int.MaxValue);
-            var reordered = p.Instruments.ToList();
+            // Reordering: the first lane dragged to the end, one undo step back. A lane of a group stays among its tracks: the end is the group's.
+            var order = studio.TrackOrder();
+            string first = order.First(l => !HSAssist.Server.TrackOrder.IsMidi(l));
+            var mates = HSAssist.Server.TrackGroups.Of(HSAssist.Server.TrackGroups.Load(p), first)?.Members ?? [];
+            var expected = order.Where(l => l != first).ToList();
+            int after = expected.FindLastIndex(mates.Contains);
+            expected.Insert(after < 0 ? expected.Count : after + 1, first);
+            timeline.MoveUnits([first], int.MaxValue);
+            var reordered = studio.TrackOrder();
             string moveLabel = p.LastEdit ?? "";
-            studio.Undo();
+            if (!reordered.SequenceEqual(order)) studio.Undo();
             timeline.Rebuild();
-            Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"), undone -> {string.Join(",", p.Instruments)}",
-                  reordered[^1] == order[0] && p.Instruments.SequenceEqual(order));
+            Check($"lane order {string.Join(",", order)} -> {string.Join(",", reordered)} (\"{moveLabel}\"{(after < 0 ? "" : $", {first} is in a group")}), undone -> {string.Join(",", studio.TrackOrder())}",
+                  reordered.SequenceEqual(expected) && studio.TrackOrder().SequenceEqual(order));
             // A group: kick and snare together; its box lowers both, its mute and solo cover both, folding hides them.
             {
                 string ga = p.Instruments[0], gb = p.Instruments[^1];
@@ -883,7 +893,7 @@ public static class Smoke
             var v = HSAssist.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
             Check($"Main automation on a lane: volume 80 x 50 % = {v.Volume}, pan 0.5 + 0.75 = {v.Pan}, pitch 2 - 1 = {v.Pitch}", v is { Volume: 40, Pan: 1, Pitch: 1 });
         }
-        catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e.GetType().Name}: {e.Message}"); }
+        catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e}"); }
         studio.Changed();
         timeline.Editing.AutomationShown.Add(lane);
         timeline.Editing.AutomationShown.Add(HSAssist.Server.Playback.MainTrack.Id);
@@ -1952,17 +1962,37 @@ public static class Smoke
 
     public static void Run(Studio studio, MainWindow window, string folder, string log)
     {
-        var lines = new List<string>();
         var clock = Stopwatch.StartNew();
+        int written = 0;
         File.WriteAllText(log, "");
-        // Each line is written at once too, so a crash leaves the log up to where it happened.
-        void Line(string text) { string l = $"{clock.Elapsed.TotalSeconds,6:0.0} s  {text}"; lines.Add(l); File.AppendAllText(log, l + Environment.NewLine); }
+        // Each line is written at once, so a crash leaves the log up to where it happened.
+        void Line(string text)
+        {
+            written++;
+            if (text.Contains("FAIL")) Failures++;
+            string l = $"{clock.Elapsed.TotalSeconds,6:0.0} s  {text}";
+            File.AppendAllText(log, l + Environment.NewLine);
+        }
+        void End()
+        {
+            if (Done) return;
+            Done = true;
+            Line(Failures == 0 ? "done, nothing failed" : $"done, {Failures} failed");
+            window.Close();
+        }
+        // An error in one of the steps below (the app shows such ones and goes on) may leave the steps after it out: it ends when nothing more comes.
+        Dispatcher.UIThread.UnhandledException += (_, e) =>
+        {
+            Line($"  FAIL {e.Exception}");
+            int lines = written;
+            DispatcherTimer.RunOnce(() => { if (written == lines) End(); }, TimeSpan.FromMinutes(5));
+        };
         window.Opened += (_, _) =>
         {
             Line($"window open, {studio.State.SavedProjects().Count} saved project(s) listed");
             studio.Opened += job =>
             {
-                Line(job.Error is null ? $"project open ({job.Seconds:0.0} s): {string.Join(", ", job.Stages.Select(s => $"{s.Name} {s.Seconds:0.0} s"))}" : $"open failed: {job.Error}");
+                Line(job.Error is null ? $"project open ({job.Seconds:0.0} s): {string.Join(", ", job.Stages.Select(s => $"{s.Name} {s.Seconds:0.0} s"))}" : $"FAIL open: {job.Error}");
                 if (studio.Project is { } p)
                     Line($"{p.Lanes.Count} lanes, {p.Hits.Count} hits, placedOnly={p.Refine.PlacedOnly}, {p.Mix.DurationSeconds:0.0} s song");
                 if (studio.Project is { } pm)
@@ -1975,8 +2005,7 @@ public static class Smoke
                 // An import without stems: what it made, and that it plays the song whole.
                 if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTSTEMS") is { Length: > 0 } && studio.Project is not null)
                 {
-                    File.WriteAllLines(log, lines);
-                    window.Close();
+                    End();
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTCHECK") is { Length: > 0 } && studio.Project is { } imported)
@@ -1984,38 +2013,37 @@ public static class Smoke
                     var nodrums = imported.PlaybackAudio("nodrums");
                     var song = imported.PlaybackAudio("song");
                     Line($"  {(job.Error is null && imported.Kit.Names.Count == 0 && imported.Refine.NoStems && nodrums?.Path == song?.Path && imported.Grid.BeatTimes.Count > 100 ? "ok  " : "FAIL")} imported without stems: {imported.Kit.Names.Count} stems, {imported.Grid.BeatTimes.Count} beats, {imported.Refine.Sections?.Count ?? 0} sections, without-drums plays {Path.GetFileName(nodrums?.Path ?? "nothing")}; separation cached: {studio.State.Stems.Has(imported.Refine.AudioHash ?? "")}");
-                    File.WriteAllLines(log, lines);
-                    window.Close();
+                    End();
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_MIDICHECK") is { Length: > 0 } instrumentPath)
                 {
-                    MidiPlayCheck(studio, instrumentPath, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    MidiPlayCheck(studio, instrumentPath, Line, End);
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_WAVECHECK") is { Length: > 0 } wavePictures)
                 {
-                    WaveCheck(window, studio, Line, wavePictures, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    WaveCheck(window, studio, Line, wavePictures, End);
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_AUTOMATIONCHECK") is { Length: > 0 } automationPictures)
                 {
-                    AutomationCheck(window, studio, Line, automationPictures, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    AutomationCheck(window, studio, Line, automationPictures, End);
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_CLIPCHECK") is { Length: > 0 } clipPictures)
                 {
-                    ClipCheck(window, studio, Line, clipPictures, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    ClipCheck(window, studio, Line, clipPictures, End);
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_LAYOUTCHECK") is { Length: > 0 } pictures)
                 {
-                    LayoutCheck(window, Line, pictures, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    LayoutCheck(window, Line, pictures, End);
                     return;
                 }
                 if (Environment.GetEnvironmentVariable("HSASSIST_PLAYCHECK") is { Length: > 0 })
                 {
-                    PlayCheck(studio, window, Line, () => { File.WriteAllLines(log, lines); window.Close(); });
+                    PlayCheck(studio, window, Line, End);
                     return;
                 }
                 var started = clock.Elapsed;
@@ -2028,13 +2056,7 @@ public static class Smoke
                     timer.Stop();
                     Line(s is null ? "no engine status" : $"engine: output '{s.Output.Name}' {s.Output.Rate} Hz, plug-in latency {s.PluginLatencyMs:0.0} ms, error={s.Error ?? "none"}");
                     Line($"process: {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576} MB private, {Process.GetCurrentProcess().WorkingSet64 / 1048576} MB working set");
-                    Bench(window, studio, Line, () =>
-                    {
-                        File.WriteAllLines(log, lines);
-                        App.Trace("smoke: closing the window");
-                        window.Close();
-                        App.Trace("smoke: window closed");
-                    }, Path.ChangeExtension(log, ".png"));
+                    Bench(window, studio, Line, End, Path.ChangeExtension(log, ".png"));
                 };
                 timer.Start();
             };
@@ -2046,7 +2068,8 @@ public static class Smoke
                 studio.ImportSong(song);
                 return;
             }
-            studio.OpenProject(folder);
+            try { studio.OpenProject(folder); }
+            catch (Exception e) { Line($"FAIL open: {e.Message}"); End(); }
         };
     }
 }

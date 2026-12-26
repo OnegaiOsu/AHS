@@ -31,12 +31,12 @@ public sealed class Updater(Studio? studio)
     public static string Folder => Path.Combine(AppSettings.Folder, "updates");
 
     /// <summary>A build made for testing the updater reads its releases elsewhere (msbuild -p:UpdateTestFeed=...); a normal build has no such value.</summary>
-    private static readonly string? TestFeed = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "UpdateTestFeed")?.Value;
+    internal static readonly string? TestFeed = Assembly.GetExecutingAssembly().GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "UpdateTestFeed")?.Value;
 
     /// <summary>The models Setup put beside this copy.</summary>
-    private static string? Models() => ModelMark.Of(Path.Combine(AppContext.BaseDirectory, "models"));
+    internal static string? Models() => ModelMark.Of(Path.Combine(AppContext.BaseDirectory, "models"));
 
-    private static UpdateFeed Feed() => TestFeed is { Length: > 0 } test ? new(releases: test + "releases.json", downloads: test) : new();
+    internal static UpdateFeed Feed() => TestFeed is { Length: > 0 } test ? new(releases: test + "releases.json", downloads: test) : new();
 
     private void Set(Step state, string? error = null)
     {
@@ -146,28 +146,5 @@ public sealed class Updater(Studio? studio)
         if (!AppSettings.Load().CheckUpdates) return;
         await Task.Delay(TimeSpan.FromSeconds(3));           // the window first
         await CheckAsync(quiet: true);
-    }
-
-    /// <summary>
-    /// <c>--selftest-update &lt;log&gt; [install]</c>: no window. Looks for a newer release and writes what it found;
-    /// with <c>install</c> also downloads it, starts the installer and ends.
-    /// </summary>
-    internal static int SelfTest(string log, bool install)
-    {
-        void Line(string text) => File.AppendAllText(log, $"{DateTime.Now:HH:mm:ss.fff} {text}{Environment.NewLine}");
-        try
-        {
-            Line($"AHS {Current} (process {Environment.ProcessId}) in {AppContext.BaseDirectory}; releases from {TestFeed ?? UpdateFeed.GitHubReleases}, models {Models() ?? "none"}");
-            var found = Feed().NewerAsync(Current, Models()).GetAwaiter().GetResult();
-            Line(found is null ? "no newer release" : $"newer: {found.Version} \"{found.Title}\", {found.FileName}, {found.Size} bytes, sha256 {found.Sha256}");
-            if (found is null || !install) return 0;
-            UpdateFolder.Clean(Folder, Current, keep: found.Version);
-            new PackDownloader().InstallAsync(found.AsPack(), Folder).GetAwaiter().GetResult();
-            Line($"downloaded and checked: {found.PathIn(Folder)}");
-            Launch(found);
-            Line("installer started; closing");
-            return 0;
-        }
-        catch (Exception e) { Line($"failed: {e}"); return 1; }
     }
 }

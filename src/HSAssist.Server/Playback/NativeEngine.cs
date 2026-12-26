@@ -60,42 +60,20 @@ public sealed class NativeEngine : IDisposable
 {
     private readonly PluginService _plugins;
     /// <summary>
-    /// Held while the host's output or arrangement changes (loads, edits, plays), over calls that take a while. What is
-    /// playing is under <see cref="_transport"/>, held only for a moment and never over a call, so Stop never waits.
+    /// Held while the host's output or arrangement changes (loads, edits, plays), over calls that take a while. What is playing,
+    /// and what the host has, is <see cref="_state"/>'s to say, at any time and without waiting, so Stop never waits either.
     /// </summary>
     private readonly object _gate = new();
-    private readonly object _transport = new();
+    private readonly PlayState _state = new();
     private readonly Timer _watch;
     private volatile bool _disposed;
 
     // Under _gate:
     private ProjectSession? _project;
     private MixState? _mix;
-    /// <summary>What the host's arrangement was made of (empty: it holds none of ours).</summary>
-    private string _fingerprint = "", _loadedMix = "";
-    private int _generation;
-    /// <summary>A render has the host's playback engine: nothing plays or loads on it until it is done.</summary>
-    private volatile bool _busy;
-    private bool _released;
 
-    /// <summary>The output's rate (0: never opened).</summary>
-    private volatile int _rate;
-
-    // Under _transport:
-    private bool _playing;
-    /// <summary>The host (its generation) the song was started in. While another one runs, the song has not ended: it is still to be started there.</summary>
-    private int _playsIn;
-    /// <summary>Counts Stops (a Play still loading when one comes does not start) and every change of what plays (a status asked before it is old).</summary>
-    private int _stops, _plays;
-    private double _lastPosition;
-    private string? _now, _nowTag;
-    /// <summary>When the last sound stopped: the device is let go after a while (other programs can use it).</summary>
-    private DateTime _idleSince = DateTime.MaxValue;
-    /// <summary>The host opened the output again at another rate by itself (the driver's changed): its arrangement is gone.</summary>
-    private bool _moved;
-    private LiveState? _last;
-    /// <summary>Where the playhead stands while nothing plays, seconds.</summary>
-    private double _at;
+    /// <summary>What the host said of itself last (shown also while it does not answer).</summary>
+    private volatile LiveState? _last;
 
     public static readonly TimeSpan ReleaseAfter = TimeSpan.FromSeconds(20);
 
@@ -123,8 +101,10 @@ public sealed class NativeEngine : IDisposable
     }
 
     /// <summary>The song plays, or is about to again after a crash.</summary>
-    public bool Playing { get { lock (_transport) return _playing; } }
+    public bool Playing => _state.Playing;
     private PluginHostClient Host => _plugins.Host;
+    /// <summary>The host the output was opened in runs: what it has of ours is there.</summary>
+    private bool There => Host.Running && Host.Generation == _state.Host;
     private static readonly TimeSpan Quick = TimeSpan.FromSeconds(10), Slow = TimeSpan.FromSeconds(120);
 
     private T Call<T>(string op, object? args, TimeSpan? timeout = null) =>
@@ -136,16 +116,11 @@ public sealed class NativeEngine : IDisposable
     /// <summary>Opens the host's output (again after a host restart or a Settings change).</summary>
     private void Open()
     {
-        lock (_transport) _idleSince = DateTime.MaxValue;
+        _state.Opening();
         var s = AppSettings.Load();
         var opened = Call<LiveOpenResult>(Ops.LiveOpen, new LiveOutput(s.AudioDriver, s.AudioDevice, s.AudioLatencyMs, s.AudioBufferFrames, s.AudioSampleRate), TimeSpan.FromSeconds(30));
-        bool moved;
-        lock (_transport) { moved = _moved; _moved = false; }
-        if (moved || opened.SampleRate != _rate || _generation != Host.Generation) Forget();
-        _released = false;
-        _rate = opened.SampleRate;
-        _generation = Host.Generation;
-        KeepRate(_rate);
+        if (!_state.Opened(opened.SampleRate, Host.Generation)) _sent = null;
+        KeepRate(opened.SampleRate);
     }
 
     /// <summary>A rate plug-ins are rendered at: what playback last ran at, but not a headset's 16 kHz.</summary>
@@ -178,53 +153,30 @@ public sealed class NativeEngine : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the output has it; asked again next time */ }
     }
 
-    /// <summary>The host no longer holds our arrangement: the next load sends it whole.</summary>
-    private void Forget() { _fingerprint = _loadedMix = ""; _sent = null; }
-
-    private void Idle() { lock (_transport) _idleSince = DateTime.UtcNow; }
-
-    private void ThrowIfBusy()
+    private void ThrowIfRendering()
     {
-        if (_busy) throw new InvalidOperationException("A file is being rendered; it plays again when that is done (or stopped).");
+        if (_state.Rendering) throw new InvalidOperationException("A file is being rendered; it plays again when that is done (or stopped).");
     }
 
     public EngineStatus State()
     {
-        int plays;
-        lock (_transport) plays = _plays;
+        int changes = _state.Changes;
         LiveState? state = null;
         try { if (Host.Running) state = Call<LiveState>(Ops.LiveState, null); }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* reported below */ }
         long at = System.Diagnostics.Stopwatch.GetTimestamp();
-        string? now, tag;
-        double last;
-        LiveState? s;
-        lock (_transport)
+        if (state is not null)
         {
-            if (state is not null)
-            {
-                _last = state;
-                // Asked before a Play, Stop or preview that has happened since: it says nothing about what plays now.
-                if (plays == _plays && !_busy)
-                {
-                    if (state.SampleRate > 0 && _rate > 0 && state.SampleRate != _rate) _moved = true;
-                    else if (_playing && !state.Playing && Host.Generation == _playsIn)
-                    {
-                        // The song ended by itself.
-                        _playing = false;
-                        _now = null;
-                        _idleSince = DateTime.UtcNow;
-                    }
-                    if (_now is "sample" or "clips" && !state.Previewing) { _now = null; _nowTag = null; }
-                }
-                if (state.Playing && !_busy) _lastPosition = state.Position;
-            }
-            now = _now; tag = _nowTag; last = _lastPosition; s = _last;
+            _last = state;
+            _state.Answered(state.Playing, state.Previewing, state.Position, state.SampleRate, Host.Generation, changes);
         }
+        var s = _last;
+        var (heard, tag) = _state.Now;
+        bool rendering = _state.Rendering;
         return new EngineStatus(
-            Playing: state?.Playing == true && !_busy,
-            Position: _busy ? last : state?.Position ?? last,
-            Now: now,
+            Playing: state?.Playing == true && !rendering,
+            Position: rendering ? _state.Position : state?.Position ?? _state.Position,
+            Now: heard switch { Heard.Song => "song", Heard.Sample => "sample", _ => null },
             NowTag: tag,
             Output: new EngineOutput(s?.Output ?? "", s?.SampleRate ?? 0, s is { SampleRate: > 0 } ? s.OutputLatencyFrames * 1000.0 / s.SampleRate : 0),
             PluginLatencyMs: s is { SampleRate: > 0 } ? s.PluginLatencyFrames * 1000.0 / s.SampleRate : 0,
@@ -243,44 +195,43 @@ public sealed class NativeEngine : IDisposable
     /// threads and may come in any order. A Play goes ahead only if no Stop and no newer Play came after its ticket.
     /// </summary>
     public readonly record struct Ticket(int Stops, int Number);
-    private int _tickets;
-    public Ticket Ask() { lock (_transport) return new(_stops, ++_tickets); }
-    private bool Outdated(Ticket t) { lock (_transport) return _stops != t.Stops || _tickets != t.Number; }
+    public Ticket Ask() => _state.Ask();
 
     public void Play(ProjectSession p, double from, MixState mix) => Play(p, from, mix, Ask());
 
     public void Play(ProjectSession p, double from, MixState mix, Ticket ticket)
     {
-        int stops = ticket.Stops;
-        if (Outdated(ticket)) return;
+        if (_state.Outdated(ticket)) return;
         lock (_gate)
         {
-            if (Outdated(ticket)) return;
-            ThrowIfBusy();
+            if (_state.Outdated(ticket)) return;
+            ThrowIfRendering();
             Error = null;
             mix = Newest(p, mix);
             Use(p);
             _mix = mix;
-            _recoveries = GaveUpAfter = 0;
-            _fellLoading = false;
-            _light = false;
-            while (true)
+            _state.Afresh();
+            _state.OnlyWindows = false;
+            try
             {
-                int without = LeftOut.Count;
-                try
+                while (true)
                 {
-                    Open();
-                    // The levels first, so nothing new is ever heard at the old ones.
-                    Call(Ops.LiveMix, LiveMixOf(p, mix));
-                    // The arrangement is already in the host unless the project, its files, or what the mix
-                    // plays (mode, stems, trial sample) changed: a seek, a loop or a replay starts at once.
-                    if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
-                    break;
+                    try
+                    {
+                        Open();
+                        // The levels first, so nothing new is ever heard at the old ones.
+                        Call(Ops.LiveMix, LiveMixOf(p, mix));
+                        // The arrangement is already in the host unless the project, its files, or what the mix
+                        // plays (mode, stems, trial sample) changed: a seek, a loop or a replay starts at once.
+                        if (!_state.Has(Fingerprint(p, mix))) Load(p, mix);
+                        break;
+                    }
+                    // The user stopped a plug-in that did not get loaded: the rest is what they want to hear.
+                    catch (PluginHostCrashedException) when (!_state.Outdated(ticket) && _state.GoesWithout()) { }
                 }
-                // The user stopped a plug-in that did not get loaded: the rest is what they want to hear.
-                catch (PluginHostCrashedException) when (LeftOut.Count > without && !Outdated(ticket)) { }
+                StartHost(from, ticket.Stops);
             }
-            StartHost(from, stops);
+            finally { _state.Quiet(); }
         }
     }
 
@@ -297,16 +248,16 @@ public sealed class NativeEngine : IDisposable
 
     /// <summary>
     /// A plug-in took the host down as it was loaded, or the user did not wait for it: playback goes on without it. False: the project
-    /// does not have it there (any more).
+    /// does not have it there (any more), or it was not being loaded for playback.
     /// </summary>
     /// <param name="why">As in "Serum 2 …".</param>
     /// <param name="crashed">When the host went down by itself: it counts if playback's plug-ins were being loaded then, not an export's.</param>
     public bool LeaveOut(ProjectSession p, string lane, string device, string why, DateTime? crashed = null)
     {
-        if (crashed is { } at && !(at >= _loadFrom && at <= _loadFell + TimeSpan.FromSeconds(3))) return false;
+        if (crashed is { } at && !_state.WasLoading(at)) return false;
         if (!ReferenceEquals(p, _project) || ChainEndpoints.There(p, lane, device) is not { } d || LaneChain.IsNative(d)) return false;
         LeftOut.Add(lane, ArrangementBuilder.Live(d), why);
-        _fellLoading = false;           // the next load is another one
+        _state.LeftOne();
         return true;
     }
 
@@ -314,7 +265,8 @@ public sealed class NativeEngine : IDisposable
     public string? TryAgain(ProjectSession p, string lane, string device)
     {
         LeftOut.Forget(lane, device);
-        if (Playing) Sync(); else Prepare(p);
+        // Behind the timer's look, which may have been before that.
+        if (Playing) lock (_gate) Watch(); else Prepare(p);
         return ChainEndpoints.There(p, lane, device) is { } d ? LeftOut.Why(lane, d) : null;
     }
 
@@ -324,24 +276,9 @@ public sealed class NativeEngine : IDisposable
     /// <summary>Starts the host's transport, unless Stop was pressed since <paramref name="stops"/> was read (also while the call is under way).</summary>
     private void StartHost(double from, int stops)
     {
-        lock (_transport) if (_stops != stops) { _idleSince = DateTime.UtcNow; return; }
+        if (_state.Stops != stops) return;
         Call(Ops.LivePlay, new LivePlayArgs(from));
-        lock (_transport)
-        {
-            _plays++;
-            if (_stops == stops)
-            {
-                _playing = true;
-                _playsIn = _generation;
-                _now = "song";
-                _nowTag = null;
-                _lastPosition = from;
-                _idleSince = DateTime.MaxValue;
-                return;
-            }
-            _idleSince = DateTime.UtcNow;
-        }
-        Call(Ops.LiveStop, null);      // Stop came between: the last word is Stop's
+        if (!_state.Started(from, _state.Host, stops)) Call(Ops.LiveStop, null);      // Stop came between: the last word is Stop's
     }
 
     /// <summary>
@@ -354,17 +291,20 @@ public sealed class NativeEngine : IDisposable
         if (AppSettings.Load().Playback != "native") return;
         lock (_gate)
         {
-            if (_busy) return;
+            if (_state.Rendering) return;
             var mix = _mix ??= new MixState("layered", null, false, 0.72, 1, 0.9, [], [], [], null);
             // Something else is playing (another project closing): this one must not take over its transport.
             if (Playing && _project is not null && !ReferenceEquals(_project, p)) Stop();
             Use(p);
-            _light = false;
-            if (Host.Running && Host.Generation == _generation && _fingerprint == Fingerprint(p, mix)) return;
-            Open();
-            Call(Ops.LiveMix, LiveMixOf(p, mix));
-            Load(p, mix);
-            if (!Playing) Idle();
+            _state.OnlyWindows = false;
+            if (There && _state.Has(Fingerprint(p, mix))) return;
+            try
+            {
+                Open();
+                Call(Ops.LiveMix, LiveMixOf(p, mix));
+                Load(p, mix);
+            }
+            finally { _state.Quiet(); }
         }
     }
 
@@ -376,11 +316,11 @@ public sealed class NativeEngine : IDisposable
             if (p is not null && !ReferenceEquals(Newest(p, mix), mix)) return;
             _mix = mix;
             // Nothing of this project in the host (not started, restarted, rendering, another project): its next load brings the mix.
-            if (p is null || _busy || !ReferenceEquals(p, _project) || !Host.Running || Host.Generation != _generation) return;
+            if (p is null || _state.Rendering || !ReferenceEquals(p, _project) || !There) return;
             Call(Ops.LiveMix, LiveMixOf(p, mix));
             // The song is left out of the arrangement while a stem plays it: a change of mode or stems
             // rebuilds it also while stopped, or a bounce (or the next Play) would keep the old one.
-            if (MixKey(mix) != _loadedMix) Load(p, mix);
+            if (MixKey(mix) != _state.Mix) Load(p, mix);
         }
     }
 
@@ -391,7 +331,7 @@ public sealed class NativeEngine : IDisposable
     public void Stop()
     {
         MarkStopped();
-        if (!_busy && Host.Running) Call(Ops.LiveStop, null);
+        if (!_state.Rendering && Host.Running) Call(Ops.LiveStop, null);
     }
 
     /// <summary>
@@ -400,26 +340,15 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     public void At(ProjectSession p, double seconds)
     {
-        lock (_transport) _at = seconds;
+        _state.Playhead = seconds;
         // Not in the host yet: the arrangement that comes brings it.
-        if (_busy || Playing || !ReferenceEquals(p, _project) || !Host.Running || Host.Generation != _generation) return;
+        if (_state.Rendering || Playing || !ReferenceEquals(p, _project) || !There) return;
         try { Call(Ops.LiveAt, new LivePlayArgs(seconds)); }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException) { /* as above */ }
     }
 
     /// <summary>The part of <see cref="Stop"/> that calls nobody: from here on, no Play asked for before starts.</summary>
-    public void MarkStopped()
-    {
-        lock (_transport)
-        {
-            _stops++;
-            _plays++;
-            _playing = false;
-            _now = null;
-            _nowTag = null;
-            _idleSince = DateTime.UtcNow;
-        }
-    }
+    public void MarkStopped() => _state.Stop();
 
     /// <summary>
     /// The output as Settings has it now: opened again at once if it is open, and playback goes on where it was.
@@ -429,19 +358,18 @@ public sealed class NativeEngine : IDisposable
     {
         lock (_gate)
         {
-            if (_busy || !Host.Running || _released || _rate == 0 || Host.Generation != _generation) return;
-            int stops;
-            bool playing;
-            double from;
-            lock (_transport) { stops = _stops; playing = _playing; from = _lastPosition; }
+            if (_state.Rendering || !There || !_state.OutputOpen) return;
+            int stops = _state.Stops;
+            bool playing = Playing;
+            double from = _state.Position;
             Open();
             if (playing && _project is { } p && _mix is { } mix)
             {
                 Call(Ops.LiveMix, LiveMixOf(p, mix));
-                if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
+                if (!_state.Has(Fingerprint(p, mix))) Load(p, mix);
                 StartHost(from, stops);
             }
-            else Idle();
+            _state.Quiet();
         }
     }
 
@@ -463,22 +391,19 @@ public sealed class NativeEngine : IDisposable
     /// <summary>One sample once (a preview), through its sample box when given.</summary>
     public void Preview(string path, double startMs, double endMs, double gainDb, string tag)
     {
-        int stops;
-        lock (_transport) stops = _stops;
+        int stops = _state.Stops;
         lock (_gate)
         {
-            ThrowIfBusy();
-            Open();
-            var preview = PreviewOf(path, startMs, endMs, gainDb, _rate, over: false);
-            lock (_transport) if (_stops != stops) { _idleSince = DateTime.UtcNow; return; }
-            Call(Ops.LivePreview, preview);
-            lock (_transport)
+            ThrowIfRendering();
+            try
             {
-                _plays++;
-                _playing = false;
-                _idleSince = DateTime.UtcNow;
-                if (_stops == stops) { _now = "sample"; _nowTag = tag; }
+                Open();
+                var preview = PreviewOf(path, startMs, endMs, gainDb, _state.Rate, over: false);
+                if (_state.Stops != stops) return;
+                Call(Ops.LivePreview, preview);
+                _state.StartedSample(tag, stops);
             }
+            finally { _state.Quiet(); }
         }
     }
 
@@ -497,11 +422,13 @@ public sealed class NativeEngine : IDisposable
         }
         lock (_gate)
         {
-            ThrowIfBusy();
-            bool playing = Playing;
-            if (!playing) { Prepare(p); Open(); }
-            Call(Ops.LiveNotes, notes);
-            if (!playing) Idle();
+            ThrowIfRendering();
+            try
+            {
+                if (!Playing) { Prepare(p); Open(); }
+                Call(Ops.LiveNotes, notes);
+            }
+            finally { _state.Quiet(); }
         }
     }
 
@@ -509,8 +436,8 @@ public sealed class NativeEngine : IDisposable
     public void PreviewOver(string path, double startMs, double endMs, double gainDb)
     {
         // No engine lock: a tap must not wait for an arrangement being sent (the host answers it at once on its pipe thread).
-        int rate = _rate;
-        if (!Host.Running || rate <= 0 || _busy) return;
+        int rate = _state.Rate;
+        if (!Host.Running || rate <= 0 || _state.Rendering) return;
         Call(Ops.LivePreview, PreviewOf(path, startMs, endMs, gainDb, rate, over: true));
     }
 
@@ -524,30 +451,19 @@ public sealed class NativeEngine : IDisposable
     /// <param name="at">When it went down.</param>
     public bool AfterCrash(DateTime at)
     {
-        if (at >= _loadFrom) _awaitsWhy = false;
         // The timer's watch may be at it, or have looked just before it went down.
-        lock (_gate) { Watch(); return Playing && !_fellLoading; }
+        lock (_gate)
+        {
+            _state.Told(at);
+            Watch();
+            return Playing && !FellAgain;
+        }
     }
 
-    // Restarts after a crash: a plug-in that takes the host down every time stops playback after a few, not in a loop forever.
-    private const int MostRecoveries = 3;
-    private int _recoveries;
-    private DateTime _recoveredAt;
-    /// <summary>It went down again before it had the plug-ins back: once more would end the same way, unless one is left out (<see cref="LeaveOut"/>).</summary>
-    private volatile bool _fellLoading;
-    /// <summary>Which plug-in that was is found out in a moment, and told with <see cref="LeaveOut"/> and <see cref="AfterCrash"/>.</summary>
-    private volatile bool _awaitsWhy;
-    /// <summary>When the last load began, and when one ended with the host going down.</summary>
-    private DateTime _loadFrom, _loadFell;
-    private static readonly TimeSpan WhyTakes = TimeSpan.FromSeconds(10);
-    /// <summary>It went down as the plug-ins were loaded after a crash, and playback has not given up yet.</summary>
-    public bool FellAgain => _fellLoading && GaveUpAfter == 0;
+    /// <summary>It went down as the plug-ins were loaded after a crash, and playback has not given up yet: which one it was is told with <see cref="LeaveOut"/> and <see cref="AfterCrash"/>.</summary>
+    public bool FellAgain => _state.FellAgain;
     /// <summary>So many times in a row the host went down until playback stopped (0: it goes on, or was started again since).</summary>
-    public int GaveUpAfter { get; private set; }
-    // An arrangement that failed to load is tried again when something changed, or after a while.
-    private string? _failed;
-    private DateTime _failedAt;
-    private static readonly TimeSpan RetryAfter = TimeSpan.FromSeconds(3);
+    public int GaveUpAfter => _state.GaveUpAfter;
 
     /// <summary>
     /// While playing, or with a plug-in window open: a change to the project's files (hits, chains, automation, sample boxes,
@@ -556,73 +472,45 @@ public sealed class NativeEngine : IDisposable
     /// </summary>
     private void Watch()
     {
-        if (_disposed || _busy || !Monitor.TryEnter(_gate)) return;
-        string? trying = null;
+        if (_disposed || _state.Rendering || !Monitor.TryEnter(_gate)) return;
         try
         {
-            if (_disposed || _busy) return;
-            bool playing, moved;
-            double from;
-            int stops, playsIn;
-            DateTime idle;
-            string? now;
-            lock (_transport) { playing = _playing; playsIn = _playsIn; from = _lastPosition; stops = _stops; idle = _idleSince; now = _now; moved = _moved; }
+            if (_disposed || _state.Rendering) return;
+            // Read first: a Stop from here on wins over what is started below.
+            int stops = _state.Stops;
+            bool playing = Playing;
             if (!playing)
             {
                 RenderMissingNote();
                 // Idle for a while: let the device go; the next Play opens it again (the plug-ins stay loaded).
-                if (!_released && now is null && DateTime.UtcNow - idle > ReleaseAfter && Host.Running && AppSettings.Load().AudioDriver != "offline")
+                if (_state.OutputOpen && _state.QuietFor > ReleaseAfter && There && AppSettings.Load().AudioDriver != "offline")
                 {
-                    _released = true;
+                    _state.Released();
                     Call(Ops.LiveRelease, null);
                 }
             }
             if (_project is not { } p || _mix is not { } mix) return;
             _plugins.CloseGone(p);
             // A window that opened may have been first to start the next host, and to load it.
-            bool crashed = !Host.Running || Host.Generation != _generation || playing && Host.Generation != playsIn;
+            bool gone = !There || _state.PlaysElsewhere(Host.Generation);
             // Stopped: only what an open window shows, on an arrangement that is there already.
-            if (!playing && (crashed || moved || _fingerprint.Length == 0 || !_plugins.HasWindows(p.OutDir))) return;
-            if (crashed || moved)
+            if (!playing && (gone || _state.Held != Held.Loaded || !_plugins.HasWindows(p.OutDir))) return;
+            if (gone || _state.Held == Held.Moved)
             {
-                if (crashed && !Recovering()) return;
+                if (gone && !_state.ComesBack()) return;
+                double from = _state.Position;
                 Open();
                 Call(Ops.LiveMix, LiveMixOf(p, mix));
-                try { if (_fingerprint != Fingerprint(p, mix)) Load(p, mix); }
-                catch (PluginHostCrashedException) when (crashed) { _awaitsWhy = _fellLoading = true; throw; }
+                if (!_state.Has(Fingerprint(p, mix))) Load(p, mix);
                 StartHost(from, stops);
                 return;
             }
-            trying = Fingerprint(p, mix);
-            if (trying == _fingerprint) { _failed = null; return; }
-            if (trying == _failed && DateTime.UtcNow - _failedAt < RetryAfter) return;
-            Load(p, mix);
-            _failed = null;
+            string made = Fingerprint(p, mix);
+            if (!_state.Has(made) && !_state.JustFailed(made)) Load(p, mix);
         }
         // On a timer: whatever goes wrong here must not end the program.
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            _failed = trying;
-            _failedAt = DateTime.UtcNow;
-            if (!_disposed) Error = e.Message;
-        }
+        catch (Exception e) when (e is not OutOfMemoryException) { if (!_disposed) Error = e.Message; }
         finally { Monitor.Exit(_gate); }
-    }
-
-    /// <summary>Whether to start the crashed host again: not when it went down several times in a row, or as it loaded the plug-ins again.</summary>
-    private bool Recovering()
-    {
-        if (_fellLoading && _awaitsWhy && DateTime.UtcNow - _loadFell < WhyTakes) return false;
-        if (DateTime.UtcNow - _recoveredAt > TimeSpan.FromSeconds(60)) _recoveries = 0;
-        if (_fellLoading || _recoveries >= MostRecoveries)
-        {
-            lock (_transport) { _playing = false; _now = null; _plays++; _idleSince = DateTime.UtcNow; }
-            GaveUpAfter = _recoveries + 1;
-            return false;
-        }
-        _recoveries++;
-        _recoveredAt = DateTime.UtcNow;
-        return true;
     }
 
     private WeakReference<object>? _hitsSeen;
@@ -654,7 +542,7 @@ public sealed class NativeEngine : IDisposable
         if (_hitsSeen is null || !_hitsSeen.TryGetTarget(out var seen) || !ReferenceEquals(seen, hits)) { _hitsSeen = new(hits); _hitsVersion++; }
         text.Append("|hits").Append(_hitsVersion).Append('/').Append(hits.Count);
         text.Append("|live").Append(Volatile.Read(ref _liveVersion));
-        if (_light) text.Append("|light").AppendJoin(';', _plugins.Windows(p.OutDir).Order());
+        if (_state.OnlyWindows) text.Append("|light").AppendJoin(';', _plugins.Windows(p.OutDir).Order());
         return text.ToString();
     }
 
@@ -711,34 +599,29 @@ public sealed class NativeEngine : IDisposable
     private void Load(ProjectSession p, MixState mix)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        // Before the build: an edit during it is seen as one after it.
+        string made = Fingerprint(p, mix);
+        _state.Loading();
         try
         {
-            // Before the build: an edit during it is seen as one after it. Kept only once the host has it: a load that fails is tried again.
-            string made = Fingerprint(p, mix);
-            _fingerprint = _loadedMix = "";
-            _loadFrom = DateTime.UtcNow;
-            double at;
-            lock (_transport) at = _at;
-            if (!Playing) Call(Ops.LiveAt, new LivePlayArgs(at));
+            if (!Playing) Call(Ops.LiveAt, new LivePlayArgs(_state.Playhead));
             var live = LiveCurves(p);
-            var builder = Builder(p, mix, _rate, live is not null);
-            SendArrangement(LeftOut.Without(_light ? Light(builder.Build(), _plugins.Windows(p.OutDir)) : builder.Build()));
+            var builder = Builder(p, mix, _state.Rate, live is not null);
+            SendArrangement(LeftOut.Without(_state.OnlyWindows ? Light(builder.Build(), _plugins.Windows(p.OutDir)) : builder.Build()));
             LoadedSong = $"{mix.Mode}: {builder.SongFile ?? "none"}";
-            _fingerprint = made;
-            _loadedMix = MixKey(mix);
             _missing = (p, builder.MissingNotes);
+            _state.HasLoaded(made, MixKey(mix));
         }
-        catch (PluginHostCrashedException) { _loadFell = DateTime.UtcNow; throw; }
+        catch (Exception e)
+        {
+            _state.HasNotLoaded(made, fell: e is PluginHostCrashedException);
+            throw;
+        }
         finally { Loads++; LastLoadMs = clock.Elapsed.TotalMilliseconds; }
     }
 
     // ---- Room for an export ------------------------------------------------------------------
 
-    /// <summary>
-    /// Under _gate: an export has the memory, so the host holds only the plug-ins with an open window. The next Play, note or
-    /// window loads the others again, and so does the end of the export.
-    /// </summary>
-    private volatile bool _light;
     /// <summary>Exports under way that asked for room. Not under _gate: an export neither begins nor ends behind a load, which takes as long as it takes.</summary>
     private int _rooms;
 
@@ -777,8 +660,7 @@ public sealed class NativeEngine : IDisposable
         public Room(NativeEngine engine, ProjectSession project, Func<bool> open, CancellationToken cancel)
         {
             (_engine, _project, _open, _cancel) = (engine, project, open, cancel);
-            int generation = Volatile.Read(ref engine._generation);
-            _held = engine.Host.Running && engine.Host.Generation == generation ? generation : 0;
+            _held = engine.There ? engine._state.Host : 0;
             engine._plugins.Rendering += Clear;
         }
 
@@ -798,20 +680,20 @@ public sealed class NativeEngine : IDisposable
 
     private void Unload(ProjectSession p, bool atOnce, CancellationToken cancel)
     {
-        bool Quiet() { lock (_transport) return !_playing && _now is null && (atOnce || DateTime.UtcNow - _idleSince > ReleaseAfter); }
+        bool Quiet() => atOnce ? _state.Now.What == Heard.Nothing : _state.QuietFor > ReleaseAfter;
         if (!Quiet()) return;
         while (!Monitor.TryEnter(_gate, 100)) if (cancel.IsCancellationRequested) return;
         try
         {
             // Another project's, or a host that holds nothing of ours: not this export's to change.
-            if (_light || _disposed || _busy || !Quiet() || !ReferenceEquals(p, _project) || _mix is not { } mix || !Host.Running || Host.Generation != _generation) return;
+            if (_state.OnlyWindows || _disposed || _state.Rendering || !Quiet() || !ReferenceEquals(p, _project) || _mix is not { } mix || !There) return;
             try
             {
-                _light = true;
+                _state.OnlyWindows = true;
                 Load(p, mix);
                 // The output goes with them, as after a while of quiet: the host tidies its memory then.
                 if (!Quiet()) return;
-                _released = true;
+                _state.Released();
                 Call(Ops.LiveRelease, null);
             }
             // The export goes on without the room; what is missing is loaded at its end.
@@ -824,7 +706,7 @@ public sealed class NativeEngine : IDisposable
     {
         // The host they were in was ended with a plug-in the export waited for, and the user did not: they come back too.
         bool Ended() => held > 0 && held == Host.Generation && Host.EndedByUser;
-        if (Interlocked.Decrement(ref _rooms) > 0 || !_light && !Ended()) return;
+        if (Interlocked.Decrement(ref _rooms) > 0 || !_state.OnlyWindows && !Ended()) return;
         Restoring = Task.Run(() =>
         {
             try
@@ -835,9 +717,9 @@ public sealed class NativeEngine : IDisposable
                     if (_rooms > 0 || _disposed || !ReferenceEquals(p, _project) || !open()) return;
                     if (!Ended())
                     {
-                        if (!_light) return;
+                        if (!_state.OnlyWindows) return;
                         // A host that went down by itself is started by the next Play.
-                        if (!Host.Running || Host.Generation != _generation) { _light = false; return; }
+                        if (!There) { _state.OnlyWindows = false; return; }
                     }
                     Prepare(p);
                 }
@@ -961,13 +843,13 @@ public sealed class NativeEngine : IDisposable
         LiveArrangement? own = null;
         lock (_gate)
         {
-            ThrowIfBusy();
+            ThrowIfRendering();
             // Stopped, with playback's engine in the host: render on it at its own rate (its plug-ins are
             // not loaded a second time); the next Play opens the output again. Playing: a separate engine.
-            if (!Playing && Host.Running && _rate > 0 && Host.Generation == _generation)
+            if (!Playing && There)
             {
-                own = Builder(p, mix, _rate, cancel: cancel).Build();
-                _busy = true;
+                own = Builder(p, mix, _state.Rate, cancel: cancel).Build();
+                _state.Render();
             }
         }
         if (own is null)
@@ -981,11 +863,9 @@ public sealed class NativeEngine : IDisposable
         {
             lock (_gate)
             {
-                // Done or not, the render's arrangement is in the host and the output is let go: the next Play sends and opens ours.
-                Forget();
-                _released = true;
-                Idle();
-                _busy = false;
+                // The next Play sends ours whole, and opens the output.
+                _sent = null;
+                _state.Rendered();
             }
         }
 

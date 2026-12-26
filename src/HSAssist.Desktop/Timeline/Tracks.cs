@@ -560,7 +560,6 @@ public sealed class Playhead(TimelineView view, Func<double> time, Func<bool> pl
 {
     protected override Action<SKCanvas, float, float>? Paint()
     {
-        FrameStats.Frame();
         float x = (float)view.X(time());
         bool moving = playing();
         return (c, w, h) =>

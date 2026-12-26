@@ -53,6 +53,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="HSAssist.Tests" />
     <InternalsVisibleTo Include="HSAssist.Desktop.Tests" />
+    <InternalsVisibleTo Include="HSAssist.AppCheck" />
   </ItemGroup>
 
 </Project>
