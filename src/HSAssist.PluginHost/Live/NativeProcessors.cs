@@ -1,11 +1,12 @@
 using System.Text.Json;
+using HSAssist.Core.Effects;
 
 namespace HSAssist.PluginHost.Live;
 
 /// <summary>
-/// The built-in devices (Utility, Limiter) for live playback, streaming in place on a lane's buffers.
-/// They match the export's (HSAssist.Osu.Effects): the same settings JSON and the same arithmetic;
-/// the limiter looks ahead by delaying the sound, so it reports that delay as its latency.
+/// The built-in devices for live playback, streaming in place on a lane's buffers. The effects are the export's own code
+/// (<see cref="BuiltInEffect"/>). Utility and Limiter match the export's (HSAssist.Osu.Effects): the same settings JSON and the
+/// same arithmetic; the limiter looks ahead by delaying the sound, so it reports that delay as its latency.
 /// </summary>
 internal abstract class NativeProcessor
 {
@@ -17,6 +18,9 @@ internal abstract class NativeProcessor
 
     /// <summary>Forgets the sound inside it (the transport jumped): what was in a look-ahead must not play at the new place.</summary>
     public virtual void Reset() { }
+
+    /// <summary>Other settings while it sounds; a parameter that is <paramref name="automated"/> keeps its value. False: it cannot, and is made anew with them.</summary>
+    public virtual bool Take(string state, IReadOnlySet<uint>? automated) => false;
 
     /// <summary>
     /// An automated parameter (0..1 over the range of HSAssist.Osu NativeDevices.Parameters:
@@ -32,7 +36,7 @@ internal abstract class NativeProcessor
     {
         "native:utility" => new UtilityProcessor(Parse(state, new UtilitySettings())),
         "native:limiter" => new LimiterProcessor(Parse(state, new LimiterSettings()), rate),
-        _ => null,
+        _ => BuiltInEffect.Of(path) is { } effect ? new EffectProcessor(effect.Create(state, rate)) : null,
     };
 
     private static T Parse<T>(string state, T fallback)
@@ -44,6 +48,20 @@ internal abstract class NativeProcessor
 
     internal sealed record UtilitySettings(double GainDb = 0, double Width = 1, bool Mono = false, bool InvertLeft = false, bool InvertRight = false);
     internal sealed record LimiterSettings(double CeilingDb = -0.3, double ReleaseMs = 60, double LookaheadMs = 1.5);
+}
+
+/// <summary>One of the built-in effects (EQ, reverb ...). It rings on when the transport jumps or stops, as a plug-in does.</summary>
+internal sealed class EffectProcessor(StreamEffect effect) : NativeProcessor
+{
+    public override int Latency => effect.Latency;
+    public override void Process(float[] l, float[] r, int n) => effect.Process(l.AsSpan(0, n), r.AsSpan(0, n));
+    public override void Set(uint id, double normalized) => effect.Set(id, normalized);
+
+    public override bool Take(string state, IReadOnlySet<uint>? automated)
+    {
+        effect.Take(state, automated);
+        return true;
+    }
 }
 
 internal sealed class UtilityProcessor(NativeProcessor.UtilitySettings s) : NativeProcessor
