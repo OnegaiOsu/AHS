@@ -155,8 +155,8 @@ public sealed class LargeSettingsTests : IDisposable
         chains.Save(ChainsPath);
         long made = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.True(made < 8L << 20, $"{made >> 20} MB");
-        // Twice: the file has a track's effects once more, as those that are installed or missing.
-        Assert.InRange(new FileInfo(ChainsPath).Length, Size / 3 * 8L, Size / 3 * 8L + 10_000);
+        // Once: a track's effects are not in the file a second time, as those that are installed or missing.
+        Assert.InRange(new FileInfo(ChainsPath).Length, Size / 3 * 4L, Size / 3 * 4L + 10_000);
     }
 
     /// <summary>An export renders in hosts of its own; each finds the settings by their name.</summary>

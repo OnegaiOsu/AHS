@@ -26,6 +26,7 @@ public sealed class LeftOutPluginsTests
     {
         var b = desk.Seen<Button>().Single(b => b.Content as string == button);
         Ui.Until(() => b.Bounds.Width > 0, "its place");
+        ToolTip.SetServiceEnabled(b, false);        // without a screen a tip lies in the same window, over the button
         desk.Click(b, b.Bounds.Width / 2, b.Bounds.Height / 2);
     }
 
