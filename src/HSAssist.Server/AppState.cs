@@ -1,3 +1,4 @@
+using HSAssist.Core.IO;
 using System.Diagnostics;
 using HSAssist.Core;
 using HSAssist.Core.Inference;
@@ -68,6 +69,17 @@ public sealed class AppState
         Packs = File.Exists(manifest) ? PackManifest.Load(manifest) : new PackManifest(1, []);
         Library = new SampleLibrary(libraryRoots);
         Stems = new StemCache(Path.Combine(OutputRoot, "stems"));
+        (long At, string[] Folders) known = (long.MinValue / 2, []);
+        PathRule.UserFolders = () =>
+        {
+            var now = known;
+            // osu!'s settings and the registry are read for it, and a project can have a thousand paths.
+            if (Environment.TickCount64 - now.At < 2000) return now.Folders;
+            var settings = AppSettings.Load();
+            string[] folders = [ProjectsRoot, .. settings.SampleFolders, .. new[] { settings.OsuSongsFolder, HSAssist.Osu.OsuInstall.SongsFolder() }.OfType<string>()];
+            known = (Environment.TickCount64, folders);
+            return folders;
+        };
     }
 
     public AppPaths Paths { get; }
@@ -180,8 +192,8 @@ public sealed class AppState
     public static string? SongOf(string folder, HSAssist.Core.Refinement.RefineFile project)
     {
         if (project.SongPath is not { } saved) return null;
-        if (File.Exists(saved)) return saved;
-        string own = Path.Combine(folder, Path.GetFileName(saved.Replace('/', '\\')));
+        if (PathRule.Allows(saved, folder) && File.Exists(saved)) return saved;
+        string own = Path.Combine(folder, PathRule.NameOf(saved));
         return File.Exists(own) ? own : saved;
     }
 
@@ -247,6 +259,7 @@ public sealed class AppState
     {
         string folder = Path.GetFileName(Path.GetFullPath(projectFolder).TrimEnd('\\', '/'));
         if (songPath is null) return folder;
+        songPath = PathRule.Look(songPath, projectFolder);
         string? mapset = HSAssist.Osu.OsuTimingSource.MapsetName(songPath);
         string own = mapset ?? FileProjectName(songPath);
         var match = System.Text.RegularExpressions.Regex.Match(folder, @"^(.*?)( \(\d+\))?$");
@@ -354,7 +367,7 @@ public sealed class AppState
     public IReadOnlyList<string> MapsetFolders()
     {
         if (Session is not { } p) return [];
-        string? song = Path.GetDirectoryName(Path.GetFullPath(p.Refine.SourcePath ?? p.AudioPath)), export = OsuEndpoints.SettingsOf(p).MapsetFolder;
+        string? song = Path.GetDirectoryName(Path.GetFullPath(p.SourcePath ?? p.AudioPath)), export = OsuEndpoints.SettingsOf(p).MapsetFolder;
         bool Holds(string? folder)
         {
             try { return folder is not null && Directory.Exists(folder) && Directory.EnumerateFiles(folder, "*.osu").Any(); }
@@ -373,11 +386,11 @@ public sealed class AppState
         // Folders inside the library are already listed in its own order: only folders outside it
         // (the song's own, and those of samples picked from elsewhere) are added, so an auto-picked
         // library sample never pulls its folder to the top of the list or lists it twice.
-        var assigned = Session.Refine.LaneSamples.Values.SelectMany(files => files)
+        var assigned = Session.Refine.LaneSamples.Values.SelectMany(files => files).Where(f => PathRule.Allows(f, Session.OutDir))
             .Select(f => Path.GetDirectoryName(Path.GetFullPath(f))!);
         // The song's original folder (osu! hitsounds sit next to the song), never the project folder
         // itself, which holds the stems.
-        string songFolder = Path.GetDirectoryName(Path.GetFullPath(Session.Refine.SourcePath ?? Session.AudioPath))!;
+        string songFolder = Path.GetDirectoryName(Path.GetFullPath(Session.SourcePath ?? Session.AudioPath))!;
         string projectFolder = Path.GetFullPath(Session.OutDir);
         var mapsets = MapsetFolders();
         return assigned.Prepend(songFolder)

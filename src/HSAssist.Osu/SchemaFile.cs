@@ -51,8 +51,9 @@ internal static class SchemaFile
         var data = JsonSerializer.Deserialize<Dictionary<string, List<Source>>>(File.ReadAllText(path), Json)
                    ?? throw new InvalidDataException($"Empty sample schema: {path}");
         var schema = new SampleSchema();
+        string folder = System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!;
         foreach ((string key, var sources) in data.Where(entry => MapsetName.IsPlain(entry.Key) && (keep is null || keep.Contains(IndexOf(entry.Key)))))
-            schema[key] = sources.Select(s => new SampleGeneratingArgs(s.Path) { Volume = s.Amplitude }).ToList();
+            schema[key] = sources.Select(s => new SampleGeneratingArgs(s.Path == StandardExport.SkinHitnormal ? s.Path : PathRule.Look(s.Path, folder)) { Volume = s.Amplitude }).ToList();
         return schema;
     }
 }

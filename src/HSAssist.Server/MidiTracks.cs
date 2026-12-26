@@ -38,10 +38,10 @@ public static class MidiTracks
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
 
     /// <summary>A frozen track's audio: its instrument, devices and automation rendered over the song, before its fader, its group and Main.</summary>
-    public static string FrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", $"{trackId}.v2.wav");
+    public static string FrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", HSAssist.Core.IO.PathRule.NameOf($"{trackId}.v2.wav"));
 
     /// <summary>The audio of a track frozen by an older version: through Main as well. Still played when there is no newer one.</summary>
-    public static string OldFrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", $"{trackId}.wav");
+    public static string OldFrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", HSAssist.Core.IO.PathRule.NameOf($"{trackId}.wav"));
 
     /// <summary>Once a track is frozen anew: its older audio goes, and that of tracks that are no longer there (each is the song's length).</summary>
     internal static void DropFrozen(ProjectSession p, string frozen, IReadOnlyList<MidiTrack> tracks)

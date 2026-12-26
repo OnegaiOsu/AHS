@@ -4,7 +4,7 @@ namespace HSAssist.Osu;
 /// Which names a project's own lists (a backup's, the samples') may give to files: files are written, copied and deleted by them, so a
 /// name with a folder in it, or of another kind of file, is never followed.
 /// </summary>
-internal static class MapsetName
+public static class MapsetName
 {
     /// <summary>What an export writes into a mapset, and what a backup of one holds.</summary>
     private static readonly string[] Kinds = [".osu", ".wav", ".ogg", ".mp3"];

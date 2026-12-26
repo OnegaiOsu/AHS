@@ -124,10 +124,10 @@ public static class ProjectFormat
     /// The sample files a project refers to that are not on this computer. It still opens (those lanes are silent); this is the line to
     /// tell the user, null when they are all there.
     /// </summary>
-    public static string? MissingSamples(RefineFile refine)
+    public static string? MissingSamples(string projectFolder, RefineFile refine)
     {
         var samples = refine.LaneSamples.Values.SelectMany(v => v).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var missingSamples = samples.Where(s => !File.Exists(s)).ToList();
+        var missingSamples = samples.Where(s => !(HSAssist.Core.IO.PathRule.Allows(s, projectFolder) && File.Exists(s))).ToList();
         return missingSamples.Count == 0 ? null
             : missingSamples.Count == 1 ? $"A sample is missing: {missingSamples[0]}. Its lane is silent until you pick another."
             : $"{missingSamples.Count} of {samples.Count} samples are missing (first: {missingSamples[0]}). Their lanes are silent until you pick others.";

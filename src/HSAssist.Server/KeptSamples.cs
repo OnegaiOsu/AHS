@@ -31,7 +31,8 @@ public static class KeptSamples
         try
         {
             if (File.Exists(RecordPath(project)) && JsonSerializer.Deserialize<Record>(File.ReadAllText(RecordPath(project)), Json) is { Files: not null, Project: not null } read)
-                return read with { Files = new(read.Files, StringComparer.OrdinalIgnoreCase) };
+                // The copies are plain names in the project's own folder.
+                return read with { Files = new(read.Files.Where(f => PathRule.Allows(f.Key, project) && f.Value is { Copy: not null, Written: not null } kept && kept.Written.Values.Append(kept.Copy).All(n => n == PathRule.NameOf(n))), StringComparer.OrdinalIgnoreCase) };
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { /* as if there were none: the files are copied again */ }
         return new(project, new(StringComparer.OrdinalIgnoreCase));
@@ -92,12 +93,13 @@ public static class KeptSamples
 
     /// <summary>
     /// A sample picked for a lane: a mapset file that now holds what an export wrote there is copied as it sounds now, so
-    /// that it is not taken for the sample that was there before.
+    /// that it is not taken for the sample that was there before. One from where a project's own paths do not lead
+    /// (<see cref="PathRule"/>) is copied too: it would be missing the next time.
     /// </summary>
     internal static string Picked(string project, string file)
     {
         if (string.IsNullOrWhiteSpace(file) || !File.Exists(file)) return file;
-        return Known(project, Read(project), Path.GetFullPath(file)) is null ? file : Copy(project, Path.GetFullPath(file)) ?? file;
+        return PathRule.Allows(file, project) && Known(project, Read(project), Path.GetFullPath(file)) is null ? file : Copy(project, Path.GetFullPath(file)) ?? file;
     }
 
     /// <summary>
@@ -134,11 +136,11 @@ public static class KeptSamples
     {
         var record = Read(project);
         if (record.Files.Count == 0) return;
-        string from = Path.GetFullPath(Path.Combine(record.Project, Folder));
+        string from = Path.Combine(PathRule.Full(record.Project, project), Folder);
         bool moved = !string.Equals(from, Path.GetFullPath(Path.Combine(project, Folder)), StringComparison.OrdinalIgnoreCase);
         Replace(refine, file =>
         {
-            if (string.IsNullOrWhiteSpace(file)) return file;
+            if (!PathRule.Allows(file, project)) return file;
             string full = Path.GetFullPath(file), here = CopyPath(project, Path.GetFileName(file));
             if (moved && string.Equals(Path.GetDirectoryName(full), from, StringComparison.OrdinalIgnoreCase) && File.Exists(here)) return here;
             return Known(project, record, full) ?? file;

@@ -28,7 +28,7 @@ public sealed class ProjectCopiesTests
             var refine = RefineFile.Load(refinePath);
             int before = refine.FormatVersion;
             string? backup = ProjectFormat.Prepare(folder, refine);
-            string? note = ProjectFormat.MissingSamples(refine);
+            string? note = ProjectFormat.MissingSamples(folder, refine);
             const int rate = 4000;
             var silence = new AudioBuffer(rate, [new float[rate * 1200], new float[rate * 1200]]);
             var grid = new BeatGrid(Enumerable.Range(0, 2401).Select(i => i * 0.5).ToList(), 4, [new TempoSegment(0, 1200, 0.5, true, 0)], 1200);

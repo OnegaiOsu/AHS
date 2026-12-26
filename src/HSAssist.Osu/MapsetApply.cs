@@ -469,9 +469,9 @@ public static class MapsetApply
     {
         string shared = Path.Combine(workFolder, SchemaName), own = PerMapset.PathOf(workFolder, mapset, SchemaName);
         string? last = LastWritten(workFolder);
-        bool isShared = last is null ? !File.Exists(own) : ExportLedger.SameFolder(last, mapset);
+        bool isShared = last is null ? !File.Exists(own) : ExportLedger.SameFolder(last, mapset, workFolder);
         if (!isShared && File.Exists(own)) return own;
-        return File.Exists(shared) && (isShared || Backups(workFolder).Any(b => ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset))) ? shared : null;
+        return File.Exists(shared) && (isShared || Backups(workFolder).Any(b => ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset, workFolder))) ? shared : null;
     }
 
     private static (string Mapset, DateTime Time, string? Base)? _base;
@@ -756,7 +756,7 @@ public static class MapsetApply
         string stagedSchema = Path.Combine(plan.StagingFolder, SchemaName);
         if (File.Exists(stagedSchema))
         {
-            if (before is not null && !ExportLedger.SameFolder(before, mapset)) PerMapset.PutAside(workFolder, before, SchemaName);
+            if (before is not null && !ExportLedger.SameFolder(before, mapset, workFolder)) PerMapset.PutAside(workFolder, before, SchemaName);
             AtomicFile.Write(Path.Combine(workFolder, SchemaName), temp => File.Copy(stagedSchema, temp));
             PerMapset.TakenBack(workFolder, mapset, SchemaName);
         }
@@ -837,7 +837,7 @@ public static class MapsetApply
         var manifest = ReadManifest(backupFolder);
         if (manifest.Restored) throw new InvalidOperationException("This backup is already restored.");
         // All of it or nothing: what it needs is looked at before the first file changes.
-        if (!Directory.Exists(manifest.MapsetFolder)) throw new DirectoryNotFoundException($"The mapset folder is missing: {manifest.MapsetFolder}");
+        if (!PathRule.Allows(manifest.MapsetFolder, backupFolder) || !Directory.Exists(manifest.MapsetFolder)) throw new DirectoryNotFoundException($"The mapset folder is missing: {manifest.MapsetFolder}");
         if (manifest.Replaced.Concat(manifest.Removed).FirstOrDefault(n => !File.Exists(Path.Combine(backupFolder, "files", n))) is { } gone)
             throw new FileNotFoundException($"The backup lacks {gone}. Nothing was restored.");
         progress?.Begin(ExportStage.Restoring, manifest.Created.Count + manifest.Replaced.Count + manifest.Removed.Count);

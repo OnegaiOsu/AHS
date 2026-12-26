@@ -61,7 +61,7 @@ public static class ProjectFolders
             string New(string text)
             {
                 // As Windows reads it: the same place can be written with either kind of slash.
-                if (!Path.IsPathFullyQualified(text)) return text;
+                if (!Path.IsPathFullyQualified(text) || !PathRule.Allows(text, from)) return text;
                 string full = Path.GetFullPath(text);
                 if (!full.StartsWith(inside, StringComparison.OrdinalIgnoreCase)) return text;
                 any = true;

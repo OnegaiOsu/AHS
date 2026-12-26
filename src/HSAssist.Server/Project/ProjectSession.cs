@@ -63,6 +63,8 @@ public sealed partial class ProjectSession
     public string Hash { get; }
 
     public string AudioPath { get; }
+    /// <summary>Where the song was imported from, if AHS looks there (<see cref="HSAssist.Core.IO.PathRule"/>).</summary>
+    public string? SourcePath => HSAssist.Core.IO.PathRule.Allows(Refine.SourcePath, OutDir) ? Refine.SourcePath : null;
     /// <summary>What the project refers to that this computer does not have (samples, plug-ins), for the message after opening.</summary>
     public IReadOnlyList<string> OpenNotes { get; private set; } = [];
     /// <summary>The files it was opened without, as they were damaged (<see cref="ProjectFormat.About"/>).</summary>
@@ -108,7 +110,7 @@ public sealed partial class ProjectSession
         var refine = existed ? RefineFile.Load(refinePath) : new RefineFile { FormatVersion = ProjectFormat.Current };
         if (existed) ProjectFormat.Prepare(outDir, refine);
         if (existed) KeptSamples.Mend(outDir, refine);        // before looking for what is missing
-        string? missing = existed ? ProjectFormat.MissingSamples(refine) : null;
+        string? missing = existed ? ProjectFormat.MissingSamples(outDir, refine) : null;
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
         progress.Report(new PipelineProgress("Read the stems", 0));

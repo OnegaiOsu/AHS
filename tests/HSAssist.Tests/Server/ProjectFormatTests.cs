@@ -116,10 +116,10 @@ public sealed class ProjectFormatTests : IDisposable
         string sample = Path.Combine(_folder, "there.wav");
         File.WriteAllBytes(sample, [0]);
         var refine = new RefineFile { LaneSamples = new() { ["kick"] = [sample, @"Z:\gone\kick.wav"], ["snare"] = [@"Z:\gone\snare.wav"] } };
-        Assert.Contains("2 of 3 samples are missing", ProjectFormat.MissingSamples(refine));
+        Assert.Contains("2 of 3 samples are missing", ProjectFormat.MissingSamples(_folder, refine));
         refine.LaneSamples.Remove("kick");
-        Assert.Equal(@"A sample is missing: Z:\gone\snare.wav. Its lane is silent until you pick another.", ProjectFormat.MissingSamples(refine));
-        Assert.Null(ProjectFormat.MissingSamples(new RefineFile()));
+        Assert.Equal(@"A sample is missing: Z:\gone\snare.wav. Its lane is silent until you pick another.", ProjectFormat.MissingSamples(_folder, refine));
+        Assert.Null(ProjectFormat.MissingSamples(_folder, new RefineFile()));
         HSAssist.Plugins.ChainDevice Gone(string id, string name = "Pro-L 2") => new(id, $@"Z:\gone\{id}.vst3", id, name, "FabFilter", "");
         Assert.Equal("Not installed: Pro-L 2. Its devices are skipped.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b")]));
         Assert.Equal("Not installed: Pro-L 2, Pro-Q 3. Their devices are skipped.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b", "Pro-Q 3")]));
