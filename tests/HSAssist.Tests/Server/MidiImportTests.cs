@@ -70,4 +70,35 @@ public sealed class MidiImportTests : IDisposable
         var piano = MidiImport.Place(file, file.Parts[1].Notes, grid, at, byBeats: true, firstTick: 480);
         Assert.Equal(0, piano[0].Time, 6);
     }
+
+    [Fact]
+    public void A_file_with_55_tracks_keeps_them_apart()
+    {
+        var file = MidiImport.Read(MidiFiles.Tracks55(Path.Combine(_folder, "55.mid")));
+        Assert.Equal(Enumerable.Range(1, 55).Select(i => $"Layer {i}"), file.Parts.Select(x => x.Name));
+        Assert.All(file.Parts, x => Assert.Equal(2, x.Notes.Count));
+        // The channels only count here, so the 10th, 26th, 42nd are no drums.
+        Assert.Equal([10, 26, 42], file.Parts.Where(x => x.Channel == 10).Select(x => x.Track));
+        Assert.DoesNotContain(file.Parts, x => x.Drums);
+    }
+
+    [Fact]
+    public void An_old_file_with_a_single_track_comes_apart_by_channel()
+    {
+        var file = MidiImport.Read(MidiFiles.Write(Path.Combine(_folder, "old.mid"), 0, ("The song's name", [(1, 0, [60, 64]), (2, 33, [40]), (5, null, [70]), (10, null, [36, 38])])));
+        Assert.Equal([(1, "Acoustic Grand", false), (2, "Electric Bass(finger)", false), (5, "Channel 5", false), (10, "Drums", true)],
+            file.Parts.Select(x => (x.Channel, x.Name, x.Drums)), Alike);
+        Assert.All(file.Parts, x => Assert.Equal(1, x.Track));
+    }
+
+    [Fact]
+    public void A_general_midi_file_has_its_drums_on_channel_10_also_on_several_tracks()
+    {
+        var file = MidiImport.Read(MidiFiles.Write(Path.Combine(_folder, "gm.mid"), 1, (null, []), ("Lead", [(1, 80, [60])]), ("Kick", [(10, null, [36, 36])]), ("Hat", [(10, null, [42])]), (null, [(3, 48, [50])])));
+        Assert.Equal([(2, "Lead", false), (3, "Kick", true), (4, "Hat", true), (5, "String Ensemble 1", false)], file.Parts.Select(x => (x.Track, x.Name, x.Drums)), Alike);
+    }
+
+    /// <summary>Instrument names as the library spells them, but for case.</summary>
+    private static bool Alike((int Number, string Name, bool Drums) a, (int Number, string Name, bool Drums) b) =>
+        (a.Number, a.Drums) == (b.Number, b.Drums) && string.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
 }

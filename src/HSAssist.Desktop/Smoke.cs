@@ -298,7 +298,7 @@ public static class Smoke
             string file = Path.Combine(Path.GetTempPath(), "hsassist-import-check.mid");
             NAudio.Midi.MidiFile.Export(file, events);
             int tracksNow = midi.Tracks.Count, hitsNow = p.Hits.Count;
-            var r = midi.Import(track.Id, file, barStart + 0.1, new HSAssist.Server.MidiImportOptions());
+            var (r, _) = midi.Import(track.Id, file, barStart + 0.1, new HSAssist.Server.MidiImportOptions());
             int kickHits = p.Hits.Count(h => h.Instrument == "kick" && Math.Abs(h.OutputTime - barStart) < 0.01);
             Check($"multi-channel .mid: {r.Tracks} tracks ({midi.Tracks.Count - tracksNow} new), {r.Notes} notes, {r.Hits} drum hits (a kick on bar {barStart:0.00} s: {kickHits}), no lane for {string.Join(", ", r.UnmatchedDrums)}",
                   r.Tracks == 2 && midi.Tracks.Count == tracksNow + 1 && r.Notes == 3 && r.Hits >= 2 && kickHits == 1);      // a hit within 35 ms of one already there replaces it

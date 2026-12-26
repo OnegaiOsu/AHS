@@ -22,6 +22,7 @@
     <Using Include="Xunit" />
     <Compile Include="..\HSAssist.Tests\SoundFiles.cs" Link="SoundFiles.cs" />
     <Compile Include="..\HSAssist.Tests\OwnFolder.cs" Link="OwnFolder.cs" />
+    <Compile Include="..\HSAssist.Tests\MidiFiles.cs" Link="MidiFiles.cs" />
   </ItemGroup>
 
   <ItemGroup>

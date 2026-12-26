@@ -1,15 +1,17 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using HSAssist.Server;
 
 namespace HSAssist.Desktop.Midi;
 
-/// <summary>How a .mid comes in: split by channel, the drum channel as hits, and how it lines up with the song.</summary>
+/// <summary>How a .mid comes in: which of its tracks, which of them hold drums, and how it lines up with the song.</summary>
 public static class MidiImportDialog
 {
-    /// <summary>Asks for a .mid and how it comes in, and puts it on <paramref name="track"/> (null: a new MIDI track) at <paramref name="at"/>.</summary>
+    /// <summary>Asks for a .mid and how it comes in, and puts it on <paramref name="track"/> (null: new MIDI tracks) at <paramref name="at"/>.</summary>
     public static async Task Run(Window owner, Studio studio, string? track, double at, Timeline.TimelinePanel? timeline)
     {
         if (studio.Project is not { } p) return;
@@ -18,74 +20,135 @@ public static class MidiImportDialog
         MidiFileParts parts;
         try { parts = MidiImport.Read(path); }
         catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException) { studio.Say($"Could not read it as a MIDI file: {e.Message}"); return; }
-        if (await Ask(owner, Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase)) is not { } options) return;
-        Put(studio, track, path, at, options, timeline);
+        if (parts.Parts.Count == 0) { studio.Say("The MIDI file has no notes."); return; }
+        MidiImportOptions? options = null;
+        await Ask(Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase), o => options = o).Scaled(owner).ShowDialog(owner);
+        if (options is not null) Put(studio, track, path, at, options, timeline);
     }
 
-    /// <summary>The import itself: one undo step, with the new track when it needed one.</summary>
+    /// <summary>The import itself: one undo step, with the new tracks when it needed some.</summary>
     internal static void Put(Studio studio, string? track, string path, double at, MidiImportOptions options, Timeline.TimelinePanel? timeline)
     {
         try
         {
             studio.History.Join(() =>
             {
-                string onto = track ?? studio.Midi.Add().Id;
-                var r = studio.Midi.Import(onto, path, Math.Max(0, at), options);
-                if (track is null && timeline is not null) timeline.Editing.SelectedLane = MidiStore.LaneOf(onto);
-                studio.Say($"Imported {Path.GetFileName(path)}: {r.Notes} notes on {r.Tracks} track{(r.Tracks == 1 ? "" : "s")}{(r.Hits > 0 ? $", {r.Hits} drum hits on your lanes" : "")}{(r.UnmatchedDrums.Count > 0 ? $" (no lane for drum notes {string.Join(", ", r.UnmatchedDrums)})" : "")}.", info: true);
+                var (r, onto) = studio.Midi.Import(track, path, Math.Max(0, at), options);
+                if (track is null && onto is not null && timeline is not null) timeline.Editing.SelectedLane = MidiStore.LaneOf(onto);
+                string done = string.Join(" and ", new[]
+                {
+                    r.Tracks > 0 ? $"{r.Notes} notes on {r.Tracks} track{(r.Tracks == 1 ? "" : "s")}" : null,
+                    r.Hits > 0 || r.Tracks == 0 ? $"{r.Hits} drum hits on your Sample lanes" : null,
+                }.OfType<string>());
+                studio.Say($"Imported {Path.GetFileName(path)}: {done}{(r.UnmatchedDrums.Count > 0 ? $" (no lane for drum notes {string.Join(", ", r.UnmatchedDrums)})" : "")}.", info: true);
             });
             timeline?.Rebuild();
         }
         catch (InvalidOperationException e) { studio.Say(e.Message); }
     }
 
-    public static async Task<MidiImportOptions?> Ask(Window owner, string file, MidiFileParts parts, IReadOnlySet<string> laneTypes)
+    /// <summary>The window that asks; <paramref name="import"/> gets the answer when it is not cancelled.</summary>
+    internal static Window Ask(string file, MidiFileParts parts, IReadOnlySet<string> laneTypes, Action<MidiImportOptions> import)
     {
-        MidiImportOptions? answer = null;
         var dialog = new Window
         {
             Title = $"Import {file}", SizeToContent = SizeToContent.WidthAndHeight, CanResize = false, Background = Look.SurfaceBrush,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
         };
-        var melodic = parts.Parts.Where(x => !x.Drums).ToList();
-        var drums = parts.Parts.FirstOrDefault(x => x.Drums);
-        var listing = string.Join("\n", parts.Parts.Select(x => $"Ch {x.Channel}  {x.Name}  ({x.Notes.Count} notes)"));
-        var split = new RadioButton { GroupName = "tracks", Content = $"One track per channel ({melodic.Count})", IsChecked = melodic.Count > 1, IsEnabled = melodic.Count > 1 };
-        var together = new RadioButton { GroupName = "tracks", Content = "All on one track", IsChecked = melodic.Count <= 1 };
-        int lanesFound = drums is null ? 0 : drums.Notes.Select(n => MidiImport.DrumType(n.Pitch)).Where(t => t is not null).Distinct().Count(t => laneTypes.Contains(t!) || t == "clap" && laneTypes.Contains("snare"));
-        var drumHits = new CheckBox
+        var ok = new Button { Content = "Import", Classes = { "primary" } };
+        var cancel = new Button { Content = "Cancel" };
+        var split = new RadioButton { GroupName = "tracks" };
+        var together = new RadioButton { GroupName = "tracks", Content = "All on one MIDI track" };
+        var matched = Look.Dim("", 11);
+        var all = new CheckBox { MinHeight = 0 };
+
+        // A line for each track of the file (for each channel of it, where it has several).
+        var ticks = new List<(CheckBox In, CheckBox Drums)>();
+        var rows = new StackPanel { Spacing = 0 };
+        var columns = new ColumnDefinitions("*,60,80,70");
+        const double line = 26;
+        var tight = new Thickness(0, -3);       // a tick box takes 32
+        bool scrolls = parts.Parts.Count > 11;
+        static void Put(Grid row, int column, Control what) { Grid.SetColumn(what, column); what.VerticalAlignment = VerticalAlignment.Center; row.Children.Add(what); }
+        foreach (var part in parts.Parts)
         {
-            Content = drums is null ? "No drum channel" : $"Drums (ch 10) onto drum lanes ({lanesFound} matched)",
-            IsChecked = drums is not null, IsEnabled = drums is not null,
+            var name = new CheckBox { Content = new TextBlock { Text = part.Name, TextTrimming = TextTrimming.CharacterEllipsis }, IsChecked = true, Margin = tight, MinHeight = 0 };
+            var drums = new CheckBox { IsChecked = part.Drums, Margin = tight, MinHeight = 0 };
+            ToolTip.SetTip(name, part.Name);
+            ToolTip.SetTip(drums, "Its notes are drums (36 a kick, 38 a snare, 42 a closed hat, …): they become hits on your Sample lanes, not a MIDI track");
+            var row = new Grid { ColumnDefinitions = new ColumnDefinitions(columns.ToString()), Height = line };
+            Put(row, 0, name);
+            Put(row, 1, Look.Dim($"Ch {part.Channel}", 12));
+            Put(row, 2, Look.Dim($"{part.Notes.Count} note{(part.Notes.Count == 1 ? "" : "s")}", 12));
+            Put(row, 3, drums);
+            rows.Children.Add(row);
+            ticks.Add((name, drums));
+        }
+
+        IReadOnlySet<int> Chosen(Func<(CheckBox In, CheckBox Drums), bool> which) => ticks.Index().Where(t => t.Item.In.IsChecked == true && which(t.Item)).Select(t => t.Index).ToHashSet();
+        bool busy = false, first = true;
+        void Show()
+        {
+            if (busy) return;
+            busy = true;
+            foreach (var (one, drums) in ticks) drums.IsEnabled = one.IsChecked == true;
+            var (chosen, onLanes) = (Chosen(_ => true), Chosen(t => t.Drums.IsChecked == true));
+            int clips = chosen.Count - onLanes.Count;
+            all.Content = $"{(ticks.Count == chosen.Count ? "All" : $"{chosen.Count} of")} {ticks.Count} track{(ticks.Count == 1 ? "" : "s")}";
+            all.IsChecked = chosen.Count == ticks.Count ? true : chosen.Count == 0 ? false : null;
+            split.Content = clips == 1 ? "One MIDI track" : $"A MIDI track each ({clips})";
+            split.IsEnabled = together.IsEnabled = clips > 1;
+            if (first) split.IsChecked = true;
+            first = false;
+            // The kinds of drums in them, and those that have a lane.
+            var kinds = onLanes.SelectMany(i => parts.Parts[i].Notes).Select(n => MidiImport.DrumType(n.Pitch)).OfType<string>().ToHashSet();
+            int found = kinds.Count(t => laneTypes.Contains(t) || t == "clap" && laneTypes.Contains("snare"));
+            matched.IsVisible = onLanes.Count > 0;
+            matched.Text = $"Drums become hits on your Sample lanes. {(kinds.Count == 0 ? "No drum has a lane here" : $"{found} of {kinds.Count} kind{(kinds.Count == 1 ? "" : "s")} of drums {(found == 1 ? "has" : "have")} a lane")}.";
+            ok.IsEnabled = chosen.Count > 0;
+            busy = false;
+        }
+        foreach (var (one, drums) in ticks) { one.IsCheckedChanged += (_, _) => Show(); drums.IsCheckedChanged += (_, _) => Show(); }
+        all.Click += (_, _) =>
+        {
+            bool on = ticks.Any(t => t.In.IsChecked != true);
+            busy = true;
+            foreach (var (one, _) in ticks) one.IsChecked = on;
+            busy = false;
+            Show();
         };
+
+        var head = new Grid { ColumnDefinitions = new ColumnDefinitions(columns.ToString()), Margin = new Thickness(0, 0, scrolls ? 16 : 0, 0) };
+        Put(head, 0, all);
+        Put(head, 3, Look.Dim("Drums", 12));
+        // A long list scrolls by itself: the rest of the window stays in sight.
+        var list = new ScrollViewer { Content = rows, MaxHeight = 11.5 * line, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = scrolls ? ScrollBarVisibility.Visible : ScrollBarVisibility.Disabled, AllowAutoHide = false };
+
         var beats = new RadioButton { GroupName = "time", Content = "Beats on the song's grid", IsChecked = true };
         var seconds = new RadioButton { GroupName = "time", Content = "The file's tempo" };
         var barOne = new RadioButton { GroupName = "start", Content = "Bar 1 at the start point's bar", IsChecked = true };
         var firstNote = new RadioButton { GroupName = "start", Content = "First note at the start point" };
-        var ok = new Button { Content = "Import", Classes = { "primary" } };
-        var cancel = new Button { Content = "Cancel" };
         ok.Click += (_, _) =>
         {
-            answer = new MidiImportOptions(split.IsChecked == true, drumHits.IsChecked == true, beats.IsChecked == true, firstNote.IsChecked == true);
+            import(new MidiImportOptions(split.IsChecked == true, Chosen(_ => true), Chosen(t => t.Drums.IsChecked == true), beats.IsChecked == true, firstNote.IsChecked == true));
             dialog.Close();
         };
         cancel.Click += (_, _) => dialog.Close();
         DialogKeys.Attach(dialog, enter: ok);
+        Show();
         dialog.Content = new StackPanel
         {
-            Margin = new Thickness(18), Spacing = 8, MinWidth = 420,
+            Margin = new Thickness(18), Spacing = 8, Width = 500,
             Children =
             {
                 Look.Label(file, 14),
-                Look.Dim(listing, 12),
-                Look.Label("Tracks", 13), split, together, drumHits,
+                head, list, matched, split, together,
                 Look.Label("Time", 13), beats, seconds,
                 Look.Label("Start", 13), barOne, firstNote,
                 Look.Dim("Nudge later: Alt+Left/Right (5 ms), Ctrl+U quantises", 11),
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };
-        await dialog.Scaled(owner).ShowDialog(owner);
-        return answer;
+        return dialog;
     }
 }

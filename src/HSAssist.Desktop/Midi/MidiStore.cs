@@ -137,19 +137,19 @@ public sealed class MidiStore(Studio studio)
     public void Mute(string id) { Tracks = Tracks.Select(t => t.Id == id ? t with { Muted = !t.Muted } : t).ToList(); Write(); }
 
     /// <summary>
-    /// A .mid by channel (one undo step, clips and drum hits): see
-    /// <see cref="MidiImport.Import"/>. Returns what was done.
+    /// A .mid by track and channel (one undo step, clips and drum hits), on new MIDI tracks when <paramref name="track"/> is null: see
+    /// <see cref="MidiImport.Import"/>. Returns what was done, and the track its first clip is on.
     /// </summary>
-    public MidiImportResult Import(string track, string path, double at, MidiImportOptions options)
+    public (MidiImportResult Result, string? Track) Import(string? track, string path, double at, MidiImportOptions options)
     {
         if (studio.Project is not { } p) throw new InvalidOperationException("No project is open.");
         Checkpoint();
         var (tracks, result, first) = MidiImport.Import(p, [.. Tracks], track, path, at, options);
         Tracks = tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList();
         Write();
-        if (first is not null) Selected = (track, first);
+        if (first is { } clip) Selected = clip;
         if (result.Hits > 0) studio.Changed();
-        return result;
+        return (result, first?.Track);
     }
 
     /// <summary>A .mid as a new clip at <paramref name="at"/> (an undo step).</summary>
