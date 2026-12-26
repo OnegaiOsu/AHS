@@ -31,6 +31,7 @@ public sealed class BuiltInEffect
     public static IReadOnlyList<BuiltInEffect> All { get; } =
     [
         new("native:eq", "EQ", "low cut, low, mid, high", Equalizer.Controls, (kind, rate, x) => new Equalizer(kind, rate, x)),
+        new("native:transient", "Transient shaper", "attack, sustain", TransientShaper.Controls, (kind, rate, x) => new TransientShaper(kind, rate, x)),
         new("native:saturator", "Saturator", "drive, soft or hard", Saturator.Controls, (kind, rate, x) => new Saturator(kind, rate, x)),
         new("native:filter", "Filter", "low, band or high pass", PassFilter.Controls, (kind, rate, x) => new PassFilter(kind, rate, x)),
         new("native:reverb", "Short reverb", "size, decay, damping", Reverb.Controls, (kind, rate, x) => new Reverb(kind, rate, x), widens: true, Reverb.Rings),
