@@ -111,6 +111,8 @@ public sealed class SettingsKeeper
                     if (told.At > _taken) Volatile.Write(ref _taken, told.At);
                 }
             }
+            // chains.json with very large ones went through memory several times over.
+            if (now.Any(t => StateStore.IsKept(t.State!))) GC.Collect(2, GCCollectionMode.Forced, blocking: false);
             if (failing && written) { failing = false; Failed?.Invoke(null); }
         }
     }

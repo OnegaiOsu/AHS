@@ -60,6 +60,9 @@ public sealed record WindowsCrash(string Module, string Path, uint Code, ulong O
 /// <param name="Stuck">It was ended because a plug-in did not come back from a call.</param>
 public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, string Errors, WindowsCrash? Windows, HostSnapshot? Record, PluginStuck? Stuck = null)
 {
+    /// <summary>It asked for more memory than this, which is all it may have, bytes (0: it did not).</summary>
+    public long MemoryLimit { get; init; }
+
     /// <summary>A plug-in whose window closed, or that was removed, so short before counts among the likely ones.</summary>
     private static readonly TimeSpan Shortly = TimeSpan.FromSeconds(10);
 
@@ -140,6 +143,9 @@ public sealed record HostCrash(DateTime At, int? ExitCode, string? NoAnswer, str
     {
         string what = NoAnswer is not null ? "stopped responding and was ended" : "crashed";
         int count = Likely.Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        if (MemoryLimit > 0)
+            return FormattableString.Invariant($"The plug-ins used all the memory AHS lets them have ({MemoryLimit / (double)(1L << 30):0.#} GB) and were ended.")
+                + (count is > 0 and <= MostNamed ? $" Most likely it was {Names(Likely, nameOf)}." : "");
         if (Sure) return $"{Names(Likely, nameOf, "and")} {what}.";
         if (count is > 0 and <= MostNamed) return $"A plug-in {what}, most likely {Names(Likely, nameOf)}.";
         if (count > 0) return $"A plug-in {what}: one of the {count} that were loaded.";

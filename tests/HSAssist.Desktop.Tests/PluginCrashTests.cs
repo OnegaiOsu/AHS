@@ -161,6 +161,23 @@ public sealed class PluginCrashTests
     });
 
     [Fact]
+    public void One_that_goes_down_as_it_is_loaded_again_is_not_loaded_a_third_time() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        desk.AddEffect("snare", "Heavy");
+        desk.Studio.Play(0);
+        Ui.Until(() => desk.Studio.Status?.Playing == true, "playback");
+        _ = desk.Studio.Plugins.Host.CallAsync(Ops.DebugCrash, null, TimeSpan.FromSeconds(10)).ContinueWith(t => t.Exception);
+        Ui.Until(() => desk.Said.Any(s => s.Contains("so playback stopped")), "the end of it", 30);
+        string said = desk.Said.Last(s => s.Contains("so playback stopped"));
+        Assert.Contains("Heavy (Snare)", said);
+        Assert.EndsWith("That was 2 times in a row, so playback stopped: turn a plug-in off, then press Play.", said);
+        Ui.Pump(1500);
+        Assert.Equal(2, desk.Studio.Plugins.Host.Generation);
+        Assert.False(desk.Studio.Status?.Playing);
+    });
+
+    [Fact]
     public void Closing_and_changing_the_project_is_no_crash() => Ui.Run(() =>
     {
         var desk = Playing();

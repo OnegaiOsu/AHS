@@ -8,7 +8,7 @@ using NAudio.Vst3;
 namespace HSAssist.PluginHost;
 
 /// <summary>
-/// HSAssist.PluginHost --pipe NAME --parent PID [--record FILE]. Connects to the app's pipe and answers its
+/// HSAssist.PluginHost --pipe NAME --parent PID [--record FILE] [--states FOLDER]. Connects to the app's pipe and answers its
 /// requests one at a time. Plug-ins are created and called on this process's UI thread (STA, with
 /// a message loop), as VST3 editors and controllers expect; the pipe is read on another thread.
 /// The host quits when the app does.
@@ -27,6 +27,7 @@ internal static class Program
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         Application.ThreadException += (_, e) => Console.Error.WriteLine($"UI thread: {e.Exception}");
 
+        if (Arg(args, "--states") is { } states) StateStore.Folder = states;
         if (Arg(args, "--record") is { } record) Trail.Keep(record);
         Trail.LookAtFiles(null);
 

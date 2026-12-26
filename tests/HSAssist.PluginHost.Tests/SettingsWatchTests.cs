@@ -1,4 +1,5 @@
 using System.Text;
+using HSAssist.Plugins;
 using HSAssist.PluginHost.Live;
 
 namespace HSAssist.PluginHost.Tests;
@@ -12,6 +13,8 @@ public sealed class SettingsWatchTests
         public byte[] Values = [10, 20, 30, 40];
         /// <summary>What it does to its settings each time it is asked for them.</summary>
         public Action? OnRead;
+        /// <summary>Its settings in place of the numbers.</summary>
+        public Func<string>? Large;
         public int Reads, TakesMs, SettlesIn;
         public bool Hands = true;
         /// <summary>What it keeps in its controller's half, if anything.</summary>
@@ -31,7 +34,7 @@ public sealed class SettingsWatchTests
             Reads++;
             Now += TakesMs;
             OnRead?.Invoke();
-            return Bundle(Hands ? Values : [], Controller);
+            return Large?.Invoke() ?? Bundle(Hands ? Values : [], Controller);
         }
         public void Touched(bool on) => Heard += on ? '+' : '-';
         public void Tell(string state, bool byApp) { Told.Add((state, byApp)); Heard += '!'; }
@@ -89,6 +92,25 @@ public sealed class SettingsWatchTests
         Assert.Equal(State(10, 23, 30, 40), _plugin.Told[^1].State);
         Assert.Equal(2, _plugin.Told.Count);
         Assert.Equal("+!-+!-", _plugin.Heard);
+    }
+
+    [Fact]
+    public void Very_large_settings_are_asked_for_once_and_told_once()
+    {
+        // The read before it, then one for the click; told by the plug-in's own word that nothing was turned.
+        string one = StateStore.Keep(new byte[StateStore.Large]), other = StateStore.Keep([.. new byte[StateStore.Large], 1]);
+        string now = one;
+        _plugin.Large = () => now;
+        _watch = new(_plugin, one);
+        Wait(1000);
+        Click(() => now = other);
+        Wait(3000);
+        Assert.Equal(2, _plugin.Reads);
+        Assert.Equal([(other, false)], _plugin.Told);
+        Click();
+        Wait(3000);
+        Assert.Equal(3, _plugin.Reads);
+        Assert.Single(_plugin.Told);
     }
 
     [Fact]

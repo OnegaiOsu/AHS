@@ -260,6 +260,7 @@ public sealed class NativeEngine : IDisposable
             _project = p;
             _mix = mix;
             _recoveries = GaveUpAfter = 0;
+            _fellLoading = false;
             _light = false;
             Open();
             // The levels first, so nothing new is ever heard at the old ones.
@@ -483,6 +484,8 @@ public sealed class NativeEngine : IDisposable
     private const int MostRecoveries = 3;
     private int _recoveries;
     private DateTime _recoveredAt;
+    /// <summary>It went down again before it had the plug-ins back: once more would end the same way.</summary>
+    private bool _fellLoading;
     /// <summary>So many times in a row the host went down until playback stopped (0: it goes on, or was started again since).</summary>
     public int GaveUpAfter { get; private set; }
     // An arrangement that failed to load is tried again when something changed, or after a while.
@@ -528,7 +531,8 @@ public sealed class NativeEngine : IDisposable
                 if (crashed && !Recovering()) return;
                 Open();
                 Call(Ops.LiveMix, LiveMixOf(p, mix));
-                if (_fingerprint != Fingerprint(p, mix)) Load(p, mix);
+                try { if (_fingerprint != Fingerprint(p, mix)) Load(p, mix); }
+                catch (PluginHostCrashedException) when (crashed) { _fellLoading = true; throw; }
                 StartHost(from, stops);
                 return;
             }
@@ -548,11 +552,11 @@ public sealed class NativeEngine : IDisposable
         finally { Monitor.Exit(_gate); }
     }
 
-    /// <summary>Whether to start the crashed host again: not when it went down several times in a row.</summary>
+    /// <summary>Whether to start the crashed host again: not when it went down several times in a row, or as it loaded the plug-ins again.</summary>
     private bool Recovering()
     {
-        if (DateTime.UtcNow - _recoveredAt > TimeSpan.FromSeconds(20)) _recoveries = 0;
-        if (_recoveries >= MostRecoveries)
+        if (DateTime.UtcNow - _recoveredAt > TimeSpan.FromSeconds(60)) _recoveries = 0;
+        if (_fellLoading || _recoveries >= MostRecoveries)
         {
             lock (_transport) { _playing = false; _now = null; _plays++; _idleSince = DateTime.UtcNow; }
             GaveUpAfter = _recoveries + 1;
