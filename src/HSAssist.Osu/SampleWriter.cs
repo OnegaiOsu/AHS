@@ -61,6 +61,7 @@ internal static class SampleWriter
         if (valid.Count == 0)
             return (null, warnings);
 
+        if (!MapsetName.IsPlain(key)) throw new InvalidDataException($"\"{key}\" is not a name for a sample file.");
         // A file of the same name in another format would shadow or confuse the new one.
         foreach (string extension in OsuFormats)
             File.Delete(Path.Combine(folder, key + extension));

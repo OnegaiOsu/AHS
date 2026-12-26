@@ -18,9 +18,9 @@ internal sealed class ExportLedger
 
     public static ExportLedger Of(string workFolder, string mapset)
     {
-        var backups = MapsetApply.Backups(workFolder, out bool readable);
-        var ledger = new ExportLedger { Readable = readable };
-        if (!readable) return ledger;
+        var backups = MapsetApply.Backups(workFolder, out var unreadable);
+        var ledger = new ExportLedger { Readable = unreadable.Count == 0 };
+        if (!ledger.Readable) return ledger;
         foreach (var (_, m) in backups.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset)).OrderBy(b => b.Manifest.Time))
         {
             if (m.Restored)
@@ -70,8 +70,8 @@ internal sealed class ExportLedger
     public static (int Count, long Bytes) Prune(string workFolder, string mapset, IReadOnlyCollection<string> inUse)
     {
         DeleteLeftovers(workFolder);
-        var all = MapsetApply.Backups(workFolder, out bool readable);
-        if (!readable) return (0, 0);
+        var all = MapsetApply.Backups(workFolder, out var unreadable);
+        if (unreadable.Count > 0) return (0, 0);
         var mine = all.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset)).OrderBy(b => b.Manifest.Time).ToList();
         if (mine.Count <= 3) return (0, 0);
         var stays = new Copies();

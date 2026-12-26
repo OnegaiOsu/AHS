@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using HSAssist.Core.Audio;
+using HSAssist.Core.IO;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.BeatmapHelper.BeatDivisors;
 using Mapping_Tools.Core.HitsoundStuff;
@@ -673,6 +674,7 @@ public static class MapsetApply
         foreach (var file in plan.Files.Where(f => f.Source is not null && !File.Exists(f.Source)))
             throw new FileNotFoundException("A staged file is missing; run the dry run again.", file.Source);
         if (plan.Files.Count == 0) throw new InvalidOperationException("Nothing to write.");
+        if (plan.Files.FirstOrDefault(f => !MapsetName.IsOurs(f.Name)) is { } strange) throw new InvalidDataException($"\"{strange.Name}\" is not a name for a file of a mapset. Nothing was written.");
         if (MapsChanged(plan)) throw new InvalidOperationException("The map was changed since the dry run: run it again.");
         // The old samples as they are now: one that was changed or came into use since the dry run stays.
         var ledger = ExportLedger.Of(plan.Options.WorkFolder, mapset);
@@ -680,10 +682,36 @@ public static class MapsetApply
         plan = plan with { Files = [.. plan.Files.Where(f => f.Kind != "old sample" || old.Contains(f.Name))] };
 
         string backup = NewBackupFolder(plan.Options.WorkFolder);
+        BackupManifest manifest;
+        try { manifest = BackUp(plan, mapset, backup, ledger); }
+        catch
+        {
+            // Nothing in the mapset has changed yet, and a backup without its list would only be in the way.
+            try { if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the export window tells of it */ }
+            throw;
+        }
+
+        foreach (var file in plan.Files)
+        {
+            string target = Path.Combine(mapset, file.Name);
+            if (file.Action == "remove") File.Delete(target);
+            else File.Copy(file.Source!, target, overwrite: true);
+        }
+        SaveManifest(backup, manifest with { Complete = true });
+
+        string stagedSchema = Path.Combine(plan.StagingFolder, "sample-schema.json");
+        if (File.Exists(stagedSchema))
+            AtomicFile.Write(Path.Combine(plan.Options.WorkFolder, "sample-schema.json"), temp => File.Copy(stagedSchema, temp));
+        return new WriteResult(backup, manifest.Created.Count, manifest.Replaced.Count, manifest.Removed.Count);
+    }
+
+    /// <summary>Copies what a write is about to change into the backup's folder and saves the backup's list there.</summary>
+    private static BackupManifest BackUp(ApplyPlan plan, string mapset, string backup, ExportLedger ledger)
+    {
         string saved = Path.Combine(backup, "files");
         Directory.CreateDirectory(saved);
         var manifest = new BackupManifest(mapset, DateTime.Now, [], [], [], Complete: false, Restored: false, Ours: []);
-
         foreach (var file in plan.Files)
         {
             string target = Path.Combine(mapset, file.Name);
@@ -707,19 +735,7 @@ public static class MapsetApply
         ledger.Made.RemoveWhere(n => !manifest.Created.Contains(n) && !File.Exists(Path.Combine(mapset, n)));
         manifest = manifest with { Known = ledger.Known, Made = [.. ledger.Made.Order(StringComparer.OrdinalIgnoreCase)] };
         SaveManifest(backup, manifest);
-
-        foreach (var file in plan.Files)
-        {
-            string target = Path.Combine(mapset, file.Name);
-            if (file.Action == "remove") File.Delete(target);
-            else File.Copy(file.Source!, target, overwrite: true);
-        }
-        SaveManifest(backup, manifest with { Complete = true });
-
-        string stagedSchema = Path.Combine(plan.StagingFolder, "sample-schema.json");
-        if (File.Exists(stagedSchema))
-            File.Copy(stagedSchema, Path.Combine(plan.Options.WorkFolder, "sample-schema.json"), overwrite: true);
-        return new WriteResult(backup, manifest.Created.Count, manifest.Replaced.Count, manifest.Removed.Count);
+        return manifest;
     }
 
     /// <summary>
@@ -760,6 +776,10 @@ public static class MapsetApply
     {
         var manifest = ReadManifest(backupFolder);
         if (manifest.Restored) throw new InvalidOperationException("This backup has already been restored.");
+        // All of it or nothing: what it needs is looked at before the first file changes.
+        if (!Directory.Exists(manifest.MapsetFolder)) throw new DirectoryNotFoundException($"The mapset folder is not there any more: {manifest.MapsetFolder}");
+        if (manifest.Replaced.Concat(manifest.Removed).FirstOrDefault(n => !File.Exists(Path.Combine(backupFolder, "files", n))) is { } gone)
+            throw new FileNotFoundException($"The backup has no copy of {gone} any more. Nothing was restored.");
         foreach (string name in manifest.Created)
             File.Delete(Path.Combine(manifest.MapsetFolder, name));
         foreach (string name in manifest.Replaced.Concat(manifest.Removed))
@@ -773,10 +793,11 @@ public static class MapsetApply
     public static IReadOnlyList<(string Folder, BackupManifest Manifest)> Backups(string workFolder) => Backups(workFolder, out _);
 
     /// <param name="workFolder">The project's osu folder.</param>
-    /// <param name="readable">False when a backup has no list, or one that cannot be read.</param>
-    internal static IReadOnlyList<(string Folder, BackupManifest Manifest)> Backups(string workFolder, out bool readable)
+    /// <param name="unreadable">The folders of the backups that have no list, or one that cannot be read. While there is one, nothing old is cleaned up.</param>
+    public static IReadOnlyList<(string Folder, BackupManifest Manifest)> Backups(string workFolder, out IReadOnlyList<string> unreadable)
     {
-        readable = true;
+        var strange = new List<string>();
+        unreadable = strange;
         string root = Path.Combine(workFolder, "backups");
         if (!Directory.Exists(root)) return [];
         var found = new List<(string Folder, BackupManifest Manifest)>();
@@ -784,19 +805,27 @@ public static class MapsetApply
         {
             try
             {
-                var manifest = ReadManifest(folder);
-                if (manifest is { MapsetFolder.Length: > 0, Created: not null, Replaced: not null, Removed: not null }) { found.Add((folder, manifest)); continue; }
+                found.Add((folder, ReadManifest(folder)));
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { }
-            readable = false;
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidDataException) { strange.Add(folder); }
         }
         return [.. found.OrderByDescending(b => b.Manifest.Time)];
     }
 
-    private static BackupManifest ReadManifest(string folder) =>
-        JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(Path.Combine(folder, "manifest.json")), Json)
-        ?? throw new InvalidDataException($"Empty backup manifest in {folder}");
+    /// <summary>A backup's list. Files are deleted and copied by the names in it, so one with any other than a mapset's is not taken.</summary>
+    private static BackupManifest ReadManifest(string folder)
+    {
+        BackupManifest? manifest;
+        try { manifest = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(Path.Combine(folder, "manifest.json")), Json); }
+        catch (JsonException e) { throw new InvalidDataException($"The list of the backup {Path.GetFileName(folder)} can't be read.", e); }
+        if (manifest is not { MapsetFolder.Length: > 0, Created: not null, Replaced: not null, Removed: not null })
+            throw new InvalidDataException($"The list of the backup {Path.GetFileName(folder)} is empty or not whole.");
+        if (manifest.Created.Concat(manifest.Replaced).Concat(manifest.Removed).Concat(manifest.Made ?? []).Concat(manifest.Ours ?? []).Concat(manifest.Known?.Keys ?? Enumerable.Empty<string>())
+                .FirstOrDefault(n => !MapsetName.IsOurs(n)) is { } name)
+            throw new InvalidDataException($"The list of the backup {Path.GetFileName(folder)} has a name that is not a mapset file's: \"{name}\".");
+        return manifest;
+    }
 
     private static void SaveManifest(string folder, BackupManifest manifest) =>
-        File.WriteAllText(Path.Combine(folder, "manifest.json"), JsonSerializer.Serialize(manifest, Json));
+        AtomicFile.WriteAllText(Path.Combine(folder, "manifest.json"), JsonSerializer.Serialize(manifest, Json));
 }

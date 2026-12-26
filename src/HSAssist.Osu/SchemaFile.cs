@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using HSAssist.Core.IO;
 using Mapping_Tools.Core.HitsoundStuff;
 
 namespace HSAssist.Osu;
@@ -28,7 +29,7 @@ internal static class SchemaFile
         var data = schema.OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .ToDictionary(entry => entry.Key, entry => entry.Value.Select(s => new Source(s.Path, s.Volume)).ToList());
         Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path))!);
-        File.WriteAllText(path, JsonSerializer.Serialize(data, Json));
+        AtomicFile.WriteAllText(path, JsonSerializer.Serialize(data, Json));
     }
 
     /// <summary>The custom index a schema entry belongs to: the number its file name ends with, 1 without one.</summary>
@@ -42,6 +43,7 @@ internal static class SchemaFile
     /// <summary>An entry that only says an index has no hitnormal file (<see cref="StandardExport.SkinHitnormal"/>).</summary>
     public static bool IsSkin(IEnumerable<SampleGeneratingArgs> sources) => sources.All(s => s.Path == StandardExport.SkinHitnormal);
 
+    /// <summary>The saved entries. One whose name is not a plain file name is left out: files are written by these names.</summary>
     /// <param name="path">The saved schema.</param>
     /// <param name="keep">Only the entries of these indices are read (null: all of them).</param>
     public static SampleSchema Read(string path, IReadOnlySet<int>? keep = null)
@@ -49,7 +51,7 @@ internal static class SchemaFile
         var data = JsonSerializer.Deserialize<Dictionary<string, List<Source>>>(File.ReadAllText(path), Json)
                    ?? throw new InvalidDataException($"Empty sample schema: {path}");
         var schema = new SampleSchema();
-        foreach ((string key, var sources) in data.Where(entry => keep is null || keep.Contains(IndexOf(entry.Key))))
+        foreach ((string key, var sources) in data.Where(entry => MapsetName.IsPlain(entry.Key) && (keep is null || keep.Contains(IndexOf(entry.Key)))))
             schema[key] = sources.Select(s => new SampleGeneratingArgs(s.Path) { Volume = s.Amplitude }).ToList();
         return schema;
     }

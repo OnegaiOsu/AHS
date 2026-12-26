@@ -485,10 +485,20 @@ public sealed class ExportDialog : Window
         (_gauge.Parent as Panel)?.Children.Remove(_gauge);
         footer.Children.Add(_gauge);
         _footer.Child = footer;
-        var backups = MapsetApply.Backups(OsuEndpoints.WorkFolder(p));
-        if (backups.Count > 0)
+        var backups = MapsetApply.Backups(OsuEndpoints.WorkFolder(p), out var unreadable);
+        if (backups.Count + unreadable.Count > 0)
         {
             var backupRows = new List<Control>();
+            foreach (string folder in unreadable)
+            {
+                var show = new Button { Content = "Show folder" };
+                show.Click += (_, _) => Shell.Reveal(folder);
+                backupRows.Add(Row(show, new TextBlock
+                {
+                    Text = $"The backup {Path.GetFileName(folder)} can't be restored: its list is damaged or missing. While it is there, AHS cleans up no old samples and no older backups. Move the folder elsewhere if you don't need it.",
+                    Foreground = Look.FlagBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap,
+                }));
+            }
             foreach (var (folder, manifest) in backups)
             {
                 var restore = new Button { Tag = ChangesMapset, Content = manifest.Restored ? "Restored" : "Restore", IsEnabled = !manifest.Restored };
@@ -693,7 +703,7 @@ public sealed class ExportDialog : Window
     private void Restore(string backup)
     {
         try { OsuEndpoints.Restore(P, backup); _studio.Say("Mapset restored from the backup.", info: true); Outdate(); Build(); }
-        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException) { _studio.Say(e.Message); }
+        catch (Exception e) when (e is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException) { _studio.Say(e.Message); }
     }
 
     // ---- The map's timing --------------------------------------------------------------------
