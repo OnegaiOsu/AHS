@@ -186,19 +186,42 @@ public sealed class AppState
     }
 
     /// <summary>The saved projects, most recently changed first; one that does not open says why.</summary>
-    public List<SavedProject> SavedProjects() =>
+    public List<SavedProject> SavedProjects() => [.. ListProjects().Select(Look).OrderByDescending(p => p.Saved)];
+
+    /// <summary>What <see cref="Look"/> found last, by the folder.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SavedProject> _looked = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The saved projects without reading any of them, most recently changed first: their folders' names, or what was found the last time
+    /// for one that was not saved since. <see cref="Look"/> has the rest.
+    /// </summary>
+    public List<SavedProject> ListProjects() =>
         ProjectFolders()
             .Select(dir =>
             {
-                var (project, song, trouble) = ProjectRepair.Look(dir);
                 string file = Path.Combine(dir, HSAssist.Core.Refinement.RefineFile.DefaultName);
-                // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
-                return new SavedProject(dir, song, DisplayName(dir, project?.SourcePath ?? song), project?.SourcePath,
-                    project?.InstrumentLanes?.Select(TrackNames.Of).ToList() ?? project?.Instruments?.Select(TrackNames.OfId).ToList(),
-                    File.Exists(file) ? File.GetLastWriteTimeUtc(file) : trouble?.Backup?.Made.ToUniversalTime() ?? default, trouble);
+                var saved = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : ProjectRepair.LastBackup(dir) ?? default;
+                return _looked.TryGetValue(dir, out var known) && known.Saved == saved ? known : new SavedProject(dir, null, Path.GetFileName(dir), null, null, saved);
             })
             .OrderByDescending(p => p.Saved)
             .ToList();
+
+    /// <summary>Reads a listed project's files: its name, its lanes, and why it does not open if it does not.</summary>
+    public SavedProject Look(SavedProject listed)
+    {
+        string dir = listed.Folder;
+        try
+        {
+            var (project, song, trouble) = ProjectRepair.Look(dir);
+            string file = Path.Combine(dir, HSAssist.Core.Refinement.RefineFile.DefaultName);
+            // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
+            return _looked[dir] = new SavedProject(dir, song, DisplayName(dir, project?.SourcePath ?? song), project?.SourcePath,
+                project?.InstrumentLanes?.Select(TrackNames.Of).ToList() ?? project?.Instruments?.Select(TrackNames.OfId).ToList(),
+                File.Exists(file) ? File.GetLastWriteTimeUtc(file) : trouble?.Backup?.Made.ToUniversalTime() ?? default, trouble);
+        }
+        // Paths that are none, and whatever else a damaged file can say: one project never keeps the others from the list.
+        catch (Exception e) when (e is not OutOfMemoryException) { return listed with { Trouble = new($"Its project file can't be read now. {e.Message}") }; }
+    }
 
     /// <summary>Every folder holding a project (under projects\), or what is left of one: its backups.</summary>
     public IEnumerable<string> ProjectFolders() =>

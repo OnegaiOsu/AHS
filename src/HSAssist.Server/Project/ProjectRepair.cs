@@ -54,6 +54,13 @@ public static class ProjectRepair
         return null;
     }
 
+    /// <summary>When the newest backup was made, as its folder says (null: there is none).</summary>
+    internal static DateTime? LastBackup(string folder)
+    {
+        string all = Path.Combine(folder, ProjectFormat.BackupsFolder);
+        return Directory.Exists(all) && Directory.EnumerateDirectories(all).Select(MadeAt).ToList() is { Count: > 0 } made ? made.Max().ToUniversalTime() : null;
+    }
+
     /// <summary>When a backup was made: its folder's name says so ("v2-20261224-180312", "timing-20261224-180312-2").</summary>
     private static DateTime MadeAt(string backup)
     {
