@@ -449,7 +449,7 @@ public sealed class ProjectHistory
     {
         string path = Path.Combine(folder, name);
         var info = new FileInfo(path);
-        return info.Exists ? (info.LastWriteTimeUtc, info.Length, HSAssist.Core.IO.AtomicFile.Version(path) + ChainFile.Saves(path)) : (DateTime.MinValue, -1L, 0L);
+        return info.Exists ? (info.LastWriteTimeUtc, info.Length, ChainEndpoints.Saves(path)) : (DateTime.MinValue, -1L, 0L);
     }
 
     private static bool Same(Dictionary<string, (DateTime, long, long)> a, Dictionary<string, (DateTime, long, long)> b) =>

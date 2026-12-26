@@ -19,7 +19,13 @@ public static class ChainEndpoints
     private static ChainFile Load(string path) => HSAssist.Core.IO.DamagedFile.Read(path, ChainFile.Load) ?? ChainFile.Empty();
 
     // chains.json is megabytes of plug-in states: read again only when it changed.
-    private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(Load, version: ChainFile.Saves);
+    private static readonly HSAssist.Core.IO.FileCache<ChainFile> Files = new(Load, version: Saves);
+
+    /// <summary>
+    /// How many times this program has written the project's chains: the edits (counted by <see cref="ChainFile"/>) and the undos, which put
+    /// a whole file back. Without the undos, one that follows another within the same moment of the file's time was not seen.
+    /// </summary>
+    public static long Saves(string path) => HSAssist.Core.IO.AtomicFile.Version(path) + ChainFile.Saves(path);
 
     /// <summary>The project's chains to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
     public static ChainFile Read(ProjectSession p)

@@ -62,6 +62,29 @@ public sealed class TrackLeftoversTests : IDisposable
         Assert.NotNull(ChainEndpoints.Read(p).Of("midi:m1").Instrument);
     }
 
+    /// <summary>An undo puts the whole file back; the next one may come before the clock of the files has moved on.</summary>
+    [Fact]
+    public void Settings_an_undo_puts_back_are_seen_even_at_the_same_size_and_time()
+    {
+        var p = Open();
+        string file = ChainEndpoints.PathOf(p);
+        string State() => ChainEndpoints.Read(p).Of("kick").Devices[0].State;
+        void Save(string state)
+        {
+            var chains = ChainEndpoints.Load(p);
+            chains.Lanes["kick"] = new LaneChain([new ChainDevice("d1", "eq.vst3", "", "EQ", "Someone", state)]);
+            chains.Save(file);
+        }
+        Save("UzA=");
+        string before = File.ReadAllText(file);
+        Save("UzE=");
+        Assert.Equal("UzE=", State());
+        var at = File.GetLastWriteTimeUtc(file);
+        HSAssist.Core.IO.AtomicFile.WriteAllText(file, before);
+        File.SetLastWriteTimeUtc(file, at);
+        Assert.Equal("UzA=", State());
+    }
+
     [Fact]
     public void Nor_its_level_automation_pan_or_frozen_audio()
     {
