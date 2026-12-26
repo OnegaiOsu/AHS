@@ -28,6 +28,14 @@ public class App : Avalonia.Application
     /// <summary>Errors a UI action threw that were caught and written to crash.log (the app kept running).</summary>
     public static int Caught;
 
+    /// <summary>An error nothing in the app expected: written to crash.log and shown in the status bar.</summary>
+    internal static void Fault(Studio studio, Exception e)
+    {
+        Interlocked.Increment(ref Caught);
+        NoteCrash($"{e}");
+        studio.Say($"Something went wrong: {e.Message.TrimEnd('.')} (details in {CrashLog})", reveal: CrashLog);
+    }
+
     /// <summary>%LocalAppData%\HSAssist\crash.log (or the test instance's settings folder).</summary>
     public static string CrashLog => Path.Combine(HSAssist.Server.AppSettings.Folder, "crash.log");
 
@@ -53,9 +61,7 @@ public class App : Avalonia.Application
             // it is written to crash.log and shown in the status bar.
             Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
             {
-                Caught++;
-                NoteCrash($"{e.Exception}");
-                studio.Say($"Something went wrong: {e.Exception.Message.TrimEnd('.')} (details in {CrashLog})", reveal: CrashLog);
+                Fault(studio, e.Exception);
                 e.Handled = true;
             };
             var window = new MainWindow(studio);
@@ -76,10 +82,10 @@ public class App : Avalonia.Application
     /// <param name="first">AHS was not started on this computer before.</param>
     protected virtual void Begin(Studio studio, MainWindow window, bool first)
     {
-        if (first) window.Opened += (_, _) => _ = FirstStart.Show(studio, window);
+        if (first) window.Opened += (_, _) => studio.Start(() => FirstStart.Show(studio, window));
         // What a crash left on the disk.
-        _ = Task.Run(HSAssist.Plugins.StateStore.Tidy);
+        studio.Background(HSAssist.Plugins.StateStore.Tidy);
         studio.Downloads.AtStart();
-        _ = studio.Updates.AtStart();
+        studio.Start(studio.Updates.AtStart);
     }
 }

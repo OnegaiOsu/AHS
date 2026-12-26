@@ -305,7 +305,7 @@ public sealed partial class ExportDialog : Window
         bool cancelled = false;
         void Moved() { if (_studio.Job is { } j) (_bar.Value, cancelled) = (j.Fraction, cancelled || !j.CanCancel); }
         _studio.JobChanged += Moved;
-        _ = Run();
+        _studio.Start(Run);
         async Task Run()
         {
             var mutes = _studio.Mutes;

@@ -37,9 +37,9 @@ public static class Shortcuts
         ]),
         ("Project", [
             E("Ctrl+O", "Projects", "case Key.O when ctrl: ShowOpenScreen()"),
-            E("F2 / Delete (in the list of projects)", "Rename / delete the project", "e.Key == Key.F2) _ = Rename(p)", "e.Key == Key.Delete) _ = Delete(p)"),
-            E("Ctrl+S / Ctrl+Shift+S", "Save / save as a copy", "case Key.S when ctrl && shift: _ = SaveAs()", "case Key.S when ctrl: _studio.Save()"),
-            E("Ctrl+Shift+R", "Export to osu!", "case Key.R when ctrl && shift: _ = ExportOsu()"),
+            E("F2 / Delete (in the list of projects)", "Rename / delete the project", "e.Key == Key.F2) Act(Rename)", "e.Key == Key.Delete) Act(Delete)"),
+            E("Ctrl+S / Ctrl+Shift+S", "Save / save as a copy", "case Key.S when ctrl && shift: _studio.Start(SaveAs)", "case Key.S when ctrl: _studio.Save()"),
+            E("Ctrl+Shift+R", "Export to osu!", "case Key.R when ctrl && shift: _studio.Start(ExportOsu)"),
             E("Ctrl+,", "Settings", "case Key.OemComma when ctrl: OpenSettings()"),
             E("Ctrl+Z / Ctrl+Y (Ctrl+Shift+Z)", "Undo / redo", "case Key.Z when ctrl && !shift: Step(undo: true)", "case Key.Z when ctrl && shift: Step(undo: false)"),
             E("?", "This list", "case Key.OemQuestion when shift && !ctrl"),
@@ -61,7 +61,7 @@ public static class Shortcuts
             E("Ctrl+= / Ctrl+- / Ctrl+0", "Larger, smaller, 100 % UI size", "case Key.OemPlus or Key.Add when ctrl: StepScale(1)", "case Key.D0 or Key.NumPad0 when ctrl: Scale(1)"),
         ]),
         ("Lanes and tracks", [
-            E("Ctrl+T", "New Sample lane", "case Avalonia.Input.Key.T when ctrl: _ = NewLane()"),
+            E("Ctrl+T", "New Sample lane", "case Avalonia.Input.Key.T when ctrl: _studio.Start(NewLane)"),
             E("Ctrl+Shift+T", "New MIDI track", "case Avalonia.Input.Key.T when ctrl && shift"),
             E("Ctrl+R", "Rename the selected track", "case Avalonia.Input.Key.R when ctrl && !shift"),
             E("Q", "Use the browser's sample", "e.Key == Avalonia.Input.Key.Q && !ctrl"),

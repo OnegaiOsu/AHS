@@ -129,7 +129,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         studio.StatusChanged += OnStatus;
         studio.TrialChanged += ShowTrial;
         // The stems' waveforms behind the lanes (G): their peaks load on a worker thread and redraw the lanes when they arrive.
-        Editing.Overlay = new StemOverlay(Redraw);
+        Editing.Overlay = new StemOverlay(_studio, Redraw);
         Editing.Changed += OnEditingChanged;
         Editing.LaneSelected += Highlight;
         Editing.PointsPicked += () => { if (Editing.PickedPoints is not null) Focus(); foreach (var curve in _curves.Values) curve.InvalidateVisual(); };
@@ -712,7 +712,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var instrument = HSAssist.Server.Chains.Read(p).Of(lane).Instrument;
         int notes = (track.Clips ?? []).Sum(c => Midi.MidiStore.Played(c).Count());
         var name = HeadName(track.Name);
-        name.DoubleTapped += (_, _) => _ = Rename(lane);
+        name.DoubleTapped += (_, _) => _studio.Start(() => Rename(lane));
         var colour = track.Colour is { } own && Color.TryParse(Look.Shown(own), out var parsed) ? new SolidColorBrush(parsed) : Look.MidiBrush;
         var activator = Chip(number.ToString(), !track.Muted, colour, "Track on/off", () => { _studio.Midi.Mute(track.Id); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(lane), Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane); Rebuild(); });
@@ -736,7 +736,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             ItemsSource = new[]
             {
-                Item("Rename…", () => _ = Rename(lane)),
+                Item("Rename…", () => _studio.Start(() => Rename(lane))),
                 Item("Duplicate", () => { if (_studio.Midi.Duplicate(track.Id) is { } copy) { Editing.SelectedLane = Midi.MidiStore.LaneOf(copy.Id); _studio.Changed(); Rebuild(); } }),
                 CopyItem(lane), PasteItem(lane),
                 DeleteItem(lane),
@@ -1100,7 +1100,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var fold = Target(Icons.Get(arrow, 12), group.Folded ? "Unfold" : "Fold", () => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList()));
         int devices = HSAssist.Server.Chains.Read(p).Of(group.Key).Devices.Count;
         var name = HeadName($"{group.Name} ({group.Members.Count}){(devices > 0 ? $" · {devices} fx" : "")}");
-        name.DoubleTapped += (_, _) => _ = Rename(group.Key);
+        name.DoubleTapped += (_, _) => _studio.Start(() => Rename(group.Key));
         var mute = Chip("icon:hear", !Editing.Muted.Contains(group.Key), Look.OriginalBrush, "Group on/off (all its tracks)", () => { Editing.Toggle(Editing.Muted, group.Key); Rebuild(); });
         var solo = Chip("S", Editing.Soloed.Contains(group.Key), Look.AccentBrush, "Solo the group", () => { Editing.Toggle(Editing.Soloed, group.Key); Rebuild(); });
         var head = new DockPanel();
@@ -1125,7 +1125,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         Highlighted(group.Key, brush => head.Background = brush, line, name, Look.OriginalBrush, ink => fold.Child = Icons.Get(arrow, 12, ink));
         var ungroup = Item("Ungroup", () => DeleteTracks([group.Key]));
         ungroup.InputGesture = new KeyGesture(Avalonia.Input.Key.G, KeyModifiers.Control | KeyModifiers.Shift);
-        head.ContextMenu = new ContextMenu { ItemsSource = new[] { Item("Rename…", () => _ = Rename(group.Key)), ungroup } };
+        head.ContextMenu = new ContextMenu { ItemsSource = new[] { Item("Rename…", () => _studio.Start(() => Rename(group.Key))), ungroup } };
         return new Border { Child = head, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1) };
     }
 
@@ -1352,7 +1352,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         void PickColour(Control at) => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(at);
         // As Live's head: number, S and arm on the name's line; volume and pan under them, the sample beside.
         var laneName = HeadName(called);
-        laneName.DoubleTapped += (_, _) => _ = Rename(lane.Id);       // as a MIDI track's name
+        laneName.DoubleTapped += (_, _) => _studio.Start(() => Rename(lane.Id));       // as a MIDI track's name
         var head = HeadFrame(lane.Id, colour, PickColour, Switches(activator, solo, Arm(lane.Id, number)), laneName,
                              Line(detail, Volume(lane.Id, 1), PanBox(lane.Id)), null);
         if (detail.Text!.Length == 0) ToolTip.SetTip(laneName, $"{called}\n{sample}");
@@ -1362,8 +1362,8 @@ public sealed class TimelinePanel : Grid, IDisposable
         {
             ItemsSource = new[]
             {
-                Item("Rename…", () => _ = Rename(lane.Id)),
-                Item("Sample…", () => _ = PickSample(lane.Id)),
+                Item("Rename…", () => _studio.Start(() => Rename(lane.Id))),
+                Item("Sample…", () => _studio.Start(() => PickSample(lane.Id))),
                 Item("Duplicate", () => Run(p2 => { string copy = p2.DuplicateInstrument(lane.Id); HSAssist.Server.LaneCopy.Copy(p2, lane.Id, copy); Editing.SelectedLane = copy; })),
                 CopyItem(lane.Id), PasteItem(lane.Id),
                 DeleteItem(lane.Id),
@@ -1957,11 +1957,11 @@ public sealed class TimelinePanel : Grid, IDisposable
                 Rebuild();
                 return true;
             }
-            case Avalonia.Input.Key.T when ctrl: _ = NewLane(); return true;
+            case Avalonia.Input.Key.T when ctrl: _studio.Start(NewLane); return true;
             case Avalonia.Input.Key.E when ctrl: SplitSection(); return true;
             case Avalonia.Input.Key.U when ctrl: Quantise(); return true;
             case Avalonia.Input.Key.R when ctrl && !shift:
-                if (Editing.SelectedLane is { } named) _ = Rename(named);
+                if (Editing.SelectedLane is { } named) _studio.Start(() => Rename(named));
                 return true;
             case Avalonia.Input.Key.Z when !ctrl: ZoomToSelection(); return true;
             case Avalonia.Input.Key.X when !ctrl:

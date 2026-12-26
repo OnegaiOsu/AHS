@@ -85,7 +85,7 @@ public sealed class SettingsDialog : Window
             string name = DeviceName();
             if (name.Length == 0) { asioInfo.Text = "No ASIO driver installed."; return; }
             asioInfo.Text = "Reading the driver…";
-            _ = Task.Run(() =>
+            studio.Background(() =>
             {
                 try
                 {

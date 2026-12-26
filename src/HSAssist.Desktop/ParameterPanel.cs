@@ -143,7 +143,7 @@ public sealed class ParameterPanel : DockPanel
     internal void Set(ParameterInfo x, double value)
     {
         Expose(x, value);
-        _ = _studio.Parameters.Set(_lane, _device, x.Id, value);
+        _studio.Start(() => _studio.Parameters.Set(_lane, _device, x.Id, value));
     }
 
     /// <summary>A hand on a slider: the track's automation goes to that control (or remembers it, while it is not shown).</summary>

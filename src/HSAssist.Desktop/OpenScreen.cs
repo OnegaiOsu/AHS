@@ -104,14 +104,15 @@ public sealed class OpenScreen : Border
             ItemTemplate = new Avalonia.Controls.Templates.FuncDataTemplate<Entry>((entry, _) => entry is null ? new Panel() : Row(entry)),
         };
         Entry? Picked() => list.SelectedItem as Entry;
-        void OpenSelected() { if (Picked() is { } p) _ = Open(p); }
+        void Act(Func<Entry, Task> action) { if (Picked() is { } p) _studio.Start(() => action(p)); }
+        void OpenSelected() => Act(Open);
         list.DoubleTapped += (_, _) => OpenSelected();
         list.KeyDown += (_, e) =>
         {
-            if (e.KeyModifiers != KeyModifiers.None || Picked() is not { } p) return;
+            if (e.KeyModifiers != KeyModifiers.None || Picked() is null) return;
             if (e.Key == Key.Enter) OpenSelected();
-            else if (e.Key == Key.F2) _ = Rename(p);
-            else if (e.Key == Key.Delete) _ = Delete(p);
+            else if (e.Key == Key.F2) Act(Rename);
+            else if (e.Key == Key.Delete) Act(Delete);
             else return;
             e.Handled = true;
         };
@@ -136,10 +137,10 @@ public sealed class OpenScreen : Border
         buttons.Children.Add(stems);
         var rename = new Button { Content = "Rename…" };
         ToolTip.SetTip(rename, "Rename (F2)");
-        rename.Click += (_, _) => { if (Picked() is { } p) _ = Rename(p); };
+        rename.Click += (_, _) => Act(Rename);
         var delete = new Button { Content = "Delete…" };
         ToolTip.SetTip(delete, "Move to the Recycle Bin (Delete)");
-        delete.Click += (_, _) => { if (Picked() is { } p) _ = Delete(p); };
+        delete.Click += (_, _) => Act(Delete);
         var foot = new DockPanel();
         if (projects.Count > 0)
         {
@@ -158,7 +159,8 @@ public sealed class OpenScreen : Border
         _focus = () => Avalonia.Threading.Dispatcher.UIThread.Post(
             () => { if (list.SelectedIndex >= 0) list.ContainerFromIndex(list.SelectedIndex)?.Focus(); }, Avalonia.Threading.DispatcherPriority.Loaded);
         list.AttachedToVisualTree += (_, _) => _focus();
-        _ = ReadAll(projects, Picked());
+        var first = Picked();
+        _studio.Start(() => ReadAll(projects, first));
     }
 
     /// <param name="opens">Its first item, whose text says what opening means.</param>
@@ -174,10 +176,10 @@ public sealed class OpenScreen : Border
         {
             ItemsSource = new[]
             {
-                Item(opens, Key.Enter, () => _ = Open(p)),
-                Item(new() { Header = "Rename…" }, Key.F2, () => _ = Rename(p)),
+                Item(opens, Key.Enter, () => _studio.Start(() => Open(p))),
+                Item(new() { Header = "Rename…" }, Key.F2, () => _studio.Start(() => Rename(p))),
                 Item(new() { Header = "Show in folder" }, null, () => Shell.Reveal(p.Project.Folder)),
-                Item(new() { Header = "Delete…" }, Key.Delete, () => _ = Delete(p)),
+                Item(new() { Header = "Delete…" }, Key.Delete, () => _studio.Start(() => Delete(p))),
             },
         };
     }

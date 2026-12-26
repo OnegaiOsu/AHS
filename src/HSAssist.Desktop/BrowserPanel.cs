@@ -40,7 +40,7 @@ public sealed class BrowserPanel : DockPanel
     private Where _samplePlace = Where.Closest;
     /// <summary>The library's folders that are open.</summary>
     private readonly HashSet<string> _open = new(StringComparer.OrdinalIgnoreCase);
-    private readonly SampleLengths _lengths = new();
+    private readonly SampleLengths _lengths;
     internal SampleLengths Lengths => _lengths;
     /// <summary>What the list shows (a folder opens and closes in it, so nothing else moves).</summary>
     private AvaloniaList<BrowserRow> _rows = [];
@@ -87,6 +87,7 @@ public sealed class BrowserPanel : DockPanel
     public BrowserPanel(Studio studio, Func<string?> selectedLane, Action changed)
     {
         _studio = studio;
+        _lengths = new(studio);
         _lane = selectedLane;
         _changed = changed;
         Background = Look.SurfaceBrush;
@@ -360,7 +361,7 @@ public sealed class BrowserPanel : DockPanel
                 _highlight = before;
             }
         }
-        _ = Task.Run(() =>
+        _studio.Background(() =>
         {
             List<BrowserRow> found;
             var mapsets = _studio.State.MapsetFolders();
@@ -601,21 +602,14 @@ public sealed class BrowserPanel : DockPanel
         }
         var plugins = _studio.Plugins;
         _studio.Say($"Adding {item.Name} to {_studio.NameOf(lane)}…", info: true);
-        _ = Task.Run(async () =>
+        _studio.Start(() => Task.Run(async () =>
         {
-            try
-            {
-                var before = Chains.Read(p).Of(lane).Devices.Select(d => d.Id).ToHashSet();
-                if (item.Instrument) await Chains.SetInstrument(p, plugins, lane, item.Path, item.ClassId);
-                else await Chains.AddDevice(p, plugins, lane, item.Path, item.ClassId, null);
-                var chain = Chains.Read(p).Of(lane);
-                string? added = item.Instrument ? chain.Instrument?.Id : chain.Devices.FirstOrDefault(d => !before.Contains(d.Id))?.Id;
-                Dispatcher.UIThread.Post(() => { _studio.Changed(); _changed(); if (added is not null && _studio.Project == p) _studio.ShowAdded(lane, added); _studio.Say(item.Instrument ? $"{item.Name} now plays {_studio.NameOf(lane)}." : $"{item.Name} added to {_studio.NameOf(lane)}.", info: true); });
-            }
-            catch (Exception e) when (e is InvalidOperationException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException or IOException)
-            {
-                _studio.Say(e.Message);
-            }
-        });
+            var before = Chains.Read(p).Of(lane).Devices.Select(d => d.Id).ToHashSet();
+            if (item.Instrument) await Chains.SetInstrument(p, plugins, lane, item.Path, item.ClassId);
+            else await Chains.AddDevice(p, plugins, lane, item.Path, item.ClassId, null);
+            var chain = Chains.Read(p).Of(lane);
+            string? added = item.Instrument ? chain.Instrument?.Id : chain.Devices.FirstOrDefault(d => !before.Contains(d.Id))?.Id;
+            Dispatcher.UIThread.Post(() => { _studio.Changed(); _changed(); if (added is not null && _studio.Project == p) _studio.ShowAdded(lane, added); _studio.Say(item.Instrument ? $"{item.Name} now plays {_studio.NameOf(lane)}." : $"{item.Name} added to {_studio.NameOf(lane)}.", info: true); });
+        }));
     }
 }

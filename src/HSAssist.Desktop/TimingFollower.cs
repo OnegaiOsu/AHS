@@ -42,7 +42,7 @@ public sealed class TimingFollower
     {
         if (_studio.Project is not { } p) return;
         int asked = ++_asked;
-        _ = Task.Run(() =>
+        _studio.Background(() =>
         {
             try
             {

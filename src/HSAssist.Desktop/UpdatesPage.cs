@@ -54,13 +54,13 @@ public static class UpdatesPage
             notes.IsVisible = !string.IsNullOrEmpty(u?.Notes);
         }
 
-        button.Click += (_, _) => _ = updater.State switch
+        button.Click += (_, _) => studio.Start(() => updater.State switch
         {
             Updater.Step.Available => updater.DownloadAsync(),
             Updater.Step.Downloading => Stop(),
             Updater.Step.Ready => updater.InstallAsync(),
             _ => updater.CheckAsync(),
-        };
+        });
         Task Stop() { updater.CancelDownload(); return Task.CompletedTask; }
         release.Click += (_, _) =>
         {

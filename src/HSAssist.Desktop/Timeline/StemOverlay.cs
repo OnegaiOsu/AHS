@@ -10,7 +10,7 @@ namespace HSAssist.Desktop.Timeline;
 /// song's peak cache (<see cref="StemPeaks"/>), built or loaded on a worker thread the first time it is asked for;
 /// asking only starts that and answers null until it is ready, so drawing never waits. Shown or hidden with G.
 /// </summary>
-public sealed class StemOverlay(Action changed)
+public sealed class StemOverlay(Studio studio, Action changed)
 {
     private readonly Dictionary<string, (PeakPyramid? Peaks, Waveform? Plain, Waveform? Normalised)> _sources = new(StringComparer.OrdinalIgnoreCase);
     private ProjectSession? _project;
@@ -55,7 +55,7 @@ public sealed class StemOverlay(Action changed)
         {
             _sources[source] = (null, null, null);
             int generation = _generation;
-            _ = Task.Run(() =>
+            studio.Background(() =>
             {
                 PeaksResult result;
                 try { result = StemPeaks.Get(p, source); }
