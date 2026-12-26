@@ -110,6 +110,9 @@ public sealed record StandardExportResult(
 
     /// <summary>Moments whose loudest sound is under osu!'s quietest line, so that their files are quieter.</summary>
     public int Quiet { get; init; }
+
+    /// <summary>The files whose sounds were too loud and were held down.</summary>
+    public IReadOnlyList<LimitedFile> Limited { get; init; } = [];
 }
 
 /// <summary>
@@ -151,7 +154,8 @@ public static class StandardExport
         // The green lines carry the sounds' own volumes on a 100 % scale (see WriteBeatmap).
         int quiet = BelowTheFloor(packages);
         AboveTheCeiling(packages);
-        RoomForPeaks(packages, PeaksOf(packages, options.RenderFolder));
+        var sounds = new DecodedSounds();
+        RoomForPeaks(packages, sounds, comparer, cancel);
 
         SampleSchema? previous = options.SchemaPath is { } schemaPath && File.Exists(schemaPath)
             ? SchemaFile.Read(schemaPath, options.IndicesInUse)
@@ -165,8 +169,9 @@ public static class StandardExport
         var played = standard.Events.Select(e => e.CustomIndex).ToHashSet();
         var use = new SampleUse();
         use.Add(File.ReadAllLines(beatmapPath));
+        var limited = new List<LimitedFile>();
         var files = SampleWriter.WriteSchema(standard.Schema.Where(entry => use.Uses(entry.Key)), options.OutputFolder, comparer, warnings,
-            options.SlotEffects, options.TrimLatePeaks, options.Format, options.RenderFolder, progress, cancel);
+            options.SlotEffects, options.TrimLatePeaks, options.Format, options.RenderFolder, progress, limited, sounds, cancel);
         if (options.SchemaPath is not null)
             SchemaFile.Write(options.SchemaPath, standard.Schema);
 
@@ -182,6 +187,7 @@ public static class StandardExport
             Defaults = FilesOf(packages, standard.Events, defaults),
             OnlySynths = own is { UnderSynths: true } ? [] : [.. onlySynths.Select(p => p.Time)],
             Quiet = quiet,
+            Limited = limited,
         };
     }
 
@@ -448,43 +454,68 @@ public static class StandardExport
             }
     }
 
-    /// <summary>The loudest sample of each of the app's own rendered sounds that goes over full scale (a plug-in turned up, a sound panned to one side): only those need room.</summary>
-    private static Dictionary<string, double> PeaksOf(IEnumerable<SamplePackage> packages, string? renderFolder)
-    {
-        var peaks = new System.Collections.Concurrent.ConcurrentDictionary<string, double>(StringComparer.OrdinalIgnoreCase);
-        if (renderFolder is null) return [];
-        string folder = Path.GetFullPath(renderFolder) + Path.DirectorySeparatorChar;
-        var files = packages.SelectMany(p => p.Samples).Select(s => s.SampleArgs.Path).Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(f => !string.IsNullOrWhiteSpace(f) && f != SkinHitnormal && Path.GetFullPath(f).StartsWith(folder, StringComparison.OrdinalIgnoreCase) && File.Exists(f));
-        Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = SampleWriter.Workers }, file =>
-        {
-            double peak = 0;
-            foreach (var channel in HSAssist.Core.Audio.AudioFile.Read(file).Channels)
-                foreach (float x in channel) peak = Math.Max(peak, Math.Abs(x));
-            if (peak > 1) peaks[file] = peak;
-        });
-        return new(peaks, StringComparer.OrdinalIgnoreCase);
-    }
+    /// <summary>What the limiter of a file with several sounds lets through (amplitude); a sound alone in its file may go up to full scale.</summary>
+    private static readonly double Ceiling = Math.Pow(10, new Effects.LimiterSettings().CeilingDb / 20);
+
+    /// <summary>How many more files <see cref="RoomForPeaks"/> may lead to, of all: the mapset is to stay about as big.</summary>
+    private const double MoreFiles = 0.05;
 
     /// <summary>
-    /// A sound over full scale would be held down by the file's limiter although it plays quieter than that: where the moment's
+    /// A file whose sounds go over that would be held down by its limiter although the moment plays quieter than full scale: where its
     /// green line has room, the line goes up by whole steps and the files down by as much, so the level heard stays and the peak fits.
+    /// Not where the skin's own sound plays along: that has only the line, and would get louder with it. A quieter file can be one more,
+    /// so what helps most goes first, and it ends at <see cref="MoreFiles"/>.
     /// </summary>
-    internal static void RoomForPeaks(IEnumerable<SamplePackage> packages, IReadOnlyDictionary<string, double> peaks)
+    internal static void RoomForPeaks(IReadOnlyList<SamplePackage> packages, DecodedSounds sounds, SampleGeneratingArgsComparer comparer, CancellationToken cancel = default)
     {
-        if (peaks.Count == 0) return;
-        foreach (var package in packages)
+        static int Room(SamplePackage p) => p.MaxOutsideVolume is >= 1 or <= 0 ? 0 : (int)Math.Floor(-20 * Math.Log10(p.MaxOutsideVolume) / LineBoost.StepDb + 1e-6);
+        static double Down(int steps) => Math.Pow(10, -steps * LineBoost.StepDb / 20);
+        static string Name(IEnumerable<SampleGeneratingArgs> sources, int steps = 0) =>
+            string.Join('|', sources.Select(s => FormattableString.Invariant($"{s.Path}*{(steps == 0 ? s.Volume : Kept(s.Volume * Down(steps)))}")).Order(StringComparer.OrdinalIgnoreCase));
+        void All<T>(IEnumerable<T> of, Action<T> work) => Parallel.ForEach(of, new ParallelOptions { MaxDegreeOfParallelism = SampleWriter.Workers, CancellationToken = cancel }, work);
+
+        var there = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool Valid(SampleGeneratingArgs s) => there.TryGetValue(s.Path ?? "", out bool known) ? known : there[s.Path ?? ""] = IsValidSource(s);
+        var moments = packages.Where(p => p.Samples.Count > 0)
+            .Select(p => (Package: p, Files: p.GetCustomIndex(comparer).Samples.Where(f => f.Value.Count > 0).Select(f => (Slot: f.Key, Sources: f.Value.ToList())).ToList())).ToList();
+        var some = moments.Where(m => Room(m.Package) > 0 && m.Package.Samples.All(s => Valid(s.SampleArgs))).ToList();
+        if (some.Count == 0) return;
+
+        // The peaks one by one are quick to add up, and mostly fit. Only where they don't, the sounds are mixed to see: they rarely peak at once.
+        var peaks = new System.Collections.Concurrent.ConcurrentDictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        All(some.SelectMany(m => m.Files).SelectMany(f => f.Sources).Select(s => s.Path).Distinct(StringComparer.OrdinalIgnoreCase), path =>
         {
-            var real = package.Samples.Where(s => s.SampleArgs.Path != SkinHitnormal).ToList();
-            double line = real.Count == 0 ? 1 : package.MaxOutsideVolume;
-            if (line is >= 1 or <= 0) continue;
-            double over = real.Max(s => peaks.GetValueOrDefault(s.SampleArgs.Path) * s.SampleArgs.Volume);
-            if (over <= 1) continue;
-            int steps = Math.Min((int)Math.Ceiling(20 * Math.Log10(over) / LineBoost.StepDb - 0.02), (int)Math.Floor(-20 * Math.Log10(line) / LineBoost.StepDb + 1e-6));
-            if (steps <= 0) continue;
-            double down = Math.Pow(10, -steps * LineBoost.StepDb / 20);
-            foreach (var sample in real) sample.SampleArgs.Volume = Kept(sample.SampleArgs.Volume * down);
-            package.SetAllOutsideVolume(Math.Min(1, line / down));
+            try { peaks[path] = sounds.PeakOf(path); }
+            catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { /* writing its file says so */ }
+        });
+        double Sum(List<SampleGeneratingArgs> file) => file.Sum(s => peaks.GetValueOrDefault(s.Path) * s.Volume);
+        var mixed = new System.Collections.Concurrent.ConcurrentDictionary<string, double>(StringComparer.OrdinalIgnoreCase);
+        All(some.SelectMany(m => m.Files).Select(f => f.Sources).Where(f => f.Count > 1 && Sum(f) > Ceiling && f.All(s => peaks.ContainsKey(s.Path))).DistinctBy(f => Name(f), StringComparer.OrdinalIgnoreCase),
+            file => mixed[Name(file)] = DecodedSounds.PeakOf(SampleWriter.Mix(file, sounds)));
+        double Over(List<SampleGeneratingArgs> file) => file.Count == 1 ? Sum(file) : Sum(file) > Ceiling ? mixed.GetValueOrDefault(Name(file)) / Ceiling : 0;
+
+        // Moments with the same files that go down by as many steps.
+        var louder = some.Select(m => (m.Package, m.Files, Steps: Math.Min((int)Math.Ceiling(20 * Math.Log10(Math.Max(1, m.Files.Max(f => Over(f.Sources)))) / LineBoost.StepDb - 0.005), Room(m.Package))))
+            .Where(m => m.Steps > 0)
+            .GroupBy(m => (Files: string.Join('\n', m.Files.Select(f => f.Slot + ">" + Name(f.Sources)).Order(StringComparer.OrdinalIgnoreCase)), m.Steps))
+            .OrderByDescending(g => g.Key.Steps * g.Count());
+        var uses = moments.SelectMany(m => m.Files).GroupBy(f => f.Slot + ">" + Name(f.Sources)).ToDictionary(g => g.Key, g => g.Count());
+        int most = uses.Count + Math.Max(8, (int)(uses.Count * MoreFiles));
+        foreach (var same in louder)
+        {
+            var files = same.First().Files.Select(f => (Now: f.Slot + ">" + Name(f.Sources), Then: f.Slot + ">" + Name(f.Sources, same.Key.Steps))).ToList();
+            int count = same.Count();
+            if (uses.Count + files.Count(f => !uses.ContainsKey(f.Then)) - files.Count(f => uses[f.Now] == count) > most) continue;
+            foreach (var (now, then) in files)
+            {
+                if ((uses[now] -= count) == 0) uses.Remove(now);
+                uses[then] = uses.GetValueOrDefault(then) + count;
+            }
+            foreach (var (package, _, steps) in same)
+            {
+                foreach (var sample in package.Samples) sample.SampleArgs.Volume = Kept(sample.SampleArgs.Volume * Down(steps));
+                package.SetAllOutsideVolume(Math.Min(1, package.MaxOutsideVolume / Down(steps)));
+            }
         }
     }
 

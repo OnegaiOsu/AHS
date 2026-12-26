@@ -83,13 +83,14 @@ public sealed class Limiter(LimiterSettings settings) : ISampleEffect
         }
         // Each sample takes the smallest need in [i, i + ahead] (the gain is already down when a peak comes).
         var gain = new float[n];
-        var window = new LinkedList<int>();
-        for (int i = n - 1; i >= 0; i--)
+        // The places that count for it, from the lowest need on: window[first..last].
+        var window = new int[n];
+        for (int i = n - 1, first = 0, last = 0; i >= 0; i--)
         {
-            while (window.Count > 0 && need[window.Last!.Value] >= need[i]) window.RemoveLast();
-            window.AddLast(i);
-            while (window.First!.Value > i + ahead) window.RemoveFirst();
-            gain[i] = need[window.First.Value];
+            while (last > first && need[window[last - 1]] >= need[i]) last--;
+            window[last++] = i;
+            while (window[first] > i + ahead) first++;
+            gain[i] = need[window[first]];
         }
         // Release: the gain rises back no faster than the release time allows.
         float step = ReleaseOf(changes[0].Settings);

@@ -4,6 +4,11 @@ using NAudio.Wave;
 
 namespace HSAssist.Osu;
 
+/// <summary>A hitsound file whose sounds went over the ceiling together, or its one alone, and were held down by its limiter.</summary>
+/// <param name="Key">Its name without the ending.</param>
+/// <param name="Db">By how much at most.</param>
+public sealed record LimitedFile(string Key, double Db);
+
 /// <summary>
 /// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged WAV or OGG is
 /// copied as it is, anything else is decoded, scaled, summed and written as 16-bit WAV. This is
@@ -18,21 +23,24 @@ internal static class SampleWriter
     /// Writes the entries' files, several at a time (mixing and encoding a packed export's hundreds of files is most of a dry run),
     /// and returns their names, sorted. Warnings come in the entries' order.
     /// </summary>
+    /// <param name="limited">Gets the files whose sounds went over the ceiling and were held down.</param>
+    /// <param name="sounds">Where the entries' sources are read from (null: only for these files).</param>
     public static IReadOnlyList<string> WriteSchema(IEnumerable<KeyValuePair<string, List<SampleGeneratingArgs>>> schema, string folder,
         SampleGeneratingArgsComparer comparer, List<string> warnings, IReadOnlyList<ISampleEffect>? effects = null, bool trimLatePeaks = false,
-        SampleFormat? format = null, string? renderFolder = null, Action<double>? progress = null, CancellationToken cancel = default)
+        SampleFormat? format = null, string? renderFolder = null, Action<double>? progress = null, List<LimitedFile>? limited = null, DecodedSounds? sounds = null, CancellationToken cancel = default)
     {
         format ??= SampleFormat.Default;
+        sounds ??= new();
         effects = [.. (effects ?? []).Where(e => !e.Neutral)];
         var entries = schema.ToList();
-        var results = new (string? Name, List<string> Warnings)[entries.Count];
+        var results = new (string? Name, List<string> Warnings, double LimitedDb)[entries.Count];
         int done = 0;
         // An effect keeps state while it runs, so with any of those the files are made one after another.
         try
         {
             Parallel.For(0, entries.Count, new ParallelOptions { MaxDegreeOfParallelism = effects.Count > 0 ? 1 : Workers, CancellationToken = cancel }, i =>
             {
-                results[i] = WriteEntry(entries[i].Key, entries[i].Value, folder, comparer, effects, trimLatePeaks, format, renderFolder);
+                results[i] = WriteEntry(entries[i].Key, entries[i].Value, folder, comparer, effects, trimLatePeaks, format, renderFolder, sounds);
                 // One at a time: it only goes up.
                 if (progress is not null) lock (results) progress(++done / (double)entries.Count);
             });
@@ -43,6 +51,7 @@ internal static class SampleWriter
             System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw();
         }
         warnings.AddRange(results.SelectMany(r => r.Warnings));
+        limited?.AddRange(results.Zip(entries, (r, e) => new LimitedFile(e.Key, r.LimitedDb)).Where(l => l.Db > 0));
         var written = results.Select(r => r.Name).OfType<string>().ToList();
         written.Sort(StringComparer.OrdinalIgnoreCase);
         return written;
@@ -51,30 +60,31 @@ internal static class SampleWriter
     /// <summary>One core stays free for the app and what it plays.</summary>
     internal static int Workers => Math.Max(1, Environment.ProcessorCount - 1);
 
-    /// <summary>One entry's file (no name: none of its sources exists), and what the user should know about it.</summary>
-    private static (string? Name, List<string> Warnings) WriteEntry(string key, List<SampleGeneratingArgs> sources, string folder, SampleGeneratingArgsComparer comparer,
-        IReadOnlyList<ISampleEffect> effects, bool trimLatePeaks, SampleFormat format, string? renderFolder)
+    /// <summary>One entry's file (no name: none of its sources exists), what the user should know about it, and how far it was held down.</summary>
+    private static (string? Name, List<string> Warnings, double LimitedDb) WriteEntry(string key, List<SampleGeneratingArgs> sources, string folder, SampleGeneratingArgsComparer comparer,
+        IReadOnlyList<ISampleEffect> effects, bool trimLatePeaks, SampleFormat format, string? renderFolder, DecodedSounds sounds)
     {
         var warnings = new List<string>();
         var valid = sources.Where(s => !string.IsNullOrWhiteSpace(s.Path) && File.Exists(s.Path))
                            .Distinct(comparer).ToList();
         if (valid.Count == 0)
-            return (null, warnings);
+            return (null, warnings, 0);
 
         if (!MapsetName.IsPlain(key)) throw new InvalidDataException($"\"{key}\" is not a name for a sample file.");
         // A file of the same name in another format would shadow or confuse the new one.
         foreach (string extension in OsuFormats)
             File.Delete(Path.Combine(folder, key + extension));
 
-        double? late = trimLatePeaks ? LatePeakMs(valid) : null;
+        double? late = trimLatePeaks ? LatePeakMs(valid, sounds) : null;
         if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && AsItIs(valid[0].Path, renderFolder))
         {
             string name = key + valid[0].GetExtension().ToLowerInvariant();
             File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
-            return (name, warnings);
+            return (name, warnings, 0);
         }
 
-        var mix = Mix(valid);
+        double limitedDb = 0;
+        var mix = Mix(valid, sounds);
         foreach (var effect in effects)
             mix = effect.Process(mix);
         // Fixed quietly: the tick box asked for it.
@@ -86,21 +96,19 @@ internal static class SampleWriter
         {
             var limiter = new Effects.Limiter(new Effects.LimiterSettings());
             mix = limiter.Process(mix);
-            if (limiter.LastReductionDb > 0.05)
-                warnings.Add(valid.Count > 1 ? $"{key}.wav: {valid.Count} sounds summed peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited"
-                                             : $"{key}.wav: over full scale, it peaked {limiter.LastReductionDb:0.0} dB over the ceiling; limited");
+            if (limiter.LastReductionDb > 0.05) limitedDb = limiter.LastReductionDb;
         }
         if (format.Mono && mix.ChannelCount > 1) mix = Mono(mix);
         if (format.Kind is "wav" or "ogg" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);
         if (format.Kind == "ogg")
         {
             OggWriter.Write(Path.Combine(folder, key + ".ogg"), mix, format.OggQuality);
-            return (key + ".ogg", warnings);
+            return (key + ".ogg", warnings, limitedDb);
         }
         int clipped = WritePcm16(Path.Combine(folder, key + ".wav"), mix);
         if (clipped > 0)
             warnings.Add($"{key}.wav: {clipped} samples clipped after mixing {valid.Count} sounds");
-        return (key + ".wav", warnings);
+        return (key + ".wav", warnings, limitedDb);
     }
 
     /// <summary>
@@ -114,20 +122,20 @@ internal static class SampleWriter
         folder is not null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A lone source's first peak when it is later than the 5 ms rule allows (it is then written, not copied).</summary>
-    private static double? LatePeakMs(IReadOnlyList<SampleGeneratingArgs> sources)
+    private static double? LatePeakMs(IReadOnlyList<SampleGeneratingArgs> sources, DecodedSounds sounds)
     {
         if (sources.Count != 1) return null;
-        try { return SampleChecks.FirstPeakMs(AudioFile.Read(sources[0].Path)) is { } ms && ms > SampleChecks.MaxPeakDelayMs ? ms : null; }
+        try { return SampleChecks.FirstPeakMs(sounds.Read(sources[0].Path)) is { } ms && ms > SampleChecks.MaxPeakDelayMs ? ms : null; }
         catch (Exception e) when (e is IOException or InvalidDataException or FormatException or NotSupportedException) { return null; }
     }
 
     /// <summary>Sums the sources at the highest sample rate among them, stereo if any is stereo.</summary>
-    internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources)
+    internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources, DecodedSounds sounds)
     {
         if (sources.Any(s => Math.Abs(s.Panning) > 1e-12 || Math.Abs(s.PitchShift) > 1e-12 || s.UsesSoundFont))
             throw new NotSupportedException("Pan, pitch and SoundFonts are baked into AHS's own renders, not applied at export.");
 
-        var clips = sources.Select(s => (Audio: AudioFile.Read(s.Path), Gain: (float)s.Volume)).ToList();
+        var clips = sources.Select(s => (Audio: sounds.Read(s.Path), Gain: (float)s.Volume)).ToList();
         int rate = clips.Max(c => c.Audio.SampleRate);
         int channels = Math.Min(2, clips.Max(c => c.Audio.ChannelCount));
         var prepared = clips.Select(c =>

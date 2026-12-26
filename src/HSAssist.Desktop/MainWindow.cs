@@ -380,6 +380,7 @@ public sealed class MainWindow : Window
         var export = new ExportDialog(_studio, ProjectView?.Follower);
         await export.Scaled(this).ShowDialog(this);
         if (export.GoTo is { } time) ProjectView?.GoTo(time);
+        if (export.SelectTrack is { } track) ProjectView?.Timeline.SelectTrack(track);
     }
 
     /// <summary>A .mid onto the selected MIDI track; with none selected, onto a new one.</summary>

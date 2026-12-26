@@ -33,6 +33,25 @@ public sealed class NativeEffectsTests
     }
 
     [Fact]
+    public void The_limiters_gain_is_the_least_that_any_peak_ahead_needs()
+    {
+        // Against the plain way: look at every sample ahead, for each sample.
+        var random = new Random(5);
+        float[] noise = [.. Enumerable.Range(0, 6000).Select(i => (float)((random.NextDouble() - 0.5) * (i % 900 < 60 ? 5 : 1.5)))];
+        var limiter = new Limiter(new LimiterSettings(CeilingDb: -1, ReleaseMs: 5));
+        int ahead = (int)(limiter.Settings.LookaheadMs / 1000 * 44100);
+        float ceiling = (float)Math.Pow(10, -1 / 20.0), step = 1f / (float)(5.0 / 1000 * 44100), gain = 1;
+        var expected = new float[noise.Length];
+        for (int i = 0; i < noise.Length; i++)
+        {
+            float least = noise[i..Math.Min(noise.Length, i + ahead + 1)].Min(x => Math.Abs(x) > ceiling ? ceiling / Math.Abs(x) : 1);
+            gain = least < gain ? least : Math.Min(least, gain + step);
+            expected[i] = noise[i] * gain;
+        }
+        Assert.Equal(expected, limiter.Process(new AudioBuffer(44100, [noise])).Channels[0]);
+    }
+
+    [Fact]
     public void The_limiter_leaves_a_quiet_sound_alone()
     {
         var input = Hit(0.5f);

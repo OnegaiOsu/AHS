@@ -27,6 +27,9 @@ public sealed record ExportedSound(double Seconds, int Rate, int Channels, bool 
     /// </summary>
     public long AsItIs { get; init; }
 
+    /// <summary>How far its limiter held it down at most, in dB (0: not at all).</summary>
+    public double LimitedDb { get; init; }
+
     /// <summary>What it would take in another format or with other length limits: about, unless both are the dry run's.</summary>
     public long With(SampleFormat was, SampleFormat then, IReadOnlyDictionary<string, double> limits)
     {

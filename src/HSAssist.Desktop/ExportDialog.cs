@@ -72,6 +72,8 @@ public sealed partial class ExportDialog : Window
     private KeptDryRun? _kept;
     /// <summary>The time (seconds) the timeline is to show when the window has closed.</summary>
     public double? GoTo { get; private set; }
+    /// <summary>The track the timeline is to select then.</summary>
+    public string? SelectTrack { get; private set; }
 
     /// <summary>The project may have got hits since the dry run: which clicks still have none is looked up beside the window.</summary>
     private async void LookAgain()
@@ -206,6 +208,21 @@ public sealed partial class ExportDialog : Window
         body.Children.Add(Line($"{found.FilesText}  ·  {found.HitsText}", Look.InkBrush, 13));
         foreach (var d in _plan!.Difficulties.Where(d => d.Error is null))
             body.Children.Add(Look.Dim(d.WillWrite ? $"{d.Version}: {ExportSummary.N(d.ObjectsChanged)} objects change" : $"{d.Version}: not written ({(d.TimingSafe ? "nothing in it changes" : "its timing would change")})", 12));
+        if (found.LimitedText is { } limited)
+        {
+            var line = Line(found.LimitedTracks.Count == 0 ? $"{limited}." : $"{limited}. Turning one of these tracks down helps:", Look.FlagBrush);
+            ToolTip.SetTip(line, "Several sounds at one moment go into one file. Where they are too loud together, the file is held under full scale: a little of their punch goes. Where a volume line has room, AHS uses that instead");
+            var tracks = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 4, LineSpacing = 4 };
+            foreach (var t in found.LimitedTracks)
+            {
+                var show = SmallButton($"{_studio.NameOf(t.Track)}  ·  {ExportSummary.Db(t.WorstDb)}");
+                ToolTip.SetTip(show, $"{ExportSummary.N(t.Files)} limited file{(t.Files == 1 ? "" : "s")} with a sound of this track, by up to {ExportSummary.Db(t.WorstDb)}. Click: select the track");
+                show.Click += (_, _) => { SelectTrack = t.Track; Close(); };
+                tracks.Children.Add(show);
+            }
+            body.Children.Add(line);
+            body.Children.Add(tracks);
+        }
         if (found.Warnings.Count == 0) return;
         const int few = 4;
         body.Children.Add(Line($"{ExportSummary.N(found.Warnings.Count)} warning{(found.Warnings.Count == 1 ? "" : "s")}", Look.InkBrush));

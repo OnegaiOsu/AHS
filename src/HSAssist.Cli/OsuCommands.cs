@@ -157,6 +157,7 @@ public static class OsuCommands
         Console.WriteLine($"  {result.Moments} objects, {result.CustomIndices} custom indices, {result.IndexChanges} index changes, " +
                           $"{result.SampleFiles.Count} sample files ({result.SampleFiles.Sum(f => new FileInfo(Path.Combine(exportFolder, f)).Length) / 1e6:F2} MB)");
         Console.WriteLine($"  files: {string.Join(", ", result.SampleFiles)}");
+        if (result.Limited.Count > 0) Console.WriteLine(FormattableString.Invariant($"  {result.Limited.Count} files limited, by up to {result.Limited.Max(l => l.Db):0.0} dB"));
         foreach (string warning in result.Warnings) Console.WriteLine($"  warning: {warning}");
 
         var check = ExportCheck.Run(result, layers);

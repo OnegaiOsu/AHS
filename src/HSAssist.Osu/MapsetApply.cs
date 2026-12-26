@@ -267,14 +267,15 @@ public static class MapsetApply
         }
 
         var warnings = new List<string>();
-        var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings, format: options.Format, cancel: cancel);
+        var (limited, limitedTicks) = (export.Limited.ToList(), new List<LimitedFile>());
+        var tickFiles = SampleWriter.WriteSchema(tickSchema, tickFolder, new SampleGeneratingArgsComparer(), warnings, format: options.Format, limited: limitedTicks, cancel: cancel);
         var preview = options.PreviewDifficulty ? PreviewExport.Run(export, previewFolder) : null;
 
         // The difficulties as they will be say which of the sounds are written.
         var (maps, previews) = PlanMaps(options.MapsetFolder, difficulties, difficultyFolder, preview);
         var changed = ChangedMaps([.. maps, .. previews]);
         var use = SampleUse.Of(options.MapsetFolder, changed);
-        export = export with { SampleFiles = OnlyPlayed(use, export.SampleFiles, hitsoundFolder, stagedSchema, options, warnings, cancel) };
+        export = export with { SampleFiles = OnlyPlayed(use, export.SampleFiles, hitsoundFolder, stagedSchema, options, warnings, limited, cancel) };
         tickFiles = Keep(use, tickFiles, tickFolder);
         List<PlannedFile> files = [.. maps, .. PlanSamples(options.MapsetFolder, export.SampleFiles, hitsoundFolder, "sample"), .. PlanSamples(options.MapsetFolder, tickFiles, tickFolder, "tick sample")];
         if (options.MuteSliderSlides) files.AddRange(PlanSlides(options, difficulties, preview, changed, files, slideFolder, Gone(options, difficulties, oldSounds), warnings));
@@ -287,13 +288,15 @@ public static class MapsetApply
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* not worth failing for: the window says nothing of it */ }
         return new ApplyPlan(options, staging, export, check, preview, difficulties, files, allWarnings, tickFiles.Count)
         {
-            Size = size, Sounds = SoundsIn(files, stagedSchema, tickSchema, layers, Path.Combine(options.WorkFolder, SampleBouncer.Folder)), Maps = read,
+            Size = size, Sounds = SoundsIn(files, stagedSchema, tickSchema, layers, Path.Combine(options.WorkFolder, SampleBouncer.Folder), limited, limitedTicks), Maps = read,
         };
     }
 
     /// <summary>The hitsound files, and whose sounds are in each.</summary>
-    private static List<ExportedSound> SoundsIn(IReadOnlyList<PlannedFile> files, string schemaPath, SampleSchema ticks, IReadOnlyList<OsuLayer> layers, string renderFolder)
+    private static List<ExportedSound> SoundsIn(IReadOnlyList<PlannedFile> files, string schemaPath, SampleSchema ticks, IReadOnlyList<OsuLayer> layers, string renderFolder,
+        IEnumerable<LimitedFile> limited, IEnumerable<LimitedFile> limitedTicks)
     {
+        var held = limited.Select(l => (Kind: "sample", l.Key, l.Db)).Concat(limitedTicks.Select(l => (Kind: "tick sample", l.Key, l.Db))).ToLookup(l => (l.Kind, l.Key.ToLowerInvariant()), l => l.Db);
         var headers = new Dictionary<string, SoundHeader?>(StringComparer.OrdinalIgnoreCase);
         SoundHeader? Header(string path) => headers.TryGetValue(path, out var known) ? known : headers[path] = SoundHeader.Of(path);
         double Length(string path) => Header(path)?.Seconds ?? 0;
@@ -316,6 +319,7 @@ public static class MapsetApply
             sounds.Add(new(sound.Seconds, known.Max(h => h.Rate), known.Max(h => h.Channels), sound.Kind == SoundKind.Ogg, new FileInfo(file.Source!).Length, MapsetSize.Packed(file.Source!, file.Name), [.. from.SelectMany(Part)])
             {
                 AsItIs = own is not null && SampleWriter.AsItIs(own, renderFolder) ? MapsetSize.Packed(own, file.Name) : 0,
+                LimitedDb = held[(file.Kind, key.ToLowerInvariant())].DefaultIfEmpty().Max(),
             });
         }
         return sounds;
@@ -492,12 +496,12 @@ public static class MapsetApply
     /// staging folder. A sound of the saved plan that only another difficulty plays, or an object that keeps an earlier
     /// export's hitsound, is written too. The plan keeps what is played: a sound left in it would take a slot in every later export.
     /// </summary>
-    private static IReadOnlyList<string> OnlyPlayed(SampleUse use, IReadOnlyList<string> written, string folder, string schemaPath, ApplyOptions options, List<string> warnings, CancellationToken cancel)
+    private static IReadOnlyList<string> OnlyPlayed(SampleUse use, IReadOnlyList<string> written, string folder, string schemaPath, ApplyOptions options, List<string> warnings, List<LimitedFile> limited, CancellationToken cancel)
     {
         var schema = SchemaFile.Read(schemaPath);
         var there = written.Select(n => Path.GetFileNameWithoutExtension(n)!).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var more = SampleWriter.WriteSchema(schema.Where(entry => !there.Contains(entry.Key) && use.Uses(entry.Key)), folder, new SampleGeneratingArgsComparer(), warnings,
-            null, options.TrimLatePeaks, options.Format, Path.Combine(options.WorkFolder, SampleBouncer.Folder), cancel: cancel);
+            null, options.TrimLatePeaks, options.Format, Path.Combine(options.WorkFolder, SampleBouncer.Folder), limited: limited, cancel: cancel);
         // What the hitsound difficulty plays stays in the plan, also a hit that lands on no object now: it finds its number again.
         var kept = new SampleSchema();
         foreach (var (key, sources) in schema.Where(entry => there.Contains(entry.Key) || SchemaFile.IsSkin(entry.Value) || use.Uses(entry.Key))) kept[key] = sources;

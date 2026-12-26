@@ -461,6 +461,40 @@ public sealed class ExportDialogTests
     });
 
     [Fact]
+    public void Limited_sounds_are_listed_by_track_and_a_click_selects_it() => Ui.Run(() =>
+    {
+        // A kick and a bass drum that peak at 1.8 together, a hat that is alone.
+        static AudioBuffer Hit(double hz) => new(44100, [[.. Enumerable.Range(0, 8820).Select(i => (float)(0.9 * Math.Cos(2 * Math.PI * hz * i / 44100) * Math.Exp(-i / 2000.0)))]]);
+        string[] files = [.. new[] { 60.0, 61, 3000 }.Select((hz, i) => { string file = Path.Combine(Ui.Root, $"loud {i}.wav"); SoundFiles.Write(file, SoundFiles.Wav, Hit(hz)); return file; })];
+        using var d = new Desk(project: r => { r.LaneSamples["kick"] = [files[0]]; r.LaneSamples["snare"] = [files[1]]; r.LaneSamples["hat"] = [files[2]]; });
+        Mapset(d);
+        var settings = OsuEndpoints.SettingsOf(d.Project);
+        foreach (string lane in new[] { "kick", "snare" }) settings.Slots[lane] = OsuEndpoints.SlotFor(d.Project, settings, lane) with { Set = OsuSampleSet.Drum, Sound = OsuHitsound.Normal };
+        OsuEndpoints.SetSettings(d.Project, settings);
+        d.Project.AddHits("kick", [1, 2.5]);
+        d.Project.AddHits("snare", [1]);
+        d.Project.AddHits("hat", [2.5]);
+        var h = Open(d);
+        DryRun(h);
+        Picture(h, "export limited");
+        Assert.Contains(h.Seen<TextBlock>(), t => t.Text?.StartsWith("1 file is limited, by 5.4 dB.", StringComparison.Ordinal) == true);
+        Assert.Contains(h.Seen<Button>(), b => b.Content as string == "Kick  ·  5.4 dB");
+        Assert.DoesNotContain(h.Seen<Button>(), b => (b.Content as string)?.StartsWith("Closed hat  ·", StringComparison.Ordinal) == true);
+        h.Click(Button(h, "Snare  ·"), 10, 5);
+        Assert.False(h.Window.IsVisible);
+        Assert.Equal("snare", ((ExportDialog)h.Window).SelectTrack);
+        // In a folded group it has no row: the group is opened for it.
+        TrackGroups.Save(d.Project, [new TrackGroup("g1", "Drums", ["kick", "snare"], Folded: true)]);
+        d.Studio.Changed();
+        d.Timeline.Rebuild();
+        Assert.Null(d.Timeline.RowOf("snare"));
+        d.Timeline.SelectTrack("snare");
+        Ui.Pump(100);
+        Assert.Equal("snare", d.Editing.SelectedLane);
+        Assert.NotNull(d.Timeline.RowOf("snare"));
+    });
+
+    [Fact]
     public void A_sample_set_clicked_in_one_of_several_picked_rows_is_set_for_all_of_them() => Ui.Run(() =>
     {
         using var d = new Desk();

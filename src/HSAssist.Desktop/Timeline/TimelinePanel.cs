@@ -887,13 +887,25 @@ public sealed class TimelinePanel : Grid, IDisposable
     {
         Editing.AutomationShown.Add(lane);
         TargetOf(lane).AutomatedOnly = false;
-        // A track in a folded group has no row to show it on.
+        SaveHeightsSoon();
+        BringUp(lane);
+    }
+
+    /// <summary>Selects a track and shows its head (from the export window's list).</summary>
+    public void SelectTrack(string lane)
+    {
+        Editing.SelectedLane = lane;
+        BringUp(lane);
+    }
+
+    /// <summary>Scrolls to a track's head. A track in a folded group has no row to show, so the group is opened.</summary>
+    private void BringUp(string lane)
+    {
         if (_studio.Project is { } p && HSAssist.Server.TrackGroups.Of(HSAssist.Server.TrackGroups.Load(p), lane) is { Folded: true } folded)
         {
             HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g.Id == folded.Id ? g with { Folded = false } : g)]);
             _studio.Changed();
         }
-        SaveHeightsSoon();
         Rebuild();
         Dispatcher.UIThread.Post(() => _rows.FirstOrDefault(r => string.Equals(r.Key, lane, StringComparison.OrdinalIgnoreCase) && !r.Pinned)?.Head.BringIntoView(), DispatcherPriority.Loaded);
     }

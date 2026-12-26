@@ -35,6 +35,8 @@ public sealed partial class ExportDialog
         return grid;
     }
 
+    private static Button SmallButton(string text) => new() { Content = text, FontSize = 11, Padding = new Thickness(7, 2), MinHeight = 0, MinWidth = 0 };
+
     private static StackPanel Row(params Control[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 }; foreach (var i in items) r.Children.Add(i); return r; }
 
     // ---- The mapset and the difficulties that get the hitsounds ---------------------------------
@@ -119,10 +121,9 @@ public sealed partial class ExportDialog
             if (kept.Clicks.GetValueOrDefault(d.FileName) is not { Silent: { Count: > 0 } silent } found) continue;
             bool whole = kept.Whole.Contains(d.FileName) || silent.Count <= FewClicks + 2;
             var times = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 4, LineSpacing = 4 };
-            static Button Small(string text) => new() { Content = text, FontSize = 11, Padding = new Thickness(7, 2), MinHeight = 0, MinWidth = 0 };
             foreach (double ms in silent.Take(whole ? MostClicks : FewClicks))
             {
-                var go = Small(OsuTime(ms));
+                var go = SmallButton(OsuTime(ms));
                 if (kept.Visited == (d.FileName, ms)) (go.Background, go.BorderBrush) = (Look.AccentSoftBrush, Look.AccentBrush);
                 go.Click += (_, _) =>
                 {
@@ -134,7 +135,7 @@ public sealed partial class ExportDialog
             }
             if (silent.Count > FewClicks + 2)
             {
-                var more = Small(whole ? "Show fewer" : $"Show all {ExportSummary.N(silent.Count)}");
+                var more = SmallButton(whole ? "Show fewer" : $"Show all {ExportSummary.N(silent.Count)}");
                 more.Click += (_, _) => { if (!kept.Whole.Remove(d.FileName)) kept.Whole.Add(d.FileName); Build(); };
                 if (whole && silent.Count > MostClicks) times.Children.Add(Look.Dim($"and {ExportSummary.N(silent.Count - MostClicks)} more", 11));
                 times.Children.Add(more);

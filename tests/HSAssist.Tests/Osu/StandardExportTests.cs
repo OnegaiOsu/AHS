@@ -342,7 +342,7 @@ public sealed class StandardExportTests : IDisposable
         // Up so far that the file is over full scale: limited, and said so.
         var tooLoud = StandardExport.Run([new OsuLayer("clap", OsuSampleSet.Drum, OsuHitsound.Clap, _clap, [1000]) { Volume = 4 }],
                                          Options(Path.Combine(_folder, "too-loud")) with { SchemaPath = null });
-        Assert.Contains(tooLoud.Warnings, w => w.Contains("over full scale"));
+        Assert.Single(tooLoud.Limited);
         Assert.InRange(AudioFile.Read(Path.Combine(_folder, "too-loud", tooLoud.SampleFiles[0])).Channels[0].Max(Math.Abs), 0.8, 1);
     }
 
@@ -450,7 +450,92 @@ public sealed class StandardExportTests : IDisposable
         double Rms(AudioBuffer a) => Math.Sqrt(a.Channels[0].Average(x => (double)x * x));
         Assert.True(Rms(both) > Rms(alone) * 1.5, $"the mix ({Rms(both):0.000}) should hold both sounds ({Rms(alone):0.000} alone)");
         Assert.True(both.Channels[0].Max(Math.Abs) <= Math.Pow(10, -0.3 / 20) + 1e-3);    // limited at -0.3 dBFS
-        Assert.Contains(result.Warnings, w => w.Contains("limited"));
+        Assert.Equal(20 * Math.Log10(1.6) + 0.3, Assert.Single(result.Limited).Db, 1);
+        Assert.Equal(mixed, result.Limited[0].Key + ".wav");
+    }
+
+    /// <summary>The volume of the line in force at a time, 0 to 1.</summary>
+    private static double LineAt(StandardExportResult result, double time) =>
+        File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).Select(l => l.Split(','))
+            .Last(f => double.Parse(f[0], System.Globalization.CultureInfo.InvariantCulture) <= time)[5] is var volume ? int.Parse(volume) / 100.0 : 0;
+
+    [Fact]
+    public void Sounds_too_loud_together_go_by_the_green_line_where_it_has_room()
+    {
+        // Each fits, the two together peak at 1.6. At half volume that is 0.8: nothing has to be held down.
+        string sub = Path.Combine(_folder, "sub.wav");
+        AudioFile.WriteWav(sub, Burst(44100, channels: 1, frequency: 60, peak: 0.8f));
+        OsuLayer[] At(double volume) => [new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000]) { Volume = volume }, new("sub", OsuSampleSet.Drum, OsuHitsound.Normal, sub, [1000]) { Volume = volume, Priority = 1 }];
+        StandardExportResult Run(string name, double volume) => StandardExport.Run(At(volume), Options(Path.Combine(_folder, name)) with { SchemaPath = null });
+        double PeakOf(string name) => AudioFile.Read(Path.Combine(_folder, name, "drum-hitnormal.wav")).Channels[0].Max(Math.Abs);
+
+        var half = Run("half", 0.5);
+        Assert.Empty(half.Limited);
+        Assert.Single(half.SampleFiles);
+        Assert.InRange(PeakOf("half"), 0.7, 0.967);
+        Assert.InRange(PeakOf("half") * LineAt(half, 1000), 0.79, 0.81);
+        // At full volume the line has no room; a little under it, one step of it helps some.
+        var full = Run("full", 1);
+        var under = Run("under", 0.7);
+        Assert.Equal((4.4, 1.4), (Math.Round(full.Limited.Single().Db, 1), Math.Round(under.Limited.Single().Db, 1)));
+        Assert.Equal(0.99, LineAt(under, 1000), 0.011);
+
+        // Two that are loud one after the other fit in one file as they are.
+        var late = new float[8820];
+        Array.Copy(Burst(44100, 1, 60, 0.8f).Channels[0], 0, late, 4410, 4410);
+        AudioFile.WriteWav(sub, new AudioBuffer(44100, [late]));
+        Assert.Empty(Run("apart", 1).Limited);
+        Assert.Equal(0.5, LineAt(Run("apart half", 0.5), 1000));
+    }
+
+    [Fact]
+    public void The_line_does_not_go_up_under_the_skins_own_hitnormal()
+    {
+        // A clap alone: the skin's hitnormal plays with it, by the line only. Louder than full scale or not, the line is the same.
+        string loud = Path.Combine(_folder, "loud.wav");
+        AudioFile.WriteWav(loud, Burst(44100, channels: 1, frequency: 60, peak: 1.4f));
+        StandardExportResult Run(string name, string clap) =>
+            StandardExport.Run([new("clap", OsuSampleSet.Drum, OsuHitsound.Clap, clap, [1000]) { Volume = 0.5 }], Options(Path.Combine(_folder, name)) with { SchemaPath = null, StrictHitnormals = true });
+        Assert.Equal(LineAt(Run("quiet", _clap), 1000), LineAt(Run("over", loud), 1000));
+    }
+
+    [Fact]
+    public void Room_on_the_line_does_not_double_the_files()
+    {
+        // 40 pairs that are too loud together, each at full volume (where nothing helps) and at half volume (where a file of its own would).
+        var layers = new List<OsuLayer>();
+        for (int i = 0; i < 40; i++)
+        {
+            string file = Path.Combine(_folder, $"hit{i}.wav");
+            AudioFile.WriteWav(file, Burst(44100, channels: 1, frequency: 60 + i, peak: 0.8f));
+            layers.Add(new("a", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000 + 100 * i]));
+            layers.Add(new("b", OsuSampleSet.Drum, OsuHitsound.Normal, file, [1000 + 100 * i]) { Priority = 1 });
+            layers.Add(new("a", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1050 + 100 * i]) { Volume = 0.5 });
+            layers.Add(new("b", OsuSampleSet.Drum, OsuHitsound.Normal, file, [1050 + 100 * i]) { Volume = 0.5, Priority = 1 });
+        }
+        var both = StandardExport.Run(layers, Options(Path.Combine(_folder, "both")) with { SchemaPath = null });
+        Assert.Equal((48, 40), (both.SampleFiles.Count, both.Limited.Count));
+        // Without the loud ones no file is needed twice, and none is limited.
+        var quiet = StandardExport.Run([.. layers.Where(l => l.Volume < 1)], Options(Path.Combine(_folder, "quiet")) with { SchemaPath = null });
+        Assert.Equal((40, 0), (quiet.SampleFiles.Count, quiet.Limited.Count));
+    }
+
+    [Fact]
+    public void A_sound_in_many_files_is_decoded_once()
+    {
+        var sounds = new DecodedSounds();
+        Parallel.For(0, 200, i => sounds.Read(i % 2 == 0 ? _kick : _clap));
+        Assert.Equal((2, 4L * (4410 + 2 * 4800)), sounds.Work);
+        Assert.Equal(0.8, sounds.PeakOf(_kick), 3);
+        // Kept up to so many bytes: the one used last stays.
+        var few = new DecodedSounds(4 * 4410);
+        Assert.Same(few.Read(_kick), few.Read(_kick));
+        few.Read(_clap);
+        Assert.Equal((2, 4L * 2 * 4800), few.Work);
+        few.Read(_kick);
+        Assert.Equal((3, 4L * 4410), few.Work);
+        Assert.Throws<FileNotFoundException>(() => few.Read(Path.Combine(_folder, "none.wav")));
+        Assert.Equal(4L * 4410, few.Work.Bytes);
     }
 
     [Fact]
@@ -521,14 +606,14 @@ public sealed class StandardExportTests : IDisposable
         var layer = new OsuLayer("loud", OsuSampleSet.Drum, OsuHitsound.Normal, loud, [1000]);
         var options = Options(Path.Combine(_folder, "room")) with { SchemaPath = null, RenderFolder = renders };
         var result = StandardExport.Run([layer with { Volume = half }], options);
-        Assert.Empty(result.Warnings);
+        Assert.Empty(result.Limited);
         double line = double.Parse(File.ReadLines(result.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0).Last().Split(',')[5], System.Globalization.CultureInfo.InvariantCulture) / 100;
         float peak = AudioFile.Read(Path.Combine(_folder, "room", "drum-hitnormal.wav")).Channels[0].Max(Math.Abs);
         Assert.InRange(peak, 0.9, 1);
         Assert.Equal(0.7, peak * line, 1);
         // At full volume there is no room left: held under the ceiling, and said.
         var full = StandardExport.Run([layer], options with { OutputFolder = Path.Combine(_folder, "full") });
-        Assert.Contains(full.Warnings, w => w.Contains("over full scale"));
+        Assert.Single(full.Limited);
     }
 
     [Fact]

@@ -2,6 +2,9 @@ using System.Globalization;
 
 namespace HSAssist.Osu;
 
+/// <summary>A track with sounds in files that were limited: how many files, and by how much at worst (dB).</summary>
+public sealed record LimitedTrack(string Track, int Files, double WorstDb);
+
 /// <summary>What a dry run found, in the words and the order the export window says it: dropped hits first, then the other warnings.</summary>
 /// <param name="Files">Files the write creates, replaces or removes.</param>
 /// <param name="Bytes">What the written files take.</param>
@@ -13,6 +16,22 @@ namespace HSAssist.Osu;
 public sealed record ExportSummary(int Files, int New, int Replaced, int Removed, long Bytes, int OnObjects, int OnTicks, int Dropped,
                                    IReadOnlyList<string> DroppedLines, IReadOnlyList<string> Warnings)
 {
+    /// <summary>The files whose sounds were too loud together and were held down: how many, by how much half of them are (or less), and at worst (dB).</summary>
+    public (int Files, double TypicalDb, double WorstDb) Limited { get; init; }
+
+    /// <summary>The tracks that have a sound in one of those, the worst first.</summary>
+    public IReadOnlyList<LimitedTrack> LimitedTracks { get; init; } = [];
+
+    /// <summary>"484 files are limited, most by up to 2.6 dB, the worst by 8.2 dB" (null: none).</summary>
+    public string? LimitedText => Limited switch
+    {
+        (0, _, _) => null,
+        (1, _, var worst) => $"1 file is limited, by {Db(worst)}",
+        var (files, typical, worst) => Db(typical) == Db(worst) ? $"{N(files)} files are limited, by {Db(worst)}" : $"{N(files)} files are limited, typically by {Db(typical)} and by {Db(worst)} at worst",
+    };
+
+    public static string Db(double db) => db.ToString("0.0", CultureInfo.InvariantCulture) + " dB";
+
     /// <summary>The code of the warning about hits on no object (its lines are <see cref="DroppedLines"/>).</summary>
     private const string OnNoObject = "E7";
 
@@ -23,9 +42,15 @@ public sealed record ExportSummary(int Files, int New, int Replaced, int Removed
         var read = plan.Difficulties.Where(d => d.Error is null).ToList();
         var losing = read.Where(d => d.Dropped > 0).ToList();
         string where = plan.Options.HitsOnNoObject ? "no object or slider tick" : "no object";
+        double[] limited = [.. plan.Sounds.Select(s => s.LimitedDb).Where(db => db > 0).Order()];
         return new(plan.Files.Count, Count("new"), Count("replace"), Count("remove"), bytes, read.Sum(d => d.Matched), read.Sum(d => d.OnTicks), losing.Sum(d => d.Dropped),
             [.. losing.Select(d => $"{d.Version}: {N(d.Dropped)} of {N(d.SourceHits)} hits land on {where} and are dropped")],
-            [.. plan.Warnings.Where(w => w.Code != OnNoObject).Select(w => w.Text)]);
+            [.. plan.Warnings.Where(w => w.Code != OnNoObject).Select(w => w.Text)])
+        {
+            Limited = limited.Length == 0 ? default : (limited.Length, limited[limited.Length / 2], limited[^1]),
+            LimitedTracks = [.. plan.Sounds.Where(s => s.LimitedDb > 0).SelectMany(s => s.Parts.SelectMany(p => p.Tracks).Distinct(StringComparer.OrdinalIgnoreCase).Select(t => (Track: t, s.LimitedDb)))
+                .GroupBy(x => x.Track, StringComparer.OrdinalIgnoreCase).Select(g => new LimitedTrack(g.Key, g.Count(), g.Max(x => x.LimitedDb))).OrderByDescending(t => t.WorstDb).ThenByDescending(t => t.Files)],
+        };
     }
 
     /// <summary>"6,120 hits on objects  ·  12 on slider ticks  ·  40 dropped".</summary>
