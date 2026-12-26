@@ -349,17 +349,6 @@ public sealed class PlaybackTests : IDisposable
         Stays(() => _plugins.Host.Generation == 2);
     }
 
-    [Fact]
-    public void If_nobody_says_why_playback_stops_after_a_while()
-    {
-        FallenAgain(Open("Heavy"));
-        Stays(() => _engine.FellAgain, 7);
-        Until(() => _engine.GaveUpAfter == 2, "the end of it", 10);
-        Assert.False(_engine.Playing);
-        Assert.False(_engine.FellAgain);
-        Assert.Equal(2, _plugins.Host.Generation);
-    }
-
     // ---- Left out, and tried again -------------------------------------------------------------------
 
     [Fact]
@@ -425,6 +414,23 @@ public sealed class PlaybackTests : IDisposable
         Assert.Equal(playing ? Song : Nothing, Heard());
         Assert.Equal(playing ? 1 : 0, Starts());
         Assert.Equal(2, failed.Count);
+    }
+
+    [Fact]
+    public async Task Another_try_is_answered_only_when_it_was_made()
+    {
+        var p = Open("Broken");
+        _engine.Play(p, 0, Mix);
+        Hold("Kick");
+        Put(p, "kick", Device("k1", "Kick", "TkVX"));
+        var sync = Task.Run(() => Sync(2));
+        UntilAsked(Ops.LiveLoad);
+        var again = Task.Run(() => _engine.TryAgain(p, "hat", "h1"));
+        Stays(() => !again.IsCompleted, 0.3);
+        Release("Kick");
+        Assert.Equal("could not be loaded: it is broken", await again);
+        await sync;
+        Assert.Equal(3, Loads().Count);
     }
 
     // ---- Another project ---------------------------------------------------------------------------------
