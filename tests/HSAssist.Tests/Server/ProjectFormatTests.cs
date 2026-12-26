@@ -66,13 +66,10 @@ public sealed class ProjectFormatTests : IDisposable
         string sample = Path.Combine(_folder, "there.wav");
         File.WriteAllBytes(sample, [0]);
         var refine = new RefineFile { LaneSamples = new() { ["kick"] = [sample, @"Z:\gone\kick.wav"], ["snare"] = [@"Z:\gone\snare.wav"] } };
-        File.WriteAllText(Path.Combine(_folder, "chains.json"),
-            "{\"lanes\":{\"main\":{\"devices\":[{\"name\":\"Pro-L 2\",\"path\":\"Z:\\\\gone\\\\FabFilter Pro-L 2.vst3\"},{\"name\":\"Utility\"}]}}}");
-        var notes = ProjectFormat.MissingThings(_folder, refine);
-        Assert.Equal(2, notes.Count);
-        Assert.Contains("2 of this project's 3 sample file(s)", notes[0]);
-        Assert.Contains("FabFilter Pro-L 2", notes[1]);
-        Directory.CreateDirectory(Path.Combine(_folder, "empty"));
-        Assert.Empty(ProjectFormat.MissingThings(Path.Combine(_folder, "empty"), new RefineFile()));
+        Assert.Contains("2 of this project's 3 sample file(s)", ProjectFormat.MissingSamples(refine));
+        Assert.Null(ProjectFormat.MissingSamples(new RefineFile()));
+        HSAssist.Plugins.ChainDevice Gone(string id) => new(id, $@"Z:\gone\{id}.vst3", id, "Pro-L 2", "FabFilter", "");
+        Assert.StartsWith("2 plug-in(s) this project uses are not installed: Pro-L 2.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b")]));
+        Assert.Null(ProjectFormat.MissingPlugins([]));
     }
 }

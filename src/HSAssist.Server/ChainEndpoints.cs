@@ -80,9 +80,9 @@ public static class ChainEndpoints
     {
         if (plugins is null) throw new InvalidOperationException($"{lane}: the plug-in host is needed to render its devices.");
         var devices = run.Select(d => moving.TryGetValue(d.Id, out var own)
-            ? new RenderDevice(d.Path, d.ClassId, d.State, own.ToDictionary(x => x.Id, x => x.Motion.Start),
+            ? new RenderDevice(d.File, d.ClassId, d.State, own.ToDictionary(x => x.Id, x => x.Motion.Start),
                                [.. own.Where(x => x.Motion.Moves.Count > 0).Select(x => new ParameterRamp(x.Id, [.. x.Motion.Moves.Select(m => m.Seconds)], [.. x.Motion.Moves.Select(m => m.Value)]))])
-            : new RenderDevice(d.Path, d.ClassId, d.State)).ToList();
+            : new RenderDevice(d.File, d.ClassId, d.State)).ToList();
         string names = string.Join(" → ", run.Select(d => d.Name));
         Directory.CreateDirectory(folder);
         audio = Resampler.Resample(audio, rules.Rate);
@@ -277,7 +277,7 @@ public static class ChainEndpoints
         if (SameAs(path) is { } same) return same;
         if (!render && !RenderAhead.Looking || File.Exists(path)) return path;
         string temp = path + ".float.wav";
-        var note = new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
+        var note = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
                                       temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps);
         if (!render) { RenderAhead.Want(note); return path; }
         if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
@@ -323,7 +323,7 @@ public static class ChainEndpoints
         if (SameAs(path) is { } same) return same;
         if (!render && !RenderAhead.Looking || File.Exists(path)) return path;
         string temp = path + ".float.wav";
-        var asked = new RenderNoteArgs(new(instrument.Path, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
+        var asked = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
                                        temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps);
         if (!render) { RenderAhead.Want(asked); return path; }
         if (plugins is null) throw new InvalidOperationException("The plug-in host is needed to play the instrument.");
@@ -401,8 +401,8 @@ public static class Chains
         var device = Device(p, lane, id);
         string key = PluginService.EditorKey(p.OutDir, lane, id);
         var opened = await plugins.Host.CallAsync<EditorInfo>(Ops.OpenEditor,
-            new OpenEditorArgs(key, device.Path, device.ClassId, device.State, $"{device.Name} · {TrackNames.Of(p, lane)}", plugins.Owner, lane, id,
-                               back, plugins.AskedAtEnd(device.Path)), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            new OpenEditorArgs(key, device.File, device.ClassId, device.State, $"{device.Name} · {TrackNames.Of(p, lane)}", plugins.Owner, lane, id,
+                               back, plugins.AskedAtEnd(device.File)), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         plugins.EditorOpened(key, device.ClassId, new(key, opened.X, opened.Y));
     }
 
@@ -472,7 +472,7 @@ public static class Chains
         if (!LaneChain.Installed(device)) throw new InvalidOperationException($"{device.Name} is not installed on this computer.");
         string key = PluginService.EditorKey(p.OutDir, lane, id);
         var result = await plugins.Host.CallAsync<DeviceParametersResult>(values is null ? Ops.DeviceParameters : Ops.SetDeviceParameters,
-            new DeviceParametersArgs(device.Path, device.ClassId, device.State, key, values, lane, id), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            new DeviceParametersArgs(device.File, device.ClassId, device.State, key, values, lane, id), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         // A plug-in in use tells its settings itself, before it answers.
         if (result.State is { } state) ChainEndpoints.SetState(p.OutDir, lane, id, state);
         else if (values is { Count: > 0 }) plugins.Settings.Flush(TimeSpan.FromSeconds(10));
@@ -549,7 +549,7 @@ public static class Chains
         var device = Device(p, lane, id);
         string name = string.Concat($"{TrackNames.Of(p, lane)} {device.Name}".Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
         file ??= Path.Combine(p.OutDir, "presets", $"{name}.vstpreset");
-        await plugins.Host.CallAsync<StateBlob>(Ops.SavePreset, new PresetArgs(device.Path, device.ClassId, device.State, file), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        await plugins.Host.CallAsync<StateBlob>(Ops.SavePreset, new PresetArgs(device.File, device.ClassId, device.State, file), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         return file;
     }
 
@@ -561,7 +561,7 @@ public static class Chains
         // What its window told as it closed comes before the preset, not over it.
         await Task.Run(() => plugins.Settings.Flush(TimeSpan.FromSeconds(10))).ConfigureAwait(false);
         var device = Device(p, lane, id);
-        var state = await plugins.Host.CallAsync<StateBlob>(Ops.LoadPreset, new PresetArgs(device.Path, device.ClassId, device.State, file), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        var state = await plugins.Host.CallAsync<StateBlob>(Ops.LoadPreset, new PresetArgs(device.File, device.ClassId, device.State, file), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         ChainEndpoints.SetState(p.OutDir, lane, id, state.State);
     }
 }

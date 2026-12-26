@@ -108,7 +108,7 @@ public sealed partial class ProjectSession
         var refine = existed ? RefineFile.Load(refinePath) : new RefineFile { FormatVersion = ProjectFormat.Current };
         if (existed) ProjectFormat.Prepare(outDir, refine);
         if (existed) KeptSamples.Mend(outDir, refine);        // before looking for what is missing
-        var notes = existed ? ProjectFormat.MissingThings(outDir, refine) : [];
+        string? missing = existed ? ProjectFormat.MissingSamples(refine) : null;
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
         progress.Report(new PipelineProgress("Read the stems", 0));
@@ -125,7 +125,7 @@ public sealed partial class ProjectSession
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
         progress.Report(new PipelineProgress("Project", 0));
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
-        session.OpenNotes = [.. notes, .. new[] { session.Carried?.Note, session.CarriedVolumes?.Note }.OfType<string>()];
+        session.OpenNotes = [.. new[] { missing, session.Carried?.Note, session.CarriedVolumes?.Note }.OfType<string>()];
         session.SaveFiles();
         progress.Report(new PipelineProgress("Project", 1));
         return session;

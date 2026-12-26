@@ -116,6 +116,9 @@ public sealed class Studio : IDisposable
     /// <summary>Other sample folders were picked: what lists samples has theirs now.</summary>
     public event Action? LibraryChanged;
 
+    /// <summary>A scan that looked for a project's plug-ins is over: what lists plug-ins has them all now.</summary>
+    public event Action? PluginsFound;
+
     public void UseSampleFolders(IReadOnlyList<string> folders)
     {
         if (State.UseSampleFolders(folders)) LibraryChanged?.Invoke();
@@ -294,11 +297,32 @@ public sealed class Studio : IDisposable
         Opened?.Invoke(job);
         // One line of the bar holds one message: what there is to know goes into it together.
         var notes = new List<string>();
-        if (job.Error is null && Project is { } opened) notes.AddRange(opened.OpenNotes);
+        if (job.Error is null && Project is { } opened)
+        {
+            notes.AddRange(opened.OpenNotes);
+            if (Plugins.LookFor(opened) is not null) _ = LookFor(opened);
+            else if (ProjectFormat.MissingPlugins(PluginService.NotInstalled(opened)) is { } missing) notes.Add(missing);
+        }
         if (job.RanOnCpu) notes.Add(CpuNotice(job));
         bool attention = notes.Count > 0;
         if (MainBusNotice() is { } bus) notes.Add(bus);
         if (notes.Count > 0) Say(string.Join(" ", notes), info: !attention);
+    }
+
+    /// <summary>The project uses plug-ins that the list of installed ones does not have: they come in once the scan has found them.</summary>
+    private async Task LookFor(ProjectSession p)
+    {
+        Say("Looking for this project's plug-ins in your plug-in folders…", info: true);
+        var missing = await Task.Run(() => { Plugins.AwaitList(p); return PluginService.NotInstalled(p); });
+        Dispatcher.UIThread.Post(() =>
+        {
+            PluginsFound?.Invoke();
+            if (!ReferenceEquals(Project, p)) return;
+            Changed();
+            if (ProjectFormat.MissingPlugins(missing) is { } text) Say(text);
+            else Say("This project's plug-ins were found.", info: true);
+            Background(() => Engine.Prepare(p), "Getting live playback ready");
+        });
     }
 
     /// <summary>What the status bar says after a song was separated on the CPU.</summary>

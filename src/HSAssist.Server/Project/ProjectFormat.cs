@@ -114,47 +114,20 @@ public static class ProjectFormat
     }
 
     /// <summary>
-    /// What a project refers to that is not on this computer: its sample files and its VST3 plug-ins.
-    /// The project still opens (those lanes are silent, those devices skipped); these are the lines to tell the user.
+    /// The sample files a project refers to that are not on this computer. It still opens (those lanes are silent); this is the line to
+    /// tell the user, null when they are all there.
     /// </summary>
-    public static List<string> MissingThings(string projectFolder, RefineFile refine)
+    public static string? MissingSamples(RefineFile refine)
     {
-        var notes = new List<string>();
         var samples = refine.LaneSamples.Values.SelectMany(v => v).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var missingSamples = samples.Where(s => !File.Exists(s)).ToList();
-        if (missingSamples.Count > 0)
-            notes.Add($"{missingSamples.Count} of this project's {samples.Count} sample file(s) are not on this computer (first: {missingSamples[0]}). Those lanes stay silent until you pick other samples.");
-        var plugins = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        string chains = Path.Combine(projectFolder, "chains.json");
-        if (File.Exists(chains))
-        {
-            try { using var file = File.OpenRead(chains); using var doc = JsonDocument.Parse(file); CollectPlugins(doc.RootElement, plugins); }
-            catch (JsonException) { /* see DamagedParts */ }
-        }
-        var missingPlugins = plugins.Where(p => !File.Exists(p) && !Directory.Exists(p)).ToList();
-        if (missingPlugins.Count > 0)
-            notes.Add($"{missingPlugins.Count} plug-in(s) this project uses are not installed: {string.Join(", ", missingPlugins.Select(Path.GetFileNameWithoutExtension))}. Their devices are skipped (an instrument track stays silent) until they are installed.");
-        return notes;
+        return missingSamples.Count == 0 ? null
+            : $"{missingSamples.Count} of this project's {samples.Count} sample file(s) are not on this computer (first: {missingSamples[0]}). Those lanes stay silent until you pick other samples.";
     }
 
-    private static void CollectPlugins(JsonElement e, SortedSet<string> into)
-    {
-        switch (e.ValueKind)
-        {
-            case JsonValueKind.Object:
-                foreach (var property in e.EnumerateObject())
-                {
-                    if (property.Value.ValueKind == JsonValueKind.String && property.Name.Equals("path", StringComparison.OrdinalIgnoreCase)
-                        && property.Value.GetString() is { } path && path.EndsWith(".vst3", StringComparison.OrdinalIgnoreCase))
-                        into.Add(path);
-                    else CollectPlugins(property.Value, into);
-                }
-                break;
-            case JsonValueKind.Array:
-                foreach (var item in e.EnumerateArray()) CollectPlugins(item, into);
-                break;
-        }
-    }
+    /// <summary>The same for its plug-ins, whose devices are skipped.</summary>
+    public static string? MissingPlugins(IReadOnlyList<HSAssist.Plugins.ChainDevice> missing) => missing.Count == 0 ? null
+        : $"{missing.Count} plug-in(s) this project uses are not installed: {string.Join(", ", missing.Select(d => d.Name).Distinct())}. Their devices are skipped (an instrument track stays silent) until they are installed.";
 }
 
 /// <summary>A file of a project that cannot be read any more.</summary>

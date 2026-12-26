@@ -28,8 +28,9 @@ internal sealed class Desk : Hand, IDisposable
         string home = Path.Combine(Ui.Root, $"desk{++_made}");
         if (components is not null) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(home, "program")).FullName, HSAssist.Core.Packs.PackManifest.FileName), components.ToJson());
         Folder = Path.Combine(home, "projects", "Song");
+        PluginFolder = Directory.CreateDirectory(Path.Combine(home, "unlisted-plugins")).FullName;
         Studio = new Studio(AppPaths.ForInstall(Path.Combine(home, "program"), Path.Combine(home, "local"), Path.Combine(home, "documents")) with { ProjectsDir = Path.Combine(home, "projects") },
-                            new PluginService { HostExe = host ?? Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe") });
+                            new PluginService { HostExe = host ?? Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe"), Folders = () => [PluginFolder] });
         Studio.Message += (text, _, _) => Said.Add(text);
         base.Window = new MainWindow(Studio) { Width = width, Height = height };
         Window.Show();
@@ -52,6 +53,8 @@ internal sealed class Desk : Hand, IDisposable
     public Studio Studio { get; }
     public new MainWindow Window => (MainWindow)base.Window;
     public string Folder { get; }
+    /// <summary>The user's plug-in folder: what is in it counts as installed once a scan has found it.</summary>
+    public string PluginFolder { get; }
     public ProjectSession Project => Studio.Project!;
     public TimelinePanel Timeline => Window.ProjectView!.Timeline;
     public Editing Editing => Timeline.Editing;

@@ -23,6 +23,10 @@ internal static class OwnFolder
         Directory.CreateDirectory(mine);
         foreach (string name in new[] { "TMP", "TEMP" }) Environment.SetEnvironmentVariable(name, mine);
         Environment.SetEnvironmentVariable("HSASSIST_SETTINGS_DIR", Path.Combine(mine, "settings"));
+        // The stand-ins for plug-ins are files the tests make, which no scan has found; one that is to be a stranger has a name or a folder that begins with "unlisted".
+        string all = Path.GetTempPath();
+        HSAssist.Plugins.PluginList.Installed.Also = path => path.StartsWith(all, StringComparison.OrdinalIgnoreCase)
+            && !path[all.Length..].Split('/', '\\').Any(part => part.StartsWith("unlisted", StringComparison.OrdinalIgnoreCase));
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Clear(mine);
     }
 

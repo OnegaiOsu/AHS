@@ -9,7 +9,11 @@ namespace HSAssist.Plugins;
 /// One plug-in on a lane: which plug-in (module path and class), its saved state (base64, as the
 /// plug-in saves it; very large ones are a name, <see cref="StateStore"/>) and whether it is bypassed. <see cref="Id"/> is the device's own, stable id.
 /// </summary>
-public sealed record ChainDevice(string Id, string Path, string ClassId, string Name, string Vendor, [property: JsonConverter(typeof(StateStore.InFile))] string State, bool Bypass = false);
+public sealed record ChainDevice(string Id, string Path, string ClassId, string Name, string Vendor, [property: JsonConverter(typeof(StateStore.InFile))] string State, bool Bypass = false)
+{
+    /// <summary>The file it is loaded from here: the installed one (<see cref="PluginList"/>). <see cref="Path"/> stays the project's, and names what was rendered with it.</summary>
+    [JsonIgnore] public string File => LaneChain.IsNative(this) ? Path : PluginList.Installed.FileOf(Path, ClassId) ?? Path;
+}
 
 /// <summary>
 /// A lane's devices in order: the lane's sample goes through each one before it is exported.
@@ -44,7 +48,7 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
     /// <summary>Active by choice, but missing here (the project came from another computer, or the plug-in was removed).</summary>
     public IReadOnlyList<ChainDevice> Missing => Devices.Where(d => !d.Bypass && !Installed(d)).ToList();
 
-    public static bool Installed(ChainDevice d) => IsNative(d) || Directory.Exists(d.Path) || File.Exists(d.Path);
+    public static bool Installed(ChainDevice d) => IsNative(d) || PluginList.Installed.FileOf(d.Path, d.ClassId) is not null;
 
     /// <summary>A built-in device (Utility, Limiter): rendered in the app, its settings as JSON in the state.</summary>
     public static bool IsNative(ChainDevice d) => d.Path.StartsWith("native:", StringComparison.Ordinal);

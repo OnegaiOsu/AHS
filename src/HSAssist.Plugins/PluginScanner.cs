@@ -25,8 +25,9 @@ public static class PluginScanner
     internal const int PerHost = 25;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    public static string DefaultCachePath => System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist", "plugins.json");
+    /// <summary>In %LocalAppData%\HSAssist, or with the settings of a test instance (HSASSIST_SETTINGS_DIR).</summary>
+    public static string DefaultCachePath => System.IO.Path.Combine(Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own
+        ? own : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist"), "plugins.json");
 
     public static PluginCache Load(string cachePath)
     {

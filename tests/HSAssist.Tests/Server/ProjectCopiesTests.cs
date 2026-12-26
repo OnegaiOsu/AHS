@@ -28,7 +28,7 @@ public sealed class ProjectCopiesTests
             var refine = RefineFile.Load(refinePath);
             int before = refine.FormatVersion;
             string? backup = ProjectFormat.Prepare(folder, refine);
-            var notes = ProjectFormat.MissingThings(folder, refine);
+            string? note = ProjectFormat.MissingSamples(refine);
             const int rate = 4000;
             var silence = new AudioBuffer(rate, [new float[rate * 1200], new float[rate * 1200]]);
             var grid = new BeatGrid(Enumerable.Range(0, 2401).Select(i => i * 0.5).ToList(), 4, [new TempoSegment(0, 1200, 0.5, true, 0)], 1200);
@@ -44,9 +44,9 @@ public sealed class ProjectCopiesTests
             Assert.Equal(ProjectFormat.Current, RefineFile.Load(refinePath).FormatVersion);      // saved back
             Assert.False(File.Exists(Path.Combine(folder, "ghosts.json")));
             if (before < ProjectFormat.Current) { Assert.NotNull(backup); migrated++; }
-            if (notes.Count > 0) withNotes++;
+            if (note is not null) withNotes++;
             opened++;
-            report.Add($"OK   {Path.GetFileName(folder),-60} v{before} -> v{p.Refine.FormatVersion}, {p.Lanes.Count} lanes, {p.Hits.Count} hits, backup {(backup is null ? "none" : Path.GetFileName(backup))}, {notes.Count} missing-file note(s)");
+            report.Add($"OK   {Path.GetFileName(folder),-60} v{before} -> v{p.Refine.FormatVersion}, {p.Lanes.Count} lanes, {p.Hits.Count} hits, backup {(backup is null ? "none" : Path.GetFileName(backup))}, {(note is null ? "every sample there" : "samples missing")}");
         }
         report.Add($"TOTAL opened {opened}, migrated with backup {migrated}, with missing-file notes {withNotes}");
         File.WriteAllLines(Path.Combine(root, "..", "project-copies-report.txt"), report);

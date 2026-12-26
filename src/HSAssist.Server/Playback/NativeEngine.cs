@@ -591,6 +591,7 @@ public sealed class NativeEngine : IDisposable
             File(Path.Combine(p.OutDir, name));
         File(Path.Combine(OsuEndpoints.WorkFolder(p), "settings.json"));
         if (OsuEndpoints.BaseMapOf(p) is { } map) File(map);        // the sample sets it is on, for the skin's hitnormals
+        text.Append("|installed").Append(PluginList.Installed.Version);
         text.Append("|chains").Append(ChainFile.Saves(ChainEndpoints.PathOf(p)));
         foreach (string lane in p.Instruments) text.Append('|').Append(lane).Append('=').AppendJoin(';', p.LaneSamples(lane).Files);
         foreach (var track in MidiTracks.Read(p).Tracks) if (track.Frozen) File(MidiTracks.FrozenPath(p, track.Id));
@@ -632,6 +633,7 @@ public sealed class NativeEngine : IDisposable
     public void Freeze(ProjectSession p, string trackId, CancellationToken cancel = default)
     {
         cancel.ThrowIfCancellationRequested();
+        _plugins.AwaitList(p, cancel);
         _plugins.KeepSettings();            // as open plug-in windows have them now
         int rate = SaneRate(AppSettings.Load().EngineRate);
         var tracks = MidiTracks.Load(p).Tracks;
@@ -869,6 +871,7 @@ public sealed class NativeEngine : IDisposable
     public void RenderSong(ProjectSession p, MixState mix, string wav, CancellationToken cancel = default)
     {
         cancel.ThrowIfCancellationRequested();
+        _plugins.AwaitList(p, cancel);
         _plugins.KeepSettings();            // as open plug-in windows have them now
         int rate = SaneRate(AppSettings.Load().EngineRate);
         double seconds = p.Mix.DurationSeconds + 2;           // tails ring out

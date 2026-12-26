@@ -34,7 +34,9 @@ public sealed class PluginService : IDisposable
     /// <summary>Saves what is changed in the windows.</summary>
     public SettingsKeeper Settings { get; } = new();
 
-    public string CachePath { get; } = PluginScanner.DefaultCachePath;
+    public string CachePath { get; } = PluginList.Installed.File;
+    /// <summary>Where plug-ins are looked for: the folders in Settings.</summary>
+    internal Func<IReadOnlyList<string>> Folders { get; init; } = () => AppSettings.Load().Vst3SearchFolders();
     public string? HostExe { get; init; } = PluginHostClient.FindHost(AppContext.BaseDirectory);
     /// <summary>The desktop app's main window (--owner, or set by the app), so plug-in windows float over it.</summary>
     public long Owner { get; set; }
@@ -257,7 +259,7 @@ public sealed class PluginService : IDisposable
         })).OrderBy(p => p.Vendor, StringComparer.OrdinalIgnoreCase).ThenBy(p => p.Name, StringComparer.OrdinalIgnoreCase).ToList();
         return new
         {
-            folders = AppSettings.Load().Vst3SearchFolders(),
+            folders = Folders(),
             cacheFile = CachePath,
             hostFound = HostExe is not null,
             modules = cache.Modules.Count,
@@ -273,7 +275,7 @@ public sealed class PluginService : IDisposable
         lock (_lock)
         {
             if (Scanning) return;
-            var folders = AppSettings.Load().Vst3SearchFolders();
+            var folders = Folders();
             if (HostExe is not { } exe) throw new InvalidOperationException(NoHost);
             _scanError = null;
             _progress = new(0, 0, null, 0, 0);
@@ -285,6 +287,38 @@ public sealed class PluginService : IDisposable
                 catch (Exception e) { _scanError = e.Message; }
             });
         }
+    }
+
+    // ---- Plug-ins the list does not have ----------------------------------------------------------
+
+    /// <summary>The ones a scan has looked for already.</summary>
+    private readonly HashSet<(string Path, string ClassId)> _lookedFor = [];
+
+    /// <summary>The plug-ins of a project that are not in the list, each once.</summary>
+    public static List<ChainDevice> NotInstalled(ProjectSession p) =>
+        [.. ChainEndpoints.Read(p).Lanes.Values.SelectMany(c => c.Devices.Append(c.Instrument)).OfType<ChainDevice>().Where(d => !LaneChain.Installed(d)).DistinctBy(d => (d.Path.ToLowerInvariant(), d.ClassId))];
+
+    /// <summary>
+    /// The list may be missing, damaged or older than a plug-in this project uses: then the user's plug-in folders are scanned again, once for
+    /// each such plug-in. Only those folders: the file a project names is never looked into. Returns the scan under way, after which this is
+    /// asked again; null: there is nothing to look for (any more).
+    /// </summary>
+    public Task? LookFor(ProjectSession p)
+    {
+        if (HostExe is null || NotInstalled(p) is not { Count: > 0 } gone) return null;
+        lock (_lock)
+        {
+            if (Scanning) return _scan;
+            if (gone.Count(d => _lookedFor.Add((d.Path.ToLowerInvariant(), d.ClassId))) == 0) return null;
+            StartScan(full: false);
+            return _scan;
+        }
+    }
+
+    /// <summary>Before something is rendered for a file: the scan that looks for plug-ins of the project ends first, or it would be made without them.</summary>
+    public void AwaitList(ProjectSession p, CancellationToken cancel = default)
+    {
+        while (LookFor(p) is { } scan) scan.Wait(cancel);
     }
 
     public void Dispose()

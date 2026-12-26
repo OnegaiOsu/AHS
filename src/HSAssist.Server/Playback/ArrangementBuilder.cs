@@ -133,7 +133,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     /// <summary>What osu! plays a lane's slot at against a hitnormal. A frozen track's audio is without it: it comes when that plays.</summary>
     private float SlotLevel(OsuEndpoints.OsuSettings settings, string lane) => Solo is null ? (float)OsuEndpoints.SlotLevel(p, settings, lane) : 1;
 
-    private static LiveDevice Live(ChainDevice d) => new(d.Id, d.Path, d.ClassId, d.State, d.Bypass);
+    private static LiveDevice Live(ChainDevice d) => new(d.Id, d.File, d.ClassId, d.State, d.Bypass);
 
     private Lane Describe(string id, int index, SampleTrim? box = null)
     {

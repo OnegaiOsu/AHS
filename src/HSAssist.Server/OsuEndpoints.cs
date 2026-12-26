@@ -110,6 +110,7 @@ public static class OsuEndpoints
         if (settings.MapsetFolder is null) throw new InvalidOperationException("Pick a mapset first.");
         if (!Directory.Exists(settings.MapsetFolder)) throw new InvalidOperationException($"The mapset is not there any more: {settings.MapsetFolder}");
         if (settings.Difficulties.Count == 0) throw new InvalidOperationException("Tick a difficulty first.");
+        plugins.AwaitList(p, cancel);
         plugins.KeepSettings();     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
         var renderNotes = new List<ApplyWarning>();

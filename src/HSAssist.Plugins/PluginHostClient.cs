@@ -214,7 +214,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
             var start = new ProcessStartInfo(HostExe)
             {
-                ArgumentList = { "--pipe", name, "--parent", $"{Environment.ProcessId}", "--states", StateStore.Folder },
+                ArgumentList = { "--pipe", name, "--parent", $"{Environment.ProcessId}", "--states", StateStore.Folder, "--plugins", PluginList.Installed.File },
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardError = true,

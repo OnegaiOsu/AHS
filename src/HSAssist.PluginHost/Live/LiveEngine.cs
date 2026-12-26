@@ -604,20 +604,20 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         var groups = (a.Groups ?? []).Select(grp => new LiveGroupState
         {
             Id = grp.Id,
-            Devices = [.. grp.Devices.Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path)).Select(d => Live(grp.Id, d, rate, used, automated))],
+            Devices = [.. grp.Devices.Where(d => Installed(d)).Select(d => Live(grp.Id, d, rate, used, automated))],
             L = new float[LiveMixer.Chunk], R = new float[LiveMixer.Chunk],
         }).ToList();
         var main = new LiveGroupState
         {
             Id = MainLane,
-            Devices = [.. (a.Main?.Devices ?? []).Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path)).Select(d => Live(MainLane, d, rate, used, automated))],
+            Devices = [.. (a.Main?.Devices ?? []).Where(d => Installed(d)).Select(d => Live(MainLane, d, rate, used, automated))],
         };
         foreach (var lane in a.Lanes)
         {
             ThrowIfStopped();
-            var devices = lane.Devices.Where(d => d.Path.StartsWith("native:", StringComparison.Ordinal) || LaneChainInstalled(d.Path))
+            var devices = lane.Devices.Where(d => Installed(d))
                 .Select(d => Live(lane.Id, d, rate, used, automated)).ToArray();
-            var instrument = lane.Instrument is { } i && LaneChainInstalled(i.Path) ? Live(lane.Id, i, rate, used, automated) : null;
+            var instrument = lane.Instrument is { } i && Installed(i) ? Live(lane.Id, i, rate, used, automated) : null;
             lanes.Add(new LiveLaneState
             {
                 Id = lane.Id, Devices = devices, Instrument = instrument, Note = lane.Note,
@@ -747,7 +747,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             .SelectMany(o => (o.Item2 ?? []).Select(c => (Key: Key(o.Item1, c.Device), c.Parameter)))
             .GroupBy(x => x.Key).ToDictionary(g => g.Key, g => g.Select(x => x.Parameter).ToHashSet());
 
-    private static bool LaneChainInstalled(string path) => Directory.Exists(path) || File.Exists(path);
+    private static bool Installed(LiveDevice d) => d.Path.StartsWith("native:", StringComparison.Ordinal) || PluginList.Installed.Has(d.Path);
 
     /// <summary>
     /// The carry for a lane or group of a new arrangement: the old one's itself when its delay is the same (shared:
