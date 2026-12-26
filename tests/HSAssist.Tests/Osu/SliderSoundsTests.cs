@@ -245,11 +245,11 @@ public sealed class SliderSoundsTests : IDisposable
     [Fact]
     public void With_muted_slides_an_old_sound_becomes_an_empty_one()
     {
-        Earlier("soft-sliderslide100.wav", "2750,-100,4,2,100,45,0,0", "3500,-100,4,2,0,60,0,0", "4000,-100,4,2,100,60,0,0", "5000,-100,4,2,0,60,0,0");
+        Earlier("soft-sliderslide100.wav", "2750,-100,4,2,100,45,0,0", "3500,-100,4,2,0,60,0,0", "4000,-100,4,2,100,60,0,0", "5400,-100,4,2,0,60,0,0");
         var plan = Export([new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 8000])], Options with { MuteSliderSlides = true });
         Assert.Contains(plan.Files, f => f is { Name: "soft-sliderslide100.wav", Action: "replace", Kind: "silent slide" });
         Assert.All(SliderFiles, f => Assert.True(SilentSlides.Is(In(f)), f));
-        Assert.Contains("soft-sliderslide100.wav", SliderFiles);        // the circle at 4000 still has the number
+        Assert.Contains("soft-sliderslide100.wav", SliderFiles);        // the slider at 5000 still has the number
     }
 
     /// <summary>Regression: from the hundredth number on, the ticks of a slider played the sound a tick elsewhere got under the same number.</summary>

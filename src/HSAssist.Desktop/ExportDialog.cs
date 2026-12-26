@@ -410,7 +410,7 @@ public sealed class ExportDialog : Window
         var muteEnds = new CheckBox { Content = "Mute slider ends with no hit", IsChecked = s.MuteSliderEnds };
         muteEnds.IsCheckedChanged += (_, _) => Update(s with { MuteSliderEnds = muteEnds.IsChecked == true });
         var muteSlides = new CheckBox { Content = "Mute slider slides", IsChecked = s.MuteSliderSlides };
-        ToolTip.SetTip(muteSlides, "Adds an empty sliderslide file for every sample set and number the export uses. Off: removed on the next write");
+        ToolTip.SetTip(muteSlides, "Adds an empty sliderslide file wherever a slider plays one. Export again after adding sliders. Off: removed on the next write");
         muteSlides.IsCheckedChanged += (_, _) => Update(s with { MuteSliderSlides = muteSlides.IsChecked == true });
         // The preview difficulty: every sound on its own object, to hear them in the osu! editor (hs-preview).
         var preview = new CheckBox { Content = "Write the preview difficulty (hs-preview)", IsChecked = s.PreviewDifficulty };

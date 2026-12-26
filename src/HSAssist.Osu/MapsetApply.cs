@@ -72,7 +72,7 @@ public sealed record ApplyOptions
 
     /// <summary>
     /// Sliders make no slide sound: an empty sliderslide file for every sample set and custom index of the ticked difficulties
-    /// and the preview. Off: the ones earlier exports wrote are removed.
+    /// and the preview that a slider of the mapset plays. Off: the ones earlier exports wrote are removed.
     /// </summary>
     public bool MuteSliderSlides { get; init; }
 }
@@ -537,7 +537,7 @@ public static class MapsetApply
         SliderSounds.Unused(oldSounds, options.MapsetFolder, difficulties.Where(d => d.Error is null && d.TimingSafe).Select(d => d.FileName));
 
     /// <summary>
-    /// The empty slides of the ticked difficulties and the preview that are not in the mapset yet. A slide sound of the mapset's
+    /// The empty slides of the ticked difficulties and the preview that a slider plays and that are not in the mapset yet. A slide sound of the mapset's
     /// own stays (said in a warning), and one of an earlier export that another difficulty plays.
     /// </summary>
     private static List<PlannedFile> PlanSlides(ApplyOptions options, IReadOnlyList<DifficultyPlan> difficulties, PreviewExportResult? preview,
@@ -546,10 +546,11 @@ public static class MapsetApply
         var sources = difficulties.Where(d => d.Error is null && d.TimingSafe).Select(d => changed.GetValueOrDefault(d.FileName) ?? Path.Combine(options.MapsetFolder, d.FileName)).ToList();
         if (preview is not null) sources.Add(preview.BeatmapPath);
         var planned = files.Where(f => f.Action != "remove").Select(f => Path.GetFileNameWithoutExtension(f.Name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var played = SilentSlides.PlayedIn(SampleUse.Maps(options.MapsetFolder, changed, ".osu"));
         var made = ExportLedger.Of(options.WorkFolder, options.MapsetFolder).Made;
         var slides = new List<PlannedFile>();
         var own = new List<string>();
-        foreach (string name in sources.SelectMany(SilentSlides.NamesFor).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => !planned.Contains(n)).Order(StringComparer.OrdinalIgnoreCase))
+        foreach (string name in sources.SelectMany(SilentSlides.NamesFor).Distinct(StringComparer.OrdinalIgnoreCase).Where(n => played.Contains(n) && !planned.Contains(n)).Order(StringComparer.OrdinalIgnoreCase))
         {
             if (OsuFiles.SampleFormats.Select(e => Path.Combine(options.MapsetFolder, name + e)).FirstOrDefault(File.Exists) is { } there && !gone.Contains(Path.GetFileName(there)))
             {
@@ -591,7 +592,7 @@ public static class MapsetApply
     /// <summary>
     /// Samples of earlier exports that nothing plays once <paramref name="files"/> are written: the app made them, they still
     /// have what it wrote, and no difficulty or storyboard of the mapset plays them. An empty slide goes when the option is off,
-    /// or no difficulty uses its sample set and number any more; a sound for sliders when no other difficulty plays it, as the
+    /// or no slider plays it any more; a sound for sliders when no other difficulty plays it, as the
     /// written ones get theirs anew. When a file cannot be read, none.
     /// </summary>
     private static List<string> OldSamples(ApplyOptions options, IReadOnlyList<PlannedFile> files, IReadOnlyList<DifficultyPlan> difficulties)
@@ -605,7 +606,7 @@ public static class MapsetApply
             if (candidates.Count == 0) return [];
             var changed = ChangedMaps(files);
             var use = SampleUse.Of(mapset, changed);
-            var slides = options.MuteSliderSlides ? SampleUse.Maps(mapset, changed, ".osu").SelectMany(SilentSlides.NamesFor).ToHashSet(StringComparer.OrdinalIgnoreCase) : [];
+            var slides = options.MuteSliderSlides ? SilentSlides.PlayedIn(SampleUse.Maps(mapset, changed, ".osu")) : [];
             bool Stays(string name) => SilentSlides.Is(Path.Combine(mapset, name)) ? slides.Contains(Path.GetFileNameWithoutExtension(name)) : use.Uses(name);
             var gone = Gone(options, difficulties, SliderSounds.Old(ledger, mapset));
             return [.. candidates.Where(n => gone.Contains(n) || !Stays(n) && ledger.IsOurs(mapset, n)).Order(StringComparer.OrdinalIgnoreCase)];
