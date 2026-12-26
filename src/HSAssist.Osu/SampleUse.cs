@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using HSAssist.Core.IO;
 using Mapping_Tools.Core.BeatmapHelper;
 using MtGameMode = Mapping_Tools.Core.BeatmapHelper.Enums.GameMode;
+using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
 namespace HSAssist.Osu;
 
@@ -51,24 +52,34 @@ internal sealed partial class SampleUse
         if (map is null || ModeOf(map) != 0) return false;
         try
         {
-            foreach (string name in Played(map))
-            {
-                _names.Add(name);
-                // A line with no sample set plays the difficulty's own: any of the three.
-                if (name.StartsWith("none-", StringComparison.OrdinalIgnoreCase)) foreach (string set in new[] { "normal", "soft", "drum" }) _names.Add(set + name[4..]);
-            }
+            _names.UnionWith(Played(map));
             return true;
         }
         catch (Exception e) when (e is not OutOfMemoryException) { return false; }      // an object it has no answer for
     }
 
-    /// <summary>The sample files a difficulty's objects look up, without their extensions; the skin's own (index 0) are left out.</summary>
+    /// <summary>How Mapping Tools names a sound whose object and line have no sample set, and how loud it leaves a slider end it mutes.</summary>
+    private const string NoSet = "none-";
+    private const double MutedVolume = 5;
+
+    /// <summary>
+    /// The sample files a difficulty's objects look up, without their extensions; the skin's own (index 0) are left out. A sound
+    /// with no sample set is the difficulty's own set's. A muted slider end (no set, 5 %) asks for none: a file only for it could not be heard.
+    /// </summary>
     internal static HashSet<string> Played(Beatmap map)
     {
         double ticks = map.Difficulty.TryGetValue("SliderTickRate", out var rate) ? rate.DoubleValue : 1;
-        return map.HitObjects.SelectMany(o => o.GetPlayingBodyFilenames(map.BeatmapTiming, ticks, false))
+        var names = map.HitObjects.SelectMany(o => o.GetPlayingBodyFilenames(map.BeatmapTiming, ticks, false))
             .Concat(map.GetTimeline().TimelineObjects.SelectMany(o => o.GetPlayingFilenames(MtGameMode.Standard, false)))
             .Select(name => Path.GetFileNameWithoutExtension(name)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var without = names.Where(n => n.StartsWith(NoSet, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (without.Count == 0) return names;
+        string own = SilentSlides.SetOf(map) + "-";
+        var heard = map.BeatmapTiming.TimingPoints.Where(p => p.SampleSet == MtSampleSet.None && p.Volume > MutedVolume).Select(p => p.SampleIndex)
+            .Concat(map.HitObjects.Select(o => o.CustomIndex)).ToHashSet();
+        names.ExceptWith(without);
+        names.UnionWith(without.Where(n => heard.Contains(SchemaFile.IndexOf(n))).Select(n => own + n[NoSet.Length..]));
+        return names;
     }
 
     /// <summary>0 is osu!standard.</summary>

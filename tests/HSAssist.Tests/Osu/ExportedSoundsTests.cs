@@ -43,6 +43,7 @@ public sealed class ExportedSoundsTests : IDisposable
         {objects}
         """.ReplaceLineEndings("\r\n");
 
+    private static readonly string Sliders = string.Join('\n', Enumerable.Range(0, 16).Select(i => $"256,192,{1000 + 750 * i},2,0,L|356:192,1,140"));
     private static string Circles(int count) => string.Join('\n', Enumerable.Range(0, count).Select(i => $"256,192,{1000 + 250 * i},1,0,0:0:0:0:"));
 
     public ExportedSoundsTests() { Directory.CreateDirectory(Mapset); File.WriteAllText(In(Normal), Map("Normal", Circles(48))); }
@@ -80,7 +81,11 @@ public sealed class ExportedSoundsTests : IDisposable
     private ApplyPlan Export(OsuLayer[] lanes, ApplyOptions? options = null) { var plan = MapsetApply.Plan(lanes, options ?? Options); MapsetApply.Write(plan); return plan; }
     private Dictionary<string, byte[]> Sounds() => Directory.GetFiles(Mapset, "*.wav").ToDictionary(f => Path.GetFileName(f)!, File.ReadAllBytes);
     private string[] Slides() => [.. Sounds().Keys.Where(n => n.Contains("-sliderslide")).Order()];
-    private HashSet<string> Played() => [.. Directory.GetFiles(Mapset, "*.osu").SelectMany(f => SampleUse.Played(OsuFiles.Decode(File.ReadAllText(f)).Beatmap!))];
+
+    /// <summary>The names Mapping Tools' Mapset Cleaner keeps a file for: as it looks them up, not as the app does.</summary>
+    private HashSet<string> Played() => [.. Directory.GetFiles(Mapset, "*.osu").Select(f => OsuFiles.Decode(File.ReadAllText(f)).Beatmap!)
+        .SelectMany(m => m.HitObjects.SelectMany(o => o.GetPlayingBodyFilenames(m.BeatmapTiming, 1, false)).Concat(m.GetTimeline().TimelineObjects.SelectMany(o => o.GetPlayingFilenames(includeDefaults: false))))
+        .Select(n => Path.GetFileNameWithoutExtension(n))];
 
     private void NothingUnused() => Assert.Empty(Sounds().Keys.Select(n => Path.GetFileNameWithoutExtension(n)).Except(Played()));
 
@@ -203,14 +208,18 @@ public sealed class ExportedSoundsTests : IDisposable
     }
 
     [Fact]
-    public void Every_sample_set_and_number_gets_an_empty_slide_also_with_no_sliders()
+    public void An_empty_slide_is_written_where_a_slider_of_the_mapset_plays_it_and_nowhere_else()
     {
         var on = Options with { MuteSliderSlides = true };
+        Assert.DoesNotContain(Export(Lanes(), on).Files, f => f.Kind == "silent slide");      // only circles: Mapset Cleaner would take it out
+        NothingUnused();
+
+        // The hitsounds are copied to a difficulty that is not ticked and has sliders, on two of the export's numbers.
+        File.WriteAllText(In(Other), Map("Other", "256,192,1000,2,0,L|356:192,1,140\n256,192,3000,2,0,L|356:192,1,140", "0,500,4,2,1,100,1,0\n2900,-100,4,3,2,100,0,0"));
         var plan = Export(Lanes(), on);
         var slides = Slides();
-        // The hitnormals' sets and numbers: what a slider there would play.
-        Assert.Superset(Sounds().Keys.Where(n => n.Contains("-hitnormal")).Select(n => n.Replace("-hitnormal", "-sliderslide")).ToHashSet(), slides.ToHashSet());
-        Assert.Equal(Enumerable.Range(1, plan.Check.MaxIndex), slides.Select(n => SchemaFile.IndexOf(Path.GetFileNameWithoutExtension(n))).Distinct().Order());
+        Assert.Equal(["drum-sliderslide2.wav", "soft-sliderslide.wav"], slides);
+        NothingUnused();
         Assert.All(slides, n => Assert.Equal(44, new FileInfo(In(n)).Length));
         var empty = AudioFile.Read(In(slides[0]));
         Assert.Equal((44100, 2, 0), (empty.SampleRate, empty.Channels.Length, empty.Channels[0].Length));
@@ -232,19 +241,50 @@ public sealed class ExportedSoundsTests : IDisposable
     [Fact]
     public void Every_slider_of_the_ticked_difficulties_has_an_empty_slide()
     {
-        File.WriteAllText(In(Normal), Map("Normal", string.Join('\n', Enumerable.Range(0, 16).Select(i => $"256,192,{1000 + 750 * i},2,0,L|356:192,1,140"))));
+        File.WriteAllText(In(Normal), Map("Normal", Sliders));
         Export(Lanes(), Options with { MuteSliderSlides = true, MuteSliderEnds = true });
-        var bodies = Played().Where(n => n.Contains("-sliderslide")).Select(n => n.Replace("none-", "soft-")).ToList();      // a line with no set: the difficulty's
+        var bodies = Played().Where(n => n.Contains("-sliderslide") && !n.StartsWith("none-")).ToList();      // with no set: a muted end, where the slide is over
         Assert.NotEmpty(bodies);
+        NothingUnused();
         Assert.All(bodies, n => Assert.True(SilentSlides.Is(In(n + ".wav")), n));
         // Slides of numbers that are no longer used go, also while the option is on.
         Export([new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, Sample("kick"), [1000, 1750])], Options with { MuteSliderSlides = true });
         Assert.All(Slides(), n => Assert.Equal(1, SchemaFile.IndexOf(Path.GetFileNameWithoutExtension(n))));
     }
 
+    /// <summary>Regression: a muted slider end has no sample set and kept the hitnormals of all three under its number, which nothing plays.</summary>
+    [Fact]
+    public void A_muted_slider_end_keeps_no_sound()
+    {
+        File.WriteAllText(In(Normal), Map("Normal", "256,192,1000,2,0,L|356:192,1,140\n256,192,3000,2,0,L|356:192,1,140"));
+        OsuLayer kick = new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, Sample("kick"), [1000]), tom = new("tom", OsuSampleSet.Soft, OsuHitsound.Normal, Sample("tom"), [3000]);
+        var mute = Options with { MuteSliderEnds = true };
+        Export([kick, tom], mute);
+        Assert.Equal(["drum-hitnormal.wav", "soft-hitnormal.wav"], Sounds().Keys.Order());
+        Export([tom], mute);
+        Assert.Contains("none-hitnormal", Played());
+        Assert.Equal(["soft-hitnormal.wav"], Sounds().Keys);
+        NothingUnused();
+    }
+
+    /// <summary>Mapset Cleaner misses these; osu! plays them.</summary>
+    [Fact]
+    public void A_sound_with_no_sample_set_that_can_be_heard_is_the_difficultys_own_sets()
+    {
+        OsuLayer kick = new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, Sample("kick"), [1000]), tom = new("tom", OsuSampleSet.Soft, OsuHitsound.Normal, Sample("tom"), [3000]);
+        Export([kick, tom]);
+        File.WriteAllText(In(Other), Map("Other", "256,192,1000,1,0,0:0:0:0:", "0,500,4,0,1,60,1,0"));
+        Export([new("rim", OsuSampleSet.Normal, OsuHitsound.Normal, Sample("rim"), [1000])]);
+        Assert.Contains("soft-hitnormal.wav", Sounds().Keys);
+        Assert.DoesNotContain("drum-hitnormal.wav", Sounds().Keys);
+    }
+
     [Fact]
     public void A_slide_sound_of_the_mapsets_own_stays_with_the_option_on_and_off()
     {
+        // The sliders of both difficulties play a slide of the mapper's, one of the drum set.
+        File.WriteAllText(In(Normal), Map("Normal", Sliders));
+        File.WriteAllText(In(Other), Map("Other", "256,192,1000,2,0,L|356:192,1,140", "0,500,4,3,1,100,1,0"));
         File.WriteAllText(In("drum-sliderslide.ogg"), "the mapper's own slide, longer than forty-four bytes");
         File.WriteAllText(In("soft-sliderslide.wav"), "the mapper's own empty one");
         var plan = Export(Lanes(), Options with { MuteSliderSlides = true });
@@ -258,6 +298,7 @@ public sealed class ExportedSoundsTests : IDisposable
     [Fact]
     public void A_restore_takes_the_empty_slides_away_again()
     {
+        File.WriteAllText(In(Normal), Map("Normal", Sliders));
         var before = Directory.GetFiles(Mapset).ToDictionary(f => f, File.ReadAllBytes);
         var written = MapsetApply.Write(MapsetApply.Plan(Lanes(), Options with { MuteSliderSlides = true }));
         Assert.NotEmpty(Slides());
