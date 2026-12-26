@@ -48,7 +48,7 @@ public sealed class NoteCut
 
     // --- Does the instrument play one note at a time? Asked once for each of its states, and kept beside its notes.
 
-    private const int Rate = 44100, A = 45, B = 51;                 // a tritone apart: few overtones in common
+    private const int A = 45, B = 51;                               // a tritone apart: few overtones in common
     private const double First = 2, Second = 5, Both = 8, Apart = 0.1, Held = 0.6;
 
     /// <summary>

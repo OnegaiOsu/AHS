@@ -532,7 +532,7 @@ internal static class Smoke
                     }
                 }
                 var compareClock = Stopwatch.StartNew();
-                var rows = HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, 20, 8);
+                var rows = LiveCompare.Compare(p, studio.Plugins, 20, 8);
                 Check($"live vs export in {compareClock.Elapsed.TotalSeconds:0.0} s: {string.Join(", ", rows.Select(r => $"{r.Lane} {r.Hits} hits, difference {r.ResidualDb:0.0} dB"))}", rows.Count > 0);
                 string midi = studio.ExportMidi();
                 Check($"MIDI: {midi} ({new FileInfo(midi).Length} bytes)", File.Exists(midi));
@@ -872,14 +872,14 @@ internal static class Smoke
             // A built-in device automated: a Utility on a lane, its gain curve at -12 dB. Live (the host follows
             // the curve) and export (each hit rendered with it) must agree, and be about 12 dB down.
             string lane2 = p.Instruments.Count > 1 ? p.Instruments[1] : lane;
-            var unautomated = HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
+            var unautomated = LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
             HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane2, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
             var util = HSAssist.Server.Chains.Load(p).Of(lane2).Devices.Last();
             var gainParameter = HSAssist.Osu.Effects.NativeDevices.Parameters(util.Path)[0];
             var autoFile = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
             autoFile.SetDevice(lane2, $"{util.Id}:0", new HSAssist.Core.Automation.DeviceCurve([new(0, gainParameter.Normalized(-12))], 0, "Utility: Gain", gainParameter.Normalized(0)));
             autoFile.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
-            var automated = HSAssist.Server.Playback.LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
+            var automated = LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
             autoFile.SetDevice(lane2, $"{util.Id}:0", new HSAssist.Core.Automation.DeviceCurve([], 0, "", 0));
             autoFile.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
             HSAssist.Server.Chains.RemoveDevice(p, lane2, util.Id);

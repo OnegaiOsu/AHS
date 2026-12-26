@@ -6,6 +6,7 @@ using HSAssist.Core.Drums;
 using HSAssist.Core.Pipeline;
 using HSAssist.Core.Refinement;
 using HSAssist.Core.Separation;
+using HSAssist.Desktop.AppCheck;
 using HSAssist.Osu;
 using HSAssist.Osu.Effects;
 using HSAssist.Plugins;

@@ -20,6 +20,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- Playback against the export, track by track: the app check measures it too, with real plug-ins. -->
+    <Compile Include="..\HSAssist.AppCheck\LiveCompare.cs" Link="Server\LiveCompare.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\..\src\HSAssist.Core\HSAssist.Core.csproj" />
     <ProjectReference Include="..\..\src\HSAssist.Osu\HSAssist.Osu.csproj" />
     <ProjectReference Include="..\..\src\HSAssist.Server\HSAssist.Server.csproj" />
