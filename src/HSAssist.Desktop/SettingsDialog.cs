@@ -29,7 +29,7 @@ public sealed class SettingsDialog : Window
         var settings = AppSettings.Load();
         OutputDevices devices;
         try { devices = NativeEngine.Devices(); }
-        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException) { devices = new([], [], ""); }
+        catch (Exception e) when (e is System.Runtime.InteropServices.COMException or InvalidOperationException or PlatformNotSupportedException) { devices = new([], [], ""); }
 
         var driver = new ComboBox { ItemsSource = Drivers.Select(d => d.Label).ToList(), HorizontalAlignment = HorizontalAlignment.Stretch };
         driver.SelectedIndex = Math.Max(0, Array.FindIndex(Drivers, d => d.Id == settings.AudioDriver));
@@ -39,7 +39,7 @@ public sealed class SettingsDialog : Window
         var buffer = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         var rate = new ComboBox { Width = 160 };
         var panel = new Button { Content = "ASIO control panel…" };
-        var asioInfo = new TextBlock { FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
+        var asioInfo = new TextBlock { FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap };
         var asioRow = new StackPanel { Spacing = 6 };
         List<int> buffers = [], rates = [];
         bool panelUsed = false;
@@ -226,7 +226,7 @@ public sealed class SettingsDialog : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         buttons.Children.Add(cancel);
         buttons.Children.Add(save);
-        var where = new TextBlock { Text = AppSettings.FilePath, FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
+        var where = new TextBlock { Text = AppSettings.FilePath, FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, TextTrimming = Avalonia.Media.TextTrimming.CharacterEllipsis };
         ToolTip.SetTip(where, AppSettings.FilePath);
         var footer = new DockPanel { Margin = new Thickness(16, 10) };
         DockPanel.SetDock(buttons, Dock.Right);
@@ -247,7 +247,7 @@ public sealed class SettingsDialog : Window
     internal sealed class FolderField : StackPanel
     {
         private readonly TextBox _text;
-        private readonly TextBlock _wrong = new() { FontSize = 11, Foreground = Look.ErrorBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
+        private readonly TextBlock _wrong = new() { FontSize = TextSize.Text, Foreground = Look.ErrorBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false };
 
         public FolderField(TextBox text, string title)
         {
@@ -291,16 +291,16 @@ public sealed class SettingsDialog : Window
     }
 
     /// <summary>A page's title.</summary>
-    internal static TextBlock Heading(string text) => new() { Text = text, FontSize = 15, FontWeight = Avalonia.Media.FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
+    internal static TextBlock Heading(string text) => new() { Text = text, FontSize = TextSize.Title, FontWeight = Avalonia.Media.FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 4) };
 
     /// <summary>One setting: its name in a fixed column, the control beside it, and an optional short note under the control.</summary>
     internal static Control Row(string label, Control control, string? note = null)
     {
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("140,*") };
-        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = 12, VerticalAlignment = note is not null || control is TextBox { AcceptsReturn: true } or FolderField ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, note is not null || control is TextBox { AcceptsReturn: true } ? 8 : 0, 8, 0) };
+        var name = new TextBlock { Text = label, Foreground = Look.MutedBrush, FontSize = TextSize.Text, VerticalAlignment = note is not null || control is TextBox { AcceptsReturn: true } or FolderField ? VerticalAlignment.Top : VerticalAlignment.Center, Margin = new Thickness(0, note is not null || control is TextBox { AcceptsReturn: true } ? 8 : 0, 8, 0) };
         grid.Children.Add(name);
         Control right = control;
-        if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap } } };
+        if (note is not null) right = new StackPanel { Spacing = 3, Children = { control, new TextBlock { Text = note, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = Avalonia.Media.TextWrapping.Wrap } } };
         Grid.SetColumn(right, 1);
         grid.Children.Add(right);
         return grid;

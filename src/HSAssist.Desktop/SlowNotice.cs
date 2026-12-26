@@ -11,8 +11,8 @@ namespace HSAssist.Desktop;
 /// </summary>
 public sealed class SlowNotice : DockPanel
 {
-    private readonly TextBlock _text = new() { FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _stop = new() { Content = "Stop it", FontSize = 11, Padding = new Thickness(8, 1), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _text = new() { FontSize = TextSize.Text, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _stop = new() { Content = "Stop it", Padding = new Thickness(8, 0), Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
     public event Action? StopClicked;
 
     public SlowNotice()
@@ -32,7 +32,6 @@ public sealed class SlowNotice : DockPanel
     {
         IsVisible = text is not null;
         _text.Text = text;
-        _text.Foreground = Look.FlagBrush;         // the theme's, as it is now
         ToolTip.SetTip(_stop, stops);
     }
 }

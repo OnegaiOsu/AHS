@@ -245,10 +245,10 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             {
                 using var ink = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, IsAntialias = true };
                 using var behind = new SKPaint { Color = Paints.Bg.WithAlpha(170) };
-                c.DrawRect(4, top + 3, Paints.Small.MeasureText(name) + 8, 15, behind);
-                c.DrawText(name, 8, top + 14, Paints.Small, ink);
+                c.DrawRect(4, top + 3, Paints.Text.MeasureText(name) + 8, 16, behind);
+                c.DrawText(name, 8, top + 15, Paints.Text, ink);
             }
-            using var value = new SKPaint { Color = Paints.Flag };
+            using var value = new SKPaint { Color = Paints.Ink };
             foreach (double t in hits)
             {
                 float x = X(t);
@@ -264,14 +264,14 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             if (label is not null && at is { } point)
             {
                 // Beside the point, over it when there is room; at the right edge on its other side.
-                float wide = Paints.Small.MeasureText(label) + 10, x = X(point.Time) + 9, y = Math.Clamp(Y(point.Value) - 19, 1, Math.Max(1, h - 17));
+                float wide = Paints.Text.MeasureText(label) + 10, x = X(point.Time) + 9, y = Math.Clamp(Y(point.Value) - 19, 1, Math.Max(1, h - 17));
                 if (x + wide > w - 2) x = Math.Max(2, X(point.Time) - 9 - wide);
                 using var box = new SKPaint { Color = Paints.Bg.WithAlpha(235) };
                 using var edge = new SKPaint { Color = Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
                 using var words = new SKPaint { Color = Paints.Ink, IsAntialias = true };
                 c.DrawRect(x, y, wide, 16, box);
                 c.DrawRect(x + 0.5f, y + 0.5f, wide - 1, 15, edge);
-                c.DrawText(label, x + 5, y + 12, Paints.Small, words);
+                c.DrawText(label, x + 5, y + 12, Paints.Text, words);
             }
         };
     }
@@ -393,7 +393,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         var copy = new MenuItem { Header = $"Copy this curve ({Count(points.Count)})", IsEnabled = points.Count > 0 };
         copy.Click += (_, _) => studio.Say(CopyCurve(), info: true);
         // Names as text: an underscore in one is no access key.
-        var paste = new MenuItem { Header = new TextBlock { Text = PasteText, FontSize = Drawn.Small }, IsEnabled = CopiedLast.Curves is not null };
+        var paste = new MenuItem { Header = new TextBlock { Text = PasteText }, IsEnabled = CopiedLast.Curves is not null };
         paste.Click += (_, _) => studio.Say(PasteAsked?.Invoke() ?? "", info: true);
         items.AddRange([copy, paste]);
         if (More?.Invoke().ToList() is { Count: > 0 } more) { items.Add(new Separator()); items.AddRange(more); }
@@ -520,7 +520,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     /// <summary>A point's value as typed, with or without its unit.</summary>
     internal bool SetValue(AutomationPoint point, string typed)
     {
-        if (AutomationMenu.Parse(target.Parameter, Native, target.DeviceKey is not null, typed) is not { } value) { studio.Say($"\"{typed}\" is not a value here."); return false; }
+        if (AutomationMenu.Parse(target.Parameter, Native, target.DeviceKey is not null, typed) is not { } value) { studio.Say($"\"{typed}\" is not a value here.", info: true); return false; }
         var points = Curve(AutomationFile.Shared(FilePath)).Points;
         int at = points.IndexOf(point);
         if (at < 0) return false;

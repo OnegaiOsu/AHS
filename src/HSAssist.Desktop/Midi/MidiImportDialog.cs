@@ -20,7 +20,7 @@ public static class MidiImportDialog
         MidiFileParts parts;
         try { parts = MidiImport.Read(path); }
         catch (Exception e) when (e is FormatException or IOException or ArgumentException or InvalidDataException) { studio.Say($"Could not read it as a MIDI file: {e.Message}"); return; }
-        if (parts.Parts.Count == 0) { studio.Say("The MIDI file has no notes."); return; }
+        if (parts.Parts.Count == 0) { studio.Say("The MIDI file has no notes.", info: true); return; }
         MidiImportOptions? options = null;
         await Ask(Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase), o => options = o).Scaled(owner).ShowDialog(owner);
         if (options is not null) Put(studio, track, path, at, options, timeline);
@@ -59,7 +59,7 @@ public static class MidiImportDialog
         var cancel = new Button { Content = "Cancel" };
         var split = new RadioButton { GroupName = "tracks" };
         var together = new RadioButton { GroupName = "tracks", Content = "All on one MIDI track" };
-        var matched = Look.Dim("", 11);
+        var matched = Look.Dim("");
         var all = new CheckBox { MinHeight = 0 };
 
         // A line for each track of the file (for each channel of it, where it has several).
@@ -78,8 +78,8 @@ public static class MidiImportDialog
             ToolTip.SetTip(drums, "Its notes are drums (36 a kick, 38 a snare, 42 a closed hat, …): they become hits on your Sample lanes, not a MIDI track");
             var row = new Grid { ColumnDefinitions = new ColumnDefinitions(columns.ToString()), Height = line };
             Put(row, 0, name);
-            Put(row, 1, Look.Dim($"Ch {part.Channel}", 12));
-            Put(row, 2, Look.Dim($"{part.Notes.Count} note{(part.Notes.Count == 1 ? "" : "s")}", 12));
+            Put(row, 1, Look.Dim($"Ch {part.Channel}"));
+            Put(row, 2, Look.Dim($"{part.Notes.Count} note{(part.Notes.Count == 1 ? "" : "s")}"));
             Put(row, 3, drums);
             rows.Children.Add(row);
             ticks.Add((name, drums));
@@ -120,7 +120,7 @@ public static class MidiImportDialog
 
         var head = new Grid { ColumnDefinitions = new ColumnDefinitions(columns.ToString()), Margin = new Thickness(0, 0, scrolls ? 16 : 0, 0) };
         Put(head, 0, all);
-        Put(head, 3, Look.Dim("Drums", 12));
+        Put(head, 3, Look.Dim("Drums"));
         // A long list scrolls by itself: the rest of the window stays in sight.
         var list = new ScrollViewer { Content = rows, MaxHeight = 11.5 * line, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = scrolls ? ScrollBarVisibility.Visible : ScrollBarVisibility.Disabled, AllowAutoHide = false };
 
@@ -141,11 +141,11 @@ public static class MidiImportDialog
             Margin = new Thickness(18), Spacing = 8, Width = 500,
             Children =
             {
-                Look.Label(file, 14),
+                Look.Title(file),
                 head, list, matched, split, together,
-                Look.Label("Time", 13), beats, seconds,
-                Look.Label("Start", 13), barOne, firstNote,
-                Look.Dim("Nudge later: Alt+Left/Right (5 ms), Ctrl+U quantises", 11),
+                Look.Label("Time", FontWeight.SemiBold), beats, seconds,
+                Look.Label("Start", FontWeight.SemiBold), barOne, firstNote,
+                Look.Dim("Nudge later: Alt+Left/Right (5 ms), Ctrl+U quantises"),
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { cancel, ok } },
             },
         };

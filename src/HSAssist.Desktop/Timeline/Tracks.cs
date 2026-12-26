@@ -12,7 +12,7 @@ public static class Paints
     public static SKColor Sk(Color c, byte alpha = 255) => new(c.R, c.G, c.B, alpha);
     public static readonly SKColor Bg = Sk(Look.Bg), Surface = Sk(Look.Surface), Raised = Sk(Look.SurfaceRaised), Sunken = Sk(Look.Sunken),
         Line = Sk(Look.Line), LineStrong = Sk(Look.LineStrong), Ink = Sk(Look.Ink), Muted = Sk(Look.InkMuted), Accent = Sk(Look.Accent),
-        Flag = Sk(Look.Flag), Record = Sk(Look.Record), Original = Sk(Look.Original), Faint = Sk(Look.InkFaint), Midi = Sk(Look.MidiDefault), OnLane = Sk(Look.OnLane), Playhead = Sk(Look.Playhead);
+        Flag = Sk(Look.Flag), Record = Sk(Look.Record), Original = Sk(Look.Original), Midi = Sk(Look.MidiDefault), OnLane = Sk(Look.OnLane), Playhead = Sk(Look.Playhead);
     /// <summary>Section tint <paramref name="index"/> (the design system's group colours, A to F in turn).</summary>
     public static SKColor Section(int index) => Sk(Look.Group(index));
 
@@ -20,7 +20,8 @@ public static class Paints
     /// <summary>A lane's colour: its own (picked from the palette), else its type's.</summary>
     public static SKColor Of(HSAssist.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var c) ? c : Lane(lane.Type);
 
-    public static readonly SKFont Small = new(SKTypeface.FromFamilyName("Segoe UI"), 11), Normal = new(SKTypeface.FromFamilyName("Segoe UI"), 12);
+    public static readonly SKFont Small = Font(TextSize.Small), Text = Font(TextSize.Text);
+    private static SKFont Font(double size) => new(SKTypeface.FromFamilyName("Segoe UI"), (float)size);
 
     /// <summary>A grid line's colour by the part of a beat it falls on (2: a half, 3: a third...), as osu!'s editor colours its snaps.</summary>
     public static SKColor Snap(int part) => part switch
@@ -520,7 +521,7 @@ public sealed class Ruler(Studio studio, TimelineView view, Editing editing, Fun
                 string label = i < sections.Count ? $"{sections[i].Name}  {sections[i].FirstBar}–{sections[i].LastBar}" : plan[i].Name;
                 c.Save();
                 c.ClipRect(new SKRect(x0, 0, x1 - 2, SectionsHeight));
-                c.DrawText(label, Math.Max(x0, 0) + 5, 14, Paints.Normal, text);
+                c.DrawText(label, Math.Max(x0, 0) + 5, 14, Paints.Text, text);
                 c.Restore();
             }
             fill.Color = Paints.Sunken;

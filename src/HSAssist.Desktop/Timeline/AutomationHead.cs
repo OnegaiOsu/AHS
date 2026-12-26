@@ -24,15 +24,15 @@ public sealed class AutomationHead : Panel
     private readonly string _lane;
     private readonly AutomationTarget _target;
     private readonly AutomationTrack _track;
-    private readonly TextBlock _merged = new() { Text = "Automated only", FontSize = Drawn.Small, Foreground = Look.MutedBrush, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    private readonly TextBlock _merged = new() { Text = "Automated only", FontSize = TextSize.Small, Foreground = Look.MutedBrush, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
     private DragBox _step = null!;
     private string? _stepFor;
     private readonly string _drawnWith;
     private bool _stacked = true;
 
     /// <summary>The device's chooser and its control's (the second alone lists the automated controls of all devices).</summary>
-    public Chooser Device { get; } = new("Device");
-    public Chooser Control { get; } = new("Control");
+    public Chooser Device { get; } = new("Device") { FaceText = TextSize.Small };
+    public Chooser Control { get; } = new("Control") { FaceText = TextSize.Small };
     internal DragBox StepBox => _step;
 
     public AutomationHead(Studio studio, TimelinePanel timeline, string lane, AutomationTarget target, AutomationTrack track)
@@ -213,7 +213,7 @@ public sealed class AutomationHead : Panel
             var (max, by) = native is { Switch: true } ? (1, 1) : AutomationMenu.StepRange(mixer, device);
             double Rounded(double v) => Math.Round(Math.Round(v / by) * by, 4);
             var box = new DragBox(step, 0, Math.Max(max, step), device ? AutomationFile.DefaultDeviceStep : AutomationFile.Range(mixer).Step, max / 100,
-                                  v => StepLabel(AutomationMenu.StepText(mixer, native, device, Rounded(v))), DragBox.PanFill, "Step: values are rounded to it (drag; double-click: default)") { Height = Chooser.FaceHeight, Width = double.NaN };
+                                  v => StepLabel(AutomationMenu.StepText(mixer, native, device, Rounded(v))), DragBox.PanFill, "Step: values are rounded to it (drag; double-click: default)") { Height = Chooser.FaceHeight, Width = double.NaN, Words = true };
             box.Committed += v => _track.SetStep(Rounded(v));
             if (_step is not null) Children.Remove(_step);
             _step = box;
@@ -315,7 +315,7 @@ public sealed class AutomationHead : Panel
     private static MenuItem Item(string header, bool enabled, Action act)
     {
         // An underscore in a plug-in's name is no access key.
-        var item = new MenuItem { Header = new TextBlock { Text = header, FontSize = Drawn.Small, Foreground = enabled ? Look.InkBrush : Look.FaintBrush }, IsEnabled = enabled, Tag = header };
+        var item = new MenuItem { Header = new TextBlock { Text = header, Foreground = enabled ? Look.InkBrush : Look.FaintBrush }, IsEnabled = enabled, Tag = header };
         item.Click += (_, _) => act();
         return item;
     }

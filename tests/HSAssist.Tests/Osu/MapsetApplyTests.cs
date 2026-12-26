@@ -202,7 +202,7 @@ public sealed class MapsetApplyTests : IDisposable
         string said = Assert.Single(plan.Warnings, w => w.Code == "H6").Text;
         Assert.StartsWith("Normal: 2 of 6 clicks have only a synth on them. The ranking criteria want", said);
         Assert.Contains("pick a default hitnormal", said);
-        Assert.Contains(said, ExportSummary.Of(plan).Warnings);
+        Assert.Contains(said, ExportSummary.Of(plan).Warnings.Select(w => w.Text));
 
         plan = MapsetApply.Plan(layers, options with { DefaultHitnormal = new(_clap) });
         Assert.DoesNotContain("pick a", Assert.Single(plan.Warnings, w => w.Code == "H6").Text);
@@ -337,7 +337,7 @@ public sealed class MapsetApplyTests : IDisposable
         Assert.Contains("2 replaced", found.FilesText);
         // The other warnings keep their text, without codes, and dropped hits are not said twice.
         Assert.Equal(plan.Warnings.Count - 2, found.Warnings.Count);
-        Assert.DoesNotContain(found.Warnings, w => w.Contains("land on no object") || System.Text.RegularExpressions.Regex.IsMatch(w, "^[EFH][0-9]: "));
+        Assert.DoesNotContain(found.Warnings, w => w.Text.Contains("land on no object") || System.Text.RegularExpressions.Regex.IsMatch(w.Text, "^[EFH][0-9]: "));
         // The slider has no tick there, so it changes nothing to ask for ticks.
         Assert.Equal(2, ExportSummary.Of(MapsetApply.Plan(Layers(), Options() with { HitsOnNoObject = true })).Dropped);
     }

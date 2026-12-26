@@ -215,7 +215,7 @@ public sealed class Studio : IDisposable
     /// </summary>
     public async Task<T?> RunJob<T>(string what, Func<IProgress<double>, CancellationToken, T> work, bool canCancel = true)
     {
-        if (Job is not null || _jobCancel is not null) { Say($"{Job?.What ?? "An export"} is still running."); return default; }
+        if (Job is not null || _jobCancel is not null) { Say($"{Job?.What ?? "An export"} is still running.", info: true); return default; }
         var cancel = new CancellationTokenSource();
         _jobCancel = cancel;
         void Set(JobState? state)
@@ -362,8 +362,8 @@ public sealed class Studio : IDisposable
             if (Plugins.LookFor(opened) is not null) _ = LookFor(opened);
             else if (ProjectFormat.MissingPlugins(PluginService.NotInstalled(opened)) is { } missing) notes.Add(missing);
         }
-        if (job.RanOnCpu) notes.Add(CpuNotice(job));
         bool attention = notes.Count > 0;
+        if (job.RanOnCpu) notes.Add(CpuNotice(job));
         if (MainBusNotice() is { } bus) notes.Add(bus);
         if (notes.Count > 0) Say(string.Join(" ", notes), info: !attention);
     }
@@ -800,7 +800,7 @@ public sealed class Studio : IDisposable
         if (taken || DateTime.UtcNow - _notTaken < TimeSpan.FromSeconds(10)) return true;
         _notTaken = DateTime.UtcNow;
         // It went down instead: that change went with it, and there is a message about it. (The call ends a moment before the windows are let go of.)
-        if (Plugins.Host.Running && Plugins.JustTouched(p.OutDir)) Say("A plug-in is busy, so its last change cannot be undone yet. Press again to undo the edit before it.");
+        if (Plugins.Host.Running && Plugins.JustTouched(p.OutDir)) Say("A plug-in is busy, so its last change cannot be undone yet. Press again to undo the edit before it.", info: true);
         return false;
     }
 

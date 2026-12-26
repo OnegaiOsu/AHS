@@ -154,7 +154,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private readonly TextBlock _start = new()
     {
-        Text = "Press Ctrl+T to add your first Sample lane", FontSize = 14, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, IsVisible = false,
+        Text = "Press Ctrl+T to add your first Sample lane", FontSize = TextSize.Body, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap, IsVisible = false,
         Margin = new Thickness(16, 24), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
     };
 
@@ -724,8 +724,8 @@ public sealed class TimelinePanel : Grid, IDisposable
             Rebuild();
         });
         // As a lane's head: number, S; volume and pan beside the instrument; clips and notes under it.
-        var plays = Detail(instrument?.Name ?? "no instrument: double-click one in Plug-ins");
-        ToolTip.SetTip(plays, plays.Text);
+        var plays = Detail(instrument is null ? "no instrument" : Beside(track.Name, instrument.Name));
+        ToolTip.SetTip(plays, instrument?.Name ?? "Double-click an instrument in Plug-ins");
         void PickColour(Control at) => Swatches.Picker(hex => { _studio.Midi.SetColour(track.Id, hex); Rebuild(); }).ShowAt(at);
         var head = HeadFrame(lane, colour, PickColour, Switches(activator, solo, freeze), name,
             Line(plays, Volume(lane, 1), PanBox(lane)),
@@ -754,7 +754,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void AddStems(HSAssist.Server.ProjectSession p)
     {
         var names = new[] { "drums" }.Concat(p.Kit.Names.Select(n => $"kit_{n}")).ToList();
-        var toggle = new Button { Content = Icons.WithLabel(_stemsOpen ? "fold-open" : "fold-shut", $"Stems ({names.Count}){(_studio.Stems.Count > 0 ? $" · {_studio.Stems.Count} on" : "")}", 12), Background = Brushes.Transparent, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0), FontSize = 12, HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+        var toggle = new Button { Content = Icons.WithLabel(_stemsOpen ? "fold-open" : "fold-shut", $"Stems ({names.Count}){(_studio.Stems.Count > 0 ? $" · {_studio.Stems.Count} on" : "")}", 12), Background = Brushes.Transparent, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
         toggle.Click += (_, _) => { _stemsOpen = !_stemsOpen; Rebuild(); };
         ToolTip.SetTip(toggle, "Drum and kit stems");
         AddRow(null, toggle, new Border { Background = Look.SurfaceBrush }, 26);
@@ -774,7 +774,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             fader.Changed += db => { if (_studio.Stems.ContainsKey(name)) { _studio.Stems[name] = DragBox.LevelOf(db); _studio.ApplyMix(); } };
             fader.Committed += db => _studio.SetLevel($"stem:{name}", DragBox.LevelOf(db));
             string label = HSAssist.Server.TrackNames.OfStem(name);
-            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Switches(unmute), new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
+            var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Switches(unmute), new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
             head.Background = Look.SurfaceBrush;
             AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, Editing, () => Editing.Overlay!.Row(name), on ? Look.Original : Look.LineStrong), 52);
         }
@@ -815,7 +815,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>Main's head: its fader, its meter (the loudest lane), click to see its devices.</summary>
     private Control MainHead()
     {
-        var head = HeadFrame(MainTrack.Id, Look.PlayheadBrush, null, null, HeadName("Main"), Line(Detail("master"), Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
+        var head = HeadFrame(MainTrack.Id, Look.PlayheadBrush, null, null, HeadName("Main"), Line(null, Volume(MainTrack.Id, 1), PanBox(MainTrack.Id)), null);
         ToolTip.SetTip(head, "Main: all tracks");
         SelectOnPress(head, MainTrack.Id);
         head.ContextMenu = new ContextMenu
@@ -1179,12 +1179,15 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>The name in a head. It is cut to fit, so pointing at it shows it whole.</summary>
     private static TextBlock HeadName(string text)
     {
-        var name = new TextBlock { Text = text, FontSize = 12.5, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
+        var name = new TextBlock { Text = text, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left };
         name[!ToolTip.TipProperty] = name[!TextBlock.TextProperty];
         return name;
     }
 
-    private static TextBlock Detail(string text) => new() { Text = text, FontSize = 11, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis };
+    /// <summary>What a track plays, for under its name: nothing when that says the same.</summary>
+    private static string Beside(string name, string plays) => string.Equals(name.Trim(), plays.Trim(), StringComparison.OrdinalIgnoreCase) ? "" : plays;
+
+    private static TextBlock Detail(string text) => new() { Text = text, FontSize = TextSize.Small, Foreground = Look.MutedBrush, TextTrimming = TextTrimming.CharacterEllipsis };
 
     /// <summary>A head's switches side by side: their targets touch and do not overlap.</summary>
     private static StackPanel Switches(params Control[] targets) { var s = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center }; foreach (var t in targets) s.Children.Add(t); return s; }
@@ -1209,7 +1212,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         IBrush ink = !on ? Look.MutedBrush : lit is ISolidColorBrush solid ? Look.Brush(Look.TextOn(solid.Color)) : Look.OnLaneBrush;
         // "icon:name" shows that icon, anything else is a letter or number.
         Control child = content.StartsWith("icon:") ? Icons.Get(content[5..], content == "icon:record" ? 9 : 10, ink)
-            : new TextBlock { Text = content, FontSize = 10.5, FontWeight = FontWeight.SemiBold, Foreground = ink };
+            : new TextBlock { Text = content, FontSize = TextSize.Small, FontWeight = FontWeight.SemiBold, Foreground = ink };
         child.HorizontalAlignment = HorizontalAlignment.Center;
         child.VerticalAlignment = VerticalAlignment.Center;
         var chip = new Border
@@ -1341,15 +1344,17 @@ public sealed class TimelinePanel : Grid, IDisposable
         Border? activator = null, solo = null;
         activator = Chip(number.ToString(), !muted, colour, "Track on/off", () => { Editing.Toggle(Editing.Muted, lane.Id); Rebuild(); });
         solo = Chip("S", soloed, Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane.Id); Rebuild(); });
-        var detail = Detail(sample is null ? "no sample" : Path.GetFileNameWithoutExtension(sample));
+        string called = HSAssist.Server.TrackNames.Of(lane);
+        var detail = Detail(sample is null ? "no sample" : Beside(called, Path.GetFileNameWithoutExtension(sample)));
         ToolTip.SetTip(detail, sample ?? "Drop a sample here");
         void PickColour(Control at) => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(at);
         // As Live's head: number, S and arm on the name's line; volume and pan under them, the sample beside.
-        var laneName = HeadName(HSAssist.Server.TrackNames.Of(lane));
+        var laneName = HeadName(called);
         laneName.DoubleTapped += (_, _) => _ = Rename(lane.Id);       // as a MIDI track's name
         var head = HeadFrame(lane.Id, colour, PickColour, Switches(activator, solo, Arm(lane.Id, number)), laneName,
                              Line(detail, Volume(lane.Id, 1), PanBox(lane.Id)), null);
-        _sampleNames[lane.Id] = (detail, detail.Text!, laneName, laneName.Text!);
+        if (detail.Text!.Length == 0) ToolTip.SetTip(laneName, $"{called}\n{sample}");
+        _sampleNames[lane.Id] = (detail, detail.Text!, laneName, called);
         SelectOnPress(head, lane.Id, laneName);
         head.ContextMenu = new ContextMenu
         {

@@ -127,7 +127,7 @@ public sealed partial class ExportDialog : Window
         footer.Children.Add(dryRun);
         if (mapset is null || s.Difficulties.Count == 0)
         {
-            var missing = new TextBlock { Text = mapset is null ? "Pick a mapset" : "Tick a difficulty", FontSize = 11, Foreground = Look.FaintBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
+            var missing = new TextBlock { Text = mapset is null ? "Pick a mapset" : "Tick a difficulty", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(16, 0, 0, 0) };
             DockPanel.SetDock(missing, Dock.Right);
             footer.Children.Add(missing);
         }
@@ -162,14 +162,14 @@ public sealed partial class ExportDialog : Window
         Dispatcher.UIThread.Post(() => _scroll.Offset = default, DispatcherPriority.Loaded);
     }
 
-    private static TextBlock Line(string text, IBrush colour, double size = 12) => new() { Text = text, Foreground = colour, FontSize = size, TextWrapping = TextWrapping.Wrap };
+    private static TextBlock Line(string text, IBrush colour, double size = TextSize.Text) => new() { Text = text, Foreground = colour, FontSize = size, TextWrapping = TextWrapping.Wrap };
 
     /// <summary>A title with its buttons at the right end.</summary>
     private static DockPanel Head(string title, IBrush colour, params Control[] buttons)
     {
         var right = Row(buttons);
         DockPanel.SetDock(right, Dock.Right);
-        return new DockPanel { Children = { right, new TextBlock { Text = title, FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = colour, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap } } };
+        return new DockPanel { Children = { right, new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = colour, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap } } };
     }
 
     private void BuildResult()
@@ -200,7 +200,7 @@ public sealed partial class ExportDialog : Window
     /// <summary>What the dry run found: the numbers, dropped hits, then the other warnings.</summary>
     private void Found(ExportSummary found, bool current)
     {
-        if (!current) _report.Children.Add(Head("Out of date: something changed since this dry run", Look.FlagBrush));
+        if (!current) _report.Children.Add(Head("Out of date: something changed since this dry run", Look.InkBrush));
         else if (found.Files == 0) _report.Children.Add(Head("Dry run done: nothing in the mapset would change", Look.InkBrush));
         else
         {
@@ -211,11 +211,11 @@ public sealed partial class ExportDialog : Window
         }
         var body = new StackPanel { Spacing = 6, Opacity = current ? 1 : 0.55 };
         _report.Children.Add(body);
-        foreach (string dropped in found.DroppedLines) body.Children.Add(Line(dropped, Look.FlagBrush, 13));
+        foreach (string dropped in found.DroppedLines) body.Children.Add(Line(dropped, Look.FlagBrush, TextSize.Body));
         if (_withoutTiming is not null) body.Children.Add(Line("The map's timing changed and the project still has the old one: hits off the new timing land on no object.", Look.FlagBrush));
-        body.Children.Add(Line($"{found.FilesText}  ·  {found.HitsText}", Look.InkBrush, 13));
+        body.Children.Add(Line($"{found.FilesText}  ·  {(found.DroppedLines.Count > 0 ? found.LandedText : found.HitsText)}", Look.InkBrush, TextSize.Body));
         foreach (var d in _plan!.Difficulties.Where(d => d.Error is null))
-            body.Children.Add(Look.Dim(d.WillWrite ? $"{d.Version}: {ExportSummary.N(d.ObjectsChanged)} objects change" : $"{d.Version}: not written ({(d.TimingSafe ? "nothing in it changes" : "its timing would change")})", 12));
+            body.Children.Add(Look.Dim(d.WillWrite ? $"{d.Version}: {ExportSummary.N(d.ObjectsChanged)} objects change" : $"{d.Version}: not written ({(d.TimingSafe ? "nothing in it changes" : "its timing would change")})"));
         if (found.LimitedText is { } limited)
         {
             var line = Line(found.LimitedTracks.Count == 0 ? $"{limited}." : $"{limited}. Turning one of these tracks down helps:", Look.FlagBrush);
@@ -234,7 +234,7 @@ public sealed partial class ExportDialog : Window
         if (found.Warnings.Count == 0) return;
         const int few = 4;
         body.Children.Add(Line($"{ExportSummary.N(found.Warnings.Count)} warning{(found.Warnings.Count == 1 ? "" : "s")}", Look.InkBrush));
-        foreach (string w in found.Warnings.Take(_allWarnings ? int.MaxValue : few)) body.Children.Add(Line(w, Look.FlagBrush));
+        foreach (var w in found.Warnings.Take(_allWarnings ? int.MaxValue : few)) body.Children.Add(Line(w.Text, w.Note ? Look.InkBrush : Look.FlagBrush));
         if (found.Warnings.Count <= few) return;
         var more = new Button { Content = _allWarnings ? "Show fewer" : $"Show all {ExportSummary.N(found.Warnings.Count)}" };
         more.Click += (_, _) => { _allWarnings = !_allWarnings; Build(); };
@@ -251,11 +251,11 @@ public sealed partial class ExportDialog : Window
         ToolTip.SetTip(back, "Puts the mapset back as it was before this write");
         back.Click += (_, _) => Restore(done.BackupFolder);
         _report.Children.Add(Head("Written", Look.InkBrush, show, back));
-        _report.Children.Add(Line($"{Counts(done)}{(_summary is { } s ? $"  ·  {s.HitsText}" : "")}", Look.InkBrush, 13));
-        _report.Children.Add(Look.Dim("Reload the map in the osu! editor to hear it.", 12));
+        _report.Children.Add(Line($"{Counts(done)}{(_summary is { } s ? $"  ·  {s.HitsText}" : "")}", Look.InkBrush, TextSize.Body));
+        _report.Children.Add(Look.Dim("Reload the map in the osu! editor to hear it."));
         if (_cleaned is not { } c) return;
         var went = new[] { (c.Sounds, "rendered sound"), (c.Backups, "older backup") }.Where(x => x.Item1 > 0).Select(x => $"{ExportSummary.N(x.Item1)} {x.Item2}{(x.Item1 == 1 ? "" : "s")}");
-        _report.Children.Add(Look.Dim($"Cleaned up {string.Join(" and ", went)} that nothing needs any more: {ExportSummary.Size(c.Bytes)}.", 12));
+        _report.Children.Add(Look.Dim($"Cleaned up {string.Join(" and ", went)} that nothing needs any more: {ExportSummary.Size(c.Bytes)}."));
     }
 
     // ---- The map's timing --------------------------------------------------------------------
@@ -286,9 +286,9 @@ public sealed partial class ExportDialog : Window
         };
         var skip = new Button { Content = "Dry run with the old timing" };
         skip.Click += (_, _) => { _withoutTiming = now.What; DryRun(); };
-        _report.Children.Add(Head("The map's timing changed", Look.FlagBrush, skip, update));
-        _report.Children.Add(Line($"{now.What}: {_follower.Plan?.Moving}.", Look.InkBrush, 13));
-        _report.Children.Add(Look.Dim("Without the update, hits off the new timing land on no object and are dropped.", 12));
+        _report.Children.Add(Head("The map's timing changed", Look.InkBrush, skip, update));
+        _report.Children.Add(Line($"{now.What}: {_follower.Plan?.Moving}.", Look.InkBrush, TextSize.Body));
+        _report.Children.Add(Look.Dim("Without the update, hits off the new timing land on no object and are dropped."));
     }
 
     // ---- Dry run and write ---------------------------------------------------------------------

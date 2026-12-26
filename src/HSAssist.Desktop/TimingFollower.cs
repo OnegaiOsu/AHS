@@ -95,7 +95,7 @@ public sealed class TimingFollower
     private void Take(TimingMap next)
     {
         if (_studio.Project is not { } p) return;
-        if (_studio.IsRecording) { _studio.Say("Stop recording first, then update the timing."); return; }
+        if (_studio.IsRecording) { _studio.Say("Stop recording first, then update the timing.", info: true); return; }
         var before = p.Timing;
         var loop = _editing.Loop;
         bool on = _editing.LoopOn;

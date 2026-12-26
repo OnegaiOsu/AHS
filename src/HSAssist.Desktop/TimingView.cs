@@ -29,7 +29,7 @@ public sealed class TimingView : ScrollViewer
         Build();
     }
 
-    private static TextBlock H(string text) => Look.Label(text, 14, FontWeight.SemiBold);
+    private static TextBlock H(string text) => Look.Label(text, FontWeight.SemiBold);
     private static StackPanel Row(params Control[] items) { var r = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 }; foreach (var i in items) r.Children.Add(i); return r; }
     private static Button B(string text, Action click, bool enabled = true) { var b = new Button { Content = text, IsEnabled = enabled }; b.Click += (_, _) => click(); return b; }
 

@@ -47,21 +47,21 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>How many sounds Closest lists.</summary>
     private const int ClosestCount = 300;
     private List<PluginItem> _pluginItems = [];
-    private readonly TextBlock _hint = Look.Dim("", 11);
+    private readonly TextBlock _hint = Look.Dim("");
     /// <summary>The highlighted row's folder (a sample) or maker and kind (a plug-in).</summary>
-    private readonly TextBlock _detail = new() { FontSize = 11, Foreground = Look.FaintBrush, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly Button _scan = new() { Content = "Scan", FontSize = 11, Height = 24, MinHeight = 0, Padding = new Thickness(8, 0) };
+    private readonly TextBlock _detail = Look.Dim("");
+    private readonly Button _scan = new() { Content = "Scan", Height = 24, MinHeight = 0, Padding = new Thickness(8, 0) };
     private readonly ToggleButton _closestTab = Place("Closest"), _samplesTab = Place("Samples"), _mapsetTab = Place("Mapset"), _pluginsTab = Place("Plug-ins");
 
     /// <summary>One place in the left column: a full-width, one-line toggle.</summary>
     private static ToggleButton Place(string name) => new()
     {
-        Content = name, FontSize = 12, Height = 22, MinHeight = 0, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(0),
+        Content = name, Height = 22, MinHeight = 0, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(0),
         HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center,
         Background = Brushes.Transparent, BorderThickness = new Thickness(0),
     };
 
-    /// <summary>One-line rows, about 20 px each (Fluent's list and tree rows are 32 px and more).</summary>
+    /// <summary>One-line rows, about 21 px each (Fluent's list and tree rows are 32 px and more).</summary>
     private static void Dense(Control list)
     {
         list.Resources["TreeViewItemMinHeight"] = 20.0;
@@ -73,9 +73,6 @@ public sealed class BrowserPanel : DockPanel
         {
             Setters = { new Avalonia.Styling.Setter(MinHeightProperty, 0.0) },
         });
-        // What stands quietly beside a name, readable on the picked row too.
-        list.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Descendant().OfType<TextBlock>().Class("faint")) { Setters = { new Avalonia.Styling.Setter(TextBlock.ForegroundProperty, Look.FaintBrush) } });
-        list.Styles.Add(new Avalonia.Styling.Style(x => x.OfType<ListBoxItem>().Class(":selected").Descendant().OfType<TextBlock>().Class("faint")) { Setters = { new Avalonia.Styling.Setter(TextBlock.ForegroundProperty, Look.OnAccentBrush) } });
     }
 
     private static readonly IBrush PlaceOn = Look.AccentBrush;
@@ -94,7 +91,7 @@ public sealed class BrowserPanel : DockPanel
         Background = Look.SurfaceBrush;
         // Footer: the highlighted row's folder, then what a double-click does.
         var footer = new StackPanel { Margin = new Thickness(8, 4), Spacing = 1, Children = { _detail, _hint } };
-        _hint.TextTrimming = TextTrimming.CharacterEllipsis;
+        _hint.TextTrimming = _detail.TextTrimming = TextTrimming.CharacterEllipsis;
         var footerBox = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 1, 0, 0), Child = footer };
         SetDock(footerBox, Dock.Bottom);
         Children.Add(footerBox);
@@ -173,7 +170,7 @@ public sealed class BrowserPanel : DockPanel
         {
             { Sample: { } s } => SampleRow(s, r.Depth),
             { Folder: { } f } => FolderRow(f, r.Depth),
-            { Note: { } note } => new TextBlock { Text = note, FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4) },
+            { Note: { } note } => new TextBlock { Text = note, FontSize = TextSize.Text, Classes = { "dim" }, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4) },
             _ => new Panel(),
         });
         _samples.SelectionChanged += (_, _) =>
@@ -243,7 +240,7 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>A one-line row: the name, its folder or maker in the tooltip and the footer.</summary>
     private static TextBlock Row(string name, string detail, bool instrument = false)
     {
-        var t = new TextBlock { Text = name, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis };
+        var t = new TextBlock { Text = name, TextTrimming = TextTrimming.CharacterEllipsis };
         if (instrument) t.Classes.Add("instrument");      // the MIDI tracks' violet, black when its row is selected
         ToolTip.SetTip(t, detail);
         return t;
@@ -252,9 +249,9 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>A sample's row: its name, cut in the middle when it is too long (names in a pack differ at their ends), and its length.</summary>
     private DockPanel SampleRow(SampleEntry e, int depth)
     {
-        var length = new TextBlock { FontSize = 11, Classes = { "faint" }, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var length = new TextBlock { FontSize = TextSize.Text, Classes = { "dim" }, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(length, Dock.Right);
-        var name = new TextBlock { Text = e.Name, FontSize = 12, TextTrimming = TextTrimming.PrefixCharacterEllipsis };
+        var name = new TextBlock { Text = e.Name, TextTrimming = TextTrimming.PrefixCharacterEllipsis };
         var row = new DockPanel { Margin = new Thickness(depth * 12 + (_folders ? 14 : 0), 0, 0, 0), Children = { length, name } };
         ToolTip.SetTip(row, $"{e.Name}\n{e.Folder}");
         // Read only once the row is really on screen, and not when it has left it again before its turn came.
@@ -267,11 +264,11 @@ public sealed class BrowserPanel : DockPanel
     /// <summary>A folder's row: an arrow, its name, and how many samples are in it.</summary>
     private DockPanel FolderRow(SampleFolder f, int depth)
     {
-        var count = new TextBlock { Text = $"{f.Count:N0}", FontSize = 11, Classes = { "faint" }, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
+        var count = new TextBlock { Text = $"{f.Count:N0}", FontSize = TextSize.Text, Classes = { "dim" }, Margin = new Thickness(6, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(count, Dock.Right);
-        var arrow = new TextBlock { Text = "▸", FontSize = 11, Width = 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "faint" }, RenderTransform = _open.Contains(f.Path) ? new RotateTransform(90) : null };
+        var arrow = new TextBlock { Text = "▸", FontSize = TextSize.Text, Width = 14, VerticalAlignment = VerticalAlignment.Center, Classes = { "dim" }, RenderTransform = _open.Contains(f.Path) ? new RotateTransform(90) : null };
         _arrows.AddOrUpdate(f, arrow);
-        var row = new DockPanel { Margin = new Thickness(depth * 12, 0, 0, 0), Background = Brushes.Transparent, Children = { count, arrow, new TextBlock { Text = f.Name, FontSize = 12, TextTrimming = TextTrimming.PrefixCharacterEllipsis } } };
+        var row = new DockPanel { Margin = new Thickness(depth * 12, 0, 0, 0), Background = Brushes.Transparent, Children = { count, arrow, new TextBlock { Text = f.Name, TextTrimming = TextTrimming.PrefixCharacterEllipsis } } };
         ToolTip.SetTip(row, f.Path);
         return row;
     }
@@ -348,16 +345,17 @@ public sealed class BrowserPanel : DockPanel
         var p = _studio.Project;
         bool closest = query.Length == 0 && place == Where.Closest && lane is not null && p is not null && SoundProximity.Applies(p, lane);
         int run = ++_searchRun;
-        if (closest) _hint.Text = $"Matching {_studio.NameOf(lane!)}…";
+        string? matching = closest ? $"Matching {_studio.NameOf(lane!)}…" : null;
         // Until they are in, what stands there is another lane's or a search's: not to be clicked as this lane's.
         string? sought = closest ? $"{p!.OutDir}|{lane}" : null;
-        if (sought != _closestTo)
+        if (sought == _closestTo) _hint.Text = matching ?? _hint.Text;
+        else
         {
             _closestTo = sought;
             if (closest)
             {
                 string? before = (_samples.SelectedItem as BrowserRow)?.Path ?? _highlight;
-                Fill([new(0, Note: _hint.Text!)]);
+                Fill([new(0, Note: matching)]);
                 _highlight = before;
             }
         }
@@ -564,7 +562,7 @@ public sealed class BrowserPanel : DockPanel
         return string.Join('\\', x.Take(n));
     }
 
-    private static Control Folder(string name) => new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeight.SemiBold };
+    private static Control Folder(string name) => new TextBlock { Text = name, FontWeight = FontWeight.SemiBold };
 
     private static TreeViewItem Leaf(PluginItem p) => new() { Tag = p, Header = Row(p.Name, p.Detail, p.Instrument) };
 

@@ -12,17 +12,16 @@ namespace HSAssist.Desktop.Timeline;
 /// <summary>Pieces the small drawn controls share: one line of text that ends in an ellipsis, and Live's automation dot.</summary>
 internal static class Drawn
 {
-    public const double Small = 11;
     /// <summary>A form box's fill and border, for every box drawn here.</summary>
     public static readonly IBrush Box = Look.FieldBrush, BoxLine = Look.FieldLineBrush;
     private static readonly Typeface Face = new(Look.Ui);
 
     private static FormattedText Line(string text, IBrush brush, double size) => new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Face, size, brush);
 
-    public static double WidthOf(string text, double size = Small) => Line(text, Look.InkBrush, size).Width;
+    public static double WidthOf(string text, double size = TextSize.Body) => Line(text, Look.InkBrush, size).Width;
 
     /// <summary>A line of text in a box, in the middle of its height. Returns whether it had to be cut.</summary>
-    public static bool Text(DrawingContext context, string text, Rect box, IBrush brush, double size = Small, bool right = false)
+    public static bool Text(DrawingContext context, string text, Rect box, IBrush brush, double size = TextSize.Body, bool right = false)
     {
         if (text.Length == 0 || box.Width <= 0) return false;
         var line = Line(text, brush, size);
@@ -63,7 +62,7 @@ public sealed class Chooser : Panel
     private readonly TextBox _filter;
     private readonly ScrollViewer _scroll;
     private readonly ChooserRows _rows = new(), _last = new();
-    private readonly TextBlock _note = new() { FontSize = Drawn.Small, Foreground = Look.MutedBrush, Margin = new Thickness(10, 5), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock _note = new() { FontSize = TextSize.Text, Foreground = Look.MutedBrush, Margin = new Thickness(10, 5), TextWrapping = TextWrapping.Wrap };
     private readonly Border _line = new() { Height = 1, Background = Look.LineBrush, Margin = new Thickness(0, 2) };
     private IReadOnlyList<ChooserItem> _all = [], _every = [];
 
@@ -106,6 +105,8 @@ public sealed class Chooser : Panel
 
     private string Name_ { get; }
 
+    /// <summary>The text size of the button (the list's is the body's).</summary>
+    public double FaceText { get; init; } = TextSize.Body;
     /// <summary>What the list holds, asked for each time it opens (and by <see cref="Update"/>).</summary>
     public Func<IReadOnlyList<ChooserItem>> Items { get; set; } = () => [];
     /// <summary>What the filter searches when the list shows only a part of it (null: the list).</summary>
@@ -271,7 +272,7 @@ internal sealed class ChooserFace(Chooser owner) : Control
         context.DrawRectangle(new Pen(owner.IsOpen ? Look.LineStrongBrush : Drawn.BoxLine, 1), r.Deflate(0.5));
         double x = 5;
         if (owner.Lit) { Drawn.Dot(context, new Point(7, r.Height / 2), owner.LitGrey); x = 13; }
-        Drawn.Text(context, owner.Text, new Rect(x, 0, r.Width - x - 13, r.Height), !on ? Look.FaintBrush : owner.Faint ? Look.MutedBrush : Look.InkBrush);
+        Drawn.Text(context, owner.Text, new Rect(x, 0, r.Width - x - 13, r.Height), !on ? Look.FaintBrush : owner.Faint ? Look.MutedBrush : Look.InkBrush, owner.FaceText);
         if (on) Drawn.Icon(context, "fold-open", new Point(r.Width - 12, (r.Height - 9) / 2 + 0.5), 9, Look.InkBrush);
     }
 }

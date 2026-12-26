@@ -17,11 +17,11 @@ public static class ComponentsPage
     public static Control Build(Studio studio)
     {
         var page = new StackPanel { Spacing = 12, Margin = new Thickness(20, 16, 20, 16) };
-        page.Children.Add(new TextBlock { Text = "Components", FontSize = 15, FontWeight = FontWeight.SemiBold });
+        page.Children.Add(new TextBlock { Text = "Components", FontSize = TextSize.Title, FontWeight = FontWeight.SemiBold });
         page.Children.Add(new TextBlock
         {
             Text = "Included: HTDemucs, DrumSep and Beat This!",
-            FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = TextWrapping.Wrap,
+            FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap,
         });
         ToolTip.SetTip(page.Children[^1], $"Packs are saved in {studio.State.Paths.DataDir}");
         page.Children.Add(Compute(studio));
@@ -33,24 +33,24 @@ public static class ComponentsPage
 
     private static Control Compute(Studio studio)
     {
-        var text = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
+        var text = new TextBlock { FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap };
         var s = studio.State.Sessions;
         text.Text = s.Device == HSAssist.Core.Inference.InferenceDevice.Cuda && s.FallbackReason is null
             ? "NVIDIA GPU (CUDA)"
             : s.FallbackReason is { } why
                 ? $"CPU, several times slower. The GPU could not be used: {Short(why)}"
                 : "CPU, several times slower";
-        return Frame(new TextBlock { Text = "Stem separation runs on", FontWeight = FontWeight.SemiBold, FontSize = 12 }, text);
+        return Frame(new TextBlock { Text = "Stem separation runs on", FontWeight = FontWeight.SemiBold }, text);
     }
 
     private static string Short(string s) => s.Length > 140 ? s[..140] + "…" : s;
 
     private static Control Card(Studio studio, PackInfo pack)
     {
-        var state = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+        var state = new TextBlock { FontSize = TextSize.Text, VerticalAlignment = VerticalAlignment.Center };
         var button = new Button { Content = "Download", VerticalAlignment = VerticalAlignment.Center };
         var bar = new ProgressBar { Minimum = 0, Maximum = 1, IsVisible = false, Height = 6 };
-        var detail = new TextBlock { FontSize = 11, Foreground = Look.FaintBrush, TextWrapping = TextWrapping.Wrap };
+        var detail = new TextBlock { FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap };
         var tick = Icons.Get("check", 13, Look.PositiveBrush);
         var head = new DockPanel { MinHeight = 28 };
         var downloads = studio.Downloads;
@@ -88,7 +88,7 @@ public static class ComponentsPage
                     Gpu.Fit.OldDriver => $"Needs NVIDIA driver {Gpu.Driver} or newer, so update yours too.",
                     _ => null,
                 });
-            detail.Foreground = error is null ? Look.FaintBrush : Look.ErrorBrush;
+            detail.Foreground = error is null ? Look.MutedBrush : Look.ErrorBrush;
             detail.IsVisible = detail.Text is not null;
         }
         Show();
@@ -106,8 +106,8 @@ public static class ComponentsPage
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { tick, state, button } };
         DockPanel.SetDock(right, Dock.Right);
         head.Children.Add(right);
-        head.Children.Add(new TextBlock { Text = pack.Title, FontWeight = FontWeight.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
-        return Frame(head, new TextBlock { Text = pack.Description, FontSize = 11, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap }, bar, detail);
+        head.Children.Add(new TextBlock { Text = pack.Title, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        return Frame(head, new TextBlock { Text = pack.Description, FontSize = TextSize.Text, Foreground = Look.MutedBrush, TextWrapping = TextWrapping.Wrap }, bar, detail);
     }
 
     /// <summary>The line under the bar: what is being fetched, from where, how fast, how long is left; or what is happening instead.</summary>

@@ -111,6 +111,27 @@ public static class Shortcuts
     /// <summary>Every entry, in order.</summary>
     public static IEnumerable<Entry> All => Sections.SelectMany(s => s.Entries);
 
+    /// <summary>The names of keys that are words.</summary>
+    private static readonly HashSet<string> KeyNames = ["Space", "Home", "Esc", "Tab", "Enter", "Delete", "Backspace", "Ctrl", "Shift", "Alt", "F2", "Up", "Down", "Left", "Right"];
+
+    /// <summary>Whether a word of an entry is a key ("Ctrl+C", "F2", "/" between two), not text ("in the list").</summary>
+    internal static bool IsKey(string word) =>
+        word.Trim('(', ')', ',') is var w && (KeyNames.Contains(w) || w.Length == 1 && !char.IsLower(w[0]) || w.Contains('+') && w.Split('+').All(k => k.Length <= 1 || KeyNames.Contains(k)));
+
+    /// <summary>An entry's keys, in the number font; what is said beside them in the app's own.</summary>
+    private static TextBlock Keys(string keys)
+    {
+        var text = new TextBlock { Margin = new Thickness(0, 3), Foreground = Look.AccentBrush, TextWrapping = TextWrapping.Wrap };
+        string[] words = keys.Split(' ');
+        for (int i = 0; i < words.Length; i++)
+        {
+            var run = new Avalonia.Controls.Documents.Run(i + 1 < words.Length ? words[i] + " " : words[i]);
+            if (IsKey(words[i])) run.FontFamily = Look.Mono;
+            text.Inlines!.Add(run);
+        }
+        return text;
+    }
+
     public static Task Show(Window owner) => Build().Scaled(owner).ShowDialog(owner);
 
     /// <summary>The dialog, not yet shown.</summary>
@@ -130,15 +151,15 @@ public static class Shortcuts
         }
         foreach (var (section, entries) in Sections)
         {
-            var head = Look.Label(section, 12, FontWeight.SemiBold);
+            var head = Look.Label(section, FontWeight.SemiBold);
             head.Margin = new Thickness(0, row == 0 ? 0 : 14, 0, 2);
             Grid.SetColumnSpan(head, 2);
             list.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             Grid.SetRow(head, row++);
             list.Children.Add(head);
             foreach (var entry in entries)
-                Add(new TextBlock { Text = entry.Keys, FontFamily = Look.Mono, FontSize = 12, Margin = new Thickness(0, 3), Foreground = Look.AccentBrush, TextWrapping = TextWrapping.Wrap },
-                    new TextBlock { Text = entry.What, FontSize = 12, Margin = new Thickness(8, 3), TextWrapping = TextWrapping.Wrap });
+                Add(Keys(entry.Keys),
+                    new TextBlock { Text = entry.What, Margin = new Thickness(8, 3), TextWrapping = TextWrapping.Wrap });
         }
         var dialog = new Window
         {

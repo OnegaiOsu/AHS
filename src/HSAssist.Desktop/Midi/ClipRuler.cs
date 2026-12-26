@@ -50,7 +50,7 @@ public sealed class ClipRuler : SkiaControl
             double pps = room / (end - start);
             float X(double t) => keys + (float)((t - start) * pps);
             using var dim = new SKPaint { Color = Paints.Muted, IsAntialias = true };
-            using var faint = new SKPaint { Color = Paints.Faint.WithAlpha(190), IsAntialias = true };
+            using var beats = new SKPaint { Color = Paints.Muted.WithAlpha(190), IsAntialias = true };
             using var fill = new SKPaint();
             float bottom = h - Strip;
             fill.Color = Paints.Sunken;
@@ -71,7 +71,7 @@ public sealed class ClipRuler : SkiaControl
                 c.DrawRect(x, 3, 1, bottom - 3, fill);
                 c.DrawText($"{bar + 1}", x + 4, 12, Paints.Small, dim);
                 if (beatPx >= 46)
-                    for (int b = 1; b < bpb; b++) c.DrawText($"{bar + 1}.{b + 1}", X(grid.TimeAt(bar * bpb + b)) + 3, 12, Paints.Small, faint);
+                    for (int b = 1; b < bpb; b++) c.DrawText($"{bar + 1}.{b + 1}", X(grid.TimeAt(bar * bpb + b)) + 3, 12, Paints.Small, beats);
             }
             // The clip, and what of it loops.
             float x0 = X(clip.Start), x1 = X(clip.Start + clip.Length), loop = X(clip.Start + LoopLength(clip));

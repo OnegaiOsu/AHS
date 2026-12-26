@@ -55,6 +55,19 @@ public sealed record Palette(
     }
 }
 
+/// <summary>The app's text sizes. Every text has one of these, also what is drawn (a test looks for others).</summary>
+public static class TextSize
+{
+    /// <summary>Titles of windows, pages and dialogs, and the bar and beat display: semibold.</summary>
+    public const double Title = 15;
+    /// <summary>Buttons, lists, fields, tick boxes and names; semibold for card titles and track names.</summary>
+    public const double Body = 13;
+    /// <summary>Labels, hints, messages and tooltips.</summary>
+    public const double Text = 12;
+    /// <summary>Only where room is short: track heads, rulers, notes and number boxes.</summary>
+    public const double Small = 11;
+}
+
 /// <summary>
 /// The HSAssist design system's tokens for the current theme, as colours and brushes, and the
 /// app-wide styles built from them. New UI takes its colours from here, never from a hex value.
@@ -88,7 +101,7 @@ public static class Look
     public static readonly Color ButtonFill = C(Theme.Button), ButtonHover = C(Theme.ButtonHover);
     /// <summary>The selected row of a list or tree (its text is <see cref="OnAccent"/>).</summary>
     public static readonly Color Selected = C(Theme.Selected);
-    /// <summary>Doubt and warnings only.</summary>
+    /// <summary>Only what costs the user something: hits that are dropped, files that lose punch, a plug-in that is not heard.</summary>
     public static readonly Color Flag = C(Theme.Flag), FlagSoft = C(Theme.FlagSoft);
     /// <summary>Something failed (always with an icon and words).</summary>
     public static readonly Color Error = C(Theme.Error), ErrorSoft = C(Theme.ErrorSoft);
@@ -269,6 +282,9 @@ public static class Look
         r["CheckBoxCheckBackgroundFillUncheckedDisabled"] = FieldBrush;
         r["CheckBoxCheckGlyphForegroundCheckedDisabled"] = MutedBrush;
         r["TextControlPlaceholderOpacity"] = 0.8;
+        // Everything that says no size of its own, and the tooltips.
+        r["ControlContentThemeFontSize"] = TextSize.Body;
+        r["ToolTipContentThemeFontSize"] = TextSize.Text;
         // Text takes its colour from what it sits in (ink; black on anything lit): no colour of its own here.
         app.Styles.Add(new Style(x => x.OfType<TextBlock>().Class("dim")) { Setters = { new Setter(TextBlock.ForegroundProperty, MutedBrush) } });
         app.Styles.Add(new Style(x => x.OfType<TextBlock>().Class("instrument")) { Setters = { new Setter(TextBlock.ForegroundProperty, MidiBrush) } });
@@ -294,29 +310,29 @@ public static class Look
         app.Styles.Add(new Style(x => x.OfType<NumericUpDown>()) { Setters = { new Setter(NumericUpDown.CornerRadiusProperty, new CornerRadius(1)) } });
         app.Styles.Add(new Style(x => x.OfType<Button>())
         {
-            Setters = { new Setter(Button.PaddingProperty, new Thickness(12, 4)), new Setter(Button.CornerRadiusProperty, new CornerRadius(14)), new Setter(Button.FontSizeProperty, 13.0) },
+            Setters = { new Setter(Button.PaddingProperty, new Thickness(12, 4)), new Setter(Button.CornerRadiusProperty, new CornerRadius(14)), new Setter(Button.FontSizeProperty, TextSize.Body) },
         });
         app.Styles.Add(new Style(x => x.OfType<Avalonia.Controls.Primitives.ToggleButton>())
         {
-            Setters = { new Setter(Button.PaddingProperty, new Thickness(12, 4)), new Setter(Button.CornerRadiusProperty, new CornerRadius(14)), new Setter(Button.FontSizeProperty, 13.0) },
+            Setters = { new Setter(Button.PaddingProperty, new Thickness(12, 4)), new Setter(Button.CornerRadiusProperty, new CornerRadius(14)), new Setter(Button.FontSizeProperty, TextSize.Body) },
         });
         // "compact": a track head's controls (the theme's 32 px minimum squeezes a 22 px row).
         app.Styles.Add(new Style(x => x.Class("compact").Template().OfType<TextBox>())
         {
-            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(TextBox.PaddingProperty, new Thickness(4, 0)), new Setter(TextBox.FontSizeProperty, 11.0), new Setter(TextBox.VerticalContentAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center) },
+            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(TextBox.PaddingProperty, new Thickness(4, 0)), new Setter(TextBox.FontSizeProperty, TextSize.Body), new Setter(TextBox.VerticalContentAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center) },
         });
         app.Styles.Add(new Style(x => x.OfType<TextBox>().Class("compact"))
         {
-            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(TextBox.PaddingProperty, new Thickness(4, 0)), new Setter(TextBox.FontSizeProperty, 11.0), new Setter(TextBox.VerticalContentAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center) },
+            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(TextBox.PaddingProperty, new Thickness(4, 0)), new Setter(TextBox.FontSizeProperty, TextSize.Body), new Setter(TextBox.VerticalContentAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center) },
         });
         app.Styles.Add(new Style(x => x.OfType<ComboBox>().Class("compact"))
         {
-            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(ComboBox.PaddingProperty, new Thickness(6, 0)), new Setter(ComboBox.FontSizeProperty, 11.0) },
+            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(ComboBox.PaddingProperty, new Thickness(6, 0)), new Setter(ComboBox.FontSizeProperty, TextSize.Body) },
         });
         // "compact" menus: the automation menus' rows, as low as their choosers' lists.
         app.Styles.Add(new Style(x => x.OfType<ContextMenu>().Class("compact").Descendant().OfType<MenuItem>())
         {
-            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(MenuItem.PaddingProperty, new Thickness(10, 3)), new Setter(MenuItem.FontSizeProperty, 11.0) },
+            Setters = { new Setter(Layoutable.MinHeightProperty, 0.0), new Setter(MenuItem.PaddingProperty, new Thickness(10, 2)), new Setter(MenuItem.FontSizeProperty, TextSize.Body) },
         });
         // The small searches of the choosers and the parameters: no heavy ring while typing.
         app.Styles.Add(new Style(x => x.OfType<TextBox>().Class("quiet").Class(":focus").Template().OfType<Border>().Name("PART_BorderElement"))
@@ -357,19 +373,23 @@ public static class Look
             });
     }
 
-    /// <summary>A label in the muted ink, for secondary text.</summary>
     /// <summary>What a number in the app means, for a flyout: a title (red when something is wrong), a few lines, and a button.</summary>
     public static Control Explained(string title, bool wrong, string[] lines, Control? button = null)
     {
         var stack = new StackPanel { Spacing = 6, MaxWidth = 340, Margin = new Thickness(4) };
-        stack.Children.Add(new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeight.SemiBold, Foreground = wrong ? ErrorBrush : InkBrush });
-        foreach (string line in lines) stack.Children.Add(new TextBlock { Text = line, FontSize = 12, Foreground = MutedBrush, TextWrapping = TextWrapping.Wrap });
+        stack.Children.Add(new TextBlock { Text = title, FontSize = TextSize.Body, FontWeight = FontWeight.SemiBold, Foreground = wrong ? ErrorBrush : InkBrush });
+        foreach (string line in lines) stack.Children.Add(new TextBlock { Text = line, FontSize = TextSize.Text, Foreground = MutedBrush, TextWrapping = TextWrapping.Wrap });
         if (button is not null) { button.Margin = new Thickness(0, 4, 0, 0); stack.Children.Add(button); }
         return stack;
     }
 
-    public static TextBlock Dim(string text, double size = 12) => new() { Text = text, Classes = { "dim" }, FontSize = size, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    /// <summary>A label in the muted ink, for secondary text.</summary>
+    public static TextBlock Dim(string text) => new() { Text = text, Classes = { "dim" }, FontSize = TextSize.Text, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
 
-    public static TextBlock Label(string text, double size = 13, FontWeight weight = FontWeight.Normal) =>
-        new() { Text = text, FontSize = size, FontWeight = weight, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+    public static TextBlock Label(string text, FontWeight weight = FontWeight.Normal) =>
+        new() { Text = text, FontSize = TextSize.Body, FontWeight = weight, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
+
+    /// <summary>The title of a window, a page or a dialog.</summary>
+    public static TextBlock Title(string text) =>
+        new() { Text = text, FontSize = TextSize.Title, FontWeight = FontWeight.SemiBold, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center };
 }

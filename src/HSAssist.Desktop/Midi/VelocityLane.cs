@@ -69,11 +69,10 @@ public sealed class VelocityLane : SkiaControl
             fill.Color = Paints.Surface;
             c.DrawRect(0, 0, keys, h, fill);
             c.DrawText("Vel", 6, h / 2 + 4, Paints.Small, label);
-            using var faint = new SKPaint { Color = Paints.Faint, IsAntialias = true };
             if (h >= 44)
             {
-                c.DrawText("127", keys - 5 - Paints.Small.MeasureText("127"), Top + 6, Paints.Small, faint);
-                c.DrawText("1", keys - 5 - Paints.Small.MeasureText("1"), h - Bottom, Paints.Small, faint);
+                c.DrawText("127", keys - 5 - Paints.Small.MeasureText("127"), Top + 6, Paints.Small, label);
+                c.DrawText("1", keys - 5 - Paints.Small.MeasureText("1"), h - Bottom, Paints.Small, label);
             }
             // The value beside the stem in hand.
             if (stems.FirstOrDefault(s => s.Index == lit) is { Velocity: > 0 } hot)

@@ -42,12 +42,12 @@ public sealed class OpenScreen : Border
             {
                 if (p is null) return new Panel();          // a recycled row with no item yet
                 var row = new DockPanel { Margin = new Thickness(4, 3), Background = Brushes.Transparent };
-                var when = Look.Dim(p.Saved.ToLocalTime().ToString("d MMM yyyy, HH:mm"), 11);
+                var when = Look.Dim(p.Saved.ToLocalTime().ToString("d MMM yyyy, HH:mm"));
                 DockPanel.SetDock(when, Dock.Right);
                 row.Children.Add(when);
                 var text = new StackPanel { Spacing = 1 };
-                text.Children.Add(Look.Label(p.Name, 14, FontWeight.SemiBold));
-                text.Children.Add(Look.Dim(p.Trouble?.Why ?? (p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : "no lanes"), 11));
+                text.Children.Add(Look.Label(p.Name, FontWeight.SemiBold));
+                text.Children.Add(Look.Dim(p.Trouble?.Why ?? (p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : "no lanes")));
                 row.Children.Add(text);
                 if (p.Trouble is { } trouble)
                 {
@@ -104,7 +104,7 @@ public sealed class OpenScreen : Border
         foot.Children.Add(buttons);
 
         var column = new StackPanel { Spacing = 12, Width = 640, HorizontalAlignment = HorizontalAlignment.Center };
-        column.Children.Add(Look.Label(projects.Count == 0 ? "No projects yet" : $"Projects ({projects.Count})", 14, FontWeight.SemiBold));
+        column.Children.Add(Look.Title(projects.Count == 0 ? "No projects yet" : $"Projects ({projects.Count})"));
         if (projects.Count > 0) column.Children.Add(list);
         column.Children.Add(foot);
         Child = column;

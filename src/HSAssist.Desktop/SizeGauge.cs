@@ -24,12 +24,12 @@ internal sealed class SizeGauge : Grid
     private const long Shown = 512;
 
     private readonly Bar _bar = new() { Height = 8, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _figure = new() { FontSize = 12, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _figure = new() { FontSize = TextSize.Text, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel _legend = new() { Orientation = Orientation.Horizontal, Spacing = 14, VerticalAlignment = VerticalAlignment.Center };
 
     public SizeGauge()
     {
-        RowDefinitions = new("10,*");
+        RowDefinitions = new("10,Auto,Auto");
         ColumnDefinitions = new("*,Auto");
         RowSpacing = 4;
         ColumnSpacing = 14;
@@ -41,6 +41,19 @@ internal sealed class SizeGauge : Grid
         Children.AddRange([_bar, _figure, _legend]);
         MinHeight = 32;
         ToolTip.SetTip(this, "The mapset packed as a .osz, the way osu! measures it.\nThe limit: 5 MB, and 10 MB for every minute up to the last object. At most 100 MB.\nNot played: sounds that no difficulty and no storyboard uses, such as those of an earlier export. They count too");
+    }
+
+    /// <summary>The parts stand beside the figure, or under it where the two don't fit on one line.</summary>
+    protected override Size MeasureOverride(Size available)
+    {
+        _figure.Measure(Size.Infinity);
+        _legend.Measure(Size.Infinity);
+        bool under = _figure.DesiredSize.Width + ColumnSpacing + _legend.DesiredSize.Width > available.Width;
+        SetRow(_legend, under ? 2 : 1);
+        SetColumn(_legend, under ? 0 : 1);
+        SetColumnSpan(_legend, under ? 2 : 1);
+        SetColumnSpan(_figure, under ? 2 : 1);
+        return base.MeasureOverride(available);
     }
 
     /// <summary>Null: there is no mapset, or it cannot be read.</summary>
@@ -56,7 +69,7 @@ internal sealed class SizeGauge : Grid
                 _legend.Children.Add(new StackPanel
                 {
                     Orientation = Orientation.Horizontal, Spacing = 5,
-                    Children = { new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = colour, VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = $"{name} {ExportSummary.Size(size)}", FontSize = 11, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center } },
+                    Children = { new Border { Width = 8, Height = 8, CornerRadius = new CornerRadius(4), Background = colour, VerticalAlignment = VerticalAlignment.Center }, new TextBlock { Text = $"{name} {ExportSummary.Size(size)}", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center } },
                 });
     }
 

@@ -34,7 +34,7 @@ public sealed partial class NumberField : Decorator
         Cursor = UpDown;
         ToolTip.SetTip(this, tip);
         Avalonia.Automation.AutomationProperties.SetName(this, name);
-        _typed = new TextBox { Classes = { "compact" }, IsVisible = false, MinWidth = 0 };
+        _typed = new TextBox { Classes = { "compact" }, FontSize = TextSize.Small, IsVisible = false, MinWidth = 0 };
         _typed.KeyDown += (_, e) =>
         {
             if (e.Key is not (Key.Enter or Key.Escape)) return;
@@ -109,7 +109,7 @@ public sealed partial class NumberField : Decorator
         context.FillRectangle(on && IsPointerOver ? Look.ButtonHoverBrush : Look.FieldBrush, r, 1);
         if (Bar && on && _max > _min) context.FillRectangle(Look.HoverBrush, new Rect(1, 1, Math.Max(0, (r.Width - 2) * (_value - _min) / (_max - _min)), r.Height - 2));
         context.DrawRectangle(new Pen(IsFocused ? Look.AccentBrush : Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
-        Drawn.Text(context, Text, r.Deflate(new Thickness(6, 0)), !on || _faint ? Look.FaintBrush : Look.InkBrush);
+        Drawn.Text(context, Text, r.Deflate(new Thickness(6, 0)), !on ? Look.FaintBrush : _faint ? Look.MutedBrush : Look.InkBrush, TextSize.Small);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)

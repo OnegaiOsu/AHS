@@ -48,6 +48,9 @@ public sealed class DragBox : Control
     /// <summary>An on/off control (Utility's Mono): a click flips it; dragging works too.</summary>
     public bool Switch { get; init; }
 
+    /// <summary>It shows words ("Step Smooth"; a switch's Off): they have the app's font, the number font is for numbers.</summary>
+    public bool Words { get; init; }
+
     /// <summary>Automation on this control (Live's dot): none, playing it, or overridden by hand (a grey dot).</summary>
     public enum Automated { None, On, Overridden }
 
@@ -93,7 +96,7 @@ public sealed class DragBox : Control
             context.FillRectangle(_fill, new Rect(x0, 0, Math.Max(x1 - x0, from > 0 ? 1 : 0), r.Height), 2);
         }
         context.DrawRectangle(new Pen(Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
-        var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Mono), 10, IsEnabled ? Look.InkBrush : Look.FaintBrush);
+        var text = new FormattedText(_format(_value), System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Words || Switch ? Look.Ui : Look.Mono), TextSize.Small, IsEnabled ? Look.InkBrush : Look.FaintBrush);
         context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
         if (_automated != Automated.None)
             context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Look.FieldLineBrush, 0.8), new Point(4, 4), 2.6, 2.6);
@@ -244,7 +247,7 @@ public static class Swatches
             }
             grid.Children.Add(line);
         }
-        var reset = new Button { Content = "Default", FontSize = 11, Margin = new Thickness(0, 4, 0, 0) };
+        var reset = new Button { Content = "Default", Margin = new Thickness(0, 4, 0, 0) };
         reset.Click += (_, _) => { flyout.Hide(); pick(null); };
         grid.Children.Add(reset);
         flyout.Content = grid;

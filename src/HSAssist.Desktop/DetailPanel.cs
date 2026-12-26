@@ -31,7 +31,7 @@ public sealed class DetailPanel : DockPanel
 
     private static ToggleButton Selector(string label, string tip)
     {
-        var t = new ToggleButton { Content = label, FontSize = 11, Height = 18, MinHeight = 0, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(2) };
+        var t = new ToggleButton { Content = label, Height = 20, MinHeight = 0, Padding = new Thickness(8, 0), CornerRadius = new CornerRadius(2) };
         ToolTip.SetTip(t, tip);
         return t;
     }
@@ -43,7 +43,7 @@ public sealed class DetailPanel : DockPanel
     public object? Body => _body.Content;
     /// <summary>What shows brings its own tools for the right end of the title line, and a line about what the pointer is on.</summary>
     private readonly ContentControl _tools = new() { VerticalAlignment = VerticalAlignment.Center }, _readout = new();
-    private readonly TextBlock _title = Look.Label("", 12, FontWeight.SemiBold);
+    private readonly TextBlock _title = Look.Label("", FontWeight.SemiBold);
 
     public DetailPanel(Studio studio, Func<TimelinePanel> timeline)
     {
@@ -180,9 +180,7 @@ public sealed class ClipView : DockPanel
         var p = studio.Project!;
         string? sample = p.LaneSamples(lane).Files.FirstOrDefault();
         var trim = ClipEndpoints.Load(p).GetValueOrDefault(lane) ?? new SampleTrim();
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 6) };
-        SetDock(tools, Dock.Top);
-        Children.Add(tools);
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         var play = new Button { Content = Icons.WithLabel("play", "Play", 12), IsEnabled = sample is not null };
         var swap = new Button { Content = "Sample…" };
         var gain = new Timeline.DragBox(trim.GainDb, -60, 24, 0, 0.25, v => v.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture), Timeline.DragBox.VolumeFill,
@@ -197,11 +195,19 @@ public sealed class ClipView : DockPanel
         tools.Children.Add(gain);
         tools.Children.Add(draw);
         tools.Children.Add(quantise);
-        tools.Children.Add(Look.Dim(sample is null ? "No sample" : Path.GetFileName(sample), 11));
+        // The file's name gets the room that is left.
+        var file = Look.Dim(sample is null ? "No sample" : Path.GetFileName(sample));
+        file.TextTrimming = TextTrimming.CharacterEllipsis;
+        file.Margin = new Thickness(6, 0, 0, 0);
+        ToolTip.SetTip(file, sample);
+        SetDock(tools, Dock.Left);
+        var top = new DockPanel { Margin = new Thickness(8, 0, 8, 6), Children = { tools, file } };
+        SetDock(top, Dock.Top);
+        Children.Add(top);
 
         var box = new SampleBox(sample, trim);
         // The numbers, and on a click what the peak means.
-        var readout = new Button { FontFamily = Look.Mono, FontSize = 11, Width = double.NaN, Padding = new Thickness(4, 1), Classes = { "flat" } };       // as wide as its text, not as an icon
+        var readout = new Button { FontFamily = Look.Mono, FontSize = TextSize.Text, Width = double.NaN, Padding = new Thickness(4, 1), Classes = { "flat" } };       // as wide as its text, not as an icon
         ToolTip.SetTip(readout, "What is kept, and when the sound peaks (click: what it means)");
         readout.Click += (_, _) =>
         {
@@ -217,7 +223,7 @@ public sealed class ClipView : DockPanel
                 : Trims() ? ("The export takes care of it", false, [$"This sample peaks {peak:0.#} ms after its start. {rule}", "The export cuts what comes before the peak, so the map plays it on time (Export > Options > Trim late peaks)."])
                 : ("Sounds late in the map", true, [$"This sample peaks {peak:0.#} ms after its start. {rule}", "Move the start handle to the peak, or turn on Trim late peaks in Export > Options."]);
         }
-        var reset = new Button { Content = "Reset", FontSize = 11, Padding = new Thickness(8, 1) };
+        var reset = new Button { Content = "Reset", Padding = new Thickness(8, 1) };
         ToolTip.SetTip(reset, "The whole sample at 0 dB");
         var foot = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Margin = new Thickness(8, 0, 8, 6), Children = { readout, reset } };
         SetDock(foot, Dock.Bottom);
@@ -315,7 +321,7 @@ public sealed class SampleBox : SkiaControl
         {
             c.Clear(Paints.Sunken);
             using var text = new SKPaint { Color = Paints.Muted, IsAntialias = true };
-            if (peaks is null) { c.DrawText(_nothing, 10, h / 2, Paints.Normal, text); return; }
+            if (peaks is null) { c.DrawText(_nothing, 10, h / 2, Paints.Text, text); return; }
             using var wave = new SKPaint { Color = Paints.Muted };
             using var kept = new SKPaint { Color = Paints.Accent };
             float mid = h / 2;
@@ -333,8 +339,8 @@ public sealed class SampleBox : SkiaControl
             // On a dark plate: the waveform under it is as gold as the text.
             string span = $"{start:0} - {end:0} ms of {total:0} ms";
             using var plate = new SKPaint { Color = Paints.Sk(Look.Field, 225) };
-            c.DrawRect(4, 2, Paints.Small.MeasureText(span) + 8, 17, plate);
-            c.DrawText(span, 8, 14, Paints.Small, text);
+            c.DrawRect(4, 2, Paints.Text.MeasureText(span) + 8, 18, plate);
+            c.DrawText(span, 8, 15, Paints.Text, text);
         };
     }
 
@@ -449,7 +455,7 @@ public sealed class DeviceView : ScrollViewer
             {
                 new DockPanel { Children = { new Border { Child = remove, [DockPanel.DockProperty] = Dock.Right }, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Children = { power, new TextBlock { Text = i.Name, FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center } } } } },
                 window,
-                Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed on this computer", 11),
+                Look.Dim(LaneChain.Installed(i) ? i.Vendor : "Not installed on this computer"),
             },
         };
         if (LeftOut(i) is { } without) card.Children.Insert(1, without);
@@ -470,7 +476,7 @@ public sealed class DeviceView : ScrollViewer
         return new StackPanel
         {
             Spacing = 4,
-            Children = { new TextBlock { Text = $"Playback goes without it: it {why.TrimEnd('.')}.", Foreground = Look.FlagBrush, FontSize = 12, TextWrapping = TextWrapping.Wrap }, again },
+            Children = { new TextBlock { Text = $"Playback goes without it: it {why.TrimEnd('.')}.", Foreground = Look.FlagBrush, FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap }, again },
         };
     }
 
@@ -488,7 +494,7 @@ public sealed class DeviceView : ScrollViewer
     private static Control Fixed(string name) => new Border
     {
         MinWidth = 60, Background = Look.RaisedBrush, CornerRadius = new CornerRadius(4), Padding = new Thickness(8),
-        Child = new TextBlock { Text = name, FontSize = 12, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
+        Child = new TextBlock { Text = name, FontWeight = FontWeight.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center },
     };
 
     /// <summary>A change to the chain, off the UI thread (the plug-in host may be asked), then the view is built again.</summary>
@@ -530,14 +536,14 @@ public sealed class DeviceView : ScrollViewer
         };
         var body = new StackPanel { Spacing = 4, Margin = new Thickness(0, 6, 0, 0) };
         if (LaneChain.IsNative(d)) body.Children.Add(NativeSettings(d));
-        else if (!LaneChain.Installed(d)) body.Children.Add(new TextBlock { Text = "Not installed (skipped in export)", Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap });
+        else if (!LaneChain.Installed(d)) body.Children.Add(new TextBlock { Text = "Not installed (skipped in export)", FontSize = TextSize.Text, Foreground = Look.FlagBrush, TextWrapping = TextWrapping.Wrap });
         else
         {
             bool open = _studio.Plugins.IsOpen(PluginService.EditorKey(p.OutDir, _lane, d.Id));
             var window = new Button { Content = open ? "Window open" : "Open window" };
             window.Click += (_, _) => Run(() => Chains.OpenEditor(p, _studio.Plugins, _studio.Engine, _lane, d.Id));
             var shelf = _studio.Parameters.Of(_lane, d.Id);
-            var parameters = new ToggleButton { Content = Icons.WithLabel(shelf.Open ? "fold-open" : "fold-shut", "Parameters", 11), IsChecked = shelf.Open, FontSize = 13 };
+            var parameters = new ToggleButton { Content = Icons.WithLabel(shelf.Open ? "fold-open" : "fold-shut", "Parameters", 11), IsChecked = shelf.Open };
             ToolTip.SetTip(parameters, shelf.Open ? "Fold the parameters" : "Unfold the parameters");
             parameters.Click += (_, _) => { shelf.Open = !shelf.Open; _refresh(); };
             if (shelf.Open) unfolded = new ParameterPanel(_studio, _lane, d, _timeline, _room);
@@ -554,7 +560,7 @@ public sealed class DeviceView : ScrollViewer
             body.Children.Add(window);
             body.Children.Add(parameters);
             buttons.Children.AddRange([save, load]);
-            body.Children.Add(Look.Dim(d.Vendor, 11));
+            body.Children.Add(Look.Dim(d.Vendor));
         }
         buttons.Children.AddRange([left, right, remove]);
         Control inside = body;
@@ -659,7 +665,7 @@ public sealed class DeviceView : ScrollViewer
             ahead.Committed += v => Save(System.Text.Json.JsonSerializer.Serialize((System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(state, json) ?? s) with { LookaheadMs = Math.Round(v, 2) }, json));
             Row("Look-ahead ms", ahead);
             // Live: how far the limiter turned the sound down since the last status (while playing).
-            var reduction = new TextBlock { FontFamily = Look.Mono, FontSize = 11, Text = "0.0", Foreground = Look.MutedBrush };
+            var reduction = new TextBlock { FontFamily = Look.Mono, FontSize = TextSize.Small, Text = "0.0", Foreground = Look.MutedBrush };
             void ShowReduction(HSAssist.Server.Playback.EngineStatus st) { if (st.Playing) reduction.Text = st.Meters.GetValueOrDefault($"gr:{_lane}/{d.Id}").ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
             AttachedToVisualTree += (_, _) => _studio.StatusChanged += ShowReduction;
             DetachedFromVisualTree += (_, _) => _studio.StatusChanged -= ShowReduction;
