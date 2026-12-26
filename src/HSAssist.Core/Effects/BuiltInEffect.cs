@@ -34,6 +34,7 @@ public sealed class BuiltInEffect
         new("native:transient", "Transient shaper", "attack, sustain", TransientShaper.Controls, (kind, rate, x) => new TransientShaper(kind, rate, x)),
         new("native:saturator", "Saturator", "drive, soft or hard", Saturator.Controls, (kind, rate, x) => new Saturator(kind, rate, x)),
         new("native:filter", "Filter", "low, band or high pass", PassFilter.Controls, (kind, rate, x) => new PassFilter(kind, rate, x)),
+        new("native:bitcrusher", "Bitcrusher", "bits, sample rate", Bitcrusher.Controls, (kind, rate, x) => new Bitcrusher(kind, rate, x)),
         new("native:reverb", "Short reverb", "size, decay, damping", Reverb.Controls, (kind, rate, x) => new Reverb(kind, rate, x), widens: true, Reverb.Rings),
     ];
 
