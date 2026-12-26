@@ -8,6 +8,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using HSAssist.Core.Audio;
+using HSAssist.Core.Effects;
 using HSAssist.Desktop.Timeline;
 using HSAssist.Osu;
 using HSAssist.Osu.Effects;
@@ -637,16 +638,21 @@ public sealed class DeviceView : ScrollViewer
         void Row(string label, Control box) => panel.Children.Add(new DockPanel { Children = { new Border { Child = box, [DockPanel.DockProperty] = Dock.Right }, Look.Dim(label) } });
         static string Text(double v) => Math.Abs(v) >= 100 ? v.ToString("0", System.Globalization.CultureInfo.InvariantCulture) : v.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture);
         var file = _links.File();
-        foreach (var x in NativeDevices.Parameters(d.Path))
+        var effect = BuiltInEffect.Of(d.Path);
+        var controls = NativeDevices.Parameters(d.Path);
+        var boxes = new List<DragBox>();
+        foreach (var x in controls)
         {
             string key = $"{d.Id}:{x.Id}";
-            double value = NativeDevices.ValueOf(d.Path, d.State, x.Id);
-            double perPixel = x.Switch ? 0.05 : (x.Max - x.Min) / 200;
-            var box = new DragBox(value, x.Min, x.Max, x.Switch ? 0 : NativeDevices.ValueOf(d.Path, NativeDevices.DefaultState(d.Path), x.Id), perPixel,
-                                  v => x.Switch ? (v >= 0.5 ? "On" : "Off") : Text(v), DragBox.PanFill,
-                                  $"{x.Title}{(x.Units.Length > 0 ? $" ({x.Units})" : "")}")
-                      { Width = 52, Switch = x.Switch };
-            box.Committed += v => Save(NativeDevices.WithParameters(d.Path, state, new Dictionary<uint, double> { [x.Id] = x.Normalized(v) }));
+            // A box of a frequency or a time holds its place on the scale, so a pixel is as much of an octave everywhere.
+            double Place(double value) => x.Log ? x.Normalized(value) : value;
+            double At(double place) => x.Log ? x.Value(place) : place;
+            double perPixel = x.Switch ? 0.05 : (Place(x.Max) - Place(x.Min)) / 200;
+            var box = new DragBox(Place(NativeDevices.ValueOf(d.Path, d.State, x.Id)), Place(x.Min), Place(x.Max), x.Switch ? 0 : Place(NativeDevices.ValueOf(d.Path, NativeDevices.DefaultState(d.Path), x.Id)), perPixel,
+                                  v => effect is not null ? x.Short(At(v)) : x.Switch ? (v >= 0.5 ? "On" : "Off") : Text(v), DragBox.PanFill,
+                                  x.Units.Length > 0 && x.Units != "bit" ? $"{x.Title} ({x.Units})" : x.Title)
+                      { Width = 52, Switch = x.Switch, Choices = x.Choices, Words = x.Choices is not null };
+            box.Committed += v => Save(NativeDevices.WithParameters(d.Path, state, new Dictionary<uint, double> { [x.Id] = x.Normalized(At(v)) }));
             var show = new MenuItem { Header = "Show automation" };
             show.Click += (_, _) =>
             {
@@ -654,10 +660,36 @@ public sealed class DeviceView : ScrollViewer
             };
             if (file.HasDevice(_lane, key))
                 _links.Bind(box, _lane, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",
-                            (f, t) => f.DeviceValuesAt(_lane, t).TryGetValue(key, out double n) ? x.Value(n) : null, show);
+                            (f, t) => f.DeviceValuesAt(_lane, t).TryGetValue(key, out double n) ? Place(x.Value(n)) : null, show);
             else if (!_lane.StartsWith("group:", StringComparison.Ordinal)) box.ContextMenu = new ContextMenu { ItemsSource = new[] { show } };      // a group has no automation row
-            Row($"{x.Title}{(x.Units.Length > 0 ? $" {x.Units}" : "")}", box);
+            boxes.Add(box);
         }
+        if (effect is not null)
+        {
+            double[] Now() => [.. controls.Select((x, i) => x.Log ? x.Value(boxes[i].Value) : boxes[i].Value)];
+            const int rate = 48000;
+            var curve = d.Path switch
+            {
+                "native:eq" => new ResponseCurve(-18, 18, Now, (now, hz) => Equalizer.GainDb(now, hz, rate), !d.Bypass),
+                "native:filter" => new ResponseCurve(-30, 24, Now, (now, hz) => PassFilter.GainDb(now, hz, rate), !d.Bypass),
+                _ => null,
+            };
+            if (curve is not null)
+            {
+                foreach (var box in boxes) box.Moved += curve.InvalidateVisual;
+                panel.Children.Add(curve);
+            }
+        }
+        if (d.Path == "native:eq") panel.Children.Add(Bands(boxes));
+        else
+            foreach (var (x, box) in controls.Zip(boxes))
+            {
+                string label = x.Units.Length > 0 && x.Units != "bit" ? $"{x.Title} {x.Units}" : x.Title;
+                if (x.Choices is null) { Row(label, box); continue; }
+                // Its choices say what it is.
+                box.Width = double.NaN;
+                panel.Children.Add(box);
+            }
         if (d.Path == NativeDevices.LimiterPath)
         {
             var s = System.Text.Json.JsonSerializer.Deserialize<LimiterSettings>(d.State, json) ?? new LimiterSettings();
@@ -672,5 +704,34 @@ public sealed class DeviceView : ScrollViewer
             Row("Reduction dB", reduction);
         }
         return panel;
+    }
+
+    /// <summary>The EQ's controls as a table: a column for each band, a row for what they share.</summary>
+    private static Grid Bands(List<DragBox> boxes)
+    {
+        var table = new Grid { ColumnSpacing = 4, RowSpacing = 4, ColumnDefinitions = new("Auto,Auto,*,*,*"), RowDefinitions = new("Auto,Auto,Auto,Auto") };
+        void Put(Control what, int column, int row)
+        {
+            Grid.SetColumn(what, column);
+            Grid.SetRow(what, row);
+            table.Children.Add(what);
+        }
+        foreach (var (name, column) in new[] { ("Low cut", 1), ("Low", 2), ("Mid", 3), ("High", 4) })
+        {
+            var title = Look.Dim(name);
+            title.HorizontalAlignment = HorizontalAlignment.Center;
+            Put(title, column, 0);
+        }
+        foreach (var (name, row) in new[] { ("Hz", 1), ("Gain dB", 2), ("Width oct", 3) }) Put(Look.Dim(name), 0, row);
+        foreach (var (control, column, row) in new[]
+        {
+            (Equalizer.LowCut, 1, 1), (Equalizer.LowHz, 2, 1), (Equalizer.MidHz, 3, 1), (Equalizer.HighHz, 4, 1),
+            (Equalizer.LowGain, 2, 2), (Equalizer.MidGain, 3, 2), (Equalizer.HighGain, 4, 2), (Equalizer.MidWidth, 3, 3),
+        })
+        {
+            boxes[control].Width = double.NaN;
+            Put(boxes[control], column, row);
+        }
+        return table;
     }
 }

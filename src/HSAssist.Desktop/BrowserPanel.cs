@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using HSAssist.Core.Effects;
 using HSAssist.Core.Sounds;
 using HSAssist.Osu.Effects;
 using HSAssist.Server;
@@ -493,6 +494,7 @@ public sealed class BrowserPanel : DockPanel
             new(NativeDevices.UtilityPath, "", "Utility", "Built-in · gain, width, mono, phase", false),
             new(NativeDevices.LimiterPath, "", "Limiter", "Built-in · ceiling, release, look-ahead", false),
         };
+        items.AddRange(BuiltInEffect.All.Select(x => new PluginItem(x.Path, "", x.Name, $"Built-in · {x.About}", false)));
         items.AddRange(_studio.Plugins.Catalog().Select(c => new PluginItem(c.Path, c.Class.ClassId, c.Class.Name,
             $"{c.Class.Vendor} · {(c.Class.IsInstrument ? "instrument" : c.Class.SubCategories)}", c.Class.IsInstrument)));
         _pluginItems = items;

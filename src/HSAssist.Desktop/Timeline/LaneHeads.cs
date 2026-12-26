@@ -41,6 +41,8 @@ public sealed class DragBox : Control
     }
 
     public event Action<double>? Changed, Committed;
+    /// <summary>It shows another value: a hand turned it, or it was told to (<see cref="Show"/>).</summary>
+    public event Action? Moved;
 
     /// <summary>How much of a box's step one pixel of mouse movement moves (all boxes).</summary>
     public const double Sensitivity = 0.5;
@@ -50,6 +52,9 @@ public sealed class DragBox : Control
 
     /// <summary>It shows words ("Step Smooth"; a switch's Off): they have the app's font, the number font is for numbers.</summary>
     public bool Words { get; init; }
+
+    /// <summary>The names of the values 0, 1, 2 ... it has: they stand side by side, the one it has is lit, and a click picks one.</summary>
+    public IReadOnlyList<string>? Choices { get; init; }
 
     /// <summary>Automation on this control (Live's dot): none, playing it, or overridden by hand (a grey dot).</summary>
     public enum Automated { None, On, Overridden }
@@ -75,7 +80,14 @@ public sealed class DragBox : Control
     }
 
     /// <summary>Shows a value set from outside (no events).</summary>
-    public void Show(double value) { _value = Math.Clamp(value, _min, _max); InvalidateVisual(); }
+    public void Show(double value)
+    {
+        value = Math.Clamp(value, _min, _max);
+        InvalidateVisual();
+        if (value == _value) return;
+        _value = value;
+        Moved?.Invoke();
+    }
 
     private void Set(double value)
     {
@@ -83,12 +95,14 @@ public sealed class DragBox : Control
         if (value == _value) return;
         _value = value;
         InvalidateVisual();
+        Moved?.Invoke();
         Changed?.Invoke(value);
     }
 
     public override void Render(DrawingContext context)
     {
         var r = new Rect(Bounds.Size);
+        if (Choices is { } choices) { Names(context, r, choices); return; }
         // A well with the value as a bar (from zero where the range spans it, as pan), the number over it.
         context.FillRectangle(Look.FieldBrush, r, 1);
         if (IsEnabled && _max > _min)
@@ -102,14 +116,45 @@ public sealed class DragBox : Control
         var (says, font) = Face;
         var text = new FormattedText(says, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(font), TextSize.Small, IsEnabled ? Look.InkBrush : Look.FaintBrush);
         context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
+        DrawDot(context);
+    }
+
+    private void DrawDot(DrawingContext context)
+    {
         if (_automated != Automated.None)
             context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Look.FieldLineBrush, 0.8), new Point(4, 4), 2.6, 2.6);
+    }
+
+    private void Names(DrawingContext context, Rect r, IReadOnlyList<string> names)
+    {
+        context.FillRectangle(Look.FieldBrush, r, 1);
+        double each = r.Width / names.Count;
+        for (int i = 0; i < names.Count; i++)
+        {
+            var part = new Rect(i * each, 0, each, r.Height);
+            bool lit = i == (int)Math.Round(_value);
+            if (lit) context.FillRectangle(IsEnabled ? Look.AccentBrush : Look.AccentSoftBrush, part, 1);
+            else if (i > 0 && i - 1 != (int)Math.Round(_value)) context.DrawLine(new Pen(Look.FieldLineBrush, 1), new Point(part.X, 3), new Point(part.X, r.Height - 3));
+            var text = new FormattedText(names[i], System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Ui), TextSize.Small, lit ? Look.OnAccentBrush : Look.InkBrush);
+            context.DrawText(text, new Point(part.X + (each - text.Width) / 2, (r.Height - text.Height) / 2));
+        }
+        context.DrawRectangle(new Pen(Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
+        DrawDot(context);
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         e.Handled = true;
+        if (Choices is { } choices)
+        {
+            int at = Math.Clamp((int)(e.GetPosition(this).X / Bounds.Width * choices.Count), 0, choices.Count - 1);
+            if (at == (int)Math.Round(_value)) return;
+            TakeOver();
+            Set(at);
+            Committed?.Invoke(_value);
+            return;
+        }
         if (e.ClickCount == 2) { TakeOver(); Set(_default); Committed?.Invoke(_value); return; }
         if (TopLevel.GetTopLevel(this) is not { } top) return;
         _origin = top.PointToScreen(e.GetPosition(top));

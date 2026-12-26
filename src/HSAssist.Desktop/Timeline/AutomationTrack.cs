@@ -213,14 +213,8 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             float X(double t) => (float)((t - start) * pps);
             using var line = new SKPaint { Color = Paints.LineStrong };
             c.DrawRect(0, (float)Math.Round(Y(def)), w, 1, line);
-            // Each choice's name at its height, when there is room for them all.
-            for (int i = 0; choices is not null && i < choices.Count && Y(0) - Y(1) >= 11 * (choices.Count - 1); i++)
-            {
-                using var faint = new SKPaint { Color = Paints.Muted, IsAntialias = true };
-                float y = (float)Math.Round(Y(i / (double)(choices.Count - 1)));
-                c.DrawRect(0, y, w, 1, line);
-                c.DrawText(choices[i], w - Paints.Small.MeasureText(choices[i]) - 6, Math.Clamp(y - 2, 10, h - 3), Paints.Small, faint);
-            }
+            float HeightOf(int choice) => (float)Math.Round(Y(choice / (double)(choices!.Count - 1)));
+            for (int i = 0; i < choices?.Count; i++) c.DrawRect(0, HeightOf(i), w, 1, line);
             using var stroke = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
             using var path = new SKPath();
             if (points.Count == 0) { path.MoveTo(0, Y(def)); path.LineTo(w, Y(def)); }
@@ -256,6 +250,15 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
                 using var behind = new SKPaint { Color = Paints.Bg.WithAlpha(170) };
                 c.DrawRect(4, top + 3, Paints.Text.MeasureText(name) + 8, 16, behind);
                 c.DrawText(name, 8, top + 15, Paints.Text, ink);
+            }
+            // Each choice's name on its line, when there is room for them all.
+            for (int i = 0; i < choices?.Count && Y(0) - Y(1) >= 14 * (choices.Count - 1); i++)
+            {
+                using var ink = new SKPaint { Color = Paints.Muted, IsAntialias = true };
+                using var behind = new SKPaint { Color = Paints.Bg.WithAlpha(170) };
+                float wide = Paints.Small.MeasureText(choices[i]) + 8, y = Math.Clamp(HeightOf(i) - 7, 0, Math.Max(0, h - 14));
+                c.DrawRect(w - wide - 2, y, wide, 14, behind);
+                c.DrawText(choices[i], w - wide + 2, y + 11, Paints.Small, ink);
             }
             using var value = new SKPaint { Color = Paints.Ink };
             foreach (double t in hits)
