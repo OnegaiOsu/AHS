@@ -5,8 +5,10 @@ namespace HSAssist.Tests.Server;
 
 /// <summary>
 /// Chains with very large settings in them count at once and are written on a thread of their own. Nobody ever reads something older
-/// than the last edit, and nothing older than it ends up in the file.
+/// than the last edit, and nothing older than it ends up in the file. The app keeps the chains of the few projects read last, so other
+/// tests would push these out.
 /// </summary>
+[Collection("Alone")]
 public sealed class ChainSavesTests : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-late-{Guid.NewGuid():N}");

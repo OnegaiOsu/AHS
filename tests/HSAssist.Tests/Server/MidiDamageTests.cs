@@ -9,7 +9,8 @@ using HSAssist.Server;
 
 namespace HSAssist.Tests.Server;
 
-/// <summary>MIDI files that are damaged come in as far as they make sense, or say that they are damaged: never another error, and never nothing.</summary>
+/// <summary>MIDI files that are damaged come in as far as they make sense, or say that they are damaged: never another error, and never nothing. No file takes long.</summary>
+[Collection("Alone")]
 public sealed class MidiDamageTests : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-midi-{Guid.NewGuid():N}");
