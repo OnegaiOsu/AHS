@@ -8,17 +8,29 @@ Builds the two HSAssist installers of a version: publishes the app and the plug-
 A release gets both, under these names: the updater of a copy looks for the small one with the mark of its own models
 (ModelMark.cs) and takes the whole one when there is none.
 
-  powershell -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0-alpha.3]
+With -Key both are signed (sign.ps1): <installer>.sig beside each, for the same release. It asks for the key's password.
+
+  powershell -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0-alpha.3] [-Key E:\ahs-key\ahs-update-key.pem]
 
 The version comes from HSAssist.Desktop.csproj unless -Version is given; tag the release v<version>, as the
 app's updater compares the two.
 #>
 param(
     [string]$Out = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'HSAssist-alpha'),
-    [string]$Version = ''
+    [string]$Version = '',
+    [string]$Key = ''
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
+# Before anything is built or cleared: the key is there, and neither in the repository nor in what this makes.
+if ($Key) {
+    if (-not (Test-Path $Key -PathType Leaf)) { throw "The key file is missing: $Key" }
+    $Key = (Resolve-Path $Key).ProviderPath
+    foreach ($folder in $repo, $Out) {
+        $inside = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($folder).TrimEnd('\') + '\'
+        if ($Key.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase)) { throw "The key is inside $folder. Keep it outside of the repository and the build." }
+    }
+}
 $publish = Join-Path $Out 'publish'
 if (-not $Version) { $Version = ([xml](Get-Content (Join-Path $repo 'src\HSAssist.Desktop\HSAssist.Desktop.csproj') -Raw)).SelectSingleNode('//Version').InnerText }
 $timer = [Diagnostics.Stopwatch]::StartNew()
@@ -67,8 +79,17 @@ function Start-Setup([string]$log, [string[]]$more) {
 $runs = @((Start-Setup 'setup.log' @()), (Start-Setup 'update.log' @("/DSmall=$mark", "/DModelFiles=$($modelFiles -join ';')")))
 $runs | ForEach-Object { $_.WaitForExit() }
 if ($runs | Where-Object { $_.ExitCode }) { throw "Inno Setup failed: see setup.log and update.log in $Out." }
-foreach ($name in "AHS-$Version-setup.exe", "AHS-$Version-update-$mark.exe") {
-    $setup = Get-Item (Join-Path $setupOut $name)
+$setups = "AHS-$Version-setup.exe", "AHS-$Version-update-$mark.exe" | ForEach-Object { Join-Path $setupOut $_ }
+foreach ($path in $setups) {
+    $setup = Get-Item $path
     '{0}: {1:N0} MB' -f $setup.FullName, ($setup.Length / 1MB)
+    # Of an earlier build with this version: it fits no more.
+    Remove-Item "$path.sig" -ErrorAction SilentlyContinue
 }
 'Built in {0:N0} s' -f $timer.Elapsed.TotalSeconds
+
+if ($Key) {
+    & (Join-Path $PSScriptRoot 'sign.ps1') sign $Key @setups
+    if ($LASTEXITCODE) { throw 'Not signed. The installers are finished: installer\sign.ps1 sign makes their signatures.' }
+}
+else { 'NOT SIGNED: no -Key was given. A copy of AHS that has a key in its list refuses these as an update.' }
