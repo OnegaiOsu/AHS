@@ -8,5 +8,6 @@ public static class UpdateKeys
 {
     public static readonly IReadOnlyList<string> Accepted =
     [
+        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEZ2yIXBqjvJJ2wpYsy9+o+edwlWRm7Bg0kfoxv++rTsGP1Kt6Cfhp5aSA5AC+HpPWVgCtpen5H78y2Rc1Mcd9tw==",       // key 322a0ca9
     ];
 }
