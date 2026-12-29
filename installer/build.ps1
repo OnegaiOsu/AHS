@@ -27,7 +27,7 @@ if ($Key) {
     if (-not (Test-Path $Key -PathType Leaf)) { throw "The key file is missing: $Key" }
     $Key = (Resolve-Path $Key).ProviderPath
     foreach ($folder in $repo, $Out) {
-        $inside = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($folder).TrimEnd('\') + '\'
+        $inside = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($folder).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
         if ($Key.StartsWith($inside, [StringComparison]::OrdinalIgnoreCase)) { throw "The key is inside $folder. Keep it outside of the repository and the build." }
     }
 }

@@ -15,10 +15,10 @@ $ErrorActionPreference = 'Stop'
 $local = Join-Path (Split-Path $PSScriptRoot -Parent) '.deps\dotnet10'
 if (Test-Path (Join-Path $local 'dotnet.exe')) { $env:DOTNET_ROOT = $local; $env:PATH = "$local;$env:PATH" }
 
-# Built first and apart: what a build says is no answer to a question for a password.
+# Built first and apart, and it says something only when that fails.
 $project = Join-Path $PSScriptRoot 'HSAssist.Sign\HSAssist.Sign.csproj'
-& dotnet build $project -c Release --nologo -v q | Out-Host
-if ($LASTEXITCODE) { throw 'Building the signing tool failed.' }
+$built = & dotnet build $project -c Release --nologo -v q
+if ($LASTEXITCODE) { $built | Out-Host; throw 'Building the signing tool failed.' }
 # "X:\my keys\" comes with its last quote, and would go on with it: no path has one.
 $given = @($args | ForEach-Object { $one = "$_".Trim('"'); if ($one -match '\s') { $one.TrimEnd('\') } else { $one } })
 & dotnet run --project $project -c Release --no-build -- @given
