@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -9,6 +10,14 @@ namespace HSAssist.Core.Updates;
 /// <summary>A newer release that can be installed: its installer, with the size and SHA-256 GitHub lists for it.</summary>
 public sealed record AppUpdate(AppVersion Version, string Title, string Notes, string Page, string FileName, string Url, long Size, string Sha256)
 {
+    /// <summary>Where the installer's signature is, if the release has one.</summary>
+    public string? SignatureUrl { get; init; }
+    /// <summary>The signature, once it was asked for (<see cref="UpdateFeed.SignatureAsync"/>).</summary>
+    public string? Signature { get; init; }
+
+    /// <summary>The signature is there and one of these keys made it, for a file of this version and name with this size and SHA-256.</summary>
+    public bool IsSigned(long size, string sha256, IEnumerable<string> keys) => UpdateSignature.Fits(Signature, UpdateSignature.Text(Version, FileName, size, sha256), keys);
+
     /// <summary>The installer as a one-file pack, so it downloads as the components do (resumed, retried, checked).</summary>
     public PackInfo AsPack() => new("update", $"AHS {Version}", "", PackInfo.Models, [new PackFile($"{Version}/{FileName}", Size, Sha256, [Url])]);
 
@@ -25,7 +34,8 @@ public sealed class UpdateCheckException(string message) : IOException(message);
 /// <summary>
 /// Looks for a newer release on GitHub. Only a published release counts whose installer is fully uploaded, comes from
 /// this repository's own downloads and has a SHA-256; a pre-release only when the running version is one itself. A release has
-/// two of them: the whole one, and a smaller one without the models for a copy that has them (<see cref="ModelMark"/>).
+/// two of them: the whole one, and a smaller one without the models for a copy that has them (<see cref="ModelMark"/>). Each may have
+/// its signature beside it (<see cref="UpdateSignature"/>).
 /// </summary>
 public sealed partial class UpdateFeed(HttpClient? client = null, string? releases = null, string? downloads = null)
 {
@@ -33,7 +43,7 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
     public const string GitHubDownloads = "https://github.com/OnegaiOsu/AHS/releases/download/";
     public const string ReleasesPage = "https://github.com/OnegaiOsu/AHS/releases";
 
-    private readonly HttpClient _http = client ?? new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
+    private readonly HttpClient _http = client ?? new HttpClient { Timeout = Timeout.InfiniteTimeSpan };
     private readonly string _releases = releases ?? GitHubReleases, _downloads = downloads ?? GitHubDownloads;
 
     [GeneratedRegex(@"^AHS-[0-9A-Za-z.\-]{1,60}-setup\.exe$")]
@@ -62,21 +72,40 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
     /// <param name="models">The mark of the models this copy came with (null: it has none, and needs the whole installer).</param>
     public async Task<AppUpdate?> NewerAsync(AppVersion current, string? models = null, CancellationToken cancel = default)
     {
-        string json;
+        string json = await GetAsync(_releases, "application/vnd.github+json", (content, until) => content.ReadAsStringAsync(until), cancel).ConfigureAwait(false);
+        return Pick(json, current, _downloads, models);
+    }
+
+    /// <summary>The signature beside an update's installer, or null when the release has none. Whether it fits is <see cref="AppUpdate.IsSigned"/>.</summary>
+    public async Task<string?> SignatureAsync(AppUpdate update, CancellationToken cancel = default)
+    {
+        if (update.SignatureUrl is not { } url) return null;
+        return await GetAsync(url, "application/octet-stream", async (content, until) =>
+        {
+            await using var from = await content.ReadAsStreamAsync(until).ConfigureAwait(false);
+            byte[] start = new byte[UpdateSignature.MostBytes];
+            return Encoding.ASCII.GetString(start, 0, await from.ReadAtLeastAsync(start, start.Length, throwOnEndOfStream: false, until).ConfigureAwait(false));
+        }, cancel).ConfigureAwait(false);
+    }
+
+    private async Task<string> GetAsync(string url, string accept, Func<HttpContent, CancellationToken, Task<string>> read, CancellationToken cancel)
+    {
+        // From the question to the answer's last byte.
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(TimeSpan.FromSeconds(20));
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, _releases);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
             request.Headers.UserAgent.ParseAdd("AHS");           // GitHub refuses a request without one
-            request.Headers.Accept.ParseAdd("application/vnd.github+json");
-            using var response = await _http.SendAsync(request, cancel).ConfigureAwait(false);
+            request.Headers.Accept.ParseAdd(accept);
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, limit.Token).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
                 throw new UpdateCheckException("GitHub is limiting requests. Try again in an hour.");
             if (!response.IsSuccessStatusCode) throw new UpdateCheckException($"GitHub answered {(int)response.StatusCode}.");
-            json = await response.Content.ReadAsStringAsync(cancel).ConfigureAwait(false);
+            return await read(response.Content, limit.Token).ConfigureAwait(false);
         }
-        catch (HttpRequestException e) { throw new UpdateCheckException($"GitHub could not be reached: {e.Message}"); }
+        catch (Exception e) when (e is HttpRequestException or IOException and not UpdateCheckException) { throw new UpdateCheckException($"GitHub could not be reached: {e.Message}"); }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { throw new UpdateCheckException("GitHub did not answer in time."); }
-        return Pick(json, current, _downloads, models);
     }
 
     /// <summary>The newest usable release in GitHub's list after <paramref name="current"/>.</summary>
@@ -95,15 +124,20 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
             var small = models is null ? null : r.Assets?.FirstOrDefault(a => a.Name == SmallName(version, models) && Usable(a, downloads));
             if ((small ?? whole) is not { } setup) continue;
             best = new(version, r.Name is { Length: > 0 } name ? name : $"AHS {version}", (r.Body ?? "").Trim(), r.Page ?? ReleasesPage,
-                setup.Name!, setup.Url!, setup.Size, setup.Digest!["sha256:".Length..].ToLowerInvariant());
+                setup.Name!, setup.Url!, setup.Size, setup.Digest!["sha256:".Length..].ToLowerInvariant())
+            {
+                SignatureUrl = r.Assets!.FirstOrDefault(a => a.Name == setup.Name + UpdateSignature.Ending && a.Size <= UpdateSignature.MostBytes && Ours(a, downloads))?.Url,
+            };
         }
         return best;
     }
 
     private static bool Usable(Asset a, string downloads) =>
-        a.State == "uploaded" && a.Size > 0
-        && a.Url?.StartsWith(downloads, StringComparison.Ordinal) == true
+        Ours(a, downloads)
         && a.Digest is { Length: 71 } digest && digest.StartsWith("sha256:", StringComparison.Ordinal) && digest[7..].All(char.IsAsciiHexDigit);
+
+    /// <summary>Fully uploaded, and one of this repository's own downloads.</summary>
+    private static bool Ours(Asset a, string downloads) => a.State == "uploaded" && a.Size > 0 && a.Url?.StartsWith(downloads, StringComparison.Ordinal) == true;
 }
 
 /// <summary>The downloaded installers: %LocalAppData%\HSAssist\updates\&lt;version&gt;\.</summary>

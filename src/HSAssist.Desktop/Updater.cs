@@ -25,6 +25,13 @@ public sealed class Updater(Studio? studio)
     public string? Error { get; private set; }
     public event Action? Changed;
 
+    /// <summary>The keys an update has to be signed with one of. None: its size and SHA-256 are what is checked.</summary>
+    internal IReadOnlyList<string> Keys { get; init; } = UpdateKeys.Accepted;
+    internal Func<UpdateFeed> Releases { get; init; } = Feed;
+    internal Action<ProcessStartInfo> Open { get; init; } = Start;
+    internal Func<bool> OthersOpen { get; init; } = OtherWindows;
+    internal static void Start(ProcessStartInfo installer) => Process.Start(installer)?.Dispose();
+
     private CancellationTokenSource? _download;
 
     public static AppVersion Current => AppVersion.TryParse(AboutPage.Version) ?? AppVersion.TryParse("0.0.0")!;
@@ -52,13 +59,13 @@ public sealed class Updater(Studio? studio)
         Set(Step.Checking);
         try
         {
-            Update = await Task.Run(() => Feed().NewerAsync(Current, Models()));
+            Update = await Task.Run(() => Releases().NewerAsync(Current, Models()));
             Set(Update is null ? Step.UpToDate : Step.Available);
         }
         catch (UpdateCheckException e) { Set(Step.Idle, quiet ? null : e.Message); }
     }
 
-    /// <summary>Downloads the installer (it resumes after a stop) and checks its SHA-256.</summary>
+    /// <summary>Downloads the installer (it resumes after a stop) and checks its SHA-256. With <see cref="Keys"/>, its signature is looked at first.</summary>
     public async Task DownloadAsync()
     {
         if (State != Step.Available || Update is not { } update) return;
@@ -69,13 +76,17 @@ public sealed class Updater(Studio? studio)
         try
         {
             var progress = new Progress<PackProgress>(p => { if (State != Step.Downloading) return; Progress = p; Changed?.Invoke(); });
-            await Task.Run(() =>
+            update = await Task.Run(async () =>
             {
-                UpdateFolder.Clean(Folder, Current, keep: update.Version);
-                return new PackDownloader().InstallAsync(update.AsPack(), Folder, progress, cancel.Token);
+                var known = await SignedAsync(update, Releases(), Keys, cancel.Token);
+                UpdateFolder.Clean(Folder, Current, keep: known.Version);
+                await new PackDownloader().InstallAsync(known.AsPack(), Folder, progress, cancel.Token);
+                return known;
             });
+            Update = update;
             Set(Step.Ready);
         }
+        catch (NotSignedException e) { Drop(e); }
         catch (OperationCanceledException) { Set(Step.Available); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Set(Step.Available, e.Message); }
         finally { _download = null; }
@@ -92,8 +103,9 @@ public sealed class Updater(Studio? studio)
         try
         {
             studio?.Save();
-            await Task.Run(() => Launch(update));
+            await Task.Run(() => Launch(update, Keys, Open));
         }
+        catch (NotSignedException e) { Drop(e); return; }
         catch (PackDownloadException e) { Set(Step.Available, e.Message); return; }
         catch (ModelsChangedException e) { Set(Step.Idle, e.Message); return; }          // the next look finds the whole installer
         catch (Win32Exception e) when (e.NativeErrorCode == 1223) { Set(Step.Ready, "Not installed: permission denied."); return; }
@@ -107,7 +119,7 @@ public sealed class Updater(Studio? studio)
         if (studio?.State.Paths.IsDevelopment == true) return "This copy runs from source. Update from the release page.";
         if (studio?.Job is { } job) return $"{job.What} is still running.";
         if (studio?.State.Job is { Finished: false }) return "A song is still being processed.";
-        return OtherWindows() ? "Close the other AHS window first." : null;
+        return OthersOpen() ? "Close the other AHS window first." : null;
     }
 
     /// <summary>Another AHS from this folder: the installer would close it, whatever it was doing.</summary>
@@ -124,18 +136,36 @@ public sealed class Updater(Studio? studio)
         return false;
     }
 
+    /// <summary>The update with its signature, which fits what GitHub lists for it. Without keys it is as it was.</summary>
+    internal static async Task<AppUpdate> SignedAsync(AppUpdate update, UpdateFeed releases, IReadOnlyList<string> keys, CancellationToken cancel = default)
+    {
+        if (keys.Count == 0) return update;
+        update = update with { Signature = await releases.SignatureAsync(update, cancel) };
+        return update.IsSigned(update.Size, update.Sha256, keys) ? update : throw new NotSignedException();
+    }
+
+    private sealed class NotSignedException() : Exception("The signature is missing or wrong. Don't install this update, check again later.");
+
+    /// <summary>It is not offered any more: neither its button nor its notes. The next check asks again.</summary>
+    private void Drop(NotSignedException e)
+    {
+        Update = null;
+        Set(Step.Idle, e.Message);
+    }
+
     private sealed class ModelsChangedException() : Exception("AHS's models changed since the check. Check again.");
 
     /// <summary>Checks the installer once more (it may have waited a while), a small one against the models that are here, and starts it.</summary>
-    internal static void Launch(AppUpdate update)
+    internal static void Launch(AppUpdate update, IReadOnlyList<string> keys, Action<ProcessStartInfo> open)
     {
         if (update.IsSmall && update.FileName != UpdateFeed.SmallName(update.Version, Models() ?? "none")) throw new ModelsChangedException();
         string setup = update.PathIn(Folder);
         // Held open so it can't be exchanged between the check and the start.
         using var hold = new FileStream(setup, FileMode.Open, FileAccess.Read, FileShare.Read);
-        if (hold.Length != update.Size || Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(hold)).ToLowerInvariant() != update.Sha256)
-            throw new PackDownloadException("The installer changed. Download it again.");
-        Process.Start(new ProcessStartInfo(setup, UpdateFolder.SetupArguments(Environment.ProcessId)) { UseShellExecute = true })?.Dispose();
+        string sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(hold)).ToLowerInvariant();
+        if (hold.Length != update.Size || sha256 != update.Sha256) throw new PackDownloadException("The installer changed. Download it again.");
+        if (keys.Count > 0 && !update.IsSigned(hold.Length, sha256, keys)) throw new NotSignedException();
+        open(new ProcessStartInfo(setup, UpdateFolder.SetupArguments(Environment.ProcessId)) { UseShellExecute = true });
     }
 
     /// <summary>At start: removes installers already used, then looks for a newer release unless Settings says not to.</summary>
