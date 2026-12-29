@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
@@ -15,16 +16,25 @@ using HSAssist.Server;
 
 namespace HSAssist.Desktop.Tests;
 
+file static class Sequences
+{
+    /// <summary>The first ones, up to and with the one that is so.</summary>
+    public static IEnumerable<T> TakeUntil<T>(this IEnumerable<T> all, Func<T, bool> so)
+    {
+        foreach (var x in all) { yield return x; if (so(x)) yield break; }
+    }
+}
+
 /// <summary>How the texts on the screen look: their sizes, fonts and colours, that none is cut off, and that none is there twice.</summary>
 public sealed class TextTests
 {
-    /// <summary>What is wrong with the texts that show in a window: another size than the four, or cut off with the rest nowhere.</summary>
+    /// <summary>What is wrong with the texts that show in a window: another size than the four, cut off with the rest nowhere, or hard to read on what is behind.</summary>
     private static void Look_at(Hand h, string window)
     {
         Ui.Pump(100);
         var texts = h.Seen<TextBlock>().Where(t => t.Text is { Length: > 0 } || t.Inlines is { Count: > 0 }).ToList();
         Assert.True(texts.Count > 3, $"{window}: only {texts.Count} texts");
-        var wrong = texts.Select(t => (Text: t, What: Wrong(t))).Where(x => x.What is not null).Select(x => $"\"{x.Text.Text}\": {x.What}")
+        var wrong = texts.Select(t => (Text: t, What: Wrong(t) ?? Faint(t))).Where(x => x.What is not null).Select(x => $"\"{x.Text.Text}\": {x.What}")
             .Concat(h.Seen<TextPresenter>().Where(t => !Named(t.FontSize)).Select(t => $"the field with \"{t.Text}\": size {t.FontSize}")).ToList();
         Assert.True(wrong.Count == 0, $"{window}:\n" + string.Join("\n", wrong));
     }
@@ -39,6 +49,32 @@ public sealed class TextTests
         var whole = new TextBlock { Text = text, FontSize = t.FontSize, FontFamily = t.FontFamily, FontWeight = t.FontWeight, TextWrapping = t.TextWrapping };
         whole.Measure(new(t.TextWrapping == TextWrapping.NoWrap ? double.PositiveInfinity : t.Bounds.Width + 1, double.PositiveInfinity));
         return whole.DesiredSize.Width > t.Bounds.Width + 1.5 ? $"cut off at {t.Bounds.Width:0} of {whole.DesiredSize.Width:0} px" : null;
+    }
+
+    /// <summary>What a text's colour makes with the fills behind it, if that is less than 4.5 to 1. What can't be used now may be fainter.</summary>
+    private static string? Faint(TextBlock t)
+    {
+        if (!t.IsEffectivelyEnabled || t.Foreground is not ISolidColorBrush ink) return null;
+        // Everything behind the middle of it, from the front: also a fill that only lies under it.
+        var top = TopLevel.GetTopLevel(t)!;
+        double middle = Math.Min(t.Bounds.Width, t.TextLayout.WidthIncludingTrailingWhitespace) / 2;
+        if (t.TextAlignment is TextAlignment.Center) middle = t.Bounds.Width / 2; else if (t.TextAlignment is TextAlignment.Right) middle = t.Bounds.Width - middle;
+        var behind = top.GetVisualsAt(t.TranslatePoint(new(middle, t.Bounds.Height / 2), top)!.Value).ToList();
+        if (behind.IndexOf(t) < 0) return null;
+        behind.RemoveRange(0, behind.IndexOf(t) + 1);
+        var ground = Look.Bg;
+        foreach (var fill in behind.Select(Fill).OfType<ISolidColorBrush>().TakeUntil(b => b.Color.A * b.Opacity >= 255).Reverse()) ground = Over(ground, fill);
+        double contrast = Shades.Contrast(Over(ground, ink), ground);
+        return contrast < 4.5 ? $"{contrast:0.0} to 1: {Over(ground, ink)} on {ground}" : null;
+    }
+
+    private static IBrush? Fill(Visual v) => v switch { Border b => b.Background, Panel p => p.Background, ContentPresenter c => c.Background, TextBlock t => t.Background, Window w => w.Background, _ => null };
+
+    private static Color Over(Color ground, ISolidColorBrush fill)
+    {
+        double a = fill.Color.A / 255.0 * fill.Opacity;
+        byte Mixed(byte under, byte over) => (byte)Math.Round(under + (over - under) * a);
+        return Color.FromRgb(Mixed(ground.R, fill.Color.R), Mixed(ground.G, fill.Color.G), Mixed(ground.B, fill.Color.B));
     }
 
     [Fact]

@@ -50,7 +50,7 @@ public sealed class ClipRuler : SkiaControl
             double pps = room / (end - start);
             float X(double t) => keys + (float)((t - start) * pps);
             using var dim = new SKPaint { Color = Paints.Muted, IsAntialias = true };
-            using var beats = new SKPaint { Color = Paints.Muted.WithAlpha(190), IsAntialias = true };
+            using var beats = new SKPaint { Color = Paints.Faint, IsAntialias = true };
             using var fill = new SKPaint();
             float bottom = h - Strip;
             fill.Color = Paints.Sunken;
@@ -67,7 +67,7 @@ public sealed class ClipRuler : SkiaControl
             for (int bar = first - first % every; bar <= last; bar += every)
             {
                 float x = (float)Math.Round(X(grid.TimeAt(bar * bpb)));
-                fill.Color = SKColors.White.WithAlpha(70);
+                fill.Color = Paints.Shine.WithAlpha(70);
                 c.DrawRect(x, 3, 1, bottom - 3, fill);
                 c.DrawText($"{bar + 1}", x + 4, 12, Paints.Small, dim);
                 if (beatPx >= 46)
@@ -79,7 +79,7 @@ public sealed class ClipRuler : SkiaControl
             c.DrawRect(x0, bottom + 1, x1 - x0, Strip - 2, fill);
             if (clip.Loop > 0) { fill.Color = Paints.Accent; c.DrawRect(x0, bottom + 1, loop - x0, Strip - 2, fill); }
             // Handles at the ends that can be dragged.
-            fill.Color = colour;
+            fill.Color = Paints.Mark(colour);
             c.DrawRect(x1 - 2, bottom - 4, 2, Strip + 4, fill);
             if (clip.Loop > 0 && loop < x1 - 2) { fill.Color = Paints.Accent; c.DrawRect(loop - 2, bottom - 4, 2, Strip + 4, fill); }
             if (playhead >= start && playhead <= end) { fill.Color = playing ? Paints.Playhead : Paints.Muted; c.DrawRect((float)Math.Round(X(playhead)), 0, playing ? 1.5f : 1, h, fill); }
@@ -214,7 +214,7 @@ public sealed class ClipOverview : SkiaControl
                 float row = (h - 5) / Math.Max(6, high - low + 1), top = 2 + (h - 5 - row * (high - low + 1)) / 2;
                 foreach (var (n, pass) in played)
                 {
-                    fill.Color = colour.WithAlpha((byte)((pass > 0 ? 90 : 215) * (0.5 + 0.5 * n.Velocity)));
+                    fill.Color = Paints.Mark(colour).WithAlpha((byte)((pass > 0 ? 90 : 215) * (0.5 + 0.5 * n.Velocity)));
                     float x = X(n.Time);
                     c.DrawRect(x, top + (high - n.Pitch) * row, Math.Max(1, X(n.Time + n.Length) - x), Math.Max(1.2f, row), fill);
                 }

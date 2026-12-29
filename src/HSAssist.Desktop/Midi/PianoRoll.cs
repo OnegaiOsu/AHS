@@ -508,10 +508,10 @@ public sealed class PianoRoll : SkiaControl
     private static SKColor Mix(SKColor a, SKColor b, double t) =>
         new((byte)(a.Red + (b.Red - a.Red) * t), (byte)(a.Green + (b.Green - a.Green) * t), (byte)(a.Blue + (b.Blue - a.Blue) * t));
 
-    /// <summary>A note's fill: its track's colour (selected: the highlight), darker the softer it plays.</summary>
+    /// <summary>A note's fill: its track's colour (selected: the highlight), nearer the ground the softer it plays.</summary>
     public static SKColor Fill(SKColor colour, double velocity, bool selected, bool plays)
     {
-        var full = Mix(Paints.Sunken, selected ? Paints.Accent : colour, 0.42 + 0.58 * velocity);
+        var full = Mix(Paints.Sunken, selected ? Paints.Accent : Paints.Mark(colour), 0.42 + 0.58 * velocity);
         return plays ? full : Mix(full, Paints.Bg, 0.6);
     }
 
@@ -549,8 +549,8 @@ public sealed class PianoRoll : SkiaControl
             using var black = new SKPaint { Color = Paints.Sk(Look.KeyInBlack) };
             using var rootRow = new SKPaint { Color = Mix(Paints.Sk(Look.KeyIn), Paints.Sk(Look.KeyRoot), 0.55) };
             using var outRow = new SKPaint { Color = Paints.Sk(Look.KeyOut) };
-            using var hovered = new SKPaint { Color = SKColors.White.WithAlpha(9) };
-            using var octave = new SKPaint { Color = SKColors.White.WithAlpha(26) };
+            using var hovered = new SKPaint { Color = Paints.Shine.WithAlpha(9) };
+            using var octave = new SKPaint { Color = Paints.Shine.WithAlpha(26) };
             using var seam = new SKPaint { Color = Paints.Line.WithAlpha(110) };
             for (int i = first; i <= last; i++)
             {
@@ -571,7 +571,7 @@ public sealed class PianoRoll : SkiaControl
 
             // Outside the clip, or past its loop, is shaded: notes there do not play.
             using var shade = new SKPaint { Color = Paints.Bg.WithAlpha(165) };
-            using var bound = new SKPaint { Color = colour.WithAlpha(150) };
+            using var bound = new SKPaint { Color = Paints.Mark(colour).WithAlpha(150) };
             float left = X(clip.Start), right = X(clip.Start + clip.Length), played = X(clip.Start + playsTo);
             if (left > Keys) c.DrawRect(Keys, clipped.Top, left - Keys, clipped.Height, shade);
             if (right < w) c.DrawRect(right, clipped.Top, w - right, clipped.Height, shade);
@@ -588,7 +588,7 @@ public sealed class PianoRoll : SkiaControl
                 int r = rowOf[n.Pitch];
                 float x0 = X(n.Time), x1 = X(n.Time + n.Length);
                 if (r < first || r > last || x1 < Keys || x0 > w) continue;
-                fill.Color = colour.WithAlpha(56);
+                fill.Color = Paints.Mark(colour).WithAlpha(56);
                 c.DrawRoundRect(x0, r * row + 1, Math.Max(3, x1 - x0 - 1), row - 2, round, round, fill);
             }
             void Note(int i)
@@ -601,17 +601,17 @@ public sealed class PianoRoll : SkiaControl
                 bool lit = playing && plays && clip.Loop <= 0 && playhead >= clip.Start + n.Time && playhead < clip.Start + n.Time + n.Length;
                 var box = new SKRect(x0, r * row + 0.5f, Math.Max(x0 + 3, x1 - 1), (r + 1) * row - 0.5f);
                 var body = Fill(colour, n.Velocity, picked, plays);
-                fill.Color = lit || i == hoverNote ? Mix(body, SKColors.White, lit ? 0.35 : 0.14) : body;
+                fill.Color = lit || i == hoverNote ? Mix(body, Paints.Shine, lit ? 0.35 : 0.14) : body;
                 c.DrawRoundRect(box, round, round, fill);
                 if (box.Width > 5)
                 {
                     box.Inflate(-0.5f, -0.5f);
-                    rim.Color = picked ? Mix(Paints.Accent, SKColors.White, 0.45) : Mix(body, SKColors.Black, 0.45);
+                    rim.Color = picked ? Mix(Paints.Accent, Paints.Shine, 0.45) : Mix(body, Paints.Black, 0.45);
                     c.DrawRoundRect(box, round, round, rim);
                 }
                 // The name, on notes with the room for it.
                 if (row < 12 || box.Width < 24) return;
-                name.Color = plays ? Paints.OnLane.WithAlpha(220) : Paints.OnLane.WithAlpha(140);
+                name.Color = Paints.TextOn(fill.Color).WithAlpha(plays ? (byte)255 : (byte)160);
                 c.DrawText(NameOf(n.Pitch), Math.Max(box.Left, Keys) + 4, r * row + row / 2 + 4, Paints.Small, name);
             }
             for (int i = 0; i < notes.Count; i++) if (!selected.Contains(i)) Note(i);
@@ -642,7 +642,7 @@ public sealed class PianoRoll : SkiaControl
         const float edge = Keys - 1, blackTo = 26;
         SKColor white = Paints.Sk(Look.KeyboardWhite), black = Paints.Sk(Look.KeyboardBlack);
         using var fill = new SKPaint();
-        using var line = new SKPaint { Color = Mix(white, SKColors.Black, 0.35) };
+        using var line = new SKPaint { Color = Mix(white, Paints.Black, 0.35) };
         using var text = new SKPaint { IsAntialias = true };
         SKColor Of(int pitch, SKColor plain) =>
             pressed == pitch ? Paints.Accent : sounding.Contains(pitch) ? colour : hover == pitch ? Mix(plain, Paints.Accent, 0.4)
@@ -657,7 +657,7 @@ public sealed class PianoRoll : SkiaControl
                 // Keys next to each other are not neighbours here: each its own cell, with its name.
                 fill.Color = Of(pitch, dark ? black : white);
                 c.DrawRect(0, y, edge, row - 1, fill);
-                text.Color = dark && pressed != pitch && !sounding.Contains(pitch) ? white : Paints.OnLane;
+                text.Color = dark && pressed != pitch && !sounding.Contains(pitch) ? white : Paints.TextOn(fill.Color);
             }
             else if (dark)
             {
@@ -675,7 +675,7 @@ public sealed class PianoRoll : SkiaControl
                 fill.Color = Of(pitch, white);
                 c.DrawRect(0, y, edge, row, fill);
                 if (pitch < 127 && !IsBlack(pitch + 1)) c.DrawRect(0, y, edge, 1, line);
-                text.Color = Paints.OnLane;
+                text.Color = Paints.TextOn(fill.Color);
             }
             bool named = folded ? row >= 9 : !dark && (pitch % 12 == 0 || (hover == pitch || pressed == pitch) && row >= 10);
             if (named)

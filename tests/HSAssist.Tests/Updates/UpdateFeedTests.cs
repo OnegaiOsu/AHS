@@ -129,6 +129,36 @@ public sealed class UpdateFeedTests
     }
 
     [Fact]
+    public void The_signature_is_the_one_beside_the_installer_that_is_picked()
+    {
+        const string Whole = "AHS-0.1.0-alpha.4-setup.exe", Small = "AHS-0.1.0-alpha.4-update-0a1b2c3d.exe";
+        object release = Release("v0.1.0-alpha.4", assets: [Asset(Small), Asset(Small + ".sig", size: 89), Asset(Whole), Asset(Whole + ".sig", size: 89, digest: null)]);
+        Assert.Equal(UpdateFeed.GitHubDownloads + "v/" + Whole + ".sig", Pick("0.1.0-alpha.3", release)!.SignatureUrl);
+        Assert.Equal(UpdateFeed.GitHubDownloads + "v/" + Small + ".sig", PickWith("0a1b2c3d", "0.1.0-alpha.3", release)!.SignatureUrl);
+        // A signature is never taken for an installer, wherever it stands in the list, nor alone.
+        object first = Release("v0.1.0-alpha.4", assets: [Asset(Whole + ".sig"), Asset(Small + ".sig"), Asset(Whole), Asset(Small)]);
+        Assert.Equal((Whole, Small), (Pick("0.1.0-alpha.3", first)!.FileName, PickWith("0a1b2c3d", "0.1.0-alpha.3", first)!.FileName));
+        Assert.Null(PickWith("0a1b2c3d", "0.1.0-alpha.3", Release("v0.1.0-alpha.4", assets: [Asset(Whole + ".sig"), Asset(Small + ".sig")])));
+        // None, that of another file, one from elsewhere, one that is not there yet, or something else by its size: the update has none.
+        foreach (object[] others in new object[][] { [], [Asset(Small + ".sig")], [Asset(Whole + ".sig", url: "https://example.com/" + Whole + ".sig")], [Asset(Whole + ".sig", state: "starter")], [Asset(Whole + ".sig", size: 5000)] })
+        {
+            var update = Pick("0.1.0-alpha.3", Release("v0.1.0-alpha.4", assets: [Asset(Whole), .. others]));
+            Assert.Null(update!.SignatureUrl);
+        }
+    }
+
+    [Fact]
+    public async Task A_signature_is_read_only_as_far_as_one_can_be()
+    {
+        var update = Pick("0.1.0-alpha.3", Release("v0.1.0-alpha.4", assets: [Asset(), Asset("AHS-0.1.0-alpha.4-setup.exe.sig")]))!;
+        UpdateFeed Answers(HttpStatusCode code, string body) => new(new HttpClient(new Answer(() => new(code) { Content = new StringContent(body) })));
+        Assert.Equal("c2ln\n", await Answers(HttpStatusCode.OK, "c2ln\n").SignatureAsync(update));
+        Assert.Equal(UpdateSignature.MostBytes, (await Answers(HttpStatusCode.OK, new string('x', 100_000)).SignatureAsync(update))!.Length);
+        Assert.Null(await Answers(HttpStatusCode.OK, "c2ln").SignatureAsync(update with { SignatureUrl = null }));
+        await Assert.ThrowsAsync<UpdateCheckException>(() => Answers(HttpStatusCode.NotFound, "").SignatureAsync(update));
+    }
+
+    [Fact]
     public async Task No_connection_says_so()
     {
         var feed = new UpdateFeed(new HttpClient(new Answer(() => throw new HttpRequestException("no such host"))));

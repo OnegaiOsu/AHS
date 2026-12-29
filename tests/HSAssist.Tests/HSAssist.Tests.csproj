@@ -22,6 +22,8 @@
   <ItemGroup>
     <!-- Playback against the export, track by track: the app check measures it too, with real plug-ins. -->
     <Compile Include="..\HSAssist.AppCheck\LiveCompare.cs" Link="Server\LiveCompare.cs" />
+    <!-- The maker's side of a signature, against the app's. -->
+    <Compile Include="..\..\installer\HSAssist.Sign\SignTool.cs" Link="Updates\SignTool.cs" />
   </ItemGroup>
 
   <ItemGroup>

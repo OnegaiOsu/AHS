@@ -44,7 +44,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
             {
                 c.Save();
                 c.Translate(0, 1);
-                wave.Draw(c, start, pps, w, h - 2, colour.WithAlpha(72));
+                wave.Draw(c, start, pps, w, h - 2, Paints.Mark(colour).WithAlpha(72));
                 c.Restore();
             }
             Paints.Grid(c, grid, start, pps, w, h, division);
@@ -55,19 +55,20 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 if (x1 < 0 || x0 > w) return;
                 byte a = faded ? (byte)120 : (byte)255;
                 using var body = new SKPaint { Color = Paints.Raised.WithAlpha(a) };
-                using var head = new SKPaint { Color = (muted ? Paints.LineStrong : colour).WithAlpha(a) };
+                var title = muted ? Paints.LineStrong : colour;
+                using var head = new SKPaint { Color = title.WithAlpha(a) };
                 c.DrawRect(x0, 0, x1 - x0, h, body);
                 c.DrawRect(x0, 0, x1 - x0, Header, head);
                 c.Save();
                 c.ClipRect(new SKRect(x0, 0, x1, h));
-                using var text = new SKPaint { Color = Paints.OnLane, IsAntialias = true };
+                using var text = new SKPaint { Color = Paints.TextOn(title), IsAntialias = true };
                 c.DrawText($"{clip.Name ?? "Clip"}{(clip.Loop > 0 ? " · loop" : "")}", Math.Max(x0, 0) + 4, 10, Paints.Small, text);      // a clip that began before the view keeps its name in it
                 int rows = Math.Max(1, high - low + 1);
                 float body2 = h - Header - 4;
                 using var note = new SKPaint();
                 foreach (var (n, pass) in MidiStore.Played(clip))
                 {
-                    note.Color = (muted ? Paints.LineStrong : colour).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
+                    note.Color = (muted ? Paints.LineStrong : Paints.Mark(colour)).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
                     c.DrawRect(X(n.Time), Header + 2 + (high - n.Pitch) / (float)rows * (body2 - 2), Math.Max(2, (float)(n.Length * pps)), Math.Max(2, body2 / rows), note);
                 }
                 c.Restore();

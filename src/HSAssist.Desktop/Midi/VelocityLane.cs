@@ -52,7 +52,7 @@ public sealed class VelocityLane : SkiaControl
             // The scale: full, half and none.
             foreach (var (v, alpha) in new[] { (1f, 26), (0.5f, 16), (0f, 26) })
             {
-                fill.Color = SKColors.White.WithAlpha((byte)alpha);
+                fill.Color = Paints.Shine.WithAlpha((byte)alpha);
                 c.DrawRect(keys, (float)Math.Round(Top + full * (1 - v)), w - keys, 1, fill);
             }
             using var smooth = new SKPaint { IsAntialias = true };
@@ -62,7 +62,7 @@ public sealed class VelocityLane : SkiaControl
                 var tint = PianoRoll.Fill(colour, 0.75, s.Selected, s.Plays);
                 fill.Color = tint.WithAlpha(150);
                 c.DrawRect(x, y, 1.5f, h - Bottom - y, fill);
-                smooth.Color = s.Index == lit ? SKColors.White : PianoRoll.Fill(colour, 1, s.Selected, s.Plays);
+                smooth.Color = s.Index == lit ? Paints.Shine : PianoRoll.Fill(colour, 1, s.Selected, s.Plays);
                 c.DrawCircle(x + 0.75f, y, s.Index == lit ? 3.6f : 2.8f, smooth);
             }
             using var label = new SKPaint { Color = Paints.Muted, IsAntialias = true };

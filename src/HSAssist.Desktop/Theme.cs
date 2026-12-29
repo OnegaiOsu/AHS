@@ -35,24 +35,106 @@ public sealed record Palette(
     /// <summary>A lighter neutral grey with gold text and highlights, as Live's default look: the default. Doubt (flag) turns orange so it never reads as a highlight.</summary>
     public static readonly Palette Graphite = new("graphite", "Graphite", ThemeVariant.Dark,
         Bg: "#262626", Surface: "#313131", SurfaceRaised: "#3d3d3d", SurfaceHover: "#494949", Sunken: "#2a2a2a", PadOff: "#2e2e2e", PadOffAlt: "#343434",
-        Line: "#1e1e1e", LineStrong: "#8a8a8a", Ink: "#f2cf94", InkMuted: "#c9ad7e", InkFaint: "#b09b78",
+        Line: "#1e1e1e", LineStrong: "#8a8a8a", Ink: "#f2cf94", InkMuted: "#d1b586", InkFaint: "#bba683",
         Accent: "#f2b450", AccentHover: "#ffc76a", AccentSoft: "#574729", OnAccent: "#0d0d0d",
-        Flag: "#ff7a45", FlagSoft: "#5a2f1e", Error: "#ff7b7b", ErrorSoft: "#5c2a2a", Positive: "#72dcb1", PositiveSoft: "#2c4a3d",
+        Flag: "#ff8752", FlagSoft: "#5a2f1e", Error: "#ff8383", ErrorSoft: "#5c2a2a", Positive: "#72dcb1", PositiveSoft: "#2c4a3d",
         Record: "#ff6b5f", Original: "#a7b3bf", OnLane: "#0d0d0d",
         Groups: ["#699d9d", "#a68e6d", "#7b9c81", "#a288a7", "#8e8eb3", "#b28681"],
         KeyRoot: "#5a4b2c", KeyIn: "#3a3a3a", KeyInBlack: "#333333", KeyOut: "#222222",
         Field: "#222222", FieldLine: "#0d0d0d", Button: "#1b1b1b", ButtonHover: "#292929", Selected: "#b9924f", Playhead: "#f0f0f0");
 
-    public static readonly Palette[] All = [Dark, Graphite];
+    /// <summary>Dark plum greys with pink highlights.</summary>
+    public static readonly Palette Plum = new("plum", "Plum", ThemeVariant.Dark,
+        Bg: "#1d171c", Surface: "#292127", SurfaceRaised: "#362c33", SurfaceHover: "#443841", Sunken: "#1f191e", PadOff: "#251e23", PadOffAlt: "#2b2329",
+        Line: "#141013", LineStrong: "#91818c", Ink: "#fbdcea", InkMuted: "#d5b3c5", InkFaint: "#b597a8",
+        Accent: "#ff7ab2", AccentHover: "#ff9dc7", AccentSoft: "#5a2a41", OnAccent: "#0d0d0d",
+        Flag: "#ffc04d", FlagSoft: "#4f3a14", Error: "#ff8a6b", ErrorSoft: "#5a2d1f", Positive: "#6fd8ae", PositiveSoft: "#254a3c",
+        Record: "#ff5a3d", Original: "#a9a3b8", OnLane: "#0d0d0d",
+        Groups: ["#699d9d", "#a68e6d", "#7b9c81", "#a288a7", "#8e8eb3", "#b28681"],
+        KeyRoot: "#55293f", KeyIn: "#332931", KeyInBlack: "#2b2229", KeyOut: "#181317",
+        Field: "#191318", FieldLine: "#0a0709", Button: "#171116", ButtonHover: "#2c222a", Selected: "#d5719a", Playhead: "#f6f0f3");
+
+    /// <summary>Blue-grey with orange highlights.</summary>
+    public static readonly Palette Slate = new("slate", "Slate", ThemeVariant.Dark,
+        Bg: "#20272c", Surface: "#2b353b", SurfaceRaised: "#38444b", SurfaceHover: "#404d54", Sunken: "#232b30", PadOff: "#283238", PadOffAlt: "#2e393f",
+        Line: "#171d21", LineStrong: "#86959f", Ink: "#dde9ef", InkMuted: "#adbec8", InkFaint: "#a2b3be",
+        Accent: "#ff9a4a", AccentHover: "#ffb578", AccentSoft: "#5b3d22", OnAccent: "#0d0d0d",
+        Flag: "#f7dc4c", FlagSoft: "#4b4519", Error: "#ff9198", ErrorSoft: "#5a2b33", Positive: "#72d9b0", PositiveSoft: "#274b40",
+        Record: "#ff5a5a", Original: "#9fb2bf", OnLane: "#0d0d0d",
+        Groups: ["#699d9d", "#a68e6d", "#7b9c81", "#a288a7", "#8e8eb3", "#b28681"],
+        KeyRoot: "#5b432e", KeyIn: "#35414a", KeyInBlack: "#2d383f", KeyOut: "#1c2327",
+        Field: "#1c2327", FieldLine: "#0c1012", Button: "#192024", ButtonHover: "#2b363c", Selected: "#d28748", Playhead: "#f2f5f6");
+
+    /// <summary>Greys only: the highlight is near white, and the playhead yellow.</summary>
+    public static readonly Palette Mono = new("mono", "Mono", ThemeVariant.Dark,
+        Bg: "#0f0f0f", Surface: "#191919", SurfaceRaised: "#262626", SurfaceHover: "#333333", Sunken: "#0b0b0b", PadOff: "#131313", PadOffAlt: "#191919",
+        Line: "#2b2b2b", LineStrong: "#8f8f8f", Ink: "#f2f2f2", InkMuted: "#bababa", InkFaint: "#9c9c9c",
+        Accent: "#ededed", AccentHover: "#ffffff", AccentSoft: "#3d3d3d", OnAccent: "#0d0d0d",
+        Flag: "#ffa53d", FlagSoft: "#4a3110", Error: "#ff7a70", ErrorSoft: "#4c2320", Positive: "#7ed9ae", PositiveSoft: "#1f3f31",
+        Record: "#ff5148", Original: "#8f9399", OnLane: "#0d0d0d",
+        Groups: ["#699d9d", "#a68e6d", "#7b9c81", "#a288a7", "#8e8eb3", "#b28681"],
+        KeyRoot: "#3c3c3c", KeyIn: "#222222", KeyInBlack: "#1a1a1a", KeyOut: "#070707",
+        Field: "#141414", FieldLine: "#3a3a3a", Button: "#202020", ButtonHover: "#2f2f2f", Selected: "#cfcfcf", Playhead: "#ffe45c");
+
+    /// <summary>As <see cref="Mono"/> on true black.</summary>
+    public static readonly Palette MonoOled = new("mono-oled", "Mono OLED", ThemeVariant.Dark,
+        Bg: "#000000", Surface: "#000000", SurfaceRaised: "#0e0e0e", SurfaceHover: "#242424", Sunken: "#000000", PadOff: "#000000", PadOffAlt: "#0a0a0a",
+        Line: "#303030", LineStrong: "#8f8f8f", Ink: "#f2f2f2", InkMuted: "#bababa", InkFaint: "#9c9c9c",
+        Accent: "#ededed", AccentHover: "#ffffff", AccentSoft: "#3d3d3d", OnAccent: "#0d0d0d",
+        Flag: "#ffa53d", FlagSoft: "#4a3110", Error: "#ff7a70", ErrorSoft: "#4c2320", Positive: "#7ed9ae", PositiveSoft: "#1f3f31",
+        Record: "#ff5148", Original: "#8f9399", OnLane: "#0d0d0d",
+        Groups: ["#699d9d", "#a68e6d", "#7b9c81", "#a288a7", "#8e8eb3", "#b28681"],
+        KeyRoot: "#333333", KeyIn: "#121212", KeyInBlack: "#000000", KeyOut: "#000000",
+        Field: "#000000", FieldLine: "#4a4a4a", Button: "#141414", ButtonHover: "#2a2a2a", Selected: "#cfcfcf", Playhead: "#ffe45c");
+
+    /// <summary>Light: a middle grey with dark blue highlights.</summary>
+    public static readonly Palette Concrete = new("concrete", "Concrete", ThemeVariant.Light,
+        Bg: "#939393", Surface: "#ababab", SurfaceRaised: "#b8b8b8", SurfaceHover: "#c4c4c4", Sunken: "#8e8e8e", PadOff: "#888888", PadOffAlt: "#8f8f8f",
+        Line: "#5f5f5f", LineStrong: "#3d3d3d", Ink: "#0c0c0c", InkMuted: "#212121", InkFaint: "#2b2b2b",
+        Accent: "#123f8c", AccentHover: "#1c50a8", AccentSoft: "#8fa3c9", OnAccent: "#ffffff",
+        Flag: "#511800", FlagSoft: "#d9a27e", Error: "#5c030b", ErrorSoft: "#dba0a0", Positive: "#033220", PositiveSoft: "#8fc0a8",
+        Record: "#c41f14", Original: "#3a4148", OnLane: "#0d0d0d",
+        Groups: ["#699d9d", "#a68e6d", "#7b9c81", "#a288a7", "#8e8eb3", "#b28681"],
+        KeyRoot: "#8398c4", KeyIn: "#a0a0a0", KeyInBlack: "#939393", KeyOut: "#808080",
+        Field: "#c6c6c6", FieldLine: "#5a5a5a", Button: "#bcbcbc", ButtonHover: "#d0d0d0", Selected: "#123f8c", Playhead: "#0a0a0a");
+
+    /// <summary>Light: near white with teal highlights.</summary>
+    public static readonly Palette Daylight = new("daylight", "Daylight", ThemeVariant.Light,
+        Bg: "#d5d9dc", Surface: "#e9ebed", SurfaceRaised: "#f8f9fa", SurfaceHover: "#dfe3e7", Sunken: "#e1e4e7", PadOff: "#d3d7dc", PadOffAlt: "#dbdfe3",
+        Line: "#b3b9c0", LineStrong: "#68717a", Ink: "#15181b", InkMuted: "#3f474f", InkFaint: "#535c65",
+        Accent: "#0a7280", AccentHover: "#08626e", AccentSoft: "#b6dde2", OnAccent: "#ffffff",
+        Flag: "#8a4b00", FlagSoft: "#f6dcb4", Error: "#b3231b", ErrorSoft: "#f6cfcb", Positive: "#106945", PositiveSoft: "#c5e8d8",
+        Record: "#d42a1e", Original: "#59636d", OnLane: "#0d0d0d",
+        Groups: ["#699d9d", "#a68e6d", "#7b9c81", "#a288a7", "#8e8eb3", "#b28681"],
+        KeyRoot: "#c3e0e5", KeyIn: "#f6f7f8", KeyInBlack: "#e5e8eb", KeyOut: "#cdd2d7",
+        Field: "#fbfcfc", FieldLine: "#9aa2ab", Button: "#fbfcfc", ButtonHover: "#e3e8ec", Selected: "#0a7280", Playhead: "#101418");
+
+    public static readonly Palette[] All = [Dark, Graphite, Plum, Slate, Mono, MonoOled, Concrete, Daylight];
 
     /// <summary>The theme in the app settings (read once at start: a change applies on the next start).</summary>
-    public static readonly Palette Current = Pick();
+    public static readonly Palette Current = Of(Environment.GetEnvironmentVariable("HSASSIST_THEME") is { Length: > 0 } own ? own : HSAssist.Server.AppSettings.Load().Theme);
 
-    private static Palette Pick()
+    /// <summary>Its grounds are light: what stands out on them is dark.</summary>
+    public bool Light => Variant == ThemeVariant.Light;
+
+    /// <summary>
+    /// A track's colour as it is drawn in something thin (a note, the edge of a hit, a line). The track colours are light, for black text
+    /// on them: on a light ground such a mark is as dark as it has to be to be seen, with the hue it has.
+    /// </summary>
+    public Color Mark(Color track)
     {
-        var id = Environment.GetEnvironmentVariable("HSASSIST_THEME") is { Length: > 0 } own ? own : HSAssist.Server.AppSettings.Load().Theme;
-        return All.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Graphite;
+        if (!Light) return track;
+        // Of a grey, the lightness is the cube root of its luminance. At 3 to 1 against the darkest well, and no lighter than reads well on white.
+        double well = Math.Pow(new[] { Sunken, PadOff, PadOffAlt }.Min(w => Shades.Lightness(Color.Parse(w))), 3);
+        double most = Math.Min(0.52, Math.Cbrt(Math.Max(0, (well + 0.05) / 3 - 0.05)));
+        return Shades.At(track, most + Math.Min(0.03, (Shades.Lightness(track) - 0.75) * 0.45), 1.3);
     }
+
+    /// <summary>A colour as a text's, on any ground that has text on it.</summary>
+    public Color AsText(string colour) => Shades.Readable(Color.Parse(colour), Light, Color.Parse(Bg), Color.Parse(Surface), Color.Parse(SurfaceRaised), Color.Parse(Sunken), Color.Parse(Field));
+
+    /// <summary>The theme with this id. One this version does not know: the default.</summary>
+    public static Palette Of(string? id) => All.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Graphite;
 }
 
 /// <summary>The app's text sizes. Every text has one of these, also what is drawn (a test looks for others).</summary>
@@ -76,6 +158,12 @@ public static class Look
 {
     public static readonly Palette Theme = Palette.Current;
     private static Color C(string hex) => Color.Parse(hex);
+    /// <summary><inheritdoc cref="Palette.Mark"/></summary>
+    public static Color Mark(Color track) => Theme.Mark(track);
+    /// <summary>What lifts something off its ground, as a line or a faint wash: white, on a light theme black.</summary>
+    public static readonly Color Shine = C(Theme.Light ? "#000000" : "#ffffff");
+    /// <summary>What a drawn thing's own dark rim is mixed from, on any ground.</summary>
+    public static readonly Color Black = C("#000000");
 
     public static readonly Color Bg = C(Theme.Bg);
     public static readonly Color Surface = C(Theme.Surface);
@@ -97,6 +185,8 @@ public static class Look
     public static readonly Color OnAccent = C(Theme.OnAccent);
     /// <summary>Form boxes (text, number and list boxes, ticks): a dark grey fill in a near-black border.</summary>
     public static readonly Color Field = C(Theme.Field), FieldLine = C(Theme.FieldLine);
+    /// <summary>The bar in a number box, as far as its value goes: a step from the box, lighter or, on a light theme, darker.</summary>
+    public static readonly Color FieldBar = Theme.Light ? Shades.At(Field, Shades.Lightness(Field) - 0.09) : SurfaceHover;
     /// <summary>Buttons: as form boxes, a step darker, with round ends.</summary>
     public static readonly Color ButtonFill = C(Theme.Button), ButtonHover = C(Theme.ButtonHover);
     /// <summary>The selected row of a list or tree (its text is <see cref="OnAccent"/>).</summary>
@@ -117,8 +207,10 @@ public static class Look
     /// <summary>Section and pattern group tints, A to F, reused in order.</summary>
     public static readonly Color[] Groups = Theme.Groups.Select(C).ToArray();
     public static Color Group(int index) => Groups[((index % Groups.Length) + Groups.Length) % Groups.Length];
-    /// <summary>Meter segments: up to -12 dB, up to -3 dB, above.</summary>
-    public static readonly Color MeterLow = Positive, MeterMid = Flag, MeterHot = Error;
+    /// <summary>Meter segments: up to -12 dB, up to -3 dB, above. The text colours of a light theme are too dark to be told apart as fills.</summary>
+    public static readonly Color MeterLow = Theme.Light ? C("#0b7a45") : Positive, MeterMid = Theme.Light ? C("#e5a50a") : Flag, MeterHot = Theme.Light ? Record : Error;
+    /// <summary>The highlight, the recording red and a MIDI track's violet, as texts.</summary>
+    public static readonly Color AccentText = Theme.AsText(Theme.Accent), RecordText = Theme.AsText(Theme.Record), MidiText = Theme.AsText(MidiHex);
     /// <summary>Piano roll rows with a key shown: the root, in the key (white and black keys), out of the key.</summary>
     public static readonly Color KeyRoot = C(Theme.KeyRoot), KeyIn = C(Theme.KeyIn), KeyInBlack = C(Theme.KeyInBlack), KeyOut = C(Theme.KeyOut);
     /// <summary>The piano roll's keyboard: white and black keys, as on a real keyboard in every theme.</summary>
@@ -127,13 +219,15 @@ public static class Look
     /// <summary>
     /// The osu! editor's beat snap colours, by what part of a beat a line falls on (lazer's OsuColour, as
     /// BindableBeatDivisor picks them): the grid's lines carry them faintly, so a snap reads as it does in osu!.
-    /// The darkest two (1/12, 1/16) are a step lighter here: at a grid line's strength they were not visible.
+    /// The darkest two (1/12, 1/16) are a step lighter here: at a grid line's strength they were not visible. On a light theme
+    /// they are marks (<see cref="Mark"/>), and white is black.
     /// </summary>
-    public static readonly Color SnapBeat = C("#ffffff"), SnapHalf = C("#ed1121"), SnapThird = C("#8866ee"), SnapQuarter = C("#66ccff"), SnapSixth = C("#eeaa00"),
-        SnapEighth = C("#ffcc22"), SnapTwelfth = C("#e07a1a"), SnapSixteenth = C("#7a58e0");
+    public static readonly Color SnapBeat = Shine, SnapHalf = Mark(C("#ed1121")), SnapThird = Mark(C("#8866ee")), SnapQuarter = Mark(C("#66ccff")), SnapSixth = Mark(C("#eeaa00")),
+        SnapEighth = Mark(C("#ffcc22")), SnapTwelfth = Mark(C("#e07a1a")), SnapSixteenth = Mark(C("#7a58e0"));
 
-    /// <summary>A MIDI track's colour (violet: neither theme's accent, so a track never reads as selected).</summary>
-    public static readonly Color MidiDefault = C("#c6a7eb");
+    /// <summary>A MIDI track's colour (violet: no theme's accent, so a track never reads as selected).</summary>
+    public static readonly Color MidiDefault = C(MidiHex);
+    private const string MidiHex = "#c6a7eb";
     public static readonly IBrush MidiBrush = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(MidiDefault);
 
     /// <summary>The design system's lane colours, the default of a new lane by its type.</summary>
@@ -187,8 +281,8 @@ public static class Look
         return Color.FromRgb(r, g, b);
     }
 
-    /// <summary>Over the row of a selected track: a touch of white, so its lane is lighter than its neighbours in every theme.</summary>
-    public static readonly IBrush SelectedRow = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(24, 255, 255, 255));
+    /// <summary>Over the row of a selected track: a touch of white (on a light theme black), so its lane stands out from its neighbours.</summary>
+    public static readonly IBrush SelectedRow = new Avalonia.Media.Immutable.ImmutableSolidColorBrush(Color.FromArgb(24, Shine.R, Shine.G, Shine.B));
 
     public static IBrush Brush(Color c) => new Avalonia.Media.Immutable.ImmutableSolidColorBrush(c);
     public static readonly IBrush BgBrush = Brush(Bg), SurfaceBrush = Brush(Surface), RaisedBrush = Brush(SurfaceRaised),
@@ -196,7 +290,8 @@ public static class Look
         InkBrush = Brush(Ink), MutedBrush = Brush(InkMuted), FaintBrush = Brush(InkFaint), AccentBrush = Brush(Accent),
         AccentSoftBrush = Brush(AccentSoft), OnAccentBrush = Brush(OnAccent), FlagBrush = Brush(Flag), ErrorBrush = Brush(Error),
         PositiveBrush = Brush(Positive), RecordBrush = Brush(Record), OriginalBrush = Brush(Original), OnLaneBrush = Brush(OnLane),
-        FieldBrush = Brush(Field), FieldLineBrush = Brush(FieldLine), ButtonBrush = Brush(ButtonFill), ButtonHoverBrush = Brush(ButtonHover),
+        AccentTextBrush = Brush(AccentText), MidiTextBrush = Brush(MidiText), OnRecordBrush = Brush(TextOn(Record)),
+        FieldBrush = Brush(Field), FieldBarBrush = Brush(FieldBar), FieldLineBrush = Brush(FieldLine), ButtonBrush = Brush(ButtonFill), ButtonHoverBrush = Brush(ButtonHover),
         SelectedBrush = Brush(Selected), PlayheadBrush = Brush(Playhead),
         MeterLowBrush = Brush(MeterLow), MeterMidBrush = Brush(MeterMid), MeterHotBrush = Brush(MeterHot);
 
@@ -287,7 +382,7 @@ public static class Look
         r["ToolTipContentThemeFontSize"] = TextSize.Text;
         // Text takes its colour from what it sits in (ink; black on anything lit): no colour of its own here.
         app.Styles.Add(new Style(x => x.OfType<TextBlock>().Class("dim")) { Setters = { new Setter(TextBlock.ForegroundProperty, MutedBrush) } });
-        app.Styles.Add(new Style(x => x.OfType<TextBlock>().Class("instrument")) { Setters = { new Setter(TextBlock.ForegroundProperty, MidiBrush) } });
+        app.Styles.Add(new Style(x => x.OfType<TextBlock>().Class("instrument")) { Setters = { new Setter(TextBlock.ForegroundProperty, MidiTextBrush) } });
         // In a selected row only the texts with a colour of their own are told to be black: plain text inherits it
         // from the row, and a row's tooltip (which hangs under the row too) keeps its gold on its dark box.
         foreach (string own in new[] { "dim", "instrument" })

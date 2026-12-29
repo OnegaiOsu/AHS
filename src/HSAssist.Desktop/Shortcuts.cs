@@ -121,7 +121,7 @@ public static class Shortcuts
     /// <summary>An entry's keys, in the number font; what is said beside them in the app's own.</summary>
     private static TextBlock Keys(string keys)
     {
-        var text = new TextBlock { Margin = new Thickness(0, 3), Foreground = Look.AccentBrush, TextWrapping = TextWrapping.Wrap };
+        var text = new TextBlock { Margin = new Thickness(0, 3), Foreground = Look.AccentTextBrush, TextWrapping = TextWrapping.Wrap };
         string[] words = keys.Split(' ');
         for (int i = 0; i < words.Length; i++)
         {

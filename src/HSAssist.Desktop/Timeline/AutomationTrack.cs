@@ -246,7 +246,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             }
             if (name is not null)
             {
-                using var ink = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, IsAntialias = true };
+                using var ink = new SKPaint { Color = Paints.Sk(recording ? Look.RecordText : Look.AccentText), IsAntialias = true };
                 using var behind = new SKPaint { Color = Paints.Bg.WithAlpha(170) };
                 c.DrawRect(4, top + 3, Paints.Text.MeasureText(name) + 8, 16, behind);
                 c.DrawText(name, 8, top + 15, Paints.Text, ink);

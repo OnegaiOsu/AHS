@@ -618,7 +618,7 @@ public sealed class TransportBar : Border
         ToolTip.SetTip(_waves, "Stem waveforms (G)");
         _waves.Click += (_, _) => _view()?.Timeline.SetWaveformsShown(_waves.IsChecked == true);
         _reenable.Background = Look.RecordBrush;
-        _reenable.Foreground = Look.OnLaneBrush;
+        _reenable.Foreground = Look.OnRecordBrush;
         _reenable.Click += (_, _) =>
         {
             if (studio.Project is not { } p) return;
@@ -775,7 +775,7 @@ public sealed class TransportBar : Border
     public void ShowRecording(bool recording)
     {
         _rec.Classes.Set("recording", recording);
-        _rec.Content = Icons.Get("record", 12, recording ? Look.OnLaneBrush : Look.RecordBrush);
+        _rec.Content = Icons.Get("record", 12, recording ? Look.OnRecordBrush : Look.RecordBrush);
     }
 
     private bool _playing;

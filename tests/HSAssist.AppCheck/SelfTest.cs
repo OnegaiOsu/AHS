@@ -46,10 +46,12 @@ internal static class SelfTest
             var found = Updater.Feed().NewerAsync(Updater.Current, Updater.Models()).GetAwaiter().GetResult();
             Line(found is null ? "no newer release" : $"newer: {found.Version} \"{found.Title}\", {found.FileName}, {found.Size} bytes, sha256 {found.Sha256}");
             if (found is null || !install) return 0;
+            found = Updater.SignedAsync(found, Updater.Feed(), UpdateKeys.Accepted).GetAwaiter().GetResult();
+            Line($"keys: {UpdateKeys.Accepted.Count}; signature: {found.Signature?.Trim() ?? "not asked for"}");
             UpdateFolder.Clean(Updater.Folder, Updater.Current, keep: found.Version);
             new PackDownloader().InstallAsync(found.AsPack(), Updater.Folder).GetAwaiter().GetResult();
             Line($"downloaded and checked: {found.PathIn(Updater.Folder)}");
-            Updater.Launch(found);
+            Updater.Launch(found, UpdateKeys.Accepted, Updater.Start);
             Line("installer started; closing");
             return 0;
         }

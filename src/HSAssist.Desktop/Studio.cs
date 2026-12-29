@@ -199,7 +199,7 @@ public sealed class Studio : IDisposable
     /// <summary>Undo and redo of every saved edit of the open project.</summary>
     public ProjectHistory History { get; }
     /// <summary>Newer releases of the app: looking, downloading, installing.</summary>
-    public Updater Updates { get; }
+    public Updater Updates { get; internal set; }
     /// <summary>The components being downloaded.</summary>
     public PackDownloads Downloads { get; }
     /// <summary>Whether the GPU pack runs on this PC (asked for off the UI thread).</summary>
