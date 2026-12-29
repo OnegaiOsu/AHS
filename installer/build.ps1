@@ -10,13 +10,13 @@ A release gets both, under these names: the updater of a copy looks for the smal
 
 With -Key both are signed (sign.ps1): <installer>.sig beside each, for the same release. It asks for the key's password.
 
-  powershell -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0-alpha.3] [-Key E:\ahs-key\ahs-update-key.pem]
+  powershell -ExecutionPolicy Bypass -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0-alpha.3] [-Key E:\ahs-key\ahs-update-key.pem]
 
 The version comes from HSAssist.Desktop.csproj unless -Version is given; tag the release v<version>, as the
 app's updater compares the two.
 #>
 param(
-    [string]$Out = (Join-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) 'HSAssist-alpha'),
+    [string]$Out = (Join-Path (Split-Path (& (Join-Path $PSScriptRoot 'checkout.ps1')) -Parent) 'HSAssist-alpha'),
     [string]$Version = '',
     [string]$Key = ''
 )
@@ -36,7 +36,7 @@ if (-not $Version) { $Version = ([xml](Get-Content (Join-Path $repo 'src\HSAssis
 $timer = [Diagnostics.Stopwatch]::StartNew()
 
 # The .NET 10 SDK unpacked under .deps when the machine has none of its own.
-$local = Join-Path $repo '.deps\dotnet10'
+$local = Join-Path (& (Join-Path $PSScriptRoot 'checkout.ps1')) '.deps\dotnet10'
 if (Test-Path (Join-Path $local 'dotnet.exe')) { $env:DOTNET_ROOT = $local; $env:PATH = "$local;$env:PATH" }
 
 $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") |

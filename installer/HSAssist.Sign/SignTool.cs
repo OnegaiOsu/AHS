@@ -149,6 +149,15 @@ public sealed partial class SignTool(Func<string, string?> password, Action<stri
         return null;
     }
 
+    /// <summary>The main checkout of a repository, also of a worktree, which has a file .git that leads there.</summary>
+    private static string MainOf(string repository)
+    {
+        string git = Path.Combine(repository, ".git");
+        return File.Exists(git) && WorktreeOf().Match(File.ReadAllText(git)) is { Success: true } m ? Path.GetFullPath(m.Groups["main"].Value, repository) : repository;
+    }
+
+    [GeneratedRegex(@"^gitdir: (?<main>.+)[\\/]\.git[\\/]worktrees[\\/]")] private static partial Regex WorktreeOf();
+
     /// <summary>A key in a repository is committed or published one day, and what is in the build folder is cleared or packed.</summary>
     private void Outside(string folder)
     {
@@ -157,10 +166,10 @@ public sealed partial class SignTool(Func<string, string?> password, Action<stri
         if ((BuildOf(folder) ?? BuildOf(real)) is { } build) throw new RefusedException($"{folder} is inside the build folder {build}. Keep the key outside of it.");
     }
 
-    /// <summary>The folder build.ps1 fills that this is in, or null: the one it takes by itself, beside the repository, or any that has what it makes.</summary>
+    /// <summary>The folder build.ps1 fills that this is in, or null: the one it takes by itself, beside the main checkout, or any that has what it makes.</summary>
     private string? BuildOf(string folder)
     {
-        string? usual = list is not null && RepositoryOf(Path.GetDirectoryName(list)!) is { } root ? Path.Combine(Path.GetDirectoryName(root) ?? root, "HSAssist-alpha") : null;
+        string? usual = list is not null && RepositoryOf(Path.GetDirectoryName(list)!) is { } root ? Path.Combine(Path.GetDirectoryName(MainOf(root)) ?? root, "HSAssist-alpha") : null;
         for (var dir = new DirectoryInfo(folder); dir is not null; dir = dir.Parent)
             if (string.Equals(dir.FullName, usual, StringComparison.OrdinalIgnoreCase) || Directory.Exists(Path.Combine(dir.FullName, "publish", "pluginhost"))) return dir.FullName;
         return null;

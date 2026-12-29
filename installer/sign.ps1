@@ -1,9 +1,9 @@
 <#
 The key that updates are signed with, and the signatures.
 
-  powershell -File installer\sign.ps1 new-key E:\ahs-key
-  powershell -File installer\sign.ps1 sign E:\ahs-key\ahs-update-key.pem X:\dev\HSAssist-alpha\installer\AHS-0.2.4-alpha-setup.exe
-  powershell -File installer\sign.ps1 check X:\dev\HSAssist-alpha\installer\AHS-0.2.4-alpha-setup.exe
+  powershell -ExecutionPolicy Bypass -File installer\sign.ps1 new-key E:\ahs-key
+  powershell -ExecutionPolicy Bypass -File installer\sign.ps1 sign E:\ahs-key\ahs-update-key.pem X:\dev\HSAssist-alpha\installer\AHS-0.2.4-alpha-setup.exe
+  powershell -ExecutionPolicy Bypass -File installer\sign.ps1 check X:\dev\HSAssist-alpha\installer\AHS-0.2.4-alpha-setup.exe
 
 new-key makes a key with a password in a folder outside the repository and the build, and adds its public part to
 src\HSAssist.Core\Updates\UpdateKeys.cs: a copy of AHS built with that list installs only updates signed with one of its keys.
@@ -12,7 +12,7 @@ sign writes <installer>.sig beside each installer; both files go into the releas
 $ErrorActionPreference = 'Stop'
 
 # The .NET 10 SDK unpacked under .deps when the machine has none of its own.
-$local = Join-Path (Split-Path $PSScriptRoot -Parent) '.deps\dotnet10'
+$local = Join-Path (& (Join-Path $PSScriptRoot 'checkout.ps1')) '.deps\dotnet10'
 if (Test-Path (Join-Path $local 'dotnet.exe')) { $env:DOTNET_ROOT = $local; $env:PATH = "$local;$env:PATH" }
 
 # Built first and apart, and it says something only when that fails.

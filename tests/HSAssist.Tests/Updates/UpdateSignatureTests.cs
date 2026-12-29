@@ -158,6 +158,19 @@ public sealed class UpdateSignatureTests : IDisposable
     }
 
     [Fact]
+    public void From_a_worktree_the_build_folder_is_the_one_beside_the_main_checkout()
+    {
+        Directory.CreateDirectory(At("repo", ".worktrees", "sprint", "src"));
+        File.WriteAllText(At("repo", ".worktrees", "sprint", ".git"), $"gitdir: {At("repo").Replace('\\', '/')}/.git/worktrees/sprint\n");
+        string list = At("repo", ".worktrees", "sprint", "src", "UpdateKeys.cs");
+        File.WriteAllText(list, "    [\r\n    ];\r\n");
+        Assert.Equal(1, Run([], list, [Secret, Secret], "new-key", At("HSAssist-alpha", "keys")));
+        Assert.Contains("inside the build folder", Assert.Single(_said));
+        Assert.Equal(0, Run([], list, [Secret, Secret], "new-key", At("keys")));
+        Assert.Single(KeysIn(list));
+    }
+
+    [Fact]
     public void A_link_into_a_repository_is_inside_it()
     {
         var (list, _) = Repository();
