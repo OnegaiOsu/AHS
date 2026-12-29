@@ -8,7 +8,7 @@ If you need any help using the app, or just want to talk, message me on [my osu!
 
 <img src="readme-images/main-window.png" alt="The AHS main window with a hitsounded song open, showing the plug-in browser, the lanes and a MIDI clip" width="830">
 
-*A hitsounded song in AHS: the browser on the left, the lanes in the middle and a MIDI clip below.*
+*A hitsounded song in AHS: the browser on the left, the lanes in the middle and a MIDI clip below. The pictures on this page show different themes. Pick yours in **Settings > Look**.*
 
 > **AHS is in alpha.** Expect rough edges, and keep a copy of any mapset you care about.
 
@@ -116,7 +116,8 @@ For all keyboard shortcuts, go to **Help > Keyboard shortcuts** in AHS, or press
 
 ### 4. Shaping the sound
 
-- Add VST3 effects from the **Plug-ins** tab to a lane, to a group (`Ctrl+G` groups the selected tracks) or to the whole mix on **Main**.
+- Add effects from the **Plug-ins** tab, AHS's own or VST3, to a lane, to a group (`Ctrl+G` groups the selected tracks) or to the whole mix on **Main**.
+- AHS's own effects are Utility, Limiter, EQ, Transient shaper, Saturator, Filter, Bitcrusher and Short reverb.
 - Press `A` to show a lane's automation. You can automate volume, pan, pitch and plug-in parameters, and the export renders the result into the hitsound files.
 - Press `S` to solo the selected lanes and `0` to mute them. Muted lanes are left out of the export, so unmute them first. Solo does not affect the export.
 
@@ -126,30 +127,28 @@ For all keyboard shortcuts, go to **Help > Keyboard shortcuts** in AHS, or press
 
 ### 5. Exporting to osu!
 
-1. Press `Ctrl+Shift+R`, pick the mapset and tick the difficulties. One project can hitsound all of them.
+1. Press `Ctrl+Shift+R`, pick the mapset and tick the difficulties. One project can hitsound all of them, and more than one mapset: AHS keeps your ticks for each.
 2. Click **Dry run**. It works on copies and shows what would change, the warnings, the mapset's size against osu!'s upload limit, and any clicks left without a sound of yours.
 3. Close the map in the osu! editor, then write the files into the mapset. AHS backs up every file it replaces or removes, and can restore the mapset afterwards. Restoring brings back the map files from before the export, so any edits you made to them since are lost.
 4. Open the map again to hear it.
 
 > **Note:** after every export, I recommend still running your mapset through Mapping Tools' **Mapset Cleaner**.
 
-<img src="readme-images/export-dry-run.png" alt="The export window after a dry run, with the changes, the warnings, the clicks without a sound and the mapset size" width="620">
+<img src="readme-images/export-dry-run.png" alt="The export window after a dry run, with the changes, the tracks that are too loud, the warnings and the mapset size" width="620">
 
-*After a dry run: what would change, the warnings and the clicks left without a sound of yours. The bar at the bottom shows the mapset's size.*
+*After a dry run: what would change, the tracks to turn down and the warnings. The clicks left without a sound of yours are listed below them. The bar at the bottom shows the mapset's size.*
 
-Hits that land on no object are dropped from that difficulty, so you can hitsound the whole song once and use it for every difficulty. Files are written as WAV or OGG, and you can add an `hs-preview` difficulty that plays every hitsound in the osu! editor.
+Hits that land on no object are dropped from that difficulty, so you can hitsound the whole song once and use it for every difficulty. Files are written as WAV or OGG, and you can add an `hs-preview` difficulty that plays every hitsound in the osu! editor, or write only that one.
 
 ## Where your files are
 
 Projects are in `Documents\HSAssist\Projects`. HSAssist is the app's old name, and some folders and files still use it. Uninstalling AHS leaves your projects in place.
 
-A project opened in a newer version can't be opened in an older one afterwards. AHS backs it up before upgrading it.
+A project from before 0.2.1 can't be opened in older versions once you have opened it in a newer one. The same goes for a project that uses one of the six effects added in 0.2.3. AHS backs up a project before upgrading it.
 
 ## Known issues
 
-- One plug-in that is installed but fails to load keeps the whole project from playing.
-- A plug-in that hangs while loading or opening its window can hold AHS up for as long as 15 minutes.
-- A project whose main file is damaged, or whose song file is missing, does not show in the project list.
+- Memory slowly grows while Serum 2's window is open and the song plays ([#23](https://github.com/OnegaiOsu/AHS/issues/23)).
 - Audio tracks are not supported yet ([#10](https://github.com/OnegaiOsu/AHS/issues/10)).
 
 The rest are in the [issue list](https://github.com/OnegaiOsu/AHS/issues). If you report a bug, please include your AHS version, the plug-ins involved and what you did just before it happened.
