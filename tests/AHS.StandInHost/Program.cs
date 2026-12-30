@@ -7,7 +7,7 @@ using AHS.Plugins;
 
 // AHS.StandInHost --pipe <name>: answers as the plug-in host does and writes what it holds, one line per request, into
 // standin.log beside the first "plug-in" it is given (a file the test made). It keeps a record as the real one does. Note 1 fails, note 2 ends the process, note 3 takes long.
-// Every note's begin and end go into renders.log there, with the process. A plug-in called one-exit, one-fail, one-silent or one-hang
+// Every note's begin and end go into renders.log there, with the process and when that began. A plug-in called one-exit, one-fail, one-silent or one-hang
 // does that while another process renders with it. What a hand does in a plug-in's window is the request "turn" (Turn).
 // Every file that is looked at goes into scan.log beside it, with the process. One called falls takes the process down, falls-later only one
 // that looked at others before, fails is answered with an error, and hangs never.
@@ -224,13 +224,15 @@ object? Do(string op, JsonNode? sent, int id)
             using (var only = kind.StartsWith("one-", StringComparison.Ordinal) ? Only(note.Instrument.Path) : null)
             {
                 bool crowded = kind.StartsWith("one-", StringComparison.Ordinal) && only is null;
-                Append(renders, [$"{Environment.ProcessId} begin {note.Note}"]);
+                using var self = Process.GetCurrentProcess();
+                long began = self.StartTime.ToFileTimeUtc();
+                Append(renders, [$"{Environment.ProcessId} begin {note.Note} {began}"]);
                 if (EndlessFor(note.Instrument) is { } never) return never;
                 if (kind.StartsWith("Patient", StringComparison.Ordinal)) { patient[note.Name ?? ""] = id; return nothing; }
                 if (crowded && kind == "one-exit") Environment.Exit(1);
                 if (crowded && kind == "one-hang") Thread.Sleep(60_000);
                 Thread.Sleep(note.WarmupMs);
-                Append(renders, [$"{Environment.ProcessId} end {note.Note}"]);
+                Append(renders, [$"{Environment.ProcessId} end {note.Note} {began}"]);
                 if (crowded && kind == "one-fail") throw new InvalidOperationException("only one copy may run");
                 if (crowded && kind == "one-silent") { File.WriteAllBytes(note.Output, []); return new RenderResult(441, 44100, 2, 0, 0, false, -200, 1); }
             }

@@ -12,16 +12,16 @@ using AHS.Server.Playback;
 
 namespace AHS.Tests.Server;
 
-/// <summary>An export's notes rendered several at once: the same export as one at a time, whatever the plug-ins do. The hosts are the stand-in.</summary>
-public sealed class RenderAheadTests : IDisposable
+/// <summary>What the tests of rendering ahead have in common: a mapset, projects with notes, and what the stand-in hosts wrote.</summary>
+public abstract class RenderAheadBase : IDisposable
 {
-    private const string Difficulty = "A - T (c) [Normal].osu";
-    private const long GB = 1L << 30;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-ahead-" + Guid.NewGuid().ToString("N"));
-    private readonly PluginService _plugins = new() { HostExe = Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe") };
-    private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
+    protected const string Difficulty = "A - T (c) [Normal].osu";
+    protected const long GB = 1L << 30;
+    protected readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-ahead-" + Guid.NewGuid().ToString("N"));
+    protected readonly PluginService _plugins = new() { HostExe = Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe") };
+    protected string Mapset => Path.Combine(_root, "Songs", "1 Made up");
 
-    public RenderAheadTests()
+    protected RenderAheadBase()
     {
         Directory.CreateDirectory(Mapset);
         string objects = string.Concat(Enumerable.Range(1, 40).Select(i => $"256,192,{i * 250},1,0,0:0:0:0:\n"));
@@ -67,7 +67,7 @@ public sealed class RenderAheadTests : IDisposable
     }
 
     /// <summary>A project with one MIDI track (or one for each plug-in) that plays these notes a quarter second apart.</summary>
-    private ProjectSession Open(string name, IEnumerable<int> notes, int ms = 60, params string[] plugins)
+    protected ProjectSession Open(string name, IEnumerable<int> notes, int ms = 60, params string[] plugins)
     {
         if (plugins.Length == 0) plugins = ["synth"];
         string folder = Path.Combine(_root, name);
@@ -98,23 +98,23 @@ public sealed class RenderAheadTests : IDisposable
         return p;
     }
 
-    private ApplyPlan DryRun(ProjectSession p, CancellationToken cancel = default, ExportProgress? progress = null) => OsuEndpoints.DryRun(p, _plugins, progress, cancel).Plan;
+    protected ApplyPlan DryRun(ProjectSession p, CancellationToken cancel = default, ExportProgress? progress = null) => OsuEndpoints.DryRun(p, _plugins, progress, cancel).Plan;
 
-    private static string Work(ProjectSession p) => OsuEndpoints.WorkFolder(p);
+    protected static string Work(ProjectSession p) => OsuEndpoints.WorkFolder(p);
 
     /// <summary>All an export leaves in its folder (names and contents) and says.</summary>
-    private static List<string> Outcome(ProjectSession p, ApplyPlan plan) =>
+    protected static List<string> Outcome(ProjectSession p, ApplyPlan plan) =>
         [.. Directory.EnumerateFiles(Work(p), "*", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
                .Select(f => $"{Path.GetRelativePath(Work(p), f)} {(f.EndsWith(".same", StringComparison.Ordinal) ? Path.GetFileName(File.ReadAllText(f)) : f.EndsWith(".json", StringComparison.Ordinal) ? "" : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f))))}"),
          .. plan.Files.Select(f => $"{f.Name} {f.Action} {f.Kind}"), .. plan.Warnings.Select(w => $"{w}")];
 
-    private List<(int Process, bool Begin, int Note)> Renders()
+    protected List<(int Process, bool Begin, int Note)> Renders()
     {
         return [.. Lines("renders.log").Select(l => l.Split(' ')).Select(l => (int.Parse(l[0]), l[1] == "begin", int.Parse(l[2])))];
     }
 
     /// <summary>One of the stand-in's logs, which it may be writing just now.</summary>
-    private string[] Lines(string name)
+    protected string[] Lines(string name)
     {
         string log = Path.Combine(_root, name);
         for (int i = 0; File.Exists(log); i++)
@@ -123,9 +123,9 @@ public sealed class RenderAheadTests : IDisposable
         return [];
     }
 
-    private void Forget() => File.Delete(Path.Combine(_root, "renders.log"));
+    protected void Forget() => File.Delete(Path.Combine(_root, "renders.log"));
 
-    private int MostAtOnce()
+    protected int MostAtOnce()
     {
         int now = 0, most = 0;
         foreach (var (_, begin, _) in Renders()) most = Math.Max(most, now += begin ? 1 : -1);
@@ -133,22 +133,23 @@ public sealed class RenderAheadTests : IDisposable
     }
 
     /// <summary>The processes that rendered here and still run.</summary>
-    private List<int> Hosts() => [.. Renders().Select(r => r.Process).Distinct().Where(id =>
+    protected List<int> Hosts() => [.. Lines("renders.log").Select(l => l.Split(' ')).Select(l => (Id: int.Parse(l[0]), Began: long.Parse(l[3]))).Distinct().Where(host =>
     {
-        try { using var process = Process.GetProcessById(id); return !process.HasExited && process.ProcessName.Contains("StandIn"); }
+        // By when it began too: Windows soon gives the number of one that ended to the next, which may be another test's.
+        try { using var process = Process.GetProcessById(host.Id); return !process.HasExited && process.StartTime.ToFileTimeUtc() == host.Began; }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
-    })];
+    }).Select(host => host.Id)];
 
-    private static string Ahead(ProjectSession p) => Path.Combine(Work(p), SampleBouncer.Folder, "ahead");
+    protected static string Ahead(ProjectSession p) => Path.Combine(Work(p), SampleBouncer.Folder, "ahead");
 
-    private static void NothingIsLeftOf(ProjectSession p)
+    protected static void NothingIsLeftOf(ProjectSession p)
     {
         Assert.Empty(Directory.GetFiles(Work(p), "*.float.wav", SearchOption.AllDirectories));
         Assert.False(Directory.Exists(Ahead(p)));
     }
 
     /// <summary>After an export that did not end: at most finished notes for the next one.</summary>
-    private static void NothingIsHalfDoneIn(ProjectSession p)
+    protected static void NothingIsHalfDoneIn(ProjectSession p)
     {
         var waiting = Directory.Exists(Ahead(p)) ? Directory.GetFiles(Ahead(p)) : [];
         Assert.Equal(waiting, Directory.GetFiles(Work(p), "*.float.wav*", SearchOption.AllDirectories));
@@ -156,8 +157,12 @@ public sealed class RenderAheadTests : IDisposable
         Assert.Equal(0, waiting.Length % 2);
     }
 
-    private static readonly int[] Notes = [.. Enumerable.Range(40, 12), 40, 41];         // two of them twice
+    protected static readonly int[] Notes = [.. Enumerable.Range(40, 12), 40, 41];         // two of them twice
+}
 
+/// <summary>An export's notes rendered several at once: the same export as one at a time, whatever the plug-ins do. The hosts are the stand-in.</summary>
+public sealed class RenderAheadTests : RenderAheadBase
+{
     [Fact]
     public void Several_at_once_give_the_same_export_as_one_at_a_time()
     {
@@ -207,22 +212,6 @@ public sealed class RenderAheadTests : IDisposable
         var p = Open("many", notes);
         Assert.Equal(before, Assert.Throws<InvalidOperationException>(() => DryRun(p)).Message);
         NothingIsHalfDoneIn(p);
-    }
-
-    [Fact]
-    public async Task Cancel_stops_every_host_and_leaves_nothing_half_done()
-    {
-        var p = Open("many", Enumerable.Range(40, 30), 3000);
-        using var cancel = new CancellationTokenSource();
-        var export = Task.Run(() => DryRun(p, cancel.Token));
-        Assert.True(SpinWait.SpinUntil(() => MostAtOnce() >= 3, TimeSpan.FromSeconds(20)));
-        var clock = Stopwatch.StartNew();
-        cancel.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => export);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2.5), $"{clock.Elapsed}");        // not the notes' 3 s
-        Assert.Empty(Hosts());
-        NothingIsHalfDoneIn(p);
-        Assert.False(_plugins.Limits.Alone(new(Path.Combine(_root, "synth.vst3"), "c", "")));
     }
 
     /// <summary>Regression: a plug-in that hangs while it is loaded held the export for good. One by one the first to meet it is the question whether it plays one note at a time.</summary>
@@ -520,5 +509,26 @@ public sealed class RenderAheadTests : IDisposable
             File.WriteAllText(f, Path.Combine(@"C:\where it was", Path.GetFileName(File.ReadAllText(f))));
         DryRun(p);
         Assert.Equal(before, Renders().Count);
+    }
+}
+
+/// <summary>How soon a cancel is done. Alone: with the other tests at work beside it, ending four processes takes as long as they let it.</summary>
+[Collection("Alone")]
+public sealed class RenderAheadCancelTests : RenderAheadBase
+{
+    [Fact]
+    public async Task Cancel_stops_every_host_and_leaves_nothing_half_done()
+    {
+        var p = Open("many", Enumerable.Range(40, 30), 3000);
+        using var cancel = new CancellationTokenSource();
+        var export = Task.Run(() => DryRun(p, cancel.Token));
+        Assert.True(SpinWait.SpinUntil(() => MostAtOnce() >= 3, TimeSpan.FromSeconds(20)));
+        var clock = Stopwatch.StartNew();
+        cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => export);
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2.5), $"{clock.Elapsed}");        // not the notes' 3 s
+        Assert.Empty(Hosts());
+        NothingIsHalfDoneIn(p);
+        Assert.False(_plugins.Limits.Alone(new(Path.Combine(_root, "synth.vst3"), "c", "")));
     }
 }

@@ -249,17 +249,21 @@ public sealed class BuiltInEffectAllocationTests
         var kind = BuiltInEffect.Of(path)!;
         var effect = kind.Create(kind.DefaultState, 48000);
         // The first time the runtime itself allocates, for code it had not run yet.
-        long before = 0;
+        long before = 0, after = 0;
         for (int round = 0; round < 2; round++)
         {
             var sound = Snare(48000);
+            // No collection from here on, also none that an earlier test's leftovers set off.
+            Assert.True(GC.TryStartNoGCRegion(16 << 20));
             before = GC.GetAllocatedBytesForCurrentThread();
             for (int at = 0, i = 0; at + 100 <= sound[0].Length; at += 100, i++)
             {
                 effect.Set((uint)(i % kind.Parameters.Count), i % 17 / 16.0);
                 effect.Process(sound[0].AsSpan(at, 100), sound[1].AsSpan(at, 100));
             }
+            after = GC.GetAllocatedBytesForCurrentThread();
+            GC.EndNoGCRegion();
         }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
+        Assert.Equal(0, after - before);
     }
 }
