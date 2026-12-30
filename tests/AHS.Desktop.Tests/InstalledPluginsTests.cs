@@ -38,6 +38,7 @@ public sealed class InstalledPluginsTests
     public void With_the_list_gone_or_damaged_the_plug_in_folders_are_looked_through_and_then_it_plays(string list) => Ui.Run(() =>
     {
         using var desk = new Desk();
+        Directory.CreateDirectory(Path.GetDirectoryName(PluginList.Installed.File)!);          // no test before this one may have made it
         File.WriteAllText(PluginList.Installed.File, list);
         ListIsLookedAtAgain();
         string file = Path.Combine(desk.PluginFolder, "Eq.vst3");

@@ -40,8 +40,9 @@ public sealed class ProjectCopiesTests
             };
             refine.AudioHash ??= "test";
             var p = ProjectSession.FromResult(Path.Combine(folder, "audio.mp3"), folder, result, refine, new StemCache(Path.Combine(folder, "stems-test")));
-            Assert.Equal(ProjectFormat.Current, p.Refine.FormatVersion);
-            Assert.Equal(ProjectFormat.Current, RefineFile.Load(refinePath).FormatVersion);      // saved back
+            int after = Math.Max(before, ProjectFormat.Current);       // one with the newer effects has a version of its own
+            Assert.Equal(after, p.Refine.FormatVersion);
+            Assert.Equal(after, RefineFile.Load(refinePath).FormatVersion);      // saved back
             Assert.False(File.Exists(Path.Combine(folder, "ghosts.json")));
             if (before < ProjectFormat.Current) { Assert.NotNull(backup); migrated++; }
             if (note is not null) withNotes++;
