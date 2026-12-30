@@ -9,7 +9,7 @@ public static class AudioFile
     /// <summary>
     /// Decodes a whole file at its native sample rate, by what is in it: sounds are often called .wav and are something else.
     /// MP3 goes through NLayer with gapless trimming, OGG Vorbis through NVorbis, a plain WAV is read
-    /// directly, any other WAV by libsndfile, and anything else (FLAC, M4A) by Windows Media Foundation.
+    /// directly, any other WAV by <see cref="WavReader"/>, and anything else (FLAC, M4A) by Windows Media Foundation.
     /// A rendered sound of a project may be packed (<see cref="PackedSound"/>).
     /// </summary>
     /// <exception cref="InvalidDataException">There is no sound in it that can be read (<see cref="Unreadable"/>).</exception>
@@ -21,7 +21,8 @@ public static class AudioFile
         // Each decoder has its own way to say that it found no sound.
         catch (Exception e) when (e is EndOfStreamException or not (IOException or UnauthorizedAccessException or OutOfMemoryException))
         {
-            throw new InvalidDataException($"{Path.GetFileName(path)} can't be read.", e) { Data = { [nameof(Unreadable)] = path } };
+            string why = e is WavReader.UnknownKindException ? ": " + e.Message : ".";
+            throw new InvalidDataException($"{Path.GetFileName(path)} can't be read{why}", e) { Data = { [nameof(Unreadable)] = path } };
         }
     }
 
@@ -35,6 +36,7 @@ public static class AudioFile
     {
         // One that does not begin like any of them (an MP3 with something else in front, M4A) goes by its name.
         var header = SoundHeader.Of(path);
+        if (header is null) WavReader.Check(path);
         var kind = header?.Kind ?? Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".mp3" => SoundKind.Mp3, ".ogg" => SoundKind.Ogg, ".wav" => SoundKind.Wav, _ => (SoundKind?)null,
@@ -43,21 +45,44 @@ public static class AudioFile
         {
             SoundKind.Mp3 => ReadMp3(path),
             SoundKind.Ogg => ReadVorbis(path, header?.At ?? 0),
-            SoundKind.Wav => ReadWithNAudio(new WaveFileReader(path)),
-            SoundKind.OtherWav => LibSndFile.Read(path),
-            SoundKind.Flac => ReadFlac(path),
+            SoundKind.Wav => ReadPlainWav(path),
+            SoundKind.OtherWav => WavReader.Read(path),
+            SoundKind.Flac => ReadFlac(path, header?.At ?? 0),
             _ => ReadWithWindows(path),
         };
+    }
+
+    private static AudioBuffer ReadPlainWav(string path)
+    {
+        // Opened here, as with an MP3.
+        using var file = File.OpenRead(path);
+        return ReadWithNAudio(new WaveFileReader(file), file.Length);
     }
 
     private static AudioBuffer ReadWithWindows(string path) =>
         ReadWithNAudio(new MediaFoundationReader(path, new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true }));
 
     /// <summary>Windows does not take one with a tag in front, and not every edition of it has a decoder.</summary>
-    private static AudioBuffer ReadFlac(string path)
+    private static AudioBuffer ReadFlac(string path, long at)
     {
         try { return ReadWithWindows(path); }
-        catch (System.Runtime.InteropServices.COMException) { return LibSndFile.Read(path); }
+        catch (System.Runtime.InteropServices.COMException) when (at == 0) { return LibSndFile.Read(path); }
+        catch (System.Runtime.InteropServices.COMException)
+        {
+            // libsndfile takes one that begins as a FLAC does, so it gets the file from there on.
+            string bare = Path.Combine(Path.GetTempPath(), $"hsassist-{Guid.NewGuid():N}.flac");
+            try
+            {
+                using (var from = File.OpenRead(path))
+                using (var to = File.Create(bare))
+                {
+                    from.Position = at;
+                    from.CopyTo(to);
+                }
+                return LibSndFile.Read(bare);
+            }
+            finally { File.Delete(bare); }
+        }
     }
 
     /// <summary>Writes 32-bit float WAV, which keeps the full range of model output.</summary>
@@ -146,13 +171,15 @@ public static class AudioFile
         return Deinterleave(samples, reader.Channels, reader.SampleRate);
     }
 
-    private static AudioBuffer ReadWithNAudio(WaveStream stream)
+    /// <param name="most">More samples than this can't be in it, whatever it says.</param>
+    private static AudioBuffer ReadWithNAudio(WaveStream stream, long most = long.MaxValue)
     {
         using (stream)
         {
             var provider = stream.ToSampleProvider();
             int channels = provider.WaveFormat.Channels;
-            var samples = new List<float>(Expected((long)(stream.TotalTime.TotalSeconds * provider.WaveFormat.SampleRate * channels) + channels * 64L));
+            if (channels > WavReader.MostChannels) throw new InvalidDataException($"{channels} channels.");
+            var samples = new List<float>(Expected(Math.Min(most, (long)(stream.TotalTime.TotalSeconds * provider.WaveFormat.SampleRate * channels) + channels * 64L)));
             var block = new float[channels * 8192];
             int read;
             while ((read = provider.Read(block, 0, block.Length)) > 0)
