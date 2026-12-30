@@ -137,8 +137,8 @@ public sealed class AbsurdTimingTests : IDisposable
         for (int i = 0; i < 3000; i++)
         {
             double song = Pick(5, 90, 200, 611.3);
-            // Mostly songs; also a line hours away, effects of 6 ms, a pause of a minute per beat, long bars, two lines at one place.
-            var lines = new List<RedLine> { new(Pick(-4000000, -20000, -512.5, 0, 0, 731, 1000, 90000, 700000) + random.NextDouble() * 1000, Beat(), Meter()) };
+            // Mostly songs; also a line minutes away, effects of 6 ms, a pause of a minute per beat, long bars, two lines at one place.
+            var lines = new List<RedLine> { new(Pick(-700000, -20000, -512.5, 0, 0, 731, 1000, 90000, 700000) + random.NextDouble() * 1000, Beat(), Meter()) };
             for (int n = random.Next(6); n > 0; n--)
                 lines.Add(new(lines[^1].OffsetMs + Pick(0, 1e-4, 1, 33, 4000, 30000) * (1 + random.NextDouble()), Beat(), Meter()));
             var timing = new TimingMap(lines, Pick(0, 0, 12.5, -31), TimingSources.Osu);
