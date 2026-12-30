@@ -303,6 +303,23 @@ public sealed class PluginSettingsTests
     });
 
     [Fact]
+    public void Settings_that_are_in_the_file_are_not_named_with_others_that_could_not_be_written() => Ui.Run(() =>
+    {
+        SaidAtTheNextStart();
+        var desk = Open();
+        desk.OpenWindow("kick");
+        Turn(desk, "kick", S2);
+        byte[] all = new byte[StateStore.Large];
+        new Random(12).NextBytes(all);
+        using (new FileStream(Path.Combine(desk.Folder, ChainFile.DefaultName), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            desk.Turn("snare", StateStore.Keep(all), asked: "tell");
+            desk.Dispose();
+        }
+        Assert.Equal(["Plug-in settings not saved when AHS closed: Pro-Q 3 (Snare) in Song."], SaidAtTheNextStart());
+    });
+
+    [Fact]
     public void Another_project_opens_and_the_one_before_has_what_was_just_turned() => Ui.Run(() =>
     {
         using var desk = Open();

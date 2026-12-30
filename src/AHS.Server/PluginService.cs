@@ -307,13 +307,28 @@ public sealed class PluginService : IDisposable
     /// <param name="notWritten">The projects whose file of the devices could not be written: their folders.</param>
     public List<(string OutDir, string Lane, string Device)> Lost(IReadOnlyCollection<string> notWritten)
     {
+        // Some of what those projects have may be in their files all the same.
+        var differ = notWritten.ToDictionary(f => f, Differs, StringComparer.OrdinalIgnoreCase);
         bool InNoFile(string key, DateTime came)
         {
             if (Settings.SavedAt(key) is not { } saved || saved < came) return true;
-            string folder = PartsOf(key).OutDir;
-            return notWritten.Contains(folder, StringComparer.OrdinalIgnoreCase) && saved > File.GetLastWriteTimeUtc(Path.Combine(folder, ChainFile.DefaultName));
+            var (folder, lane, device) = PartsOf(key);
+            return differ.TryGetValue(folder, out var differs) && differs(lane, device, saved);
         }
         return [.. _touched.Keys.Concat(_untold.Keys).Concat(_came.Where(c => InNoFile(c.Key, c.Value)).Select(c => c.Key)).Distinct().Select(PartsOf).Order()];
+    }
+
+    /// <summary>Whether a device (its lane, its id, and when its settings were saved last) still in a project has other settings there than in the project's file.</summary>
+    private static Func<string, string, DateTime, bool> Differs(string outDir)
+    {
+        string path = Path.Combine(outDir, ChainFile.DefaultName);
+        try
+        {
+            var (has, file) = (ChainSaves.Read(path), ChainFile.Load(path));
+            return (lane, device, _) => ChainEndpoints.Find(has.Of(lane), device) is { } now && now.State != ChainEndpoints.Find(file.Of(lane), device)?.State;
+        }
+        // Then the file's time has to do.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return (_, _, saved) => saved > File.GetLastWriteTimeUtc(path); }
     }
 
     /// <summary>Closes the windows of every project but this one, for as long as there is time: what was changed in them is in those projects then.</summary>
