@@ -37,8 +37,22 @@ public sealed class AppPathsTests
             var p = AppPaths.Resolve(root, Path.Combine(root, "local"), Path.Combine(root, "docs"));
             if (Environment.GetEnvironmentVariable("AHS_PROJECTS_DIR") is null)
                 Assert.Equal(Path.Combine(root, "docs", "AHS", "Projects"), p.ProjectsDir);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public void The_repository_is_found_from_every_folder_under_its_solution()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ahs-paths-" + Guid.NewGuid().ToString("N"));
+        string program = Directory.CreateDirectory(Path.Combine(root, "src", "app", "bin")).FullName;
+        try
+        {
             File.WriteAllText(Path.Combine(root, "AHS.sln"), "");
-            Assert.Equal(root, AppPaths.FindRepository(Path.Combine(root, "src")) is null ? root : AppPaths.FindRepository(Path.Combine(root, "src")));
+            foreach (string from in new[] { root, Path.Combine(root, "src"), program }) Assert.Equal(root, AppPaths.FindRepository(from));
+            var p = AppPaths.Resolve(program, Path.Combine(root, "local"), Path.Combine(root, "docs"));
+            Assert.True(p.IsDevelopment);
+            Assert.Equal((program, Path.Combine(root, "models")), (p.InstallDir, Assert.Single(p.ModelDirs)));
         }
         finally { Directory.Delete(root, true); }
     }
