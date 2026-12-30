@@ -48,6 +48,18 @@ public sealed class ThemeTests
         Assert.True(faint.Count == 0, string.Join("\n", faint.Select(x => $"{x.Text} on {x.Ground}: {x.To1:0.00} to 1")));
     }
 
+    /// <summary>Plug-in windows have Concrete's title bar in Concrete, and in every other theme the one Windows gives them.</summary>
+    [Theory, MemberData(nameof(Ids))]
+    public void Only_concrete_has_a_title_bar_of_its_own_for_plug_in_windows(string id)
+    {
+        var p = Palette.Of(id);
+        Assert.Equal(id == "concrete" ? "#ababab #0c0c0c" : null, p.TitleBar);
+        if (p.TitleBar?.Split(' ') is [var bar, var text]) Assert.True(Shades.Contrast(Color.Parse(bar), Color.Parse(text)) >= 4.5);
+    }
+
+    [Fact]
+    public void The_plug_in_host_is_told_of_it_as_it_starts() => Ui.Run(() => Assert.Equal(Look.Theme.TitleBar, Environment.GetEnvironmentVariable("AHS_TITLE_BAR")));
+
     /// <summary>The track colours are light, for black text on them: drawn as they are, a hit or a note would be lost on a light ground.</summary>
     [Theory, MemberData(nameof(LightIds))]
     public void On_a_light_theme_what_is_drawn_in_a_tracks_colour_is_seen_and_told_apart(string id)
@@ -104,7 +116,7 @@ public sealed class ThemeTests
         string temp = Path.Combine(Path.GetTempPath(), $"theme-{id}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(temp);
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet",
-            ["test", typeof(ThemeTests).Assembly.Location, "--filter", $"FullyQualifiedName~{nameof(TextTests)}"])
+            ["test", typeof(ThemeTests).Assembly.Location, "--filter", $"FullyQualifiedName~{nameof(TextTests)}|FullyQualifiedName~{nameof(OpenScreenTests)}|FullyQualifiedName~{nameof(The_plug_in_host_is_told_of_it_as_it_starts)}"])
         {
             RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory,
         };

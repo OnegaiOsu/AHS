@@ -114,6 +114,13 @@ public sealed record Palette(
     /// <summary>The theme in the app settings (read once at start: a change applies on the next start).</summary>
     public static readonly Palette Current = Of(Environment.GetEnvironmentVariable("AHS_THEME") is { Length: > 0 } own ? own : AHS.Server.AppSettings.Load().Theme);
 
+    /// <summary>
+    /// The title bar of plug-in windows and the text on it: Concrete's own, as the app's bar. Null: as Windows draws it, in every other theme.
+    /// </summary>
+    public string? TitleBar => Id == Concrete.Id ? $"{Surface} {Ink}" : null;
+    /// <summary>What the plug-in host finds it in: a process of its own, which gets the app's variables as it starts (EditorWindow reads it).</summary>
+    public const string TitleBarVariable = "AHS_TITLE_BAR";
+
     /// <summary>Its grounds are light: what stands out on them is dark.</summary>
     public bool Light => Variant == ThemeVariant.Light;
 
@@ -301,6 +308,8 @@ public static class Look
     public static void Apply(Application app)
     {
         app.RequestedThemeVariant = Theme.Variant;
+        // Also when there is none: an AHS that was started by another one has that one's.
+        Environment.SetEnvironmentVariable(Palette.TitleBarVariable, Theme.TitleBar);
         var r = app.Resources;
         r["SystemAccentColor"] = Accent;
         r["SystemAccentColorLight1"] = AccentHover;

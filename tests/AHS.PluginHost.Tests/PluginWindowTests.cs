@@ -66,6 +66,29 @@ public sealed class PluginWindowTests : IDisposable
         Assert.True(Said("2 window opened"));
     }
 
+    [Theory]
+    [InlineData("#ababab #0c0c0c", "#ABABAB")]
+    [InlineData(null, null)]
+    [InlineData("", null)]
+    [InlineData("grey", null)]
+    [InlineData("#xyzxyz #0c0c0c", null)]
+    public void Its_title_bar_has_the_themes_colours_when_the_theme_has_some(string? said, string? bar)
+    {
+        string? before = Environment.GetEnvironmentVariable("AHS_TITLE_BAR");
+        Environment.SetEnvironmentVariable("AHS_TITLE_BAR", said);
+        try
+        {
+            Window("a", live: false);
+            (Color Bar, Color Text)? shown = null;
+            using var looked = new ManualResetEventSlim();
+            _rig.Thread.Post(() => { shown = Application.OpenForms.OfType<EditorWindow>().Single().TitleBar; looked.Set(); });
+            Assert.True(looked.Wait(10_000));
+            // Windows 10 has no colours for it.
+            Assert.Equal(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) ? bar : null, shown is { } s ? ColorTranslator.ToHtml(s.Bar) : null);
+        }
+        finally { Environment.SetEnvironmentVariable("AHS_TITLE_BAR", before); }
+    }
+
     [Fact]
     public void Playbacks_plug_in_stays_when_its_window_closes()
     {

@@ -10,8 +10,8 @@ namespace AHS.Desktop;
 
 /// <summary>
 /// The start screen: saved projects (most recent first; double-click or Enter opens one, a right-click also renames or deletes it) and
-/// Import a song. A project that does not open is grey and says why; the same double-click then offers what helps. The names are there at
-/// once, in an order that stays; what is in the projects' files follows, each in its own row.
+/// Import a song. A project that does not open has a paler name, not a bold one, and says why; the same double-click then offers what
+/// helps. The names are there at once, in an order that stays; what is in the projects' files follows, each in its own row.
 /// </summary>
 public sealed class OpenScreen : Border
 {
@@ -70,15 +70,18 @@ public sealed class OpenScreen : Border
             var p = entry.Project;
             var line = new DockPanel { Margin = new Thickness(4, 3) };
             var when = Look.Dim(p.Saved.ToLocalTime().ToString("d MMM yyyy, HH:mm"));
+            when.Margin = new Thickness(12, 0, 0, 0);           // a long reason does not run into it
             DockPanel.SetDock(when, Dock.Right);
             line.Children.Add(when);
             var text = new StackPanel { Spacing = 1 };
-            text.Children.Add(Look.Label(p.Name, FontWeight.SemiBold));
+            var name = Look.Label(p.Name, p.Trouble is null ? FontWeight.SemiBold : FontWeight.Normal);
+            // By its colour, not by its opacity: that made it hard to read, most of all on the selected row.
+            if (p.Trouble is not null) name.Classes.Add("dim");
+            text.Children.Add(name);
             var what = Look.Dim(p.Trouble?.Why ?? (p.Instruments is { Count: > 0 } lanes ? string.Join(" · ", lanes) : entry.Looked || p.Song is not null ? "no lanes" : " "));
             what.TextTrimming = TextTrimming.CharacterEllipsis;
             text.Children.Add(what);
             line.Children.Add(text);
-            if (p.Trouble is not null) text.Children[0].Opacity = when.Opacity = 0.45;
             ToolTip.SetTip(row, p.Trouble?.Why);
             row.Child = line;
             opens.Header = Opens(p);

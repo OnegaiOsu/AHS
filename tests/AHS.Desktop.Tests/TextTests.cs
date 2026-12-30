@@ -52,7 +52,7 @@ public sealed class TextTests
     }
 
     /// <summary>What a text's colour makes with the fills behind it, if that is less than 4.5 to 1. What can't be used now may be fainter.</summary>
-    private static string? Faint(TextBlock t)
+    internal static string? Faint(TextBlock t)
     {
         if (!t.IsEffectivelyEnabled || t.Foreground is not ISolidColorBrush ink) return null;
         // Everything behind the middle of it, from the front: also a fill that only lies under it.

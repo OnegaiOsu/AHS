@@ -97,6 +97,28 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         Controls.Add(_host);
     }
 
+    /// <summary>The theme's colours for its title bar and the text on it, once Windows took them (null: it is as Windows draws it).</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal (Color Bar, Color Text)? TitleBar { get; private set; }
+
+    /// <summary>What the app says for it (Palette.TitleBar): "#ababab #0c0c0c", or nothing.</summary>
+    internal static (Color Bar, Color Text)? TitleBarOf(string? said)
+    {
+        if (said?.Split(' ') is not [var bar, var text]) return null;
+        try { return (ColorTranslator.FromHtml(bar), ColorTranslator.FromHtml(text)); }
+        catch (Exception e) when (e is ArgumentException or FormatException) { return null; }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        TitleBar = null;
+        if (TitleBarOf(Environment.GetEnvironmentVariable("AHS_TITLE_BAR")) is not { } wanted) return;
+        int bar = ColorTranslator.ToWin32(wanted.Bar), text = ColorTranslator.ToWin32(wanted.Text);
+        // DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR. Windows 10 does not know them: its own title bar stays, with its own text.
+        if (DwmSetWindowAttribute(Handle, 35, ref bar, sizeof(int)) == 0 && DwmSetWindowAttribute(Handle, 36, ref text, sizeof(int)) == 0) TitleBar = wanted;
+    }
+
     /// <summary>For one of its own with no settings saved: those it had at first (null: it does not hand them over).</summary>
     public string? Initial { get; }
 

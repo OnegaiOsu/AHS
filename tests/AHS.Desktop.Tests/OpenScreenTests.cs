@@ -1,11 +1,13 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.VisualTree;
 using AHS.Core.Refinement;
 using AHS.Server;
 
 namespace AHS.Desktop.Tests;
 
-/// <summary>The list of projects with some that do not open: grey, with the reason, and one double-click away from what helps.</summary>
+/// <summary>The list of projects with some that do not open: paler, with the reason, and one double-click away from what helps.</summary>
 public sealed class OpenScreenTests
 {
     private static string Project(Desk desk, string name, bool song, bool whole)
@@ -56,10 +58,10 @@ public sealed class OpenScreenTests
         var (screen, opened) = Show(desk, "Both");
         Assert.Equal($"Its project file is damaged. Its song is missing: {Path.Combine(folder, "song.wav")}", Reason(desk, "Both"));
         Assert.Equal("Kick", Reason(desk, "Whole"));
-        Assert.Equal((0.45, 1.0), (desk.Seen<TextBlock>().Single(t => t.Text == "Both").Opacity, desk.Seen<TextBlock>().Single(t => t.Text == "Whole").Opacity));
+        Assert.Equal((FontWeight.Normal, FontWeight.SemiBold), (desk.Seen<TextBlock>().Single(t => t.Text == "Both").FontWeight, desk.Seen<TextBlock>().Single(t => t.Text == "Whole").FontWeight));
         Assert.Equal("Open its backup…", Primary(desk).Content);
         Assert.True(desk.At(desk.Seen<CheckBox>().Single(), 0, 0).X + desk.Seen<CheckBox>().Single().Bounds.Width < desk.At(desk.Seen<Button>().Single(b => b.Content as string == "Rename…"), 0, 0).X);
-        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) desk.Picture(Path.Combine(pictures, "projects.png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) { desk.Picture(Path.Combine(pictures, "projects.png")); Pick(desk, "Whole"); desk.Picture(Path.Combine(pictures, "projects-whole.png")); Pick(desk, "Both"); }
 
         string? song = null;
         screen.AskForSong = (_, _) => Task.FromResult(song);
@@ -77,6 +79,38 @@ public sealed class OpenScreenTests
         Assert.Equal("Kick", Reason(desk, "Both"));
         Assert.Equal("Open", Primary(desk).Content);
         Assert.True(File.Exists(Path.Combine(folder, "song.wav")));
+    });
+
+    /// <summary>Regression: a damaged project's name and date were drawn at less than half their strength, 2.4 to 1 on the selected row.</summary>
+    [Fact]
+    public void Every_text_of_a_project_reads_selected_or_not_and_a_damaged_one_looks_different() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        Project(desk, "Broken", song: true, whole: false);
+        Project(desk, "Whole", song: true, whole: true);
+        Show(desk, "Whole");
+        var seen = new Dictionary<(string, bool), Color>();
+        foreach (string selected in new[] { "Whole", "Broken" })
+        {
+            Pick(desk, selected);
+            foreach (var row in List(desk).GetRealizedContainers().Cast<ListBoxItem>())
+            {
+                // The mouse is on it, or it is not.
+                foreach (bool over in new[] { false, true })
+                {
+                    desk.Move(over ? desk.At(row, 200, 10) : new(5, 300));
+                    Assert.Equal(over, row.IsPointerOver);
+                    foreach (var text in row.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Text is { Length: > 1 }))
+                    {
+                        Assert.All(text.GetVisualAncestors().Prepend(text), v => Assert.Equal(1, v.Opacity));
+                        Assert.True(TextTests.Faint(text) is null, $"{Look.Theme.Id}, \"{text.Text}\" with {selected} selected: {TextTests.Faint(text)}");
+                        if (!over) seen[(text.Text!, row.IsSelected)] = ((ISolidColorBrush)text.Foreground!).Color;
+                    }
+                }
+            }
+        }
+        Assert.Equal((Look.Ink, Look.OnAccent), (seen[("Whole", false)], seen[("Whole", true)]));
+        Assert.Equal((Look.InkMuted, Look.OnAccent), (seen[("Broken", false)], seen[("Broken", true)]));
     });
 
     [Fact]
