@@ -16,7 +16,11 @@ public static class ProjectFolders
     private const int LongestName = 120;
 
     /// <summary>What is wrong with a project's new name (null: nothing).</summary>
-    public static string? Problem(string folder, string name)
+    public static string? Problem(string folder, string name) => Problem(Path.GetDirectoryName(Full(folder))!, name, own: Full(folder));
+
+    /// <summary>What is wrong with the name of a project that is to be made in a folder (null: nothing).</summary>
+    /// <param name="own">The project that has the name already, when it is being renamed: that one is not in its way.</param>
+    internal static string? Problem(string root, string name, string? own)
     {
         name = name.Trim();
         if (name.Length == 0) return "Give the project a name.";
@@ -25,8 +29,8 @@ public static class ProjectFolders
         if (name.EndsWith('.')) return "A project's name can't end with a full stop.";
         if (Reserved.Contains(name.Split('.')[0].TrimEnd(), StringComparer.OrdinalIgnoreCase)) return $"Windows keeps the name \"{name}\" for itself.";
         if (name.Length > LongestName) return $"That name is too long ({name.Length} characters, {LongestName} at most).";
-        string target = Target(folder, name);
-        bool same = target.Equals(Full(folder), StringComparison.OrdinalIgnoreCase);
+        string target = Path.Combine(root, name);
+        bool same = target.Equals(own, StringComparison.OrdinalIgnoreCase);
         return !same && (Directory.Exists(target) || File.Exists(target)) ? $"There is already a project named \"{name}\"." : null;
     }
 
