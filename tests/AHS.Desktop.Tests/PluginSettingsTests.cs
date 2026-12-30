@@ -330,7 +330,7 @@ public sealed class PluginSettingsTests
         Turn(desk, "kick", S2);                 // these went with the folder
         desk.Turn("snare", S1, asked: "tell");
         string moved = desk.Folder + " moved";
-        Directory.Move(desk.Folder, moved);
+        desk.MoveFolder(moved);
         if (deleted) Directory.Delete(moved, recursive: true);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         desk.Dispose();
@@ -355,30 +355,22 @@ public sealed class PluginSettingsTests
         desk.OpenWindow("kick");
         Turn(desk, "kick", S2);
         desk.Turn("snare", S1, asked: "tell");
-        Log("turned");
-        void Held(string when)
-        {
-            foreach (string file in Directory.GetFiles(desk.Folder, "*", SearchOption.AllDirectories))
-                try { using var _ = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None); }
-                catch (IOException e) { Log($"{when}: in use {Path.GetRelativePath(desk.Folder, file)} (0x{e.HResult:X8})"); }
-        }
-        bool counted = false;
-        void Count() { if (!counted && desk.Seen<Avalonia.Controls.Button>().Any(b => b.Content is string s && s.Contains(" index"))) { counted = true; Log("the status bar has its count"); } }
+        bool plain = number % 2 == 0;
+        int moves = 0, refused = 0;
+        long until = clock.ElapsedMilliseconds + 400;
         try
         {
-            if (number % 2 == 0)
+            while (clock.ElapsedMilliseconds < until)
             {
-                // As the test does it, at some time after the last change.
-                for (int i = 0; i < number / 2 % 20; i++) { Ui.Pump(20); Count(); }
-                Log("move");
-                Directory.Move(desk.Folder, desk.Folder + " moved");
-                Log("moved");
+                Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+                moves++;
+                try { if (plain) Directory.Move(desk.Folder, desk.Folder + " moved"); else desk.MoveFolder(desk.Folder + " moved"); }
+                catch (IOException) { refused++; continue; }
                 Directory.Move(desk.Folder + " moved", desk.Folder);
+                Thread.Sleep(2);
             }
-            else
-                while (clock.ElapsedMilliseconds < 2500) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); Held("look"); Count(); }
+            Log($"{(plain ? "plain" : "while no stand-in writes")}: {moves} moves, {refused} refused");
         }
-        catch (IOException e) { Log($"NOT MOVED 0x{e.HResult:X8}"); for (int i = 0; i < 5; i++) Held($"after {i}"); throw; }
         finally { if (Environment.GetEnvironmentVariable("AHS_MEASURED") is { Length: > 0 } file) File.AppendAllLines(file + ".folder.txt", log); }
     });
 

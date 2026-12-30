@@ -171,6 +171,16 @@ internal sealed class Desk : Hand, IDisposable
         return [.. reader.ReadToEnd().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries)];
     }
 
+    /// <summary>Moves the project's folder while no stand-in writes its log in there: Windows moves no folder with an open file in it.</summary>
+    public void MoveFolder(string to)
+    {
+        using var log = new Mutex(false, "ahs-standin-log");          // as the stand-in takes it for each line
+        try { log.WaitOne(); }
+        catch (AbandonedMutexException) { /* it ended in the middle: it is ours */ }
+        try { Directory.Move(Folder, to); }
+        finally { log.ReleaseMutex(); }
+    }
+
     /// <summary>A track's head and its track, by its key.</summary>
     public (Control Head, Border Track) Row(string key) => Timeline.RowOf(key) ?? throw new KeyNotFoundException(key);
     public double Height(string key) => Row(key).Head.Bounds.Height;
