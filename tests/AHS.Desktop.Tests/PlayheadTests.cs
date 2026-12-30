@@ -39,6 +39,8 @@ public sealed class PlayheadTests
         Ui.Until(() => desk.Window.ProjectView is { } view && view.Timeline != before || desk.Said.Count > 0, "the copy", 60);
         Assert.Empty(desk.Said);
         Assert.EndsWith("copy", desk.Project.OutDir);
+        // The first song's end has to be known, or its playing is taken for the copy's.
+        Ui.Until(() => desk.Studio.Status?.Playing == false, "the end of the first song");
         desk.Studio.Play(0);
         Ui.Until(() => desk.Studio.Status?.Playing == true, "playback of the copy");
         Moves(desk.Timeline);
