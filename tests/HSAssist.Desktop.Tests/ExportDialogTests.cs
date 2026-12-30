@@ -273,6 +273,66 @@ public sealed class ExportDialogTests
         Assert.False(h.Window.IsVisible);
     });
 
+    /// <summary>What a write leaves behind goes beside the window: by then the window, and the project too, may be closed, and a file may be in use.</summary>
+    [Theory]
+    [InlineData("the window")]
+    [InlineData("the project")]
+    [InlineData("the project, deleted")]
+    [InlineData("the window, and the settings are in use")]
+    public void Closed_right_after_a_write_nothing_goes_wrong(string closed) => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        string mapset = Mapset(d);
+        var p = d.Project;
+        string rendered = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder), old = Path.Combine(rendered, "old.wav");
+        Directory.CreateDirectory(rendered);
+        File.WriteAllText(old, "nothing uses it");
+        File.SetLastWriteTimeUtc(old, DateTime.UtcNow.AddDays(-1));
+        var h = Open(d);
+        DryRun(h);
+        FileStream? inUse = null;
+        OsuEndpoints.Rendered.Enter();              // the clean-up waits for this
+        try
+        {
+            h.Click(Button(h, "Write "), 10, 10);
+            Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Written"), "the write");
+            Ui.Pump(100);
+            h.Window.Close();
+            if (closed.StartsWith("the project", StringComparison.Ordinal)) d.Studio.State.Close();
+            if (closed == "the project, deleted") Directory.Delete(Path.Combine(p.OutDir, "osu"), recursive: true);
+            if (closed.EndsWith("in use", StringComparison.Ordinal)) inUse = File.Open(Path.Combine(OsuEndpoints.WorkFolder(p), "settings.json"), FileMode.Open, FileAccess.Read, FileShare.None);
+            Assert.False(h.Window.IsVisible);
+        }
+        finally { OsuEndpoints.Rendered.Exit(); }
+        Ui.Pump(1500);                              // an error in it would come up here
+        inUse?.Dispose();
+        Assert.Equal(inUse is not null, File.Exists(old));
+        Assert.DoesNotContain(d.Said, s => s.StartsWith("Something went wrong", StringComparison.Ordinal));
+        Assert.NotEmpty(Directory.GetFiles(mapset, "*.wav"));
+    });
+
+    /// <summary>A dry run goes on when its window is closed: when it is done, that window has nothing to show any more.</summary>
+    [Fact]
+    public void A_dry_run_whose_window_and_project_were_closed_ends_quietly() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        Mapset(d);
+        var h = Open(d);
+        OsuEndpoints.Rendered.Enter();              // the dry run waits for this
+        try
+        {
+            h.Click(Button(h, "Dry run"), 10, 10);
+            Ui.Pump(200);
+            Assert.NotNull(d.Studio.Job);
+            h.Window.Close();
+            d.Studio.State.Close();
+        }
+        finally { OsuEndpoints.Rendered.Exit(); }
+        Ui.Until(() => d.Studio.Job is null, "the end of the dry run", 30);
+        Ui.Pump(200);
+        Assert.DoesNotContain(d.Said, s => s.StartsWith("Something went wrong", StringComparison.Ordinal));
+    });
+
     /// <summary>Regression: every click in the window read the list of every backup again, thousands of names each.</summary>
     [Fact]
     public void A_click_reads_no_backups_list_again() => Ui.Run(() =>

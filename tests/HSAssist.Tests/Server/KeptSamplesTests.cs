@@ -136,6 +136,27 @@ public sealed class KeptSamplesTests : IDisposable
         Assert.Equal("Pick a mapset first.", Says());
     }
 
+    [Theory]
+    [InlineData("osu/settings.json")]
+    [InlineData("chains.json")]
+    public void A_clean_up_that_cannot_read_the_project_takes_nothing_it_may_still_use(string file)
+    {
+        var p = Made("kick.wav", "snare.wav");
+        AutomationEndpoints.Change(p, f => { f.Lanes["kick"] = new() { [HSAssist.Core.Automation.AutomationParameter.Pan] = new([new(0, 0.5)], 0) }; return true; });
+        Export(p);
+        string bounce = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder), path = Path.Combine(p.OutDir, file);
+        foreach (string f in Directory.GetFiles(bounce)) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-1));
+        var sounds = Directory.GetFiles(bounce);
+        // The same text saved anew, so that no copy of it in the memory is taken.
+        File.WriteAllText(path, File.Exists(path) ? File.ReadAllText(path) + " " : "{}");
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            var cleaned = OsuEndpoints.CleanUp(p, Mapset);
+            Assert.Equal((0, 0), (cleaned.Backups, cleaned.Sounds));
+        }
+        Assert.Equal(sounds, Directory.GetFiles(bounce));
+    }
+
     [Fact]
     public void After_a_write_the_sounds_the_project_no_longer_uses_go_and_the_next_dry_run_still_has_its_own()
     {

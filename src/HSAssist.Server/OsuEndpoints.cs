@@ -189,7 +189,8 @@ public static class OsuEndpoints
 
     /// <summary>
     /// After a write that went through: the staged copies, the backups that are not needed (<see cref="MapsetApply.CleanUp"/>) and
-    /// the rendered sounds the project does not use any more. Off the UI thread: it names every sound of the project.
+    /// the rendered sounds the project does not use any more. Off the UI thread: it names every sound of the project. Never fails, also
+    /// when the project was closed or deleted meanwhile: what it cannot be sure of stays.
     /// </summary>
     public static Cleaned CleanUp(ProjectSession p, string mapset)
     {
@@ -198,16 +199,18 @@ public static class OsuEndpoints
             bool waiting;
             lock (Gate) waiting = LastPlans.ContainsKey(p.OutDir);
             if (waiting) return new(0, 0, 0);               // a new dry run's files are staged
-            var (backups, bytes) = MapsetApply.CleanUp(WorkFolder(p), mapset, KeptSamples.PathsOf(p));
-            // A plug-in that is not here now could not make its sounds again: all of them stay.
-            if (ChainEndpoints.Read(p).Lanes.Values.Any(c => c.Missing.Any())) return new(backups, 0, bytes);
+            int backups = 0;
+            long bytes = 0;
             try
             {
+                (backups, bytes) = MapsetApply.CleanUp(WorkFolder(p), mapset, KeptSamples.PathsOf(p));
+                // A plug-in that is not here now could not make its sounds again: all of them stay.
+                if (ChainEndpoints.Read(p).Lanes.Values.Any(c => c.Missing.Any())) return new(backups, 0, bytes);
                 var now = DateTime.UtcNow;
                 var (sounds, size) = RenderCache.RemoveUnused(Path.Combine(WorkFolder(p), SampleBouncer.Folder), SoundsOf(p), now);
                 return new(backups, sounds, bytes + size);
             }
-            // A sound that cannot be named: all of them stay.
+            // A file that cannot be read, or a sound that cannot be named: all of them stay.
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return new(backups, 0, bytes); }
         }
     }

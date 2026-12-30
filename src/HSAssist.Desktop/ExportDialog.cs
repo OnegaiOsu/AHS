@@ -71,7 +71,7 @@ public sealed partial class ExportDialog : Window
         {
             if (e.Key == Avalonia.Input.Key.Enter && e.Source is Button { Tag: ChangesMapset }) e.Handled = true;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-        Closed += (_, _) => { _readings++; _measures++; _studio.SlowChanged -= Slow; };       // one that is still going on stops
+        Closed += (_, _) => { _closed = true; _readings++; _measures++; _studio.SlowChanged -= Slow; };       // one that is still going on stops
         _kept = _studio.DryRuns.GetValueOrDefault(P.OutDir);
         if (_kept?.Current(_studio, P) == true) (_result, _plan, _summary) = (Result.Ready, _kept.Plan, _kept.Summary);
         Build();
@@ -102,9 +102,12 @@ public sealed partial class ExportDialog : Window
         Build();
     }
 
+    /// <summary>What still runs beside the window has nothing to show in it any more, and the project may be closed too.</summary>
+    private bool _closed;
+
     private void Build()
     {
-        var p = P;
+        if (_closed || _studio.Project is not { } p) return;
         var s = Settings;
         string? mapset = s.MapsetFolder ?? OsuEndpoints.SuggestedMapsetOf(p);
         _root.Children.Clear();
@@ -406,7 +409,7 @@ public sealed partial class ExportDialog : Window
     private async void CleanUp(ProjectSession p, string mapset)
     {
         var cleaned = await Task.Run(() => OsuEndpoints.CleanUp(p, mapset));
-        if (_result != Result.Written || cleaned is { Backups: 0, Sounds: 0 }) return;
+        if (_closed || _result != Result.Written || cleaned is { Backups: 0, Sounds: 0 }) return;
         _cleaned = cleaned;
         Build();
     }
