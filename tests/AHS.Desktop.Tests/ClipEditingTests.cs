@@ -213,6 +213,46 @@ public sealed class ClipEditingTests
         OneStep(d, [clip, other], (4, 2));
     });
 
+    // ---- Undo ----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Edits one after the other, each undone by itself, the last first. The history does not look at the files on its own meanwhile: it
+    /// would close a step after a moment, and hide an edit that does not begin one.
+    /// </summary>
+    private static void OneByOne(Desk d, params Action[] edits)
+    {
+        d.Studio.History.Stop();
+        var states = new List<(double, double)[]> { Places(Clips(d)) };
+        foreach (var edit in edits)
+        {
+            edit();
+            Assert.NotEqual(states[^1], Places(Clips(d)));
+            states.Add(Places(Clips(d)));
+        }
+        for (int i = states.Count - 2; i >= 0; i--) { d.Press(Key.Z, Ctrl); Assert.Equal(states[i], Places(Clips(d))); }
+        Assert.False(d.Studio.History.CanUndo);
+    }
+
+    [Fact]
+    public void Clips_dragged_and_made_one_after_the_other_are_undone_one_by_one() => Ui.Run(() =>
+    {
+        using var d = Open(Clip("c1", 2, 2));
+        OneByOne(d,
+            () => Drag(d, () => At(d, 3), () => At(d, 6)),                                   // moved to 5
+            () => Drag(d, () => At(d, 7) - new Vector(2, 0), () => At(d, 6)),                // shorter
+            () => { Desk.Apart(); var at = At(d, 9); d.Click(at); d.Click(at); });          // a new one
+    });
+
+    [Fact]
+    public void Keys_on_a_clip_one_after_the_other_are_undone_one_by_one() => Ui.Run(() =>
+    {
+        using var d = Open(Clip("c1", 2, 4));
+        d.StartAt(3);
+        Click(d, 5);
+        d.Studio.History.Reset();
+        OneByOne(d, () => d.Press(Key.E, Ctrl), () => d.Press(Key.Delete));
+    });
+
     // ---- Projects saved with two clips of the same id ------------------------------------------------
 
     [Fact]

@@ -287,6 +287,7 @@ public sealed class PianoRollTests
     public void Edits_of_every_kind_are_undone_and_redone_one_by_one() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
+        d.Studio.History.Stop();        // on its own it closes a step after a moment, and would hide an edit that does not begin one
         var states = new List<List<MidiNote>> { Notes(d) };
         void Edit(Action edit) { edit(); states.Add(Notes(d)); }
         Edit(() => Drag(d, () => At(d, 1.25, 60), () => At(d, 0.75, 61)));                                          // moved to 0.5
