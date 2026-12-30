@@ -314,19 +314,15 @@ public sealed class HostCrashTests : IDisposable
     public async Task Records_of_hosts_whose_app_is_gone_are_cleared_away()
     {
         Directory.CreateDirectory(Records);
-        // No process has this number: they are multiples of four.
-        string left = Path.Combine(Records, $"ahs-plugins-4001-x{HostRecord.Extension}"), old = Path.Combine(Records, $"hsassist-plugins-4001-x{HostRecord.Extension}"), other = Path.Combine(Records, "notes.txt");
+        // No process has a number that high. (4001 can be one: where a process 4000 runs, it is found by 4001 to 4003 too.)
+        const int gone = 2_000_000_001;
+        Assert.Throws<ArgumentException>(() => System.Diagnostics.Process.GetProcessById(gone));
+        string left = Path.Combine(Records, $"ahs-plugins-{gone}-x{HostRecord.Extension}"), old = Path.Combine(Records, $"hsassist-plugins-{gone}-x{HostRecord.Extension}"), other = Path.Combine(Records, "notes.txt");
         File.WriteAllText(left, "");
         File.WriteAllText(old, "");        // of 0.2.3
         File.WriteAllText(other, "");
         using var host = new PluginHostClient(StandIn, Records);
         await host.CallAsync(Ops.LiveState, null, TimeSpan.FromSeconds(10));
-        if (Environment.GetEnvironmentVariable("AHS_MEASURED") is { Length: > 0 } file)
-        {
-            string who = "nobody";
-            try { using var it = System.Diagnostics.Process.GetProcessById(4001); who = $"{it.ProcessName}, id 4000 is there: {System.Diagnostics.Process.GetProcesses().Any(x => x.Id == 4000)}"; } catch (ArgumentException) { }
-            File.AppendAllText(file + ".records.txt", $"left there {File.Exists(left)}, old there {File.Exists(old)}, 4001 is {who}\n");
-        }
         Assert.False(File.Exists(left));
         Assert.False(File.Exists(old));
         Assert.True(File.Exists(other));

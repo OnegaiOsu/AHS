@@ -133,24 +133,7 @@ public sealed class RenderAheadTests : IDisposable
     }
 
     /// <summary>The processes that rendered here and still run.</summary>
-    private List<int> Hosts()
-    {
-        var left = Hosts2();
-        if (left.Count > 0 && Environment.GetEnvironmentVariable("AHS_MEASURED") is { Length: > 0 } file)
-        {
-            var clock = Stopwatch.StartNew();
-            var say = new List<string> { $"now {DateTime.Now:HH:mm:ss.fff}, renders.log written {File.GetLastWriteTime(Path.Combine(_root, "renders.log")):HH:mm:ss.fff}, its processes {string.Join(' ', Renders().Select(r => r.Process).Distinct())}" };
-            foreach (int id in left)
-                try { using var process = Process.GetProcessById(id); say.Add($"  {id} {process.ProcessName} started {process.StartTime:HH:mm:ss.fff}"); }
-                catch (Exception e) { say.Add($"  {id} {e.GetType().Name}"); }
-            while (Hosts2().Count > 0 && clock.ElapsedMilliseconds < 10_000) Thread.Sleep(5);
-            say.Add($"  gone after {clock.ElapsedMilliseconds} ms");
-            lock (typeof(Process)) File.AppendAllLines(file + ".hosts.txt", say);
-        }
-        return left;
-    }
-
-    private List<int> Hosts2() => [.. Renders().Select(r => r.Process).Distinct().Where(id =>
+    private List<int> Hosts() => [.. Renders().Select(r => r.Process).Distinct().Where(id =>
     {
         try { using var process = Process.GetProcessById(id); return !process.HasExited && process.ProcessName.Contains("StandIn"); }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException) { return false; }
@@ -289,6 +272,8 @@ public sealed class RenderAheadTests : IDisposable
         _plugins.Limits.Most = 1;
         var one = Open("one", Notes, 60, "large", "synth");
         var before = Outcome(one, DryRun(one));
+        // The app's own host: it stays, and may render a note of the next export too.
+        int own = Assert.Single(Renders().Select(r => r.Process).Distinct());
         Forget();
         _plugins.Limits.Most = 4;
         // The export waits for its first track, whose notes have no room beside the other's: those get done ahead of it.
@@ -299,7 +284,7 @@ public sealed class RenderAheadTests : IDisposable
         Assert.True(SpinWait.SpinUntil(() => Renders().Count(r => !r.Begin) >= 6, TimeSpan.FromSeconds(20)));
         cancel.Cancel();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => export);
-        Assert.Empty(Hosts());
+        Assert.Empty(Hosts().Except([own]));
         var waiting = Directory.GetFiles(Ahead(p), "*.wav");
         Assert.NotEmpty(waiting);
         NothingIsHalfDoneIn(p);
