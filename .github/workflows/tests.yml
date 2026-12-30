@@ -1,0 +1,74 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - '[0-9]+.[0-9]+.[0-9]+*'     # a version's branch: 0.2.4-alpha
+      - 'batch-*'
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  tests:
+    name: ${{ matrix.name }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false              # each says what it found
+      matrix:
+        include:
+          - { name: Main tests, project: AHS.Tests }
+          - { name: Plug-in host tests, project: AHS.PluginHost.Tests }
+          - { name: Window tests, project: AHS.Desktop.Tests }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1             # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73         # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build AHS.sln -c Release
+
+      # A test that is still running after 8 minutes is ended with its run, and named below.
+      - name: Test
+        run: >
+          dotnet test tests/${{ matrix.project }} -c Release --no-build
+          --logger "console;verbosity=normal" --logger trx --results-directory results
+          --blame-hang --blame-hang-timeout 8m --blame-hang-dump-type none
+
+      - name: What failed
+        if: always()
+        shell: pwsh
+        run: |
+          $say = @()
+          foreach ($file in Get-ChildItem results -Recurse -Filter *.trx -ErrorAction SilentlyContinue) {
+            $run = ([xml](Get-Content $file.FullName -Raw)).TestRun
+            $n = $run.ResultSummary.Counters
+            $say += "**${{ matrix.name }}**: $($n.passed) of $($n.total) passed, $($n.failed) failed"
+            foreach ($test in @($run.Results.UnitTestResult) | Where-Object outcome -eq 'Failed') {
+              $say += "- failed: ``$($test.testName)``"
+              $say += '  ```', "  $($test.Output.ErrorInfo.Message -replace '\r?\n', "`n  ")", '  ```'
+            }
+          }
+          foreach ($file in Get-ChildItem results -Recurse -Filter Sequence_*.xml -ErrorAction SilentlyContinue) {
+            foreach ($test in ([xml](Get-Content $file.FullName -Raw)).SelectNodes('//Test[@Completed="False"]')) { $say += "- never ended: ``$($test.Name)``" }
+          }
+          if (!$say) { $say = @('**${{ matrix.name }}**: no results, the build or the run itself failed') }
+          $say
+          $say | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9      # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.project }}
+          path: results
+          retention-days: 14
