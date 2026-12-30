@@ -113,10 +113,23 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     public static ChainFile FromNamed(ReadOnlySpan<byte> text) => new(new Dictionary<string, LaneChain>(JsonSerializer.Deserialize<ChainFile>(text, Named)!.Lanes, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>In the instant a file is replaced Windows says it is not there: one that seems to be missing is looked for again once no save is under way.</summary>
-    private static bool Exists(string path)
+    public static bool Exists(string path)
     {
         if (File.Exists(path)) return true;
-        lock (SaveTurn) return File.Exists(path);
+        // Never saved by this program, so not being replaced either.
+        if (!Turns.TryGetValue(Path.GetFullPath(path), out var turn)) return false;
+        lock (turn) return File.Exists(path);
+    }
+
+    /// <summary>What the file holds, also when it is being replaced this very moment. Null: there is no such file. One that others hold throws at once.</summary>
+    public static byte[]? ReadIfThere(string path)
+    {
+        for (int attempt = 0; Exists(path); attempt++)
+        {
+            try { return File.ReadAllBytes(path); }
+            catch (FileNotFoundException) when (attempt < 40) { /* it went just now: there again, or deleted */ }
+        }
+        return null;
     }
 
     /// <summary>Without the mark some editors put before UTF-8.</summary>
@@ -133,7 +146,9 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
         }
     }
 
-    private static readonly object SaveTurn = new();
+    // Each file has its own turn: a save may wait seconds for its file, and nobody who looks for another project's waits with it.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Turns = new(StringComparer.OrdinalIgnoreCase);
+    private static object TurnOf(string path) => Turns.GetOrAdd(Path.GetFullPath(path), static _ => new object());
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> Written = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>How many times this program has written the file: a change is noticed even when its time and size did not move.</summary>
     public static long Saves(string path) => Written.GetValueOrDefault(Path.GetFullPath(path));
@@ -158,7 +173,7 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     /// <param name="write">Writes it to the path it is given. Null: there is none any more.</param>
     public static void Save(string path, Action<string>? write)
     {
-        if (write is null) lock (SaveTurn) File.Delete(path);
+        if (write is null) lock (TurnOf(path)) File.Delete(path);
         else Put(path, write);
         Written.AddOrUpdate(Path.GetFullPath(path), 1, (_, n) => n + 1);
     }
@@ -176,7 +191,7 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
         {
             write(temp);
             // Windows does not replace a file while it is open, not even for reading: many short looks for a free moment.
-            lock (SaveTurn)
+            lock (TurnOf(path))
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 while (true)

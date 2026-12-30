@@ -60,7 +60,7 @@ internal static class ChainSaves
             if (file.Waiting is not null) return new(0, -2, count);
             left = file.Left;
         }
-        var stamp = FileStamp.Of(path, count);
+        var stamp = FileStamp.Of(path, count, ChainFile.Exists);
         return left == (stamp.Ticks, stamp.Length) ? new(0, -2, count) : stamp;
     }
 

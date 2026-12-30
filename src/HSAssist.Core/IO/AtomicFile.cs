@@ -39,8 +39,9 @@ public static class AtomicFile
     /// </summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(5);
 
-    // Saves of one file go one after another: two at once refuse each other on Windows. Paths share these locks by their hash.
-    private static readonly object[] Turns = [.. Enumerable.Range(0, 64).Select(_ => new object())];
+    // Saves of one file go one after another: two at once refuse each other on Windows. Each file has its own turn: a save may wait
+    // seconds for its file, and whoever looks for another one does not wait with it.
+    private static readonly ConcurrentDictionary<string, object> Turns = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Moves a finished file over another; whoever holds the old one for a moment (a reader, a virus scanner) is waited for.</summary>
     public static void Replace(string from, string to) => Replace(from, to, static (a, b) => File.Move(a, b, overwrite: true));
@@ -48,7 +49,7 @@ public static class AtomicFile
     internal static void Replace(string from, string to, Action<string, string> move)
     {
         string full = Path.GetFullPath(to);
-        lock (TurnOf(full))
+        lock (Turns.GetOrAdd(full, static _ => new object()))
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (true)
@@ -62,8 +63,6 @@ public static class AtomicFile
         }
     }
 
-    private static object TurnOf(string full) => Turns[(StringComparer.OrdinalIgnoreCase.GetHashCode(full) & int.MaxValue) % Turns.Length];
-
     /// <summary>
     /// Whether the file is there. In the instant one is replaced Windows says it is not: whoever takes that for "nothing saved yet"
     /// goes on with nothing. So a file that seems to be missing is looked for again once no save of it is under way.
@@ -72,7 +71,9 @@ public static class AtomicFile
     {
         if (File.Exists(path)) return true;
         string full = Path.GetFullPath(path);
-        lock (TurnOf(full)) return File.Exists(full);
+        // Never saved by this program, so not being replaced either.
+        if (!Turns.TryGetValue(full, out var turn)) return false;
+        lock (turn) return File.Exists(full);
     }
 
     /// <summary>Marked read-only: waiting does not help.</summary>
@@ -80,6 +81,23 @@ public static class AtomicFile
     {
         try { return File.Exists(path) && (File.GetAttributes(path) & FileAttributes.ReadOnly) != 0; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// <summary>What a file holds, also when it is being replaced this very moment. Null: there is no such file. One that others hold throws at once.</summary>
+    public static byte[]? ReadIfThere(string path)
+    {
+        for (int attempt = 0; Exists(path); attempt++)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                byte[] all = new byte[stream.Length];
+                stream.ReadExactly(all);
+                return all;
+            }
+            catch (FileNotFoundException) when (attempt < 40) { /* it went just now: there again, or deleted */ }
+        }
+        return null;
     }
 
     /// <summary>A file's text, waited for when it is being replaced this very moment. A missing file throws, as with <see cref="File.ReadAllText(string)"/>.</summary>
@@ -148,7 +166,14 @@ public sealed class FileCache<T>(Func<string, T> read, int keep = 4, Func<string
 /// <summary>A file's time, its size and how many times this program wrote it: another one once it changed.</summary>
 public readonly record struct FileStamp(long Ticks, long Length, long Writes)
 {
-    /// <summary>No such file: the length is -1.</summary>
-    public static FileStamp Of(string path, long writes) =>
-        new FileInfo(path) is { Exists: true } info ? new(info.LastWriteTimeUtc.Ticks, info.Length, writes) : new(0, -1, writes);
+    /// <summary>No such file: the length is -1. One that is being replaced this very moment is there.</summary>
+    /// <param name="exists">Whether a file that seems to be missing is there, where another than <see cref="AtomicFile"/> saves it.</param>
+    public static FileStamp Of(string path, long writes, Func<string, bool>? exists = null)
+    {
+        do
+        {
+            if (new FileInfo(path) is { Exists: true } info) return new(info.LastWriteTimeUtc.Ticks, info.Length, writes);
+        } while ((exists ?? AtomicFile.Exists)(path));
+        return new(0, -1, writes);
+    }
 }
