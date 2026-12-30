@@ -365,10 +365,24 @@ public sealed class PluginSettingsTests
                 Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                 moves++;
                 try { if (plain) Directory.Move(desk.Folder, desk.Folder + " moved"); else desk.MoveFolder(desk.Folder + " moved"); }
-                catch (IOException) { refused++; continue; }
+                catch (IOException) { var who = Holders.In(desk.Folder); refused++; Log($"refused {clock.ElapsedMilliseconds - (until - 400)} ms after the turn: {string.Join(", ", who)}"); continue; }
                 Directory.Move(desk.Folder + " moved", desk.Folder);
                 Thread.Sleep(2);
             }
+            // The same files, that nobody but this has to do with.
+            string alone = desk.Folder + " alone";
+            Directory.CreateDirectory(alone);
+            foreach (string f in Directory.GetFiles(desk.Folder)) try { File.Copy(f, Path.Combine(alone, Path.GetFileName(f))); } catch (IOException) { }
+            int others = 0, othersRefused = 0;
+            until = clock.ElapsedMilliseconds + 400;
+            while (clock.ElapsedMilliseconds < until)
+            {
+                others++;
+                try { Directory.Move(alone, alone + " moved"); } catch (IOException) { var who = Holders.In(alone); othersRefused++; Log($"copy refused: {string.Join(", ", who)}"); continue; }
+                Directory.Move(alone + " moved", alone);
+                Thread.Sleep(2);
+            }
+            Log($"copy: {others} moves, {othersRefused} refused");
             Log($"{(plain ? "plain" : "while no stand-in writes")}: {moves} moves, {refused} refused");
         }
         finally { if (Environment.GetEnvironmentVariable("AHS_MEASURED") is { Length: > 0 } file) File.AppendAllLines(file + ".folder.txt", log); }
@@ -453,4 +467,31 @@ public sealed class PluginSettingsTests
         Ui.Until(() => desk.Said.Contains("Pro-Q 3 (Snare) gives no settings. The last saved ones stay."), "the message");
         Assert.Equal(S1, desk.Saved("snare"));
     });
+}
+
+/// <summary>For measuring only: which processes have something open in a folder.</summary>
+internal static class Holders
+{
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern nint CreateFileW(string name, uint access, uint share, nint security, uint how, uint flags, nint template);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
+    [System.Runtime.InteropServices.DllImport("ntdll.dll")] private static extern int NtQueryInformationFile(nint file, nint[] status, nint[] information, int length, int what);
+
+    public static List<string> In(string folder)
+    {
+        var found = new List<string>();
+        foreach (string path in Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Prepend(folder))
+        {
+            nint file = CreateFileW(path, 0x80, 7, 0, 3, 0x02000000, 0);
+            if (file == -1) continue;
+            var ids = new nint[64];
+            int status = NtQueryInformationFile(file, new nint[2], ids, ids.Length * nint.Size, 47);      // the processes that use it
+            CloseHandle(file);
+            int count = (int)ids[0];
+            for (int i = 1; status == 0 && i <= count && i < ids.Length; i++)
+                if (ids[i] != Environment.ProcessId || count > 1)
+                    try { using var p = System.Diagnostics.Process.GetProcessById((int)ids[i]); found.Add($"{Path.GetFileName(path)} by {p.ProcessName}"); } catch (ArgumentException) { found.Add($"{Path.GetFileName(path)} by one that ended"); }
+        }
+        return found;
+    }
 }

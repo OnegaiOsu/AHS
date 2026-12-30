@@ -321,6 +321,12 @@ public sealed class HostCrashTests : IDisposable
         File.WriteAllText(other, "");
         using var host = new PluginHostClient(StandIn, Records);
         await host.CallAsync(Ops.LiveState, null, TimeSpan.FromSeconds(10));
+        if (Environment.GetEnvironmentVariable("AHS_MEASURED") is { Length: > 0 } file)
+        {
+            string who = "nobody";
+            try { using var it = System.Diagnostics.Process.GetProcessById(4001); who = $"{it.ProcessName}, id 4000 is there: {System.Diagnostics.Process.GetProcesses().Any(x => x.Id == 4000)}"; } catch (ArgumentException) { }
+            File.AppendAllText(file + ".records.txt", $"left there {File.Exists(left)}, old there {File.Exists(old)}, 4001 is {who}\n");
+        }
         Assert.False(File.Exists(left));
         Assert.False(File.Exists(old));
         Assert.True(File.Exists(other));
