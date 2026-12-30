@@ -13,6 +13,8 @@ public static class OggWriter
     public static void Write(string path, AudioBuffer audio, double quality = 0.4)
     {
         if (audio.ChannelCount > 2) audio = audio.ToStereo();
+        // Vorbis ends at 200 kHz.
+        if (audio.SampleRate > 192000) audio = Resampler.Resample(audio, 96000);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         // A temporary name first, so a failed encode never leaves half a file behind.
         string temporary = path + ".part.ogg";
