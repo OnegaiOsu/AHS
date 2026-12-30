@@ -130,6 +130,55 @@ public sealed class BuiltInEffectsTests
         Assert.Equal("4k", Box(d, "Cutoff (Hz)").Face.Text);
     });
 
+    // For measuring only, until the cause is known.
+    public static IEnumerable<object[]> Tries() => Enumerable.Range(1, int.TryParse(Environment.GetEnvironmentVariable("AHS_TRIES"), out int n) ? n : 1).Select(i => new object[] { i });
+
+    [Theory, MemberData(nameof(Tries))]
+    public void Measured_double_click(int number) => Ui.Run(() =>
+    {
+        var log = new List<string>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        void Log(string text) => log.Add($"{number,3} {clock.ElapsedMilliseconds,6} ms  {text}");
+        string outcome = "failed";
+        try
+        {
+            using var d = new Desk();
+            Cards(d, Effect("d1", "native:filter", 0, 200, 10));
+            Dictionary<Visual, string> last = [];
+            double y = double.NaN;
+            Dictionary<Visual, string> All() => d.Window.GetVisualDescendants().ToDictionary(v => v, v => $"{v.IsEffectivelyVisible} {v.Bounds} {(v as TextBlock)?.Text}");
+            void Look()
+            {
+                if (d.Seen<DragBox>().FirstOrDefault(b => ToolTip.GetTip(b) as string == "Cutoff (Hz)") is not { } box) return;
+                double now = Middle(d, box).Y;
+                var all = All();
+                if (now != y)
+                {
+                    Log($"the box is at y {now} (was {y})");
+                    if (!double.IsNaN(y))
+                        foreach (var (v, text) in all.Where(x => !last.TryGetValue(x.Key, out string? was) || was != x.Value).Take(60))
+                            Log($"    {v.GetType().Name} in {v.GetVisualParent()?.GetType().Name}: {(last.TryGetValue(v, out string? was) ? was : "new")} -> {text}");
+                }
+                (y, last) = (now, all);
+            }
+            d.Window.LayoutUpdated += (_, _) => Look();
+            d.Window.AddHandler(InputElement.PointerPressedEvent, (_, e) => Log($"press {e.ClickCount} at {e.GetPosition(d.Window)}, stamp {e.Timestamp}"), Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
+            Look();
+            DragUp(d, Box(d, "Cutoff (Hz)"), 40);
+            DragUp(d, Box(d, "Cutoff (Hz)"), 40);
+            Log("both drags done");
+            var box = Box(d, "Cutoff (Hz)");
+            Change(d, () => DoubleClick(d, box, msBetween: 600));
+            Assert.Equal(4000, Saved(d)[PassFilter.Cutoff]);
+            outcome = "passed";
+        }
+        finally
+        {
+            Log(outcome);
+            if (Environment.GetEnvironmentVariable("AHS_MEASURED") is { Length: > 0 } file) File.AppendAllLines(file, log);
+        }
+    });
+
     [Fact]
     public void A_click_on_a_choice_takes_it() => Ui.Run(() =>
     {
