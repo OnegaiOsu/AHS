@@ -67,10 +67,23 @@ public sealed class OtherWavTests : IDisposable
         Assert.InRange(AudioFile.Read(At("cut.wav")).Length, read.Length / 2, read.Length - 1);
     }
 
+    /// <summary>The sound of old mobile phones, which a few mapsets have hitsounds in.</summary>
+    [Fact]
+    public void A_gsm_one_is_read()
+    {
+        var sound = new AudioBuffer(44100, [[.. Enumerable.Range(0, 22050).Select(i => (float)(0.5 * Math.Sin(i * 0.03) * Math.Exp(-i / 8000.0)))]]);
+        string file = WriteWav(At("gsm.wav"), Short | Gsm, sound);
+        Assert.True(SampleFiles.Readable(file));
+        Assert.Equal((SoundKind.OtherWav, 44100, 1), (SoundHeader.Of(file)!.Kind, SoundHeader.Of(file)!.Rate, SoundHeader.Of(file)!.Channels));
+        var read = AudioFile.Read(file);
+        Assert.InRange(read.Length, sound.Length, sound.Length + 640);
+        for (int i = 0; i < sound.Length; i++) Assert.Equal(sound.Channels[0][i], read.Channels[0][i], 0.1f);
+    }
+
     [Fact]
     public void One_that_is_compressed_in_a_way_nothing_here_knows_says_so()
     {
-        string file = WriteWav(At("phone.wav"), Short | Gsm, Hit(1));
+        string file = WriteWav(At("phone.wav"), Short | G721, Hit(1));
         Assert.False(SampleFiles.Readable(file));
         string said = Assert.Throws<InvalidDataException>(() => AudioFile.Read(file)).Message;
         Assert.Contains("phone.wav can't be read", said);
@@ -127,9 +140,10 @@ public sealed class OtherWavTests : IDisposable
     [InlineData(Short | ImaAdpcm)]
     [InlineData(Short | MsAdpcm)]
     [InlineData(Short | Bits16)]
+    [InlineData(Short | Gsm)]
     public void A_damaged_one_is_read_as_far_as_it_goes_or_refused(int format)
     {
-        byte[] whole = File.ReadAllBytes(WriteWav(At("whole.wav"), format, Hit(2, 0.05)));
+        byte[] whole = File.ReadAllBytes(WriteWav(At("whole.wav"), format, Hit(format == (Short | Gsm) ? 1 : 2, 0.05)));
         int data = whole.AsSpan().IndexOf("data"u8);
         var random = new Random(24);
         for (int round = 0; round < 400; round++)
@@ -148,7 +162,13 @@ public sealed class OtherWavTests : IDisposable
             try
             {
                 var read = AudioFile.Read(At("damaged.wav"));
-                Assert.True((long)read.Length * read.ChannelCount <= damaged.Length * 2L, $"round {round}: {read.ChannelCount} times {read.Length} samples from {damaged.Length} bytes");
+                Assert.True((long)read.Length * read.ChannelCount <= damaged.Length * (format == (Short | Gsm) ? 5L : 2L), $"round {round}: {read.ChannelCount} times {read.Length} samples from {damaged.Length} bytes");
+            }
+            catch (InvalidDataException) when (format == (Short | Gsm))
+            {
+                // Windows' decoder lets go of a file it gave up on when what is left of it is cleaned up.
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
             }
             catch (InvalidDataException) { }
             Assert.True(GC.GetAllocatedBytesForCurrentThread() - before < 150_000_000, $"round {round}: {GC.GetAllocatedBytesForCurrentThread() - before} bytes");
@@ -168,7 +188,7 @@ public sealed class OtherWavTests : IDisposable
     }
 
     /// <summary>What <see cref="WriteWav"/> can make, by libsndfile's numbers: the short form of a WAV, the long one, and what is in it.</summary>
-    private const int Short = 0x010000, Long = 0x130000, Bits8 = 5, Bits16 = 2, Bits24 = 3, Bits32 = 4, Float32 = 6, Float64 = 7, InMuLaw = 0x10, InALaw = 0x11, ImaAdpcm = 0x12, MsAdpcm = 0x13, Gsm = 0x20;
+    private const int Short = 0x010000, Long = 0x130000, Bits8 = 5, Bits16 = 2, Bits24 = 3, Bits32 = 4, Float32 = 6, Float64 = 7, InMuLaw = 0x10, InALaw = 0x11, ImaAdpcm = 0x12, MsAdpcm = 0x13, Gsm = 0x20, G721 = 0x30;
 
     /// <summary>A WAV as another program writes it.</summary>
     private static string WriteWav(string path, int format, AudioBuffer sound)

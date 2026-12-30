@@ -10,7 +10,7 @@ namespace HSAssist.Core.Audio;
 /// </summary>
 internal static class WavReader
 {
-    private const int Pcm = 1, MsAdpcm = 2, Float = 3, ALaw = 6, MuLaw = 7, ImaAdpcm = 0x11, Mp3 = 0x55, LongForm = 0xFFFE;
+    private const int Pcm = 1, MsAdpcm = 2, Float = 3, ALaw = 6, MuLaw = 7, ImaAdpcm = 0x11, Gsm = 0x31, Mp3 = 0x55, LongForm = 0xFFFE;
     /// <summary>More in one file is a mistake: over an hour in stereo at 96 kHz.</summary>
     public const long MostSamples = 3600L * 96000 * 2;
     public const int MostChannels = 1024;
@@ -25,8 +25,8 @@ internal static class WavReader
     {
         public bool Plain => !Long && Tag is Pcm or Float;
         public bool IsMp3 => !Long && Tag == Mp3;
-        /// <summary>One of those this class reads.</summary>
-        public bool Known => Tag is Pcm or MsAdpcm or Float or ALaw or MuLaw or ImaAdpcm;
+        /// <summary>One of those this class reads, or that of old mobile phones, which Windows does.</summary>
+        public bool Known => Tag is Pcm or MsAdpcm or Float or ALaw or MuLaw or ImaAdpcm or Gsm;
     }
 
     /// <summary>A WAV whose samples are of a kind AHS has no reader for. The message is for the user.</summary>
@@ -89,11 +89,13 @@ internal static class WavReader
         return stream.ReadAtLeast(head, 12, false) == 12 && (head.StartsWith("RIFF"u8) || head.StartsWith("RF64"u8)) && head[8..].SequenceEqual("WAVE"u8) ? FormatOf(stream) : null;
     }
 
-    public static AudioBuffer Read(string path)
+    /// <summary>Null: it is one for Windows to read (GSM).</summary>
+    public static AudioBuffer? Read(string path)
     {
         using var stream = File.OpenRead(path);
         if (Open(stream) is not { } format) throw new InvalidDataException("No WAV.");
         if (!format.Known) throw new UnknownKindException(format.Tag);
+        if (format.Tag == Gsm) return null;
         if (format.Channels > MostChannels) throw new InvalidDataException($"{format.Channels} channels.");
         return format.Tag is MsAdpcm or ImaAdpcm ? Blocks(stream, format) : Samples(stream, format);
     }
@@ -116,7 +118,7 @@ internal static class WavReader
             (Float, 4) => (b, at) => BitConverter.ToSingle(b, at),
             (Float, 8) => (b, at) => (float)BitConverter.ToDouble(b, at),
             (ALaw, 1) => (b, at) => ALawDecoder.ALawToLinearSample(b[at]) / 32768f,
-            (MuLaw, 1) => (b, at) => MuLawDecoder.MuLawToLinearSample(b[at]) / 32768f,
+            (MuLaw, 1) => (b, at) => b[at] == 0x7F ? 0 : MuLawDecoder.MuLawToLinearSample(b[at]) / 32768f,       // (its table has -1 for this one, which is silence)
             _ => throw new InvalidDataException($"{format.Bits} bits for a sample."),
         };
         var sound = Silence(format, format.Bytes / frame);

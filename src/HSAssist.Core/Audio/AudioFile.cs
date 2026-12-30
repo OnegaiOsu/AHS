@@ -9,7 +9,7 @@ public static class AudioFile
     /// <summary>
     /// Decodes a whole file at its native sample rate, by what is in it: sounds are often called .wav and are something else.
     /// MP3 goes through NLayer with gapless trimming, OGG Vorbis through NVorbis, a plain WAV is read
-    /// directly, any other WAV by <see cref="WavReader"/>, and anything else (FLAC, M4A) by Windows Media Foundation.
+    /// directly, any other WAV by <see cref="WavReader"/>, and anything else (FLAC, M4A, a WAV with GSM in it) by Windows Media Foundation.
     /// A rendered sound of a project may be packed (<see cref="PackedSound"/>).
     /// </summary>
     /// <exception cref="InvalidDataException">There is no sound in it that can be read (<see cref="Unreadable"/>).</exception>
@@ -46,7 +46,7 @@ public static class AudioFile
             SoundKind.Mp3 => ReadMp3(path),
             SoundKind.Ogg => ReadVorbis(path, header?.At ?? 0),
             SoundKind.Wav => ReadPlainWav(path),
-            SoundKind.OtherWav => WavReader.Read(path),
+            SoundKind.OtherWav => WavReader.Read(path) ?? ReadWithWindows(path, new FileInfo(path).Length * 5),
             SoundKind.Flac => ReadFlac(path, header?.At ?? 0),
             _ => ReadWithWindows(path),
         };
@@ -59,8 +59,8 @@ public static class AudioFile
         return ReadWithNAudio(new WaveFileReader(file), file.Length);
     }
 
-    private static AudioBuffer ReadWithWindows(string path) =>
-        ReadWithNAudio(new MediaFoundationReader(path, new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true }));
+    private static AudioBuffer ReadWithWindows(string path, long most = long.MaxValue) =>
+        ReadWithNAudio(new MediaFoundationReader(path, new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true }), most);
 
     /// <summary>Windows does not take one with a tag in front, and not every edition of it has a decoder.</summary>
     private static AudioBuffer ReadFlac(string path, long at)
