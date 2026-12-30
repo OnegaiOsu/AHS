@@ -1,0 +1,59 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The native AHS app (Avalonia): the window and editor, calling the project and engine code
+       directly. Live audio runs in the plug-in host process, as before. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>AHS</AssemblyName>
+    <RootNamespace>AHS.Desktop</RootNamespace>
+    <!-- The release: Setup is named after it and the updater compares it with the tags on GitHub (v0.2.3-alpha). -->
+    <Version>0.2.3-alpha</Version>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The app holds a few large arrays (the song, a stem while a feature reads it): without this the
+         .NET heap kept about a gigabyte committed beyond what it used after opening a project. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The project, engine and export code. Until the web UI is gone it still lives in the server
+         project, whose HTTP routes the app does not use. -->
+    <ProjectReference Include="..\AHS.Server\AHS.Server.csproj" />
+    <ProjectReference Include="..\AHS.PluginHost\AHS.PluginHost.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+  <!-- The plug-in host goes in pluginhost\ next to the app (its own NAudio version and the plug-ins stay out of this process). -->
+  <Target Name="CopyPluginHost" AfterTargets="Build">
+    <ItemGroup>
+      <PluginHostFiles Include="..\AHS.PluginHost\bin\$(Configuration)\net10.0-windows\win-x64\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PluginHostFiles)" DestinationFiles="@(PluginHostFiles->'$(OutDir)pluginhost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <!-- The downloadable packs (kit-split models, GPU libraries): ids, files, checksums and mirrors. -->
+    <Content Include="packs.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- Only for testing the updater: a build that reads its releases from another address (never set by installer\build.ps1). -->
+  <ItemGroup Condition="'$(UpdateTestFeed)' != ''">
+    <AssemblyMetadata Include="UpdateTestFeed" Value="$(UpdateTestFeed)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AHS.Tests" />
+    <InternalsVisibleTo Include="AHS.Desktop.Tests" />
+    <InternalsVisibleTo Include="AHS.AppCheck" />
+  </ItemGroup>
+
+</Project>

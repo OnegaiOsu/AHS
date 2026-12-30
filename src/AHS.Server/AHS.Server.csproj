@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\AHS.Core\AHS.Core.csproj" />
+    <ProjectReference Include="..\AHS.Osu\AHS.Osu.csproj" />
+    <ProjectReference Include="..\AHS.Plugins\AHS.Plugins.csproj" />
+    <!-- Built first, not referenced: its output is copied into pluginhost\ below (its own NAudio
+         version and the plug-ins stay out of the server's process). -->
+    <ProjectReference Include="..\AHS.PluginHost\AHS.PluginHost.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" />
+  </ItemGroup>
+
+  <Target Name="CopyPluginHost" AfterTargets="Build">
+    <ItemGroup>
+      <PluginHostFiles Include="..\AHS.PluginHost\bin\$(Configuration)\net10.0-windows\win-x64\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PluginHostFiles)" DestinationFiles="@(PluginHostFiles->'$(OutDir)pluginhost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AHS.Tests" />
+    <InternalsVisibleTo Include="AHS.Desktop.Tests" />
+    <InternalsVisibleTo Include="AHS.AppCheck" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

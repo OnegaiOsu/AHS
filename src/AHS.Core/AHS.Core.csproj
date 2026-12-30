@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Melanchall.DryWetMidi" Version="8.0.3" />
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Gpu.Windows" Version="1.32.0" />
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="NLayer" Version="3.0.1" />
+    <PackageReference Include="NVorbis" Version="0.10.5" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AHS.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- libsndfile 1.2.2 (LGPL-2.1, with libvorbis) for writing Ogg Vorbis; third_party/libsndfile/COPYING. -->
+    <None Include="..\..\third_party\libsndfile\libsndfile_x64.dll" Link="libsndfile_x64.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

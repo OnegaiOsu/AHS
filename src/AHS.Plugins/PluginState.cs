@@ -1,0 +1,216 @@
+using System.Buffers.Binary;
+
+namespace AHS.Plugins;
+
+/// <summary>
+/// Whether two saved states of a plug-in are the same settings. Serum 2 writes some numbers back with another last digit each
+/// time it saves (3.257135283448707, then ...706), and where its chorus's LFO happens to stand: with a window only opened, its
+/// state was a new one, and an export rendered all the track's notes again.
+/// </summary>
+public static class PluginState
+{
+    /// <summary>The same bytes, or two Serum 2 states with every setting the same. What cannot be read to its end is not the same.</summary>
+    /// <param name="a">Base64, as <see cref="ChainDevice.State"/>.</param>
+    public static bool Same(string a, string b)
+    {
+        if (a == b) return true;
+        if (a.Length == 0 || b.Length == 0) return false;
+        // Very large ones have a name of their content, and are not unpacked to look for more.
+        if (StateStore.IsKept(a) || StateStore.IsKept(b)) return false;
+        try
+        {
+            var (one, two) = (Parts(Convert.FromBase64String(a)), Parts(Convert.FromBase64String(b)));
+            return Same(one.Processor, two.Processor) && Same(one.Controller, two.Controller);
+        }
+        catch (Exception e) when (NotRead(e)) { return false; }
+    }
+
+    private static bool NotRead(Exception e) => e is InvalidDataException or FormatException or ArgumentException or IndexOutOfRangeException or OverflowException;
+
+    /// <summary>More places than this say nothing about them.</summary>
+    internal const int MostPlaces = 256;
+
+    /// <summary>
+    /// Where two states differ: the names of the values in Serum 2's, the bytes in any other's (none: the same settings). Null when they
+    /// differ in more than values, or in too many places to say where (a state packed or locked anew each time).
+    /// </summary>
+    public static IReadOnlySet<string>? Places(string a, string b)
+    {
+        var places = new HashSet<string>(StringComparer.Ordinal);
+        if (a == b) return places;
+        if (a.Length == 0 || b.Length == 0 || StateStore.IsKept(a) || StateStore.IsKept(b)) return null;
+        byte[] all, other;
+        try { (all, other) = (Convert.FromBase64String(a), Convert.FromBase64String(b)); }
+        catch (FormatException) { return null; }
+        try
+        {
+            var (one, two) = (Parts(all), Parts(other));
+            return Same(one.Processor, two.Processor, places) && Same(one.Controller, two.Controller, places) ? places : null;
+        }
+        catch (Exception e) when (NotRead(e)) { places.Clear(); }
+        if (all.Length != other.Length) return null;
+        for (int i = 0; i < all.Length; i++)
+            if (all[i] != other[i] && places.Add($"byte {i}") && places.Count > MostPlaces) return null;
+        return places;
+    }
+
+    /// <summary>No settings: none were ever saved, or the plug-in did not hand its processor's over (then that half has nothing in it).</summary>
+    /// <param name="whole">Only if there is nothing in the controller's half either.</param>
+    public static bool IsEmpty(string state, bool whole = false)
+    {
+        if (state.Length == 0) return true;
+        if (StateStore.IsKept(state)) return false;
+        Span<byte> head = stackalloc byte[18];
+        int length = Math.Min(state.Length, 24);
+        return Convert.TryFromBase64Chars(state.AsSpan(0, length), head, out int read) && read >= 12 && head.StartsWith("V3ST"u8)
+            && BinaryPrimitives.ReadInt32LittleEndian(head[8..]) == 0 && (!whole || read < 16 || BinaryPrimitives.ReadInt32LittleEndian(head[12..]) == 0);
+    }
+
+    private static InvalidDataException Unknown() => new("Not a state that can be compared.");
+
+    /// <summary>The host's bundle: the processor's state, then the controller's.</summary>
+    private static (byte[] Processor, byte[] Controller) Parts(byte[] state)
+    {
+        if (!state.AsSpan().StartsWith("V3ST"u8) || Int(state, 4) != 1) throw Unknown();
+        int first = Int(state, 8), second = Int(state, 12 + first);
+        if (16 + first + second != state.Length) throw Unknown();
+        return (state[12..(12 + first)], state[(16 + first)..]);
+    }
+
+    private static int Int(byte[] data, int at)
+    {
+        int value = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(at));
+        return value >= 0 && value <= data.Length * 1000L ? value : throw Unknown();
+    }
+
+    /// <param name="places">Takes the names of the values that differ (then they do not end it).</param>
+    private static bool Same(byte[] a, byte[] b, HashSet<string>? places = null)
+    {
+        if (a.AsSpan().SequenceEqual(b)) return true;
+        var (one, two) = (Serum(a), Serum(b));
+        if (one.Head != two.Head) return false;
+        var pair = new Pair(one.Settings, two.Settings, places);
+        return pair.SameValue("", 0) && pair.AtEnd;
+    }
+
+    /// <summary>One of Serum 2's halves: a line of JSON about it, with a hash of the rest left out here, and the settings (CBOR, packed).</summary>
+    private static (string Head, byte[] Settings) Serum(byte[] data)
+    {
+        if (!data.AsSpan().StartsWith("XferJson\0"u8)) throw Unknown();
+        int length = Int(data, 9), at = 17 + length;
+        string head = System.Text.Encoding.UTF8.GetString(data, 17, length);
+        const string hash = "\"hash\":\"";
+        int from = head.IndexOf(hash, StringComparison.Ordinal);
+        if (from < 0 || !head.Contains("\"product\":\"Serum2\"", StringComparison.Ordinal)) throw Unknown();
+        int to = head.IndexOf('"', from + hash.Length);
+        if (to < 0 || Int(data, 13) != 0 || Int(data, at + 4) != 2) throw Unknown();
+        return (head[..from] + head[to..], ZstdReader.Unpack(data.AsSpan(at + 8), BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(at))));
+    }
+
+    /// <summary>Two CBOR values read side by side.</summary>
+    private sealed class Pair(byte[] a, byte[] b, HashSet<string>? places)
+    {
+        private int _a, _b;
+        /// <summary>The names and numbers of what the value read now is in.</summary>
+        private readonly Stack<object> _in = new();
+        public bool AtEnd => _a == a.Length && _b == b.Length;
+
+        /// <param name="name">The name the values stand under.</param>
+        public bool SameValue(string name, int depth)
+        {
+            if (depth > 64) throw Unknown();
+            var (one, two) = (Next(a, ref _a), Next(b, ref _b));
+            if (one.Number is { } x && two.Number is { } y)
+                // Where the chorus's LFO stood as the state was saved: it goes on by itself, no knob sets it.
+                return name == "lfophasor" || Close(x, y) || Noted();
+            if (one.Kind != two.Kind) return false;
+            switch (one.Kind)
+            {
+                case 2 or 3:
+                    bool same = Text(a, _a, one.Length).SequenceEqual(Text(b, _b, two.Length));
+                    _a += one.Length;
+                    _b += two.Length;
+                    return same || Noted();
+                case 4:
+                    if (one.Length != two.Length) return false;
+                    for (int i = 0; i < one.Length; i++) if (!Within(i, name, depth)) return false;
+                    return true;
+                case 5:
+                    if (one.Length != two.Length) return false;
+                    for (int i = 0; i < one.Length; i++)
+                    {
+                        // The names come in the same order from the same version; in another one it counts as changed.
+                        var (key, other) = (Next(a, ref _a), Next(b, ref _b));
+                        if (key.Kind != 3 || other.Kind != 3) return false;
+                        var text = Text(a, _a, key.Length);
+                        if (!text.SequenceEqual(Text(b, _b, other.Length))) return false;
+                        _a += key.Length;
+                        _b += other.Length;
+                        string called = System.Text.Encoding.UTF8.GetString(text);
+                        if (!Within(called, called, depth)) return false;
+                    }
+                    return true;
+                case 7: return one.Length == two.Length || Noted();            // true, false or null: which one is its length here
+                default: throw Unknown();
+            }
+        }
+
+        private bool Within(object at, string name, int depth)
+        {
+            if (places is null) return SameValue(name, depth + 1);
+            _in.Push(at);
+            bool same = SameValue(name, depth + 1);
+            _in.Pop();
+            return same;
+        }
+
+        /// <summary>The value read last differs: its place is noted, or that ends it.</summary>
+        private bool Noted()
+        {
+            if (places is null) return false;
+            places.Add(string.Join('/', _in.Reverse()));
+            return places.Count <= MostPlaces;
+        }
+
+        private static ReadOnlySpan<byte> Text(byte[] data, int at, int length) => data.AsSpan(at, length);
+
+        /// <summary>
+        /// Equal but for the last digits, which only a calculation done twice can change: a knob's smallest step is a hundred
+        /// thousand times larger. Nothing is close to 0 but 0.
+        /// </summary>
+        private static bool Close(double x, double y) => x.Equals(y) || Math.Abs(x - y) <= 1e-12 * Math.Min(Math.Abs(x), Math.Abs(y));
+
+        private static (int Kind, int Length, double? Number) Next(byte[] data, ref int at)
+        {
+            int head = data[at++], kind = head >> 5, more = head & 31;
+            if (kind == 7 && more is >= 25 and <= 27)
+            {
+                var from = data.AsSpan(at);
+                double value = more switch
+                {
+                    25 => (double)BinaryPrimitives.ReadHalfBigEndian(from),
+                    26 => BinaryPrimitives.ReadSingleBigEndian(from),
+                    _ => BinaryPrimitives.ReadDoubleBigEndian(from),
+                };
+                at += 1 << more - 24;
+                return (7, 0, value);
+            }
+            if (more > 27 || kind == 7 && more is < 20 or > 22) throw Unknown();
+            ulong length = (ulong)more;
+            if (more >= 24)
+            {
+                length = 0;
+                for (int i = 0; i < 1 << more - 24; i++) length = length << 8 | data[at++];
+            }
+            if (kind == 7) return (7, more, null);
+            if (kind < 2)
+            {
+                // Larger ones would lose digits here.
+                if (length > 1ul << 52) throw Unknown();
+                return (kind, 0, kind == 0 ? length : -1.0 - length);
+            }
+            if (kind == 6 || length > (ulong)data.Length) throw Unknown();
+            return (kind, (int)length, null);
+        }
+    }
+}

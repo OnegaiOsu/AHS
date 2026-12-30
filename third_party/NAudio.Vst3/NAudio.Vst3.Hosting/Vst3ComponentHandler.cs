@@ -23,7 +23,7 @@ internal sealed partial class Vst3ComponentHandler : IComponentHandler, ICompone
 
 	private readonly Action<int>? _onRestart;
 
-	/// <summary>HSAssist: the mouse took hold of a control (true) or let go of it (false).</summary>
+	/// <summary>AHS: the mouse took hold of a control (true) or let go of it (false).</summary>
 	private readonly Action<uint, bool>? _onHold;
 
 	public Vst3ComponentHandler(Action<uint, double>? onPerformEdit = null, Action<int>? onRestart = null, Action<uint, bool>? onHold = null)
