@@ -172,7 +172,27 @@ public sealed class Updater(Studio? studio)
     public async Task AtStart()
     {
         if (studio?.State.Paths.IsDevelopment == true) return;
+        var cleaned = CleanAsync();
+        await LookAsync();
+        await cleaned;
+    }
+
+    /// <summary>How long it waits before it tries once more to remove a used installer. After the last one, the next start does.</summary>
+    internal IReadOnlyList<TimeSpan> CleansAgain { get; init; } = [.. new[] { 2, 5, 10, 20, 60, 300 }.Select(s => TimeSpan.FromSeconds(s))];
+
+    /// <summary>The installer that opened AHS still runs for a moment, and its file can't go before it has ended.</summary>
+    private async Task CleanAsync()
+    {
+        foreach (var wait in CleansAgain)
+        {
+            if (await Task.Run(() => UpdateFolder.Clean(Folder, Current))) return;
+            await Task.Delay(wait);
+        }
         await Task.Run(() => UpdateFolder.Clean(Folder, Current));
+    }
+
+    private async Task LookAsync()
+    {
         if (!AppSettings.Load().CheckUpdates) return;
         await Task.Delay(TimeSpan.FromSeconds(3));           // the window first
         await CheckAsync(quiet: true);

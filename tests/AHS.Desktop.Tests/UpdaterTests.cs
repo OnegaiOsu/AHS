@@ -225,6 +225,58 @@ public sealed class UpdaterTests : IDisposable
         settings.Close();
     });
 
+    /// <summary>Setup opens AHS while it still runs itself, so its file can't go at that moment.</summary>
+    [Fact]
+    public async Task A_used_installer_goes_as_soon_as_it_has_ended()
+    {
+        if (!OperatingSystem.IsWindows()) return;            // elsewhere a program's file can go while it runs
+        string used = Path.Combine(Updater.Folder, Updater.Current.ToString(), $"AHS-{Updater.Current}-setup.exe");
+        string failed = Path.Combine(Updater.Folder, Newer, Setup);
+        foreach (string file in new[] { used, failed }) Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.Copy(Path.Combine(Environment.SystemDirectory, "PING.EXE"), used, overwrite: true);
+        File.WriteAllBytes(failed, _files[Setup]);
+        using var runs = Process.Start(new ProcessStartInfo(used, "-n 60 127.0.0.1") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true })!;
+        try
+        {
+            var start = With().AtStart();
+            await Task.Delay(1500);
+            Assert.False(runs.HasExited);
+            Assert.True(File.Exists(used));
+            runs.Kill();
+            Assert.True(await Gone(Path.GetDirectoryName(used)!), "The used installer is still there.");
+            await start;
+            // The one that is newer than this copy was not installed.
+            Assert.True(File.Exists(failed));
+        }
+        finally
+        {
+            if (!runs.HasExited) runs.Kill();
+            runs.WaitForExit();
+            await Gone(used);
+            Directory.Delete(Updater.Folder, recursive: true);
+        }
+    }
+
+    private static async Task<bool> Gone(string path)
+    {
+        for (int i = 0; i < 100 && Path.Exists(path); i++) await Task.Delay(50);
+        return !Path.Exists(path);
+    }
+
+    [Fact]
+    public async Task An_update_that_failed_is_tried_again_without_another_download()
+    {
+        await Through(With());
+        Assert.Single(_started);
+        // AHS opens again, and is the version it was.
+        var again = With();
+        await again.AtStart();
+        _asked.Clear();
+        await Through(again);
+        Assert.Equal((2, null), (_started.Count, again.Error));
+        Assert.DoesNotContain(Setup, _asked);
+    }
+
     [Fact]
     public void A_small_update_is_not_started_over_other_models()
     {

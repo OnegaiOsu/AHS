@@ -144,20 +144,30 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
 public static class UpdateFolder
 {
     /// <summary>Removes installers that are no longer needed: every version folder but <paramref name="keep"/> that is not after <paramref name="current"/>, or all others when one is kept.</summary>
-    public static void Clean(string folder, AppVersion current, AppVersion? keep = null)
+    /// <returns>False: one of them is in use, as one that still runs is, and is still there.</returns>
+    public static bool Clean(string folder, AppVersion current, AppVersion? keep = null)
     {
-        if (!Directory.Exists(folder)) return;
+        if (!Directory.Exists(folder)) return true;
+        bool all = true;
         foreach (string dir in Directory.GetDirectories(folder))
         {
             if (AppVersion.TryParse(Path.GetFileName(dir)) is not { } version) continue;        // not ours
             if (keep is null ? version.CompareTo(current) > 0 : version.CompareTo(keep) == 0) continue;
             try
             {
-                foreach (string file in Directory.GetFiles(dir, "AHS-*.exe*")) File.Delete(file);
+                foreach (string file in Installers(dir)) File.Delete(file);
                 Directory.Delete(dir);           // only when nothing else is in it
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* in use: next time */ }
+            // Something else in the folder keeps it, but no installer.
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { all &= !Installers(dir).Any(); }
         }
+        return all;
+    }
+
+    private static string[] Installers(string dir)
+    {
+        try { return Directory.GetFiles(dir, "AHS-*.exe*"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     /// <summary>What the installer is started with: no questions, wait for this process to end, then open the app again.</summary>
