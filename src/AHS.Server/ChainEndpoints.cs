@@ -182,6 +182,11 @@ public static class ChainEndpoints
         lane == Playback.MainTrack.Id || p.Instruments.Contains(lane) || MidiTracks.Read(p).Tracks.Any(t => t.Lane == lane) || TrackGroups.Load(p).Any(g => g.Key == lane)
             ? Find(Read(p).Of(lane), id) : null;
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Homeless = new(StringComparer.Ordinal);
+
+    /// <summary>A device's last settings (its <see cref="PluginService.EditorKey"/>) came when the project's folder was moved or deleted already.</summary>
+    internal static bool NoFolder(string key) => Homeless.ContainsKey(key);
+
     /// <inheritdoc cref="SetStates"/>
     public static void SetState(string outDir, string lane, string id, string state) => SetStates(outDir, [new(lane, id, null, state)]);
 
@@ -189,6 +194,7 @@ public static class ChainEndpoints
     /// Devices' settings as their plug-ins have them now. The same settings (see <see cref="PluginState"/>) change nothing: the project
     /// is not edited, and its rendered sounds stay the ones of the state it has. A device that is gone, or has another plug-in by now, is passed over.
     /// </summary>
+    /// <remarks>Those for a project whose folder is gone are in no file: <see cref="NoFolder"/> has them.</remarks>
     public static void SetStates(string outDir, IReadOnlyList<KeptSettings> all)
     {
         lock (Gate)
@@ -199,7 +205,15 @@ public static class ChainEndpoints
             foreach (var kept in all)
             {
                 var chain = chains.Of(kept.Lane);
-                if (Find(chain, kept.Device) is not { } device || kept.ClassId is { } plugin && device.ClassId != plugin || PluginState.Same(device.State, kept.State)) continue;
+                string key = PluginService.EditorKey(outDir, kept.Lane, kept.Device);
+                Homeless.TryRemove(key, out _);
+                if (Find(chain, kept.Device) is not { } device)
+                {
+                    // Not one that was taken out of the project.
+                    if (!Directory.Exists(outDir)) Homeless[key] = true;
+                    continue;
+                }
+                if (kept.ClassId is { } plugin && device.ClassId != plugin || PluginState.Same(device.State, kept.State)) continue;
                 var next = device with { State = kept.State };
                 chains.Lanes[kept.Lane] = ReferenceEquals(device, chain.Instrument) ? chain with { Instrument = next } : chain with { Devices = [.. chain.Devices.Select(d => ReferenceEquals(d, device) ? next : d)] };
                 changed = true;

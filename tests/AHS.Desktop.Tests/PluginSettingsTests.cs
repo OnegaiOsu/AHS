@@ -321,6 +321,54 @@ public sealed class PluginSettingsTests
 
     [Theory]
     [InlineData(false)]
+    [InlineData(true)]                          // deleted, not moved
+    public void Settings_for_a_project_whose_folder_is_gone_are_named_at_the_next_start(bool deleted) => Ui.Run(() =>
+    {
+        SaidAtTheNextStart();
+        var desk = Open();
+        desk.OpenWindow("kick");
+        Turn(desk, "kick", S2);                 // these went with the folder
+        desk.Turn("snare", S1, asked: "tell");
+        string moved = desk.Folder + " moved";
+        Directory.Move(desk.Folder, moved);
+        if (deleted) Directory.Delete(moved, recursive: true);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        desk.Dispose();
+        double took = clock.Elapsed.TotalSeconds;
+        Assert.Equal(["Plug-in settings not saved when AHS closed: A plug-in (Snare) in Song."], SaidAtTheNextStart());
+        Assert.False(Directory.Exists(desk.Folder));
+        Assert.InRange(took, 0, 10);
+    });
+
+    [Fact]
+    public void Nothing_is_named_for_a_project_without_plugins_or_one_that_was_saved_as_another() => Ui.Run(() =>
+    {
+        SaidAtTheNextStart();
+        // Its only plug-in was taken out again, and the file of the devices with it.
+        var desk = new Desk();
+        desk.AddEffect("snare", "Pro-Q 3", S0);
+        desk.OpenWindow("snare");
+        desk.Turn("snare", S1, asked: "tell");
+        File.Delete(Path.Combine(desk.Folder, ChainFile.DefaultName));
+        desk.Dispose();
+        Assert.Empty(SaidAtTheNextStart());
+        // One that never had any, and whose folder goes.
+        desk = new Desk();
+        Directory.Move(desk.Folder, desk.Folder + " moved");
+        desk.Dispose();
+        Assert.Empty(SaidAtTheNextStart());
+        Assert.False(Directory.Exists(desk.Folder));
+        // The copy has them, and the first one too.
+        desk = Open();
+        desk.Turn("snare", S1, asked: "tell");
+        var job = desk.Studio.SaveAs("Copy");
+        Ui.Until(() => job.Finished, "the copy", 60);
+        desk.Dispose();
+        Assert.Empty(SaidAtTheNextStart());
+    });
+
+    [Theory]
+    [InlineData(false)]
     [InlineData(true)]                          // the message about the crash was there to be read
     public void Settings_that_went_with_the_plugin_process_are_named_at_the_next_start_unless_that_was_said(bool said) => Ui.Run(() =>
     {

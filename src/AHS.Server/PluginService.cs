@@ -315,7 +315,7 @@ public sealed class PluginService : IDisposable
         var differ = notWritten.ToDictionary(f => f, Differs, StringComparer.OrdinalIgnoreCase);
         bool InNoFile(string key, DateTime came)
         {
-            if (Settings.SavedAt(key) is not { } saved || saved < came) return true;
+            if (Settings.SavedAt(key) is not { } saved || saved < came || ChainEndpoints.NoFolder(key)) return true;
             var (folder, lane, device) = PartsOf(key);
             return differ.TryGetValue(folder, out var differs) && differs(lane, device, saved);
         }
