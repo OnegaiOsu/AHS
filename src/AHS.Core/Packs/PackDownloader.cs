@@ -51,7 +51,8 @@ public sealed record PackDownloadOptions
 /// Downloads a pack: each file (or each zip archive, once, with its files unpacked from it) into <c>name.part</c>,
 /// resumed with a Range request after an interruption or a restart, checked against its size and SHA-256, then moved
 /// into place. A failure that may pass is retried with a growing wait; a source that is dead, refuses, or serves a
-/// wrong file is skipped for the next one. A file already there and right is not fetched again.
+/// wrong file is skipped for the next one, which never adds to what it left of another file. A resumed file that turns
+/// out wrong is fetched once more from its beginning. A file already there and right is not fetched again.
 /// </summary>
 public sealed class PackDownloader(HttpClient? client = null, PackDownloadOptions? options = null)
 {
@@ -84,8 +85,8 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
         foreach (var file in plain)
         {
             string dest = DestOf(targetRoot, file);
-            await FetchAsync(file.Path, dest + ".part", file.Urls.Select(u => new Candidate(u, file.Size, file.Sha256)).ToList(), tracker, cancel).ConfigureAwait(false);
-            File.Move(dest + ".part", dest, overwrite: true);
+            var (_, part) = await FetchAsync(file.Path, dest + ".part", file.Urls.Select(u => new Candidate(u, file.Size, file.Sha256)).ToList(), tracker, cancel).ConfigureAwait(false);
+            File.Move(part, dest, overwrite: true);
             tracker.Finish(file.Size);
         }
         foreach (var (archive, files) in archives)
@@ -94,7 +95,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
 
     private static string Gigabytes(long bytes) => (bytes / (double)(1L << 30)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
 
-    /// <summary>What an earlier run has left of the downloads: it takes its place already.</summary>
+    /// <summary>What an earlier run has left of the downloads, from the sources tried first: it takes its place already.</summary>
     private static long Begun(string root, IEnumerable<PackFile> plain, IEnumerable<PackArchive> archives) =>
         plain.Select(f => DestOf(root, f) + ".part").Concat(archives.Select(a => PartOf(root, a))).Select(part => new FileInfo(part)).Where(part => part.Exists).Sum(part => part.Length);
 
@@ -111,8 +112,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
     {
         string folder = Path.Combine(targetRoot, ArchiveFolder);
         Directory.CreateDirectory(folder);
-        string part = PartOf(targetRoot, archive);
-        var used = await FetchAsync(archive.Id, part, archive.Sources.Select(s => new Candidate(s.Url, s.Size, s.Sha256)).ToList(), tracker, cancel).ConfigureAwait(false);
+        var (used, part) = await FetchAsync(archive.Id, PartOf(targetRoot, archive), archive.Sources.Select(s => new Candidate(s.Url, s.Size, s.Sha256)).ToList(), tracker, cancel).ConfigureAwait(false);
         var source = archive.Sources.First(s => s.Url == used.Url);
 
         tracker.Note(archive.Id, "Unpacking");
@@ -152,16 +152,28 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
 
     // ---- one verified download with retries and mirrors
 
-    /// <summary>Fetches the first candidate that arrives with the right size and SHA-256 into <paramref name="part"/>; returns it.</summary>
-    private async Task<Candidate> FetchAsync(string label, string part, IReadOnlyList<Candidate> candidates, Tracker tracker, CancellationToken cancel)
+    /// <summary>The download can't go on from what is there.</summary>
+    private sealed class StartsOverException() : IOException("the download starts over");
+
+    /// <summary>
+    /// Where a candidate's bytes wait: those that are the same file as the first share <paramref name="part"/>, so one goes on where another
+    /// stopped. Another file (a source's own archive of the same content) has one of its own.
+    /// </summary>
+    private static string PartFor(string part, Candidate candidate, Candidate first) =>
+        string.Equals(candidate.Sha256, first.Sha256, StringComparison.OrdinalIgnoreCase) ? part : Path.ChangeExtension(part, $".{candidate.Sha256[..Math.Min(8, candidate.Sha256.Length)].ToLowerInvariant()}.part");
+
+    /// <summary>Fetches the first candidate that arrives with the right size and SHA-256; returns it and the file it is in.</summary>
+    private async Task<(Candidate Used, string Part)> FetchAsync(string label, string firstPart, IReadOnlyList<Candidate> candidates, Tracker tracker, CancellationToken cancel)
     {
         if (candidates.Count == 0) throw new PackDownloadException($"{label} has no source to download from.");
-        Directory.CreateDirectory(Path.GetDirectoryName(part)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(firstPart)!);
         var errors = new List<string>();
         bool mayPass = false;
         foreach (var candidate in candidates)
         {
-            string host = Host(candidate.Url);
+            string host = Host(candidate.Url), part = PartFor(firstPart, candidate, candidates[0]);
+            bool startedOver = false;
+            tracker.Other(candidate.Size - candidates[0].Size);
             for (int attempt = 1; attempt <= _options.Attempts; attempt++)
             {
                 cancel.ThrowIfCancellationRequested();
@@ -169,17 +181,27 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
                 bool retry;
                 try
                 {
-                    await DownloadAsync(candidate, label, part, tracker, cancel).ConfigureAwait(false);
+                    bool resumed = await DownloadAsync(candidate, label, part, tracker, cancel).ConfigureAwait(false);
                     long length = new FileInfo(part).Length;
                     if (length < candidate.Size) throw new IOException($"the transfer ended after {length} of {candidate.Size} bytes");
                     tracker.Note(label, "Checking the download", host);
                     if (length > candidate.Size || PackStore.Sha256Of(part) != candidate.Sha256.ToLowerInvariant())
                     {
                         File.Delete(part);           // a wrong file must not be resumed by the next source
+                        // What was there before may have been the wrong part of it.
+                        if (resumed && !startedOver) throw new StartsOverException();
                         errors.Add($"{host}: the file's checksum does not match (a corrupt or different file)");
                         break;
                     }
-                    return candidate;
+                    foreach (string other in candidates.Select(c => PartFor(firstPart, c, candidates[0])).Distinct()) if (other != part) File.Delete(other);
+                    return (candidate, part);
+                }
+                catch (StartsOverException) when (!startedOver)
+                {
+                    startedOver = true;
+                    attempt = 0;                     // with all its tries, but only once
+                    tracker.Note(label, "Starting the download over", host);
+                    continue;
                 }
                 catch (HttpRequestException e) when (e.StatusCode is { } code && (int)code is >= 400 and < 500 && code is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests))
                 {
@@ -201,21 +223,28 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
         throw new PackDownloadException($"Could not download {label}: {string.Join("; ", errors)}. Try again: it continues where it stopped.", mayPass);
     }
 
-    private async Task DownloadAsync(Candidate candidate, string label, string part, Tracker tracker, CancellationToken cancel)
+    /// <returns>Whether the file goes on from bytes that were there before.</returns>
+    private async Task<bool> DownloadAsync(Candidate candidate, string label, string part, Tracker tracker, CancellationToken cancel)
     {
         string host = Host(candidate.Url);
         long have = File.Exists(part) ? new FileInfo(part).Length : 0;
         if (have > candidate.Size) { File.Delete(part); have = 0; }
-        if (have == candidate.Size) { tracker.Update(label, have, candidate.Size, host, force: true); return; }     // fully there (an earlier run was stopped while checking or unpacking)
+        if (have == candidate.Size) { tracker.Update(label, have, candidate.Size, host, force: true); return true; }     // fully there (an earlier run was stopped while checking or unpacking)
 
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         stall.CancelAfter(_options.StallTimeout);
         using var request = new HttpRequestMessage(HttpMethod.Get, candidate.Url);
         if (have > 0) request.Headers.Range = new RangeHeaderValue(have, null);
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stall.Token).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable) { File.Delete(part); throw new IOException("the download starts over"); }
-        response.EnsureSuccessStatusCode();
         bool resumed = response.StatusCode == HttpStatusCode.PartialContent;
+        // Or it sends another part of the file than the one asked for, or of a file of another size.
+        if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable
+            || resumed && !(response.Content.Headers.ContentRange is { From: { } at } range && at == have && (range.Length ?? candidate.Size) == candidate.Size))
+        {
+            File.Delete(part);
+            throw new StartsOverException();
+        }
+        response.EnsureSuccessStatusCode();
         if (!resumed) have = 0;                     // the source ignored the range: the whole file comes
         await using var body = await response.Content.ReadAsStreamAsync(stall.Token).ConfigureAwait(false);
         await using var output = new FileStream(part, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, useAsync: true);
@@ -233,6 +262,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
             if (done > candidate.Size) break;       // another file than the one expected, however long it is: no more of it
         }
         tracker.Update(label, done, candidate.Size, host, force: true);
+        return have > 0;
     }
 
     private static string Host(string url) => Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Authority : url;
@@ -242,6 +272,8 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
     /// <summary>Progress across everything the pack downloads, with a smoothed speed and the time left.</summary>
     private sealed class Tracker(long total, IProgress<PackProgress>? progress)
     {
+        private long _total = total;
+        private long _more;                     // the unit in progress comes in another size than was counted on
         private long _finished;                 // bytes of units completed
         private long _current;                  // bytes of the unit in progress
         private long _currentSize;
@@ -254,7 +286,10 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
 
         public void Received(int n) => _session += n;
 
-        public void Finish(long size) { _finished += size; _current = 0; }
+        /// <summary>The unit in progress comes from a source that has it in another size: so many bytes more than was counted on.</summary>
+        public void Other(long more) => _more = more;
+
+        public void Finish(long size) { _finished += size; _total += _more; _current = _more = 0; }
 
         public void Update(string label, long bytes, long size, string host, bool force = false)
         {
@@ -278,9 +313,9 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
         private void Report(string label, string host, string? note)
         {
             if (progress is null) return;
-            long done = _finished + _current;
-            TimeSpan? remaining = _speed >= 1 && total > done ? TimeSpan.FromSeconds((total - done) / _speed) : null;
-            progress.Report(new PackProgress(label, _current, _currentSize, done, total, host, _speed, remaining, note));
+            long done = _finished + _current, size = _total + _more;
+            TimeSpan? remaining = _speed >= 1 && size > done ? TimeSpan.FromSeconds((size - done) / _speed) : null;
+            progress.Report(new PackProgress(label, _current, _currentSize, done, size, host, _speed, remaining, note));
         }
     }
 }

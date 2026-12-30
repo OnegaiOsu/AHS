@@ -17,6 +17,8 @@ public sealed class PackDownloaderTests : IDisposable
     private int _flakyHits, _busyHits, _flakyZipHits;
     private readonly byte[] _dllA = new byte[500_000], _dllB = new byte[400_000], _zip;
     private readonly string _zipHash;
+    /// <summary>Another archive with the same two files in it, as another source has it.</summary>
+    private readonly byte[] _otherZip;
     private readonly List<string> _log = [];
 
     public PackDownloaderTests()
@@ -26,18 +28,8 @@ public sealed class PackDownloaderTests : IDisposable
         new Random(7).NextBytes(_good);
         new Random(11).NextBytes(_dllA);
         new Random(12).NextBytes(_dllB);
-        using (var ms = new MemoryStream())
-        {
-            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
-            {
-                foreach (var (name, data) in new[] { ("root/bin/a.dll", _dllA), ("root/bin/b.dll", _dllB), ("root/readme.txt", new byte[] { 1, 2, 3 }) })
-                {
-                    using var entry = archive.CreateEntry(name, CompressionLevel.NoCompression).Open();
-                    entry.Write(data);
-                }
-            }
-            _zip = ms.ToArray();
-        }
+        _zip = Zipped(("root/bin/a.dll", _dllA), ("root/bin/b.dll", _dllB), ("root/readme.txt", [1, 2, 3]));
+        _otherZip = Zipped(("notes.txt", new byte[900_000]), ("other/bin/b.dll", _dllB), ("other/bin/a.dll", _dllA));
         _zipHash = Convert.ToHexString(SHA256.HashData(_zip)).ToLowerInvariant();
         _goodHash = Convert.ToHexString(SHA256.HashData(_good)).ToLowerInvariant();
         int port;
@@ -46,6 +38,18 @@ public sealed class PackDownloaderTests : IDisposable
         _listener.Prefixes.Add(_prefix);
         _listener.Start();
         _ = Task.Run(Serve);
+    }
+
+    private static byte[] Zipped(params (string Name, byte[] Data)[] files)
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var (name, data) in files)
+            {
+                using var entry = archive.CreateEntry(name, CompressionLevel.NoCompression).Open();
+                entry.Write(data);
+            }
+        return ms.ToArray();
     }
 
     private long _endlessSent;
@@ -84,6 +88,19 @@ public sealed class PackDownloaderTests : IDisposable
                     break;
                 case "/missing.bin": ctx.Response.StatusCode = 404; ctx.Response.Close(); break;
                 case "/pack.zip": Send(ctx, _zip); break;
+                case "/halfpack.zip": SendHalf(ctx, _zip); break;
+                case "/otherpack.zip": Send(ctx, _otherZip); break;
+                case "/halfotherpack.zip": SendHalf(ctx, _otherZip); break;
+                case "/half.bin": SendHalf(ctx, _good); break;
+                case "/otherrange.bin":
+                    // Asked for the rest, it sends another part of the file than the one asked for.
+                    if (ctx.Request.Headers["Range"] is null) { Send(ctx, _good); break; }
+                    ctx.Response.StatusCode = 206;
+                    ctx.Response.Headers["Content-Range"] = $"bytes 500000-{_good.Length - 1}/{_good.Length}";
+                    ctx.Response.ContentLength64 = _good.Length - 500_000;
+                    ctx.Response.OutputStream.Write(_good, 500_000, _good.Length - 500_000);
+                    ctx.Response.Close();
+                    break;
                 case "/badpack.zip": Send(ctx, _zip.Select(b => (byte)(b ^ 0x55)).ToArray()); break;
                 case "/flakypack.zip":
                     if (Interlocked.Increment(ref _flakyZipHits) == 1)
@@ -129,6 +146,21 @@ public sealed class PackDownloaderTests : IDisposable
         ctx.Response.Close();
     }
 
+    /// <summary>The connection drops at half of it, every time.</summary>
+    private static void SendHalf(HttpListenerContext ctx, byte[] data)
+    {
+        long from = 0;
+        if (ctx.Request.Headers["Range"] is { } r && long.TryParse(r["bytes=".Length..].TrimEnd('-'), out from))
+        {
+            ctx.Response.StatusCode = 206;
+            ctx.Response.Headers["Content-Range"] = $"bytes {from}-{data.Length - 1}/{data.Length}";
+        }
+        ctx.Response.ContentLength64 = data.Length - from;
+        ctx.Response.OutputStream.Write(data, (int)from, (int)Math.Max(0, data.Length / 2 - from));
+        ctx.Response.OutputStream.Flush();
+        ctx.Response.Abort();
+    }
+
     private PackInfo Pack(params string[] urls) =>
         new("test", "Test pack", "", PackInfo.Models, [new PackFile("m/model.onnx", _good.Length, _goodHash, urls.Select(u => u.StartsWith("http") ? u : _prefix + u).ToList())]);
 
@@ -141,6 +173,12 @@ public sealed class PackDownloaderTests : IDisposable
         new("zip", "Zip pack", "", PackInfo.Gpu,
             [new PackFile("a.dll", _dllA.Length, Hex(_dllA), [], "z", "bin/a.dll"), new PackFile("sub/b.dll", _dllB.Length, Hex(_dllB), [], "z", "bin/b.dll")],
             Archives: [new PackArchive("z", urls.Select(u => new PackSource(u.StartsWith("http") ? u : _prefix + u, _zip.Length, _zipHash, "root/")).ToList())]);
+
+    /// <summary>The same two files from two sources that have different archives of them.</summary>
+    private PackInfo TwoZips(string first, string second) => ZipPack(first) with
+    {
+        Archives = [new PackArchive("z", [new PackSource(_prefix + first, _zip.Length, _zipHash, "root/"), new PackSource(_prefix + second, _otherZip.Length, Hex(_otherZip), "other/")])],
+    };
 
     private string Target => Path.Combine(_folder, "target");
     private string Dest => Path.Combine(Target, "m", "model.onnx");
@@ -371,6 +409,66 @@ public sealed class PackDownloaderTests : IDisposable
         await Fast().InstallAsync(ZipPack("pack.zip"), Target);
         Assert.Equal(_dllA, await File.ReadAllBytesAsync(Path.Combine(Target, "a.dll")));
         lock (_log) Assert.Empty(_log);
+    }
+
+    [Fact]
+    public async Task When_a_source_stops_halfway_the_next_one_begins_its_own_archive_and_finishes()
+    {
+        var seen = new List<PackProgress>();
+        await Fast().InstallAsync(TwoZips("halfpack.zip", "otherpack.zip"), Target, new SyncProgress<PackProgress>(seen.Add));
+        Assert.Equal(_dllA, await File.ReadAllBytesAsync(Path.Combine(Target, "a.dll")));
+        Assert.Equal(_dllB, await File.ReadAllBytesAsync(Path.Combine(Target, "sub", "b.dll")));
+        lock (_log) Assert.Equal("/otherpack.zip ", Assert.Single(_log, l => l.StartsWith("/otherpack.zip")));
+        // Nothing of either is left, and what there is to download was that source's.
+        Assert.False(Directory.Exists(Path.Combine(Target, PackDownloader.ArchiveFolder)));
+        Assert.All(seen, p => Assert.InRange(p.TotalBytes, 0, p.PackSize));
+        Assert.Equal((_otherZip.Length, _otherZip.Length), (seen[^1].TotalBytes, seen[^1].PackSize));
+    }
+
+    [Fact]
+    public async Task Each_source_goes_on_later_with_what_it_had_sent()
+    {
+        var once = new PackDownloader(options: new PackDownloadOptions { Attempts = 1 });
+        await Assert.ThrowsAsync<PackDownloadException>(() => once.InstallAsync(TwoZips("halfpack.zip", "halfotherpack.zip"), Target));
+        await Fast().InstallAsync(TwoZips("missing.bin", "otherpack.zip"), Target);
+        Assert.Equal(_dllA, await File.ReadAllBytesAsync(Path.Combine(Target, "a.dll")));
+        lock (_log) Assert.Matches(@"^/otherpack\.zip bytes=[1-9]\d*-$", Assert.Single(_log, l => l.StartsWith("/otherpack.zip")));
+        Assert.False(Directory.Exists(Path.Combine(Target, PackDownloader.ArchiveFolder)));
+    }
+
+    [Fact]
+    public async Task A_second_address_of_the_same_file_goes_on_where_the_first_stopped()
+    {
+        await Fast().InstallAsync(Pack("half.bin", "good.bin"), Target);
+        Assert.Equal(_good, await File.ReadAllBytesAsync(Dest));
+        lock (_log) Assert.StartsWith("/good.bin bytes=", Assert.Single(_log, l => l.StartsWith("/good.bin")));
+    }
+
+    [Fact]
+    public async Task An_answer_with_another_range_than_the_one_asked_for_is_not_taken()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Dest)!);
+        await File.WriteAllBytesAsync(Dest + ".part", _good[..1_000_000]);
+        var once = new PackDownloader(options: new PackDownloadOptions { Attempts = 1 });
+        await once.InstallAsync(Pack("otherrange.bin"), Target);
+        Assert.Equal(_good, await File.ReadAllBytesAsync(Dest));
+        lock (_log) Assert.Equal(["/otherrange.bin bytes=1000000-", "/otherrange.bin "], _log);
+    }
+
+    [Fact]
+    public async Task A_resumed_file_that_is_wrong_is_fetched_once_more_from_its_beginning()
+    {
+        // What was there is of another file.
+        async Task Begun() { Directory.CreateDirectory(Path.GetDirectoryName(Dest)!); await File.WriteAllBytesAsync(Dest + ".part", new byte[1000]); }
+        await Begun();
+        await Fast().InstallAsync(Pack("good.bin"), Target);
+        Assert.Equal(_good, await File.ReadAllBytesAsync(Dest));
+        lock (_log) { Assert.Equal(["/good.bin bytes=1000-", "/good.bin "], _log); _log.Clear(); }
+        // Only once: the source has the wrong one itself.
+        File.Delete(Dest);
+        await Begun();
+        Assert.Contains("checksum", (await Assert.ThrowsAsync<PackDownloadException>(() => Fast().InstallAsync(Pack("corrupt.bin"), Target))).Message);
+        lock (_log) Assert.Equal(["/corrupt.bin bytes=1000-", "/corrupt.bin "], _log);
     }
 
     [Fact]
