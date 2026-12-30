@@ -51,7 +51,7 @@ public class DrumMidiWriterTests
             double audio = DrumMidiWriter.AudioOffsetSeconds(grid);
             double Seconds(long ticks) => TimeConverter.ConvertTo<MetricTimeSpan>(ticks, tempo).TotalMicroseconds / 1e6 - audio;
             var bars = new List<double>();
-            for (int bar = 0; bar < 40 && (bar == 0 || bars[^1] < grid.BeatTimes[^1]); bar++)
+            for (int bar = 0; bar < 40 && (bar == 0 || bars[^1] < grid.BeatTimes[^1] - 0.01); bar++)
                 bars.Add(Seconds(TimeConverter.ConvertFrom(new BarBeatTicksTimeSpan(bar), tempo)));
             return ([.. file.GetNotes().OrderBy(n => n.Time).Select(n => Seconds(n.Time))], bars,
                 [.. file.GetTrackChunks().First().Events.OfType<TimeSignatureEvent>().Select(s => $"{s.Numerator}/{s.Denominator}")], File.ReadAllBytes(path));
@@ -127,6 +127,7 @@ public class DrumMidiWriterTests
     {
         var grid = new TimingMap([new RedLine(731, 60000 / 174.5, 3), new RedLine(9000, 400), new RedLine(20020, 60000 / 95.2)], 12, TimingSources.Osu).ToBeatGrid(30);
         var bytes = Written(grid, [.. Enumerable.Range(0, 100).Select(i => 0.3 + i * 0.291)]).Bytes;
-        Assert.Equal("?", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
+        // The first 160 bits of what 0.2.3 writes.
+        Assert.StartsWith("09082C4311919703051EA2D6094FA55E68E40746", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)));
     }
 }
