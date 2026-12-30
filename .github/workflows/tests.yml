@@ -40,10 +40,14 @@ jobs:
 
       # A test that is still running after 8 minutes is ended with its run, and named below.
       - name: Test
-        run: >
-          dotnet test tests/${{ matrix.project }} -c Release --no-build
-          --logger "console;verbosity=normal" --logger trx --results-directory results
-          --blame-hang --blame-hang-timeout 8m --blame-hang-dump-type none
+        shell: pwsh
+        run: |
+          # What the build above made: the solution puts some projects in bin\x64, some in bin.
+          $dll = Get-ChildItem tests/${{ matrix.project }}/bin -Recurse -Filter ${{ matrix.project }}.dll | Where-Object FullName -match '\\Release\\'
+          if (@($dll).Count -ne 1) { throw "One ${{ matrix.project }}.dll was expected, there are $(@($dll).Count)." }
+          dotnet test $dll.FullName --logger "console;verbosity=normal" --logger trx --results-directory results `
+            --blame-hang --blame-hang-timeout 8m --blame-hang-dump-type none
+          exit $LASTEXITCODE
 
       - name: What failed
         if: always()
