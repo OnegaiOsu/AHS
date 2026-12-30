@@ -51,7 +51,7 @@ public sealed class ExportCleanUpTests : IDisposable
     public void Dispose() => Directory.Delete(_root, recursive: true);
 
     /// <summary>A dry run whose two sounds are new ones, so it gets other numbers than the export before it.</summary>
-    private ApplyPlan Plan(int round)
+    private ApplyPlan Plan(int round, string? mapset = null, Func<OsuLayer[], OsuLayer[]>? some = null)
     {
         string Sample(double hz)
         {
@@ -66,7 +66,7 @@ public sealed class ExportCleanUpTests : IDisposable
             new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, Sample(60 + round), [1000]),
             new("second", OsuSampleSet.Drum, OsuHitsound.Normal, Sample(400 + round), [2000]),
         ];
-        return MapsetApply.Plan(layers, new ApplyOptions { MapsetFolder = Mapset, Difficulties = [Normal], WorkFolder = Work });
+        return MapsetApply.Plan(some?.Invoke(layers) ?? layers, new ApplyOptions { MapsetFolder = mapset ?? Mapset, Difficulties = [Normal], WorkFolder = Work });
     }
 
     private ApplyPlan Export(int round) { var plan = Plan(round); MapsetApply.Write(plan); return plan; }
@@ -245,25 +245,188 @@ public sealed class ExportCleanUpTests : IDisposable
         Assert.Equal([all[0], all[1], all[3], all[4]], Folders());
     }
 
+    // ---- Exports that did not finish --------------------------------------------------------------
+
+    private string Schema => Path.Combine(Work, "sample-schema.json");
+    private static Dictionary<string, string> All(string folder) => Directory.GetFiles(folder, "*", SearchOption.AllDirectories).ToDictionary(f => Path.GetRelativePath(folder, f), f => Convert.ToHexString(File.ReadAllBytes(f)));
+
     [Fact]
-    public void A_write_that_fails_cleans_up_nothing_and_its_backup_stays()
+    public void A_write_that_fails_puts_everything_back()
     {
         for (int round = 0; round < 3; round++) Export(round);
-        var before = Folders();
+        var backups = Folders();
         var plan = Plan(3);
         Assert.NotEmpty(Old(plan));
         string blocked = plan.Files.Last(f => f.Kind == "sample").Name;
         File.WriteAllText(In(blocked), "in use");
+        var before = All(Mapset);
+        string numbers = File.ReadAllText(Schema);
         using (File.Open(In(blocked), FileMode.Open, FileAccess.Read, FileShare.Read))
-            Assert.ThrowsAny<IOException>(() => MapsetApply.Write(plan));
-        Assert.All(Old(plan), n => Assert.True(File.Exists(In(n))));             // the samples go last
+            Assert.StartsWith($"{blocked} can't be changed. ", Assert.Throws<IOException>(() => MapsetApply.Write(plan)).Message);
+        Assert.Equal(before, All(Mapset));
+        Assert.Equal(numbers, File.ReadAllText(Schema));
+        Assert.Equal(backups, Folders());
+        Assert.Equal(3, Directory.GetDirectories(Path.Combine(Work, "backups")).Length);
         Assert.True(Directory.Exists(Path.Combine(Work, "staging")));
-        Assert.Equal(4, Folders().Count);
-        string failed = Folders()[^1];
-        Assert.False(MapsetApply.Backups(Work)[0].Manifest.Complete);
+        // The app still knows its own files: the next export takes away what this one would have.
+        Assert.Equal(Old(plan), Old(Plan(3)));
         for (int round = 4; round < 8; round++) { Export(round); MapsetApply.CleanUp(Work, Mapset, []); }
-        Assert.Contains(failed, Folders());
-        Assert.Contains(before[0], Folders());
+        Assert.Contains(backups[0], Folders());
+        Assert.Equal("in use", File.ReadAllText(Folders().Select(f => Path.Combine(f, "files", blocked)).First(File.Exists)));
+    }
+
+    /// <summary>Wherever it stops: at a difficulty, at the last old sample, or when all files are written and only the numbers are left.</summary>
+    [Theory]
+    [InlineData("difficulty")]
+    [InlineData("old sample")]
+    [InlineData("numbers")]
+    public void A_write_that_meets_a_read_only_file_puts_everything_back(string at)
+    {
+        Export(0);
+        var plan = Plan(1);
+        string file = at == "numbers" ? Schema : In(plan.Files.Last(f => f.Kind == at).Name);
+        var (before, work, backups) = (All(Mapset), File.ReadAllText(Schema), Folders());
+        File.SetAttributes(file, FileAttributes.ReadOnly);
+        try { Assert.True(Record.Exception(() => MapsetApply.Write(plan)) is IOException or UnauthorizedAccessException); }
+        finally { File.SetAttributes(file, FileAttributes.Normal); }
+        Assert.Equal(before, All(Mapset));
+        Assert.Equal(work, File.ReadAllText(Schema));
+        Assert.Equal(backups, Folders());
+        Assert.Single(Directory.GetDirectories(Path.Combine(Work, "backups")));
+        Assert.Equal(Old(plan), Old(Plan(1)));
+    }
+
+    [Fact]
+    public void What_a_failed_write_could_not_put_back_a_restore_does()
+    {
+        Export(0);
+        var plan = Plan(1);
+        var before = All(Mapset);
+        string numbers = File.ReadAllText(Schema);
+        string stuck = In(plan.Files.First(f => f.Kind == "sample").Name), last = In(Old(plan)[^1]);
+        // Written already, and then it cannot be deleted again; and the last file cannot be either.
+        var seen = new SeenProgress(now =>
+        {
+            if (now is not { Stage: ExportStage.Writing, Left: 1 }) return;
+            File.SetAttributes(stuck, FileAttributes.ReadOnly);
+            File.SetAttributes(last, FileAttributes.ReadOnly);
+        });
+        var error = Assert.ThrowsAny<IOException>(() => MapsetApply.Write(plan, seen.Progress));
+        Assert.EndsWith("Restore the newest backup to undo it.", error.Message);
+        foreach (string file in new[] { stuck, last }) File.SetAttributes(file, FileAttributes.Normal);
+        var (folder, list) = MapsetApply.Backups(Work)[0];
+        Assert.False(list.Complete);
+        // Only the file that is stuck there is another than before.
+        Assert.Equal([Path.GetFileName(stuck)], All(Mapset).Keys.Except(before.Keys));
+        Assert.Equal(numbers, File.ReadAllText(Schema));
+        MapsetApply.Restore(folder);
+        Assert.Equal(before, All(Mapset));
+        Assert.Equal(numbers, File.ReadAllText(Schema));
+    }
+
+    /// <summary>
+    /// Versions up to 0.2.3 left the mapset half written when a file was in use, with a list of all they meant to do: the files that were
+    /// not reached are what they were before, those that were are the app's.
+    /// </summary>
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("replaced")]
+    public void An_unfinished_backup_of_an_earlier_version_is_not_read_as_finished(string how)
+    {
+        var first = Export(0).Export.SampleFiles;
+        var second = Plan(1);
+        var made = second.Export.SampleFiles;
+        Assert.Empty(first.Intersect(made));
+        string numbers = File.ReadAllText(Schema);
+        string folder = MapsetApply.Write(second).BackupFolder, manifest = Path.Combine(folder, "manifest.json");
+        // It stopped between its two samples: one is written and one is not, one old one is gone and one is not. The numbers came last.
+        File.WriteAllText(Schema, numbers);
+        File.Delete(In(made[1]));
+        File.Copy(Path.Combine(folder, "files", first[1]), In(first[1]));
+        var json = JsonNode.Parse(File.ReadAllText(manifest))!.AsObject();
+        json["complete"] = false;
+        json.Remove("schema");
+        File.Delete(Path.Combine(folder, "sample-schema.json"));
+        if (how == "replaced")
+        {
+            var removed = json["removed"]!.AsArray();
+            removed.Remove(removed.Single(n => (string?)n == first[1]));
+            json["replaced"]!.AsArray().Add(first[1]);
+            json["made"]!.AsArray().Add(first[1]);
+            json["known"]!.AsObject()[first[1]] = new string('0', 64);
+        }
+        File.WriteAllText(manifest, json.ToJsonString());
+
+        var ledger = ExportLedger.Of(Work, Mapset);
+        Assert.Equal(new[] { made[0], first[1] }.Order(), ledger.Made.Order());
+        Assert.All(ledger.Made, n => Assert.True(ledger.IsOurs(Mapset, n)));
+        Assert.Contains(made[0], Old(Plan(2)));
+        // A file that comes under a name it never got to is the user's.
+        File.WriteAllText(In(made[1]), "the user's");
+        var third = Export(3);
+        Assert.Equal([.. third.Export.SampleFiles, made[1]], Samples());
+        MapsetApply.CleanUp(Work, Mapset, []);
+        Assert.Contains(folder, Folders());
+    }
+
+    [Fact]
+    public void A_mapset_with_only_an_unfinished_backup_does_not_start_from_anothers_numbers()
+    {
+        Export(0);
+        string another = Path.Combine(_root, "Songs", "2 Another");
+        Directory.CreateDirectory(another);
+        // Its map plays number 2, a sound of its own. In the first mapset that is the number of the second sound.
+        File.WriteAllText(Path.Combine(another, Normal), Map("Normal", "0,500,4,3,2,100,1,0"));
+        var fresh = Plan(0, another, layers => layers[1..]).Export.SampleFiles;
+        var written = MapsetApply.Write(Plan(0, another, layers => layers[1..]));
+        MapsetApply.Restore(written.BackupFolder);
+        string manifest = Path.Combine(written.BackupFolder, "manifest.json");
+        File.WriteAllText(manifest, File.ReadAllText(manifest).Replace("\"complete\": true", "\"complete\": false").Replace("\"restored\": true", "\"restored\": false"));
+        Export(0);                                  // the numbers in the osu folder are the first mapset's
+        foreach (string aside in Directory.GetFiles(Path.Combine(Work, "mapsets"), "sample-schema.json", SearchOption.AllDirectories)) File.Delete(aside);
+        Assert.Equal(fresh, Plan(0, another, layers => layers[1..]).Export.SampleFiles);
+    }
+
+    [Fact]
+    public void A_restore_puts_the_numbers_back_too()
+    {
+        Export(0);
+        string first = File.ReadAllText(Schema);
+        Export(1);
+        Assert.NotEqual(first, File.ReadAllText(Schema));
+        MapsetApply.Restore(Folders()[1]);
+        Assert.Equal(first, File.ReadAllText(Schema));
+        MapsetApply.Restore(Folders()[0]);
+        Assert.False(File.Exists(Schema));                       // there were none before the first
+        // The numbers in a backup are no file of the user's: they keep none.
+        for (int round = 2; round < 6; round++) Export(round);
+        Assert.Equal(3, MapsetApply.CleanUp(Work, Mapset, []).Backups);
+    }
+
+    [Fact]
+    public void A_restore_of_one_mapset_leaves_anothers_numbers_alone()
+    {
+        Export(0);
+        string first = File.ReadAllText(Schema);
+        Export(1);
+        string another = Path.Combine(_root, "Songs", "2 Another");
+        Directory.CreateDirectory(another);
+        File.WriteAllText(Path.Combine(another, Normal), Map("Normal"));
+        MapsetApply.Write(Plan(2, another));
+        string others = File.ReadAllText(Schema), aside = PerMapset.PathOf(Work, Mapset, "sample-schema.json");
+        Assert.NotEqual(first, File.ReadAllText(aside));
+        MapsetApply.Restore(Folders()[1]);
+        Assert.Equal(first, File.ReadAllText(aside));
+        Assert.Equal(others, File.ReadAllText(Schema));
+    }
+
+    [Fact]
+    public void Halves_that_a_crash_left_in_the_mapset_go()
+    {
+        string half = In($"drum-hitnormal.wav.{Guid.NewGuid():N}.tmp"), own = In("notes.tmp"), alike = In($"notes.txt.{Guid.NewGuid():N}.tmp");
+        foreach (string file in new[] { half, own, alike }) File.WriteAllText(file, "x");
+        Export(0);
+        Assert.Equal((false, true, true), (File.Exists(half), File.Exists(own), File.Exists(alike)));
     }
 
     [Fact]

@@ -158,6 +158,7 @@ public sealed record WriteResult(string BackupFolder, int Created, int Replaced,
 /// <param name="Known">What the app last wrote under each name still in the mapset after this write, as hashes.</param>
 /// <param name="Made">The files in the mapset after this write that the app made there.</param>
 /// <param name="Ours">The backed up files whose content the app itself had written.</param>
+/// <param name="Schema">Whether the mapset's sounds had numbers before, which are in the backup then (null: written before they were kept).</param>
 public sealed record BackupManifest(
     string MapsetFolder,
     DateTime Time,
@@ -168,7 +169,8 @@ public sealed record BackupManifest(
     bool Restored,
     Dictionary<string, string>? Known = null,
     List<string>? Made = null,
-    List<string>? Ours = null);
+    List<string>? Ours = null,
+    bool? Schema = null);
 
 /// <summary>
 /// Applies HSAssist's hitsounds to a mapset in two steps. <see cref="Plan"/> runs everything on
@@ -456,7 +458,7 @@ public static class MapsetApply
     // ---- What an export goes by: the numbers from before, and a difficulty for the timing ------------------------
 
     /// <summary>The file with the numbers the sounds of an export have.</summary>
-    private const string SchemaName = "sample-schema.json";
+    internal const string SchemaName = "sample-schema.json";
 
     /// <summary>The mapset the last write that went through was to (null: none is known).</summary>
     private static string? LastWritten(string workFolder) => Backups(workFolder).FirstOrDefault(b => b.Manifest.Complete).Manifest?.MapsetFolder;
@@ -468,11 +470,14 @@ public static class MapsetApply
     private static string? SchemaFor(string workFolder, string mapset)
     {
         string shared = Path.Combine(workFolder, SchemaName), own = PerMapset.PathOf(workFolder, mapset, SchemaName);
-        string? last = LastWritten(workFolder);
-        bool isShared = last is null ? !File.Exists(own) : ExportLedger.SameFolder(last, mapset, workFolder);
+        bool isShared = HasShared(workFolder, mapset);
         if (!isShared && File.Exists(own)) return own;
-        return File.Exists(shared) && (isShared || Backups(workFolder).Any(b => ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset, workFolder))) ? shared : null;
+        return File.Exists(shared) && (isShared || Backups(workFolder).Any(b => b.Manifest.Complete && ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset, workFolder))) ? shared : null;
     }
+
+    /// <summary>The file in the osu folder is this mapset's, not the one it has aside.</summary>
+    private static bool HasShared(string workFolder, string mapset) =>
+        LastWritten(workFolder) is { } last ? ExportLedger.SameFolder(last, mapset, workFolder) : !File.Exists(PerMapset.PathOf(workFolder, mapset, SchemaName));
 
     private static (string Mapset, DateTime Time, string? Base)? _base;
 
@@ -714,7 +719,8 @@ public static class MapsetApply
 
     /// <summary>
     /// Writes a plan into its mapset. Every file that is replaced or removed is copied into a new
-    /// backup folder first, and the manifest is saved before anything in the mapset changes.
+    /// backup folder first, and the manifest is saved before anything in the mapset changes. When it fails, everything is put
+    /// back as it was and the backup goes; what cannot be put back is said, and that backup stays to restore.
     /// </summary>
     /// <param name="progress">Told of each file it backs up, then of each it writes or removes.</param>
     public static WriteResult Write(ApplyPlan plan, ExportProgress? progress = null)
@@ -732,43 +738,120 @@ public static class MapsetApply
         plan = plan with { Files = [.. plan.Files.Where(f => f.Kind != "old sample" || old.Contains(f.Name))] };
 
         string? before = LastWritten(workFolder);
+        string shared = Path.Combine(workFolder, SchemaName), stagedSchema = Path.Combine(plan.StagingFolder, SchemaName);
         string backup = NewBackupFolder(workFolder);
         BackupManifest manifest;
-        try { manifest = BackUp(plan, mapset, backup, ledger, progress); }
+        Dictionary<string, byte[]?> numbers;
+        try
+        {
+            numbers = new[] { shared, PerMapset.PathOf(workFolder, mapset, SchemaName) }.ToDictionary(f => f, Content);
+            manifest = BackUp(plan, mapset, backup, ledger, progress);
+        }
         catch
         {
             // Nothing in the mapset has changed yet, and a backup without its list would only be in the way.
-            try { if (Directory.Exists(backup)) Directory.Delete(backup, recursive: true); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the export window tells of it */ }
+            ExportLedger.Discard(backup);
             throw;
         }
 
         progress?.Begin(ExportStage.Writing, plan.Files.Count);
-        foreach (var file in plan.Files)
+        var written = new List<string>();
+        try
         {
-            string target = Path.Combine(mapset, file.Name);
-            if (file.Action == "remove") File.Delete(target);
-            else File.Copy(file.Source!, target, overwrite: true);
-            progress?.Step();
+            DeleteHalves(mapset);
+            foreach (var file in plan.Files)
+            {
+                string target = Path.Combine(mapset, file.Name);
+                try { if (file.Action == "remove") Delete(target); else Put(file.Source!, target); }
+                // Windows does not always say which file it was.
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new IOException($"{file.Name} can't be changed. {e.Message}", e); }
+                written.Add(file.Name);
+                progress?.Step();
+            }
+            if (File.Exists(stagedSchema))
+            {
+                if (before is not null && !ExportLedger.SameFolder(before, mapset, workFolder)) PerMapset.PutAside(workFolder, before, SchemaName);
+                Put(stagedSchema, shared);
+                PerMapset.TakenBack(workFolder, mapset, SchemaName);
+            }
+            // Last of all: until then it is a write that did not finish.
+            SaveManifest(backup, manifest with { Complete = true });
         }
-        SaveManifest(backup, manifest with { Complete = true });
-
-        string stagedSchema = Path.Combine(plan.StagingFolder, SchemaName);
-        if (File.Exists(stagedSchema))
+        catch (Exception e)
         {
-            if (before is not null && !ExportLedger.SameFolder(before, mapset, workFolder)) PerMapset.PutAside(workFolder, before, SchemaName);
-            AtomicFile.Write(Path.Combine(workFolder, SchemaName), temp => File.Copy(stagedSchema, temp));
-            PerMapset.TakenBack(workFolder, mapset, SchemaName);
+            if (!TakeBack(mapset, backup, written, numbers)) throw new IOException($"{e.Message.TrimEnd('.')}. A part of the mapset is changed already. Restore the newest backup to undo it.", e);
+            ExportLedger.Discard(backup);
+            throw;
         }
         return new WriteResult(backup, manifest.Created.Count, manifest.Replaced.Count, manifest.Removed.Count);
+    }
+
+    /// <summary>Undoes what a write that failed had done so far. False: something could not be put back.</summary>
+    /// <param name="written">The mapset files it had come to.</param>
+    /// <param name="numbers">The files with the sounds' numbers, and what was in them (null: there was none).</param>
+    private static bool TakeBack(string mapset, string backup, IEnumerable<string> written, Dictionary<string, byte[]?> numbers)
+    {
+        bool all = true;
+        void Try(Action undo)
+        {
+            try { undo(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { all = false; }
+        }
+        // The new files first: on a full disk they make room for the old ones.
+        var was = written.Distinct(StringComparer.OrdinalIgnoreCase).ToLookup(name => File.Exists(Path.Combine(backup, "files", name)));
+        foreach (string name in was[false]) Try(() => Delete(Path.Combine(mapset, name)));
+        foreach (string name in was[true]) Try(() => Put(Path.Combine(backup, "files", name), Path.Combine(mapset, name)));
+        foreach (var (file, content) in numbers)
+            Try(() =>
+            {
+                if (Content(file) is var now && (now is null ? content is null : content is not null && now.AsSpan().SequenceEqual(content))) return;
+                if (content is null) { Delete(file); return; }
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                AtomicFile.Write(file, temp => File.WriteAllBytes(temp, content));
+            });
+        return all;
+    }
+
+    private static byte[]? Content(string file) => File.Exists(file) ? File.ReadAllBytes(file) : null;
+
+    /// <summary>Copies a file to its place, whole or not at all. One that others hold for a moment (osu!, a virus scanner) is waited for.</summary>
+    private static void Put(string source, string target) => AtomicFile.Write(target, temp => File.Copy(source, temp));
+
+    /// <summary>Deletes a file, if it is there; one that is held for a moment is waited for as in <see cref="Put"/>.</summary>
+    private static void Delete(string file)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try { File.Delete(file); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && clock.Elapsed < TimeSpan.FromSeconds(5) && new FileInfo(file) is { Exists: true, IsReadOnly: false })
+            {
+                Thread.Sleep(10);
+            }
+        }
+    }
+
+    /// <summary>Copies the app was making in the mapset (<see cref="Put"/>) when it was ended or the computer went off.</summary>
+    private static void DeleteHalves(string mapset)
+    {
+        const int ending = 37;                      // ".", 32 digits, ".tmp"
+        foreach (string file in Directory.GetFiles(mapset, "*.tmp"))
+        {
+            string name = Path.GetFileName(file);
+            if (name.Length <= ending || !MapsetName.IsOurs(name[..^ending]) || name[^ending] != '.' || !Guid.TryParseExact(name[^(ending - 1)..^4], "N", out _)) continue;
+            try { File.Delete(file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next write */ }
+        }
     }
 
     /// <summary>Copies what a write is about to change into the backup's folder and saves the backup's list there.</summary>
     private static BackupManifest BackUp(ApplyPlan plan, string mapset, string backup, ExportLedger ledger, ExportProgress? progress)
     {
         string saved = Path.Combine(backup, "files");
+        string? numbers = SchemaFor(plan.Options.WorkFolder, mapset);
         Directory.CreateDirectory(saved);
-        var manifest = new BackupManifest(mapset, DateTime.Now, [], [], [], Complete: false, Restored: false, Ours: []);
+        if (numbers is not null) File.Copy(numbers, Path.Combine(backup, SchemaName));
+        var manifest = new BackupManifest(mapset, DateTime.Now, [], [], [], Complete: false, Restored: false, Ours: [], Schema: numbers is not null);
         progress?.Begin(ExportStage.BackingUp, plan.Files.Count(f => File.Exists(Path.Combine(mapset, f.Name))), later: plan.Files.Count);
         foreach (var file in plan.Files)
         {
@@ -830,7 +913,7 @@ public static class MapsetApply
         return folder;
     }
 
-    /// <summary>Puts the mapset back as it was before the write that made <paramref name="backupFolder"/>.</summary>
+    /// <summary>Puts the mapset, and the numbers its sounds have, back as they were before the write that made <paramref name="backupFolder"/>.</summary>
     /// <param name="progress">Told of each file it removes or puts back.</param>
     public static BackupManifest Restore(string backupFolder, ExportProgress? progress = null)
     {
@@ -841,19 +924,35 @@ public static class MapsetApply
         if (manifest.Replaced.Concat(manifest.Removed).FirstOrDefault(n => !File.Exists(Path.Combine(backupFolder, "files", n))) is { } gone)
             throw new FileNotFoundException($"The backup lacks {gone}. Nothing was restored.");
         progress?.Begin(ExportStage.Restoring, manifest.Created.Count + manifest.Replaced.Count + manifest.Removed.Count);
+        DeleteHalves(manifest.MapsetFolder);
         foreach (string name in manifest.Created)
         {
-            File.Delete(Path.Combine(manifest.MapsetFolder, name));
+            Delete(Path.Combine(manifest.MapsetFolder, name));
             progress?.Step();
         }
         foreach (string name in manifest.Replaced.Concat(manifest.Removed))
         {
-            File.Copy(Path.Combine(backupFolder, "files", name), Path.Combine(manifest.MapsetFolder, name), overwrite: true);
+            Put(Path.Combine(backupFolder, "files", name), Path.Combine(manifest.MapsetFolder, name));
             progress?.Step();
         }
+        RestoreNumbers(backupFolder, manifest);
         var restored = manifest with { Restored = true };
         SaveManifest(backupFolder, restored);
         return restored;
+    }
+
+    /// <summary>The numbers go where the mapset's are now: another one may have been written since, whose are in the osu folder.</summary>
+    private static void RestoreNumbers(string backupFolder, BackupManifest manifest)
+    {
+        if (manifest.Schema is not { } had) return;
+        string workFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(backupFolder)))!, saved = Path.Combine(backupFolder, SchemaName);
+        string file = HasShared(workFolder, manifest.MapsetFolder) ? Path.Combine(workFolder, SchemaName) : PerMapset.PathOf(workFolder, manifest.MapsetFolder, SchemaName);
+        if (!had) { if (File.Exists(file)) Delete(file); }
+        else if (File.Exists(saved))
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            Put(saved, file);
+        }
     }
 
     /// <summary>The backups of a project, newest first (one whose list cannot be read is left out).</summary>
