@@ -69,6 +69,7 @@ static void Append(string file, IEnumerable<string> lines)
     {
         for (int i = 0; ; i++)
             try { File.AppendAllLines(file, lines); return; }
+            catch (DirectoryNotFoundException) { return; }        // the test took the folder away: the real host has no log in there to wait for
             catch (IOException) when (i < 500) { Thread.Sleep(2); }
     }
     finally { one.ReleaseMutex(); }
