@@ -38,6 +38,7 @@ public sealed record TimingMap(IReadOnlyList<RedLine> RedLines, double AudioOffs
     /// The grid the editor and the snapping use: beats from every red line until the next, in audio
     /// time, extended back to before 0 s in whole bars of the first red line and on past the end.
     /// Every beat belongs to a steady segment, so snapping applies everywhere.
+    /// A timing no song has (a red line years away, a bar of millions of beats) gets beats over the song only.
     /// </summary>
     public BeatGrid ToBeatGrid(double durationSeconds)
     {
@@ -54,6 +55,12 @@ public sealed record TimingMap(IReadOnlyList<RedLine> RedLines, double AudioOffs
         double beat = first.MsPerBeat / 1000;
         int barsBefore = Math.Max(0, (int)Math.Ceiling(firstStart / (beat * meter) + 1e-9));
         double origin = firstStart - barsBefore * meter * beat;
+        // Written so that a count that is no number is too many as well.
+        if (!(BeatsOf(lines, durationSeconds) <= MostBeats))
+        {
+            (lines, meter, origin) = OverTheSong(lines, durationSeconds);
+            first = lines[0];
+        }
 
         for (int i = 0; i < lines.Count; i++)
         {
@@ -74,6 +81,51 @@ public sealed record TimingMap(IReadOnlyList<RedLine> RedLines, double AudioOffs
         if (times.Count < 2)
             times.Add(times[0] + first.MsPerBeat / 1000);
         return new BeatGrid(times, meter, segments, durationSeconds);
+    }
+
+    /// <summary>More beats than any song has: ten hours at 300 BPM are 180,000.</summary>
+    private const double MostBeats = 250_000;
+    /// <summary>osu!'s own limits for a beat, and more beats than a bar has; only for a timing with too many beats.</summary>
+    private const double ShortestBeatMs = 6, LongestBeatMs = 60000, LongestBar = 1000;
+
+    /// <summary>About how many beats the grid of these lines would have (it can be more than fit in a number).</summary>
+    private double BeatsOf(List<RedLine> lines, double durationSeconds)
+    {
+        double meter = Math.Max(1, lines[0].Meter), firstStart = ToAudioSeconds(lines[0].OffsetMs);
+        double beats = firstStart > 0 ? firstStart / (lines[0].MsPerBeat / 1000) + meter : 0;
+        for (int i = 0; i < lines.Count; i++)
+        {
+            double length = lines[i].MsPerBeat / 1000;
+            double end = i + 1 < lines.Count ? ToAudioSeconds(lines[i + 1].OffsetMs) : durationSeconds + 4 * length * meter;
+            beats += Math.Max(0, (end - ToAudioSeconds(lines[i].OffsetMs)) / length);
+        }
+        return beats;
+    }
+
+    /// <summary>
+    /// The lines that matter for the song, and the bar line at or before its start. The bars go on counting from the first red
+    /// line: only the remainders are worked out, never the beats before the song.
+    /// </summary>
+    private (List<RedLine> Lines, int Meter, double Origin) OverTheSong(List<RedLine> all, double durationSeconds)
+    {
+        int meter = all[0].Meter is > 0 and <= (int)LongestBar ? all[0].Meter : 4;
+        var lines = all.Select(l => l with { MsPerBeat = Math.Clamp(l.MsPerBeat, ShortestBeatMs, LongestBeatMs) }).ToList();
+        int at = Math.Max(0, lines.FindLastIndex(l => ToAudioSeconds(l.OffsetMs) <= 0));      // the line the song starts in
+
+        double inBar = 0;       // which beat of its bar the line begins with
+        for (int i = 0; i < at; i++)
+        {
+            double gap = ToAudioSeconds(lines[i + 1].OffsetMs) - 1e-6 - ToAudioSeconds(lines[i].OffsetMs);
+            if (gap > -1e-6) inBar = (inBar + Math.Floor(gap / (lines[i].MsPerBeat / 1000)) % meter + 1) % meter;
+        }
+
+        double start = ToAudioSeconds(lines[at].OffsetMs), beat = lines[at].MsPerBeat / 1000;
+        double before = -start % beat;                                                      // from the last beat at or before 0 to 0
+        if (before < 0) before += beat;
+        double number = (Math.Round((-start - before) / beat) + inBar) % meter;
+        if (number < 0) number += meter;
+        double origin = -before - number * beat;
+        return ([.. lines.Skip(at).Where((l, i) => i == 0 || ToAudioSeconds(l.OffsetMs) <= durationSeconds)], meter, origin);
     }
 
     /// <summary>
