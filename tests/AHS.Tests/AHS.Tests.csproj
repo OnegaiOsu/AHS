@@ -7,6 +7,9 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Many of these tests wait on a thread of the pool: for a file, a process or each other. The pool starts with one thread per
+         core and adds more slowly, so with few cores the work a test starts beside itself can wait long for its turn. -->
+    <ThreadPoolMinThreads>64</ThreadPoolMinThreads>
   </PropertyGroup>
 
   <ItemGroup>
