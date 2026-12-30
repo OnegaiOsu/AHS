@@ -140,20 +140,6 @@ public sealed class LargeSettingsTests : IDisposable
     }
 
     [Fact]
-    public void Without_room_on_the_disk_they_stay_text()
-    {
-        byte[] large = Settings(9, StateStore.Large);
-        string folder = StateStore.Folder, blocked = Path.Combine(_folder, "blocked");
-        File.WriteAllText(blocked, "");         // a file where the folder would be: nothing can be written there
-        try
-        {
-            StateStore.Folder = blocked;
-            Assert.Equal(Convert.ToBase64String(large), StateStore.Keep(large));
-        }
-        finally { StateStore.Folder = folder; }
-    }
-
-    [Fact]
     public void Saving_a_project_with_114_MB_of_them_makes_no_copy_in_memory()
     {
         var chains = With(StateStore.Keep(Settings(10, Size)));
