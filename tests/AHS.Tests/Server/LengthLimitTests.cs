@@ -1,24 +1,24 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
-using HSAssist.Tests.Osu;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
+using AHS.Tests.Osu;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A length limit for a track's sounds in the mapset: what it cuts, what it leaves alone, and what the window says it saves.</summary>
 public sealed class LengthLimitTests : IDisposable
 {
     private const int Rate = 44100;
     private const string Difficulty = "A - T (c) [Normal].osu";
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-limit-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-limit-" + Guid.NewGuid().ToString("N"));
     private readonly PluginService _plugins = new();
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string Kick => Path.Combine(_root, "samples", "kick.wav");
@@ -172,7 +172,7 @@ public sealed class LengthLimitTests : IDisposable
     {
         var p = Open();
         var chains = ChainEndpoints.Load(p);
-        chains.Lanes[MainTrack.Id] = new LaneChain([new("l1", NativeDevices.LimiterPath, "", "Limiter", "HSAssist", "{\"ceilingDb\":-12,\"releaseMs\":60,\"lookaheadMs\":1.5}")]);
+        chains.Lanes[MainTrack.Id] = new LaneChain([new("l1", NativeDevices.LimiterPath, "", "Limiter", "AHS", "{\"ceilingDb\":-12,\"releaseMs\":60,\"lookaheadMs\":1.5}")]);
         chains.Save(ChainEndpoints.PathOf(p));
         double Together() => AudioFile.Read(Assert.Single(OsuEndpoints.Layers(p, OsuEndpoints.SettingsOf(p)), l => l.TimesMs.Contains(3000)).SamplePath).DurationSeconds;
         double PadAlone() => AudioFile.Read(Assert.Single(OsuEndpoints.Layers(p, OsuEndpoints.SettingsOf(p)), l => l.TimesMs.Contains(2000)).SamplePath).DurationSeconds;

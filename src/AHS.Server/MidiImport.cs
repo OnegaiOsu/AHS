@@ -1,7 +1,7 @@
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 using NAudio.Midi;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>One channel of a .mid's track: its name (the track's, or the General MIDI instrument), and its notes in ticks.</summary>
 /// <param name="Drums">It seems to hold drums, a note per drum: channel 10 in General MIDI. The user can say otherwise.</param>

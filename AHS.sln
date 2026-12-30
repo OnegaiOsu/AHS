@@ -5,33 +5,33 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72D-47B6-A68D-7590B98EB39B}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Core", "src\HSAssist.Core\HSAssist.Core.csproj", "{17F37C44-6D03-4070-AD05-7B5A342D7B73}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Core", "src\AHS.Core\AHS.Core.csproj", "{17F37C44-6D03-4070-AD05-7B5A342D7B73}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Cli", "src\HSAssist.Cli\HSAssist.Cli.csproj", "{7891B466-AADE-4A68-9565-60315AFECE6D}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Cli", "src\AHS.Cli\AHS.Cli.csproj", "{7891B466-AADE-4A68-9565-60315AFECE6D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Tests", "tests\HSAssist.Tests\HSAssist.Tests.csproj", "{1B49C0C4-E216-4BF5-B8B2-64B73CB06B66}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Tests", "tests\AHS.Tests\AHS.Tests.csproj", "{1B49C0C4-E216-4BF5-B8B2-64B73CB06B66}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Server", "src\HSAssist.Server\HSAssist.Server.csproj", "{2F620A1A-DC15-4227-A0ED-986E9A8BEDEA}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Server", "src\AHS.Server\AHS.Server.csproj", "{2F620A1A-DC15-4227-A0ED-986E9A8BEDEA}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Osu", "src\HSAssist.Osu\HSAssist.Osu.csproj", "{8CB7129F-6C36-4D2D-BCF6-7F3D2B34B59E}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Osu", "src\AHS.Osu\AHS.Osu.csproj", "{8CB7129F-6C36-4D2D-BCF6-7F3D2B34B59E}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Plugins", "src\HSAssist.Plugins\HSAssist.Plugins.csproj", "{5BF99266-BA1B-4D61-ADCA-46FF59E8B457}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Plugins", "src\AHS.Plugins\AHS.Plugins.csproj", "{5BF99266-BA1B-4D61-ADCA-46FF59E8B457}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.PluginHost", "src\HSAssist.PluginHost\HSAssist.PluginHost.csproj", "{E107BB94-BE86-424D-BB28-21AB149369B0}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.PluginHost", "src\AHS.PluginHost\AHS.PluginHost.csproj", "{E107BB94-BE86-424D-BB28-21AB149369B0}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{0AB3BF05-4346-4AA6-1389-037BE0695223}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.PluginHost.Tests", "tests\HSAssist.PluginHost.Tests\HSAssist.PluginHost.Tests.csproj", "{F1A39C9D-AF94-4F2D-AFFA-16402A0EC659}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.PluginHost.Tests", "tests\AHS.PluginHost.Tests\AHS.PluginHost.Tests.csproj", "{F1A39C9D-AF94-4F2D-AFFA-16402A0EC659}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Desktop", "src\HSAssist.Desktop\HSAssist.Desktop.csproj", "{62EF4687-CF32-4FE0-ABE5-10BD79C49859}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Desktop", "src\AHS.Desktop\AHS.Desktop.csproj", "{62EF4687-CF32-4FE0-ABE5-10BD79C49859}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Desktop.Tests", "tests\HSAssist.Desktop.Tests\HSAssist.Desktop.Tests.csproj", "{32B3C109-7084-400F-B816-18E045D769CE}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Desktop.Tests", "tests\AHS.Desktop.Tests\AHS.Desktop.Tests.csproj", "{32B3C109-7084-400F-B816-18E045D769CE}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.AppCheck", "tests\HSAssist.AppCheck\HSAssist.AppCheck.csproj", "{ACA841ED-6D81-4DBB-8830-4FFD6635A4DA}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.AppCheck", "tests\AHS.AppCheck\AHS.AppCheck.csproj", "{ACA841ED-6D81-4DBB-8830-4FFD6635A4DA}"
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "installer", "installer", "{1860D2E4-5C43-71D5-59A5-599A4DE1DF67}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HSAssist.Sign", "installer\HSAssist.Sign\HSAssist.Sign.csproj", "{7D14CBE3-0513-4A3A-A27A-72E1BDE3A686}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AHS.Sign", "installer\AHS.Sign\AHS.Sign.csproj", "{7D14CBE3-0513-4A3A-A27A-72E1BDE3A686}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution

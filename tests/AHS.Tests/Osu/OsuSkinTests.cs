@@ -3,14 +3,14 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Resources;
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>The hitnormals osu! plays by itself, read where a made-up osu! is.</summary>
 public sealed class OsuSkinTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-skin-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-skin-" + Guid.NewGuid().ToString("N"));
     private string Osu => Path.Combine(_root, "osu!");
     private string Keep => Path.Combine(_root, "keep");
 

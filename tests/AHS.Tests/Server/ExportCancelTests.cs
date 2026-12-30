@@ -1,8 +1,8 @@
-using HSAssist.Core.Audio;
-using HSAssist.Plugins;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Plugins;
+using AHS.Server.Playback;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>
 /// Cancel during an export, whenever it comes. Regression: the MP3 export's Cancel was one message to the plug-in host, lost
@@ -11,7 +11,7 @@ namespace HSAssist.Tests.Server;
 public sealed class ExportCancelTests : IDisposable
 {
     private const int Rate = 44100;
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-cancel-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-cancel-" + Guid.NewGuid().ToString("N"));
     private readonly string _mp3;
 
     public ExportCancelTests()

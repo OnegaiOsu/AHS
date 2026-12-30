@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// What a pan knob does to the left and right channel, the same in playback and in the export (the plug-in

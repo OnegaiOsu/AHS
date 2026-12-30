@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Automation;
+namespace AHS.Core.Automation;
 
 /// <summary>A point of an automation curve.</summary>
 /// <param name="Time">Song time in seconds (as the editor plays it).</param>

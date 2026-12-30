@@ -1,10 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
-/// The pipe protocol between the app and HSAssist.PluginHost: one JSON object per line each way.
+/// The pipe protocol between the app and AHS.PluginHost: one JSON object per line each way.
 /// A request is <c>{"id":1,"op":"load","args":{...}}</c>; its answer is
 /// <c>{"id":1,"ok":true,"result":{...}}</c> or <c>{"id":1,"ok":false,"error":"..."}</c>.
 /// </summary>

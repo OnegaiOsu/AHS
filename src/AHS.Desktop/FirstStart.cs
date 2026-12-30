@@ -2,12 +2,12 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Packs;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Core.Inference;
+using AHS.Core.Packs;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The first start: where osu! and the samples are, and the downloads an NVIDIA card can use, none of them ticked. Whichever way

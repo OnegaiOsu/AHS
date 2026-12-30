@@ -1,8 +1,8 @@
 using System.Globalization;
-using HSAssist.Core.Automation;
-using HSAssist.Server.Playback;
+using AHS.Core.Automation;
+using AHS.Server.Playback;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// What setting an older project's volume boxes to what osu! played changed. Up to 0.2.0 a volume was heard on a curve that osu! does

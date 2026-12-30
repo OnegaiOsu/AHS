@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Which control a track's automation goes to when a hand turns something in a plug-in's window or in its unfolded card. One

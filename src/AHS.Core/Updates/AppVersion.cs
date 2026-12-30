@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace HSAssist.Core.Updates;
+namespace AHS.Core.Updates;
 
 /// <summary>
 /// A version as the release tags carry it (<c>v0.1.0-alpha.3</c>), ordered as semantic versions are: numbers as

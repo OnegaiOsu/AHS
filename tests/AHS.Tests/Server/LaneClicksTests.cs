@@ -1,6 +1,6 @@
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>What clicks on a drum lane do with Draw mode off and on, what a click on a hit selects, and the hint.</summary>
 public sealed class LaneClicksTests

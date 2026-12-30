@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Beats;
+namespace AHS.Core.Beats;
 
 /// <summary>An osu! red line: from <paramref name="OffsetMs"/> on, one beat lasts <paramref name="MsPerBeat"/>.</summary>
 /// <param name="OffsetMs">Where the red line sits, in osu! time (milliseconds of the beatmap).</param>
@@ -22,7 +22,7 @@ public static class TimingSources
 
 /// <summary>
 /// A project's timing in osu!'s terms: red lines in beatmap milliseconds, plus the offset between
-/// the song as HSAssist decodes it and the beatmap clock (osu! time = audio time + AudioOffsetMs).
+/// the song as AHS decodes it and the beatmap clock (osu! time = audio time + AudioOffsetMs).
 /// The editor's grid, hit snapping and the osu! export all come from this one map, so hits snapped
 /// here land on the beatmap's own snap positions.
 /// </summary>

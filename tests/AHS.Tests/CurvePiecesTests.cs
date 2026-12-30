@@ -1,6 +1,6 @@
-using HSAssist.Core.Automation;
+using AHS.Core.Automation;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 public sealed class CurvePiecesTests
 {

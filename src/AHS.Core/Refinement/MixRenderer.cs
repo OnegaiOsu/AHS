@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Drums;
+using AHS.Core.Audio;
+using AHS.Core.Drums;
 
-namespace HSAssist.Core.Refinement;
+namespace AHS.Core.Refinement;
 
 /// <summary>What to hear, as in the editor's playback: the song, the sample pattern, or both.</summary>
 public enum MixMode { Original, Pattern, Layered, Replaced }

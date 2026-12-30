@@ -1,8 +1,8 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Effects;
-using HSAssist.Osu.Effects;
+using AHS.Core.Audio;
+using AHS.Core.Effects;
+using AHS.Osu.Effects;
 
-namespace HSAssist.Tests.Effects;
+namespace AHS.Tests.Effects;
 
 /// <summary>Drums made of sines and noise, and how the tests run them through the built-in effects.</summary>
 internal static class EffectSounds

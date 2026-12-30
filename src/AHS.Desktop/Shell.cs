@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>What the app asks of Windows itself: attention for its taskbar button, and a folder shown in Explorer.</summary>
 internal static class Shell

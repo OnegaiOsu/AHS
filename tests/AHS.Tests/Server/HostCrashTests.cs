@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Which plug-in a crash of the plug-in host is put down to, and what the user reads about it.</summary>
 public sealed class HostCrashTests : IDisposable
@@ -25,7 +25,7 @@ public sealed class HostCrashTests : IDisposable
            at System.Windows.Forms.Application+LightThreadContext.FPushMessageLoop(Microsoft.Office.msoloop)
            at System.Windows.Forms.Application+LightThreadContext.RunMessageLoop(Microsoft.Office.msoloop, Boolean)
            at System.Windows.Forms.Application.Run()
-           at HSAssist.PluginHost.Program.Main(System.String[])
+           at AHS.PluginHost.Program.Main(System.String[])
         """;
     private const string InMessage = $"""
         UI thread: System.InvalidOperationException: One that did not end it.
@@ -46,7 +46,7 @@ public sealed class HostCrashTests : IDisposable
         0xC0000005
            at <NAudio_Vst3_Interop_IPlugView>F03DBB59__InterfaceImplementation.global::NAudio.Vst3.Interop.IPlugView.Removed()
            at NAudio.Vst3.Vst3PluginView.Detach()
-           at HSAssist.PluginHost.EditorWindow.OnFormClosed(System.Windows.Forms.FormClosedEventArgs)
+           at AHS.PluginHost.EditorWindow.OnFormClosed(System.Windows.Forms.FormClosedEventArgs)
            at Windows.Win32.PInvoke.DispatchMessage(Windows.Win32.UI.WindowsAndMessaging.MSG*)
         {Loop}
         """;
@@ -55,14 +55,14 @@ public sealed class HostCrashTests : IDisposable
         0xC0000005
            at NAudio.Vst3.Vst3Plugin.RunBlock(Int32)
            at NAudio.Vst3.Vst3Plugin.ProcessStereo(System.Span`1<Single>, System.Span`1<Single>, Int32, Boolean)
-           at HSAssist.PluginHost.Live.LiveMixer.RunDevice(HSAssist.PluginHost.Live.LiveChainDevice, Single[], Single[], Int32, Boolean)
+           at AHS.PluginHost.Live.LiveMixer.RunDevice(AHS.PluginHost.Live.LiveChainDevice, Single[], Single[], Int32, Boolean)
         """;
     /// <summary>In our own part of the audio thread, right after a plug-in, whose types its calls name.</summary>
     private const string BesideAudio = """
         Fatal error.
         0xC0000005
-           at HSAssist.PluginHost.Live.LiveMixer.Levels(NAudio.Vst3.Vst3Plugin, Single[], Single[])
-           at HSAssist.PluginHost.Live.LiveMixer.RunDevice(HSAssist.PluginHost.Live.LiveChainDevice, Single[], Single[], Int32, Boolean)
+           at AHS.PluginHost.Live.LiveMixer.Levels(NAudio.Vst3.Vst3Plugin, Single[], Single[])
+           at AHS.PluginHost.Live.LiveMixer.RunDevice(AHS.PluginHost.Live.LiveChainDevice, Single[], Single[], Int32, Boolean)
         """;
 
     [Fact]
@@ -168,7 +168,7 @@ public sealed class HostCrashTests : IDisposable
     public void A_render_beside_playback_names_the_plugin_it_was_in()
     {
         RecordedPlugin synth = Plugin("Serum2", "a"), eq = Plugin("Pro-Q 3", "b");
-        Assert.Equal(["Pro-Q 3"], Likely(Crash(Record([synth, eq], playing: synth, rendering: eq), "Fatal error.\n0xC0000005\n   at HSAssist.PluginHost.Live.LiveMixer.RunDevice()\n   at HSAssist.PluginHost.Program.Main(System.String[])")));
+        Assert.Equal(["Pro-Q 3"], Likely(Crash(Record([synth, eq], playing: synth, rendering: eq), "Fatal error.\n0xC0000005\n   at AHS.PluginHost.Live.LiveMixer.RunDevice()\n   at AHS.PluginHost.Program.Main(System.String[])")));
     }
 
     [Fact]
@@ -199,7 +199,7 @@ public sealed class HostCrashTests : IDisposable
         const string events = """
             <Events>
             <Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Application Error'/><EventID>1000</EventID></System><EventData><Data Name='AppName'>Other.exe</Data><Data Name='AppVersion'>1.0.0.0</Data><Data Name='AppTimeStamp'>6aff0000</Data><Data Name='ModuleName'>KERNELBASE.dll</Data><Data Name='ModuleVersion'>1</Data><Data Name='ModuleTimeStamp'>eaf98532</Data><Data Name='ExceptionCode'>e0434352</Data><Data Name='FaultingOffset'>00000000000c56ca</Data><Data Name='ProcessId'>0x2450</Data><Data Name='ProcessCreationTime'>0x1dd93c538d6b1e9</Data><Data Name='AppPath'>X:\Other.exe</Data><Data Name='ModulePath'>C:\WINDOWS\System32\KERNELBASE.dll</Data><Data Name='IntegratorReportId'>e8ba</Data></EventData></Event>
-            <Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Application Error'/><EventID>1000</EventID></System><EventData><Data>HSAssist.PluginHost.exe</Data><Data>0.2.0.0</Data><Data>6aff0000</Data><Data>dxgi.dll_unloaded</Data><Data>10.0</Data><Data>8bbaf764</Data><Data>c0000005</Data><Data>000000000003fcb0</Data><Data>0x3b44</Data><Data>0x1dd938b4d41fe49</Data><Data>D:\HSAssist.PluginHost.exe</Data><Data>dxgi.dll</Data></EventData></Event>
+            <Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><Provider Name='Application Error'/><EventID>1000</EventID></System><EventData><Data>AHS.PluginHost.exe</Data><Data>0.2.0.0</Data><Data>6aff0000</Data><Data>dxgi.dll_unloaded</Data><Data>10.0</Data><Data>8bbaf764</Data><Data>c0000005</Data><Data>000000000003fcb0</Data><Data>0x3b44</Data><Data>0x1dd938b4d41fe49</Data><Data>D:\AHS.PluginHost.exe</Data><Data>dxgi.dll</Data></EventData></Event>
             </Events>
             """;
         Assert.Equal(new WindowsCrash("dxgi.dll_unloaded", "dxgi.dll", 0xC0000005, 0x3fcb0), WindowsCrash.Find(events, 0x3b44));
@@ -211,9 +211,9 @@ public sealed class HostCrashTests : IDisposable
 
     // ---- A host of its own that goes down ---------------------------------------------------------
 
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-crash-{Guid.NewGuid():N}");
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-crash-{Guid.NewGuid():N}");
     private string Records => Path.Combine(_folder, "records");
-    private static string StandIn => Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe");
+    private static string StandIn => Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe");
 
     public void Dispose() { try { Directory.Delete(_folder, recursive: true); } catch (DirectoryNotFoundException) { } }
 
@@ -315,12 +315,14 @@ public sealed class HostCrashTests : IDisposable
     {
         Directory.CreateDirectory(Records);
         // No process has this number: they are multiples of four.
-        string left = Path.Combine(Records, $"hsassist-plugins-4001-x{HostRecord.Extension}"), other = Path.Combine(Records, "notes.txt");
+        string left = Path.Combine(Records, $"ahs-plugins-4001-x{HostRecord.Extension}"), old = Path.Combine(Records, $"hsassist-plugins-4001-x{HostRecord.Extension}"), other = Path.Combine(Records, "notes.txt");
         File.WriteAllText(left, "");
+        File.WriteAllText(old, "");        // of 0.2.3
         File.WriteAllText(other, "");
         using var host = new PluginHostClient(StandIn, Records);
         await host.CallAsync(Ops.LiveState, null, TimeSpan.FromSeconds(10));
         Assert.False(File.Exists(left));
+        Assert.False(File.Exists(old));
         Assert.True(File.Exists(other));
     }
 }

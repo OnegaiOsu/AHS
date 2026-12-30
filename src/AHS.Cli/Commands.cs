@@ -1,12 +1,12 @@
 using System.Diagnostics;
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Evaluation;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Pipeline;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Evaluation;
+using AHS.Core.Inference;
+using AHS.Core.Pipeline;
 
-namespace HSAssist.Cli;
+namespace AHS.Cli;
 
 public static partial class Commands
 {

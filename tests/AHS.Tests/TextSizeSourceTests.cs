@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>Every text in the app has one of the four sizes in Theme.cs (TextSize): no source file sets another.</summary>
 public sealed partial class TextSizeSourceTests
@@ -9,13 +9,13 @@ public sealed partial class TextSizeSourceTests
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            if (!File.Exists(Path.Combine(dir.FullName, "HSAssist.sln"))) continue;
-            string folder = Path.Combine(dir.FullName, "src", "HSAssist.Desktop");
+            if (!File.Exists(Path.Combine(dir.FullName, "AHS.sln"))) continue;
+            string folder = Path.Combine(dir.FullName, "src", "AHS.Desktop");
             return Directory.EnumerateFiles(folder, "*.*", SearchOption.AllDirectories)
                 .Where(f => Path.GetExtension(f) is ".cs" or ".axaml" && Path.GetRelativePath(folder, f).Split(Path.DirectorySeparatorChar)[0] is not ("obj" or "bin"))
                 .Select(f => (Path.GetFileName(f), File.ReadAllText(f)));
         }
-        throw new DirectoryNotFoundException("HSAssist.sln not found above the test folder.");
+        throw new DirectoryNotFoundException("AHS.sln not found above the test folder.");
     }
 
     /// <summary>What a font size is set to: a property, a style's setter, a resource, or in XAML.</summary>

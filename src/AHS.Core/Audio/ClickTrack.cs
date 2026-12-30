@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>Mixes short clicks into audio, for checking a beat grid or hits by ear.</summary>
 public static class ClickTrack

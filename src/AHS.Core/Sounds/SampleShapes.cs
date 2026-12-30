@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Refinement;
+using AHS.Core.Audio;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Core.Sounds;
+namespace AHS.Core.Sounds;
 
 /// <summary>A library one-shot and its sound described like a song's clips.</summary>
 public sealed record SampleShape(string Path, double Seconds, float[] Shape);
@@ -74,7 +74,7 @@ public static class SampleShapes
         if (cachePath is not null)
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(cachePath))!);
-            HSAssist.Core.IO.AtomicFile.WriteAllText(cachePath, JsonSerializer.Serialize(fresh));
+            AHS.Core.IO.AtomicFile.WriteAllText(cachePath, JsonSerializer.Serialize(fresh));
         }
         progress?.Report(1);
         return result.OrderBy(s => s.Path, StringComparer.OrdinalIgnoreCase).ToList();

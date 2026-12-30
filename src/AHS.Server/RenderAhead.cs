@@ -1,10 +1,10 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using HSAssist.Osu;
-using HSAssist.Plugins;
+using AHS.Osu;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>How many notes an export renders at the same time, and what it learned about the plug-ins while the app runs.</summary>
 public sealed class RenderLimits

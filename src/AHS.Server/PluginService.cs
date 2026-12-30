@@ -1,11 +1,11 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server.Playback;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server.Playback;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// The app's plug-ins: the scan cache, a scan running in the background, the host process the

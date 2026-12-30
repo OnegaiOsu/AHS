@@ -1,7 +1,7 @@
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
 
-namespace HSAssist.Tests.Drums;
+namespace AHS.Tests.Drums;
 
 public class GridQuantizerTests
 {

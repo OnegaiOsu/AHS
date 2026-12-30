@@ -1,14 +1,14 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 
-namespace HSAssist.Desktop.AppCheck;
+namespace AHS.Desktop.AppCheck;
 
 /// <summary>
 /// The checks of the real app that need no one at the screen:
 /// <code>
-/// HSAssist.AppCheck.exe --smoke "&lt;project folder&gt;" &lt;log&gt;       opens the project (a copy) in the app's window, goes through what can be done in it, and closes
-/// HSAssist.AppCheck.exe --selftest-import &lt;song&gt; &lt;log&gt;
-/// HSAssist.AppCheck.exe --selftest-update &lt;log&gt; [install]
+/// AHS.AppCheck.exe --smoke "&lt;project folder&gt;" &lt;log&gt;       opens the project (a copy) in the app's window, goes through what can be done in it, and closes
+/// AHS.AppCheck.exe --selftest-import &lt;song&gt; &lt;log&gt;
+/// AHS.AppCheck.exe --selftest-update &lt;log&gt; [install]
 /// </code>
 /// The exit code is 0 only when all went well: 1 when a line of the log says FAIL, 2 when it was started another way.
 /// </summary>

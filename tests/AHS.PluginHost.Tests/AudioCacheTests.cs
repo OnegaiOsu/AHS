@@ -1,9 +1,9 @@
 using System.Text.Json.Nodes;
-using HSAssist.Plugins;
-using HSAssist.PluginHost.Live;
+using AHS.Plugins;
+using AHS.PluginHost.Live;
 using NAudio.Wave;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>Reading decoded files in the host, and the messages between it and the app.</summary>
 public sealed class AudioCacheTests
@@ -12,7 +12,7 @@ public sealed class AudioCacheTests
     [InlineData(1), InlineData(2)]
     public void A_wav_is_read_whole_into_one_array_per_channel(int channels)
     {
-        string path = Path.Combine(Path.GetTempPath(), $"hsassist-read-{Guid.NewGuid():N}.wav");
+        string path = Path.Combine(Path.GetTempPath(), $"ahs-read-{Guid.NewGuid():N}.wav");
         try
         {
             const int frames = 10_001;                    // not a whole number of blocks

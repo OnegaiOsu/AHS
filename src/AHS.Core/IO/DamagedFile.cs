@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace HSAssist.Core.IO;
+namespace AHS.Core.IO;
 
 /// <summary>
 /// A project's files as they are read when one may be damaged (cut off or emptied by a power cut, changed by hand). Such a file counts

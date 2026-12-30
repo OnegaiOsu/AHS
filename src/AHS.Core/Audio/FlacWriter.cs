@@ -2,7 +2,7 @@ using NAudio.MediaFoundation;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// Writes 24-bit FLAC with Windows' own encoder (Media Foundation). Separated stems often peak a little

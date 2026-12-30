@@ -2,10 +2,10 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// The longest a track's sounds may be in the export, for a mapset that has to get smaller (<see cref="OsuEndpoints.OsuSettings.Limits"/>):

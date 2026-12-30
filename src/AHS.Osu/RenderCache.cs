@@ -1,6 +1,6 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>The rendered sounds of a project (its osu\bounce folder): which of them are asked for, and removing the others.</summary>
 public static class RenderCache

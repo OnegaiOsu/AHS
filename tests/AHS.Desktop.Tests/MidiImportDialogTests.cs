@@ -1,10 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
-using HSAssist.Desktop.Midi;
-using HSAssist.Server;
-using HSAssist.Tests;
+using AHS.Desktop.Midi;
+using AHS.Server;
+using AHS.Tests;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 public sealed class MidiImportDialogTests
 {
@@ -30,7 +30,7 @@ public sealed class MidiImportDialogTests
         using var d = new Desk();
         string file = MidiFiles.Tracks55(Path.Combine(Ui.Root, "55 tracks.mid"));
         var (h, answer) = Open(file);
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, "midi 55.png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, "midi 55.png"));
         Assert.InRange(h.Window.Bounds.Height, 300, 760);
         var list = h.Seen<ScrollViewer>().Single(s => s.MaxHeight < 1000);
         Assert.True(list.Extent.Height > 2 * list.Viewport.Height);
@@ -63,7 +63,7 @@ public sealed class MidiImportDialogTests
         using var d = new Desk();
         string file = MidiFiles.Write(Path.Combine(Ui.Root, "general midi.mid"), 1, ("Lead", [(1, 80, [60])]), ("Kit", [(10, null, [36, 38, 42, 81])]));
         var (h, answer) = Open(file);
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, "midi gm.png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, "midi gm.png"));
         Assert.Equal((false, true), (Drums(h, "Lead").IsChecked, Drums(h, "Kit").IsChecked));
         Assert.True(Says(h, "Drums become hits. 3 of 3 kinds have a lane."));
         Click(h, Track(h, "Lead"));

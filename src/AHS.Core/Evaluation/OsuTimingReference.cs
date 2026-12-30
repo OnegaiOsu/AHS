@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace HSAssist.Core.Evaluation;
+namespace AHS.Core.Evaluation;
 
 /// <summary>
 /// Reference beats taken from an osu! beatmap's uninherited ("red") timing points. Mappers

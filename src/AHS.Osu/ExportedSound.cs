@@ -1,4 +1,4 @@
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>A track's sound in a hitsound file.</summary>
 /// <param name="Tracks">Whose it is. Several: the devices of a group or Main made one sound of theirs. None: a sound of an earlier export, which stays as it is.</param>

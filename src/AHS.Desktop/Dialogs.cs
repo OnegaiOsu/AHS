@@ -6,9 +6,9 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.LogicalTree;
 using Avalonia.Media;
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>The app's own windows at the UI size of the main one, none larger than the screen.</summary>
 public static class DialogSize

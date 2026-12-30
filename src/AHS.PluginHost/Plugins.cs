@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>The plug-ins loaded in this host, by instance id, and the operations on them.</summary>
 internal sealed class Plugins : IDisposable
@@ -88,7 +88,7 @@ internal sealed class Plugins : IDisposable
         set
         {
             _send = value;
-            global::HSAssist.PluginHost.Live.LiveEngine.OutputChanged = choice => Send(Protocol.Event(Ops.OutputChanged, choice));
+            global::AHS.PluginHost.Live.LiveEngine.OutputChanged = choice => Send(Protocol.Event(Ops.OutputChanged, choice));
         }
     }
     private Action<string> _send = _ => { };
@@ -432,9 +432,9 @@ internal sealed class Plugins : IDisposable
     /// <summary>An arrangement through a throwaway offline engine, so playback on the real output carries on.</summary>
     private object? LiveRender(LiveRenderArgs args, Func<bool>? stopped)
     {
-        global::HSAssist.PluginHost.Live.LiveEngine.Progress = f => Send(Protocol.Event(Ops.Progress, new { op = Ops.LiveRender, fraction = Math.Round(f, 3) }));
+        global::AHS.PluginHost.Live.LiveEngine.Progress = f => Send(Protocol.Event(Ops.Progress, new { op = Ops.LiveRender, fraction = Math.Round(f, 3) }));
         try { return Render(args, stopped); }
-        finally { global::HSAssist.PluginHost.Live.LiveEngine.Progress = null; }
+        finally { global::AHS.PluginHost.Live.LiveEngine.Progress = null; }
     }
 
     private object? Render(LiveRenderArgs args, Func<bool>? stopped)

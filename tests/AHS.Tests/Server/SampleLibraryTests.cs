@@ -1,12 +1,12 @@
-using HSAssist.Core.Audio;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>The sample library as the browser lists it: everything a search finds, and its folders.</summary>
 public sealed class SampleLibraryTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-library-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-library-" + Guid.NewGuid().ToString("N"));
     private string Extra => Path.Combine(_folder, "extra");
     private string Packs => Path.Combine(_folder, "packs");
 

@@ -4,10 +4,10 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HSAssist.Core.Automation;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// The choosers in a track's head while its automation shows, as Live's: under the name the device, under it the control; on
@@ -126,7 +126,7 @@ public sealed class AutomationHead : Panel
     // ---- What there is ----------------------------------------------------------------------------
 
     private AutomationFile File => AutomationEndpoints.Read(_studio.Project!);
-    private HSAssist.Plugins.LaneChain Chain => Chains.Read(_studio.Project!).Of(_lane);
+    private AHS.Plugins.LaneChain Chain => Chains.Read(_studio.Project!).Of(_lane);
     private string Automated() => string.Join('|', AutomationMenu.Automated(File, Chain, _lane).Select(c => c.Id));
 
     private List<MenuControl> ControlsOf(string device, bool load = false)
@@ -154,8 +154,8 @@ public sealed class AutomationHead : Panel
     }
 
     /// <summary>The plug-in whose controls are listed (null: the mixer, a built-in device, or none).</summary>
-    private HSAssist.Plugins.ChainDevice? Plugin() =>
-        !_target.AutomatedOnly && Current().Device is { } device && ChainEndpoints.Find(Chain, device) is { } d && !HSAssist.Plugins.LaneChain.IsNative(d) ? d : null;
+    private AHS.Plugins.ChainDevice? Plugin() =>
+        !_target.AutomatedOnly && Current().Device is { } device && ChainEndpoints.Find(Chain, device) is { } d && !AHS.Plugins.LaneChain.IsNative(d) ? d : null;
 
     /// <summary>The mixer's and a built-in device's controls all; a plug-in's as in Live: the changed and automated ones, the rest by typing.</summary>
     private List<ChooserItem> Controls(bool every)
@@ -234,7 +234,7 @@ public sealed class AutomationHead : Panel
     {
         if (device is null) { _target.None = true; Refresh(); return; }
         var controls = ControlsOf(device, load: true);
-        bool plugin = ChainEndpoints.Find(Chain, device) is { } d && !HSAssist.Plugins.LaneChain.IsNative(d);
+        bool plugin = ChainEndpoints.Find(Chain, device) is { } d && !AHS.Plugins.LaneChain.IsNative(d);
         if (AutomationMenu.First(controls, _target.Last.GetValueOrDefault(device), known: !plugin) is { } control) PickControl(control);
         else { _target.Waiting = device; Refresh(); }
     }

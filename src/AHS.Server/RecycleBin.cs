@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Moves a folder to the Windows Recycle Bin, or not at all: what the bin cannot take stays where it is. Windows itself

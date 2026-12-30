@@ -1,4 +1,4 @@
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// How hitsound files are written: WAV (16-bit) or Ogg Vorbis at a sample rate, in mono or as they are. Vorbis keeps the

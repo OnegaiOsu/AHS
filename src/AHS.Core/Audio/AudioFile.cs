@@ -1,7 +1,7 @@
 using NAudio.Wave;
 using NVorbis;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>Decodes audio files to <see cref="AudioBuffer"/> and writes WAV files.</summary>
 public static class AudioFile
@@ -70,7 +70,7 @@ public static class AudioFile
         catch (System.Runtime.InteropServices.COMException)
         {
             // libsndfile takes one that begins as a FLAC does, so it gets the file from there on.
-            string bare = Path.Combine(Path.GetTempPath(), $"hsassist-{Guid.NewGuid():N}.flac");
+            string bare = Path.Combine(Path.GetTempPath(), $"ahs-{Guid.NewGuid():N}.flac");
             try
             {
                 using (var from = File.OpenRead(path))

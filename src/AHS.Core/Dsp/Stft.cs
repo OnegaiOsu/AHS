@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Dsp;
+namespace AHS.Core.Dsp;
 
 public enum PadMode
 {

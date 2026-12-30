@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// Band-limited resampling with a Kaiser-windowed sinc filter (the same design as

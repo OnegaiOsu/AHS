@@ -1,7 +1,7 @@
 using System.Text.Json;
 using NAudio.Midi;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>A note in a MIDI clip: time from the clip's start and length in seconds, MIDI pitch, velocity 0..1.</summary>
 public sealed record MidiNote(double Time, double Length, int Pitch, double Velocity);
@@ -38,10 +38,10 @@ public static class MidiTracks
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
 
     /// <summary>A frozen track's audio: its instrument, devices and automation rendered over the song, before its fader, its group and Main.</summary>
-    public static string FrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", HSAssist.Core.IO.PathRule.NameOf($"{trackId}.v2.wav"));
+    public static string FrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", AHS.Core.IO.PathRule.NameOf($"{trackId}.v2.wav"));
 
     /// <summary>The audio of a track frozen by an older version: through Main as well. Still played when there is no newer one.</summary>
-    public static string OldFrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", HSAssist.Core.IO.PathRule.NameOf($"{trackId}.wav"));
+    public static string OldFrozenPath(ProjectSession p, string trackId) => Path.Combine(p.OutDir, "frozen", AHS.Core.IO.PathRule.NameOf($"{trackId}.wav"));
 
     /// <summary>Once a track is frozen anew: its older audio goes, and that of tracks that are no longer there (each is the song's length).</summary>
     internal static void DropFrozen(ProjectSession p, string frozen, IReadOnlyList<MidiTrack> tracks)
@@ -57,7 +57,7 @@ public static class MidiTracks
         catch (IOException) { /* next time */ }
     }
 
-    private static readonly HSAssist.Core.IO.FileCache<MidiFileModel> Files = new(LoadFile);
+    private static readonly AHS.Core.IO.FileCache<MidiFileModel> Files = new(LoadFile);
 
     /// <summary>The tracks to read (shared, parsed again only when the file changed); a change starts from <see cref="Load"/>.</summary>
     public static MidiFileModel Read(ProjectSession p)
@@ -68,13 +68,13 @@ public static class MidiTracks
 
     public static MidiFileModel Load(ProjectSession p) => new([.. LoadFile(PathOf(p)).Tracks.Select(t => Upgrade(t, p.Grid))]);
 
-    private static MidiFileModel LoadFile(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? new([]);
+    private static MidiFileModel LoadFile(string path) => AHS.Core.IO.DamagedFile.Read(path, Parse) ?? new([]);
 
     /// <summary>The file's tracks as they are saved; a damaged file throws a <see cref="JsonException"/>.</summary>
-    internal static MidiFileModel Parse(string path) => new(HSAssist.Core.IO.DamagedFile.Parse<MidiFileModel>(path, Json)?.Tracks ?? []);
+    internal static MidiFileModel Parse(string path) => new(AHS.Core.IO.DamagedFile.Parse<MidiFileModel>(path, Json)?.Tracks ?? []);
 
     /// <summary>A track from before clips: its notes become one clip over the whole bars they span.</summary>
-    public static MidiTrack Upgrade(MidiTrack t, HSAssist.Core.Beats.BeatGrid? grid)
+    public static MidiTrack Upgrade(MidiTrack t, AHS.Core.Beats.BeatGrid? grid)
     {
         if (t.Clips is { Count: > 0 } || t.Notes is not { Count: > 0 } old) return t with { Clips = t.Clips ?? [], Notes = null };
         double first = old.Min(n => n.Time), last = old.Max(n => n.Time + n.Length);
@@ -85,7 +85,7 @@ public static class MidiTracks
     }
 
     /// <summary>The start of the bar a time is in, or (up) of the next bar unless the time is on one.</summary>
-    public static double BarTime(HSAssist.Core.Beats.BeatGrid grid, double time, bool up)
+    public static double BarTime(AHS.Core.Beats.BeatGrid grid, double time, bool up)
     {
         double bars = grid.BeatPosition(time) / grid.BeatsPerBar;
         double bar = up ? Math.Ceiling(bars - 1e-6) : Math.Floor(bars + 1e-6);
@@ -120,7 +120,7 @@ public static class MidiTracks
 
     private static void Save(ProjectSession p, MidiFileModel model)
     {
-        HSAssist.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(model, Json));
+        AHS.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(model, Json));
     }
 
     /// <summary>Clamps notes (pitch 0-127, velocity 0.01-1, length at least 10 ms). Times may be below 0: hidden by a trimmed start.</summary>

@@ -1,4 +1,4 @@
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>The host's thread: one thing after the other, whatever the plug-ins let in, and nothing taken from under one.</summary>
 [Collection("NativeSeams")]

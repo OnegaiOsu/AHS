@@ -1,11 +1,11 @@
-using HSAssist.Server;
+using AHS.Server;
 using NAudio.Midi;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public sealed class MidiTracksTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-midi-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-midi-" + Guid.NewGuid().ToString("N"));
 
     public MidiTracksTests() => Directory.CreateDirectory(_folder);
 

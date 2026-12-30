@@ -1,6 +1,6 @@
 using Avalonia.Media;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Colours made from others, so that they can be seen on a theme's grounds. A colour gets darker or lighter in OKLab, where its hue
@@ -8,7 +8,7 @@ namespace HSAssist.Desktop;
 /// </summary>
 public static class Shades
 {
-    public static double Contrast(Color a, Color b) => HSAssist.Server.TrackColours.Contrast((a.R, a.G, a.B), (b.R, b.G, b.B));
+    public static double Contrast(Color a, Color b) => AHS.Server.TrackColours.Contrast((a.R, a.G, a.B), (b.R, b.G, b.B));
 
     /// <summary>The colour with another lightness (0 to 1), its chroma <paramref name="chroma"/> times as strong, or as strong as a screen can show there.</summary>
     public static Color At(Color c, double lightness, double chroma = 1)

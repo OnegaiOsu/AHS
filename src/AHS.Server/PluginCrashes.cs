@@ -1,8 +1,8 @@
 using System.Globalization;
-using HSAssist.Core.IO;
-using HSAssist.Plugins;
+using AHS.Core.IO;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// What is kept of plug-in hosts that went down: a text file about each of the last ones, in the app's settings folder. The records

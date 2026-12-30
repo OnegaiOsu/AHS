@@ -1,8 +1,8 @@
 using Avalonia.Threading;
-using HSAssist.Core.Audio;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// The waveforms behind the arrangement: each lane draws the stem it is heard in (see <see cref="StemMap"/>)

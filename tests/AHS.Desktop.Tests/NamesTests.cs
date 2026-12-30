@@ -1,10 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using HSAssist.Desktop.Midi;
-using HSAssist.Server;
+using AHS.Desktop.Midi;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>Names that are cut to fit, and what the app calls its lanes.</summary>
 public sealed class NamesTests

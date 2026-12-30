@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Effects;
+using AHS.Core.Audio;
+using AHS.Core.Effects;
 
-namespace HSAssist.Osu.Effects;
+namespace AHS.Osu.Effects;
 
 /// <summary>
 /// How long a sound may go on ringing in an effect after its own end: until it stays below <paramref name="ThresholdDb"/> for

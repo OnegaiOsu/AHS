@@ -1,4 +1,4 @@
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 public sealed class CrashLogTests
 {

@@ -1,6 +1,6 @@
-using HSAssist.Core.Dsp;
+using AHS.Core.Dsp;
 
-namespace HSAssist.Tests.Dsp;
+namespace AHS.Tests.Dsp;
 
 public class FftTests
 {

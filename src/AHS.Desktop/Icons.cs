@@ -5,10 +5,10 @@ using Avalonia.Data;
 using Avalonia.Layout;
 using Avalonia.Media;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
-/// HSAssist's icon set, drawn for the design system: a 16-unit grid, 1.5 px round strokes in the text
+/// AHS's icon set, drawn for the design system: a 16-unit grid, 1.5 px round strokes in the text
 /// colour. Transport shapes (play, stop, record, to start) and the fold arrows are filled. Letters stay
 /// letters (S, C, T, lane numbers). An icon-only button keeps a tooltip that names it and its key.
 /// </summary>

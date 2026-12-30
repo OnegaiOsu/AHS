@@ -4,10 +4,10 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Styling;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
-/// One theme's colour values. Every theme has the same token names (the HSAssist design system's),
+/// One theme's colour values. Every theme has the same token names (the AHS design system's),
 /// so the app switches theme by swapping values: <see cref="Graphite"/> (the default) is a lighter neutral
 /// grey with gold highlights, <see cref="Dark"/> the design system as published (blue accent).
 /// </summary>
@@ -112,7 +112,7 @@ public sealed record Palette(
     public static readonly Palette[] All = [Dark, Graphite, Plum, Slate, Mono, MonoOled, Concrete, Daylight];
 
     /// <summary>The theme in the app settings (read once at start: a change applies on the next start).</summary>
-    public static readonly Palette Current = Of(Environment.GetEnvironmentVariable("HSASSIST_THEME") is { Length: > 0 } own ? own : HSAssist.Server.AppSettings.Load().Theme);
+    public static readonly Palette Current = Of(Environment.GetEnvironmentVariable("AHS_THEME") is { Length: > 0 } own ? own : AHS.Server.AppSettings.Load().Theme);
 
     /// <summary>Its grounds are light: what stands out on them is dark.</summary>
     public bool Light => Variant == ThemeVariant.Light;
@@ -151,7 +151,7 @@ public static class TextSize
 }
 
 /// <summary>
-/// The HSAssist design system's tokens for the current theme, as colours and brushes, and the
+/// The AHS design system's tokens for the current theme, as colours and brushes, and the
 /// app-wide styles built from them. New UI takes its colours from here, never from a hex value.
 /// </summary>
 public static class Look
@@ -255,7 +255,7 @@ public static class Look
         ["#873e42", "#844420", "#774f02", "#655904", "#4b6119", "#2a6736", "#046850", "#026565", "#04617c", "#2e598f", "#4e508e", "#654884", "#7c4069", "#4b4f55"];
 
     /// <summary>
-    /// The swatches of the picker before HSAssist's own (Live's 5 x 14, same layout): a lane coloured with one
+    /// The swatches of the picker before AHS's own (Live's 5 x 14, same layout): a lane coloured with one
     /// shows the new swatch in the same spot. Display only: the project keeps the colour it saved.
     /// </summary>
     private static readonly string[][] OldSwatches =
@@ -277,7 +277,7 @@ public static class Look
     /// <summary>Text on a fill of this colour: black, but for a fill too dark to read it on.</summary>
     public static Color TextOn(Color fill)
     {
-        var (r, g, b) = HSAssist.Server.TrackColours.TextOn((fill.R, fill.G, fill.B), (OnLane.R, OnLane.G, OnLane.B));
+        var (r, g, b) = AHS.Server.TrackColours.TextOn((fill.R, fill.G, fill.B), (OnLane.R, OnLane.G, OnLane.B));
         return Color.FromRgb(r, g, b);
     }
 

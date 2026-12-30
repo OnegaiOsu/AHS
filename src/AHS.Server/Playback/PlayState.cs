@@ -1,4 +1,4 @@
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>What is heard now.</summary>
 internal enum Heard { Nothing, Song, Sample }

@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>Every colour in the app comes from its theme (Theme.cs, and Shades.cs that mixes them): no other source file has one of its own.</summary>
 public sealed partial class ColourSourceTests

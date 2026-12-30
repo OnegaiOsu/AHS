@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Models;
+using AHS.Core.Audio;
+using AHS.Core.Models;
 
-namespace HSAssist.Core.Separation;
+namespace AHS.Core.Separation;
 
 /// <param name="Overlap">Fraction of each segment shared with the next one.</param>
 /// <param name="Shifts">Number of passes. 1 is a single unshifted pass; above 1, each pass is

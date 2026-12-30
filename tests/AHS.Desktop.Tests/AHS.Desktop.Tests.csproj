@@ -20,14 +20,14 @@
 
   <ItemGroup>
     <Using Include="Xunit" />
-    <Compile Include="..\HSAssist.Tests\SoundFiles.cs" Link="SoundFiles.cs" />
-    <Compile Include="..\HSAssist.Tests\OwnFolder.cs" Link="OwnFolder.cs" />
-    <Compile Include="..\HSAssist.Tests\MidiFiles.cs" Link="MidiFiles.cs" />
+    <Compile Include="..\AHS.Tests\SoundFiles.cs" Link="SoundFiles.cs" />
+    <Compile Include="..\AHS.Tests\OwnFolder.cs" Link="OwnFolder.cs" />
+    <Compile Include="..\AHS.Tests\MidiFiles.cs" Link="MidiFiles.cs" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\HSAssist.Desktop\HSAssist.Desktop.csproj" />
-    <ProjectReference Include="..\HSAssist.StandInHost\HSAssist.StandInHost.csproj" />
+    <ProjectReference Include="..\..\src\AHS.Desktop\AHS.Desktop.csproj" />
+    <ProjectReference Include="..\AHS.StandInHost\AHS.StandInHost.csproj" />
   </ItemGroup>
 
 </Project>

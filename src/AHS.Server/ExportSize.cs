@@ -1,8 +1,8 @@
 using System.Text.Json;
-using HSAssist.Core.IO;
-using HSAssist.Osu;
+using AHS.Core.IO;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// What the mapset takes of the size osu! allows. A dry run measures it; what each of its files holds is kept in the project's

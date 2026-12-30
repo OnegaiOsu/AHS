@@ -1,9 +1,9 @@
 using System.Security.Cryptography;
 using System.Text.Json;
-using HSAssist.Core.IO;
-using HSAssist.Core.Refinement;
+using AHS.Core.IO;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// The project's own copies of samples (its lanes' and its own hitnormal) that sit in the mapset it exports to. An export writes

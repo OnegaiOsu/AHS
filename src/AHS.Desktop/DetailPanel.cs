@@ -7,16 +7,16 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Effects;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Effects;
+using AHS.Desktop.Timeline;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
 using SkiaSharp;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Live's detail view, under the arrangement: the selected lane's Clip (its sample box and gain, the
@@ -141,7 +141,7 @@ public sealed class DetailPanel : DockPanel
             return;
         }
         _clip = default;
-        if (p is not null && lane == HSAssist.Server.Playback.MainTrack.Id)
+        if (p is not null && lane == AHS.Server.Playback.MainTrack.Id)
         {
             _title.Text = "Main";
             _body.Content = _device ? new DeviceView(_studio, lane, Refresh, _timeline)
@@ -150,7 +150,7 @@ public sealed class DetailPanel : DockPanel
         }
         if (p is not null && lane is not null && lane.StartsWith("group:", StringComparison.Ordinal))
         {
-            var group = HSAssist.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == lane);
+            var group = AHS.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == lane);
             _title.Text = group?.Name ?? "";
             _body.Content = group is null ? new TextBlock { Text = "No track selected", Foreground = Look.MutedBrush, Margin = new Thickness(12) }
                 : _device ? new DeviceView(_studio, lane, Refresh, _timeline)
@@ -413,7 +413,7 @@ public sealed class DeviceView : ScrollViewer
         var chain = Chains.Read(p).Of(lane);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(8, 0, 8, 8) };
         if (chain.Instrument is { } instrument) row.Children.Add(InstrumentPanel(instrument));
-        else if (lane == HSAssist.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane"));
+        else if (lane == AHS.Server.Playback.MainTrack.Id) row.Children.Add(Fixed("Every lane"));
         else if (lane.StartsWith("group:", StringComparison.Ordinal)) row.Children.Add(Fixed("Group"));
         else row.Children.Add(Fixed(Midi.MidiStore.TrackOf(lane) is null ? "Sample" : "No instrument"));
         for (int i = 0; i < chain.Devices.Count; i++) row.Children.Add(Panel(chain.Devices[i], i, chain.Devices.Count));
@@ -421,7 +421,7 @@ public sealed class DeviceView : ScrollViewer
             row.Children.Add(new TextBlock { Text = "Double-click a plug-in to add it", Foreground = Look.MutedBrush, Width = 170, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
         row.Children.Add(Fixed("Pan"));
         var actions = new StackPanel { Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        if (chain.Active.Count > 0 && lane != HSAssist.Server.Playback.MainTrack.Id && !lane.StartsWith("group:", StringComparison.Ordinal))
+        if (chain.Active.Count > 0 && lane != AHS.Server.Playback.MainTrack.Id && !lane.StartsWith("group:", StringComparison.Ordinal))
         {
             var hear = new Button { Content = Icons.WithLabel("hear", "Hear") };
             ToolTip.SetTip(hear, "Play it with its devices");
@@ -593,7 +593,7 @@ public sealed class DeviceView : ScrollViewer
         var native = Chains.Read(p).Of(_lane).Devices.Where(LaneChain.IsNative).Select(d => d.Id).ToHashSet();
         var file = AutomationEndpoints.Read(p);
         var keys = (file.Devices.GetValueOrDefault(_lane)?.Keys ?? Enumerable.Empty<string>()).Where(k => native.Contains(AutomationMenu.DeviceOf(k))).ToList();
-        return (string.Join('|', keys), keys.Count(k => file.Overridden.Contains(HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, k))));
+        return (string.Join('|', keys), keys.Count(k => file.Overridden.Contains(AHS.Core.Automation.AutomationFile.DeviceKeyOf(_lane, k))));
     }
 
     private void WatchCurves()
@@ -658,7 +658,7 @@ public sealed class DeviceView : ScrollViewer
                 _timeline().ShowDeviceAutomation(_lane, key, new($"{d.Name}: {x.Title}", x.Normalized(NativeDevices.ValueOf(d.Path, state, x.Id)), x.Steps) { Drawn = true });
             };
             if (file.HasDevice(_lane, key))
-                _links.Bind(box, _lane, HSAssist.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",
+                _links.Bind(box, _lane, AHS.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",
                             (f, t) => f.DeviceValuesAt(_lane, t).TryGetValue(key, out double n) ? Place(x.Value(n)) : null, show);
             else if (!_lane.StartsWith("group:", StringComparison.Ordinal)) box.ContextMenu = new ContextMenu { ItemsSource = new[] { show } };      // a group has no automation row
             boxes.Add(box);
@@ -697,7 +697,7 @@ public sealed class DeviceView : ScrollViewer
             Row("Look-ahead ms", ahead);
             // Live: how far the limiter turned the sound down since the last status (while playing).
             var reduction = new TextBlock { FontFamily = Look.Mono, FontSize = TextSize.Small, Text = "0.0", Foreground = Look.MutedBrush };
-            void ShowReduction(HSAssist.Server.Playback.EngineStatus st) { if (st.Playing) reduction.Text = st.Meters.GetValueOrDefault($"gr:{_lane}/{d.Id}").ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
+            void ShowReduction(AHS.Server.Playback.EngineStatus st) { if (st.Playing) reduction.Text = st.Meters.GetValueOrDefault($"gr:{_lane}/{d.Id}").ToString("0.0", System.Globalization.CultureInfo.InvariantCulture); }
             AttachedToVisualTree += (_, _) => _studio.StatusChanged += ShowReduction;
             DetachedFromVisualTree += (_, _) => _studio.StatusChanged -= ShowReduction;
             Row("Reduction dB", reduction);

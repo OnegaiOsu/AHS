@@ -1,7 +1,7 @@
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Project format migrations (see <see cref="ProjectFormat"/>).</summary>
 public sealed partial class ProjectSession

@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 internal static class Pointers
 {

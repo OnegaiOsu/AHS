@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>
 /// What a run of the tests writes is in one folder of its own, the app's settings and caches too: never those of the AHS on this
@@ -22,10 +22,10 @@ internal static class OwnFolder
         string mine = Path.Combine(temp, $"{Name}{Environment.ProcessId}-{Guid.NewGuid().ToString("N")[..8]}");
         Directory.CreateDirectory(mine);
         foreach (string name in new[] { "TMP", "TEMP" }) Environment.SetEnvironmentVariable(name, mine);
-        Environment.SetEnvironmentVariable("HSASSIST_SETTINGS_DIR", Path.Combine(mine, "settings"));
+        Environment.SetEnvironmentVariable("AHS_SETTINGS_DIR", Path.Combine(mine, "settings"));
         // The stand-ins for plug-ins are files the tests make, which no scan has found; one that is to be a stranger has a name or a folder that begins with "unlisted".
         string all = Path.GetTempPath();
-        HSAssist.Plugins.PluginList.Installed.Also = path => path.StartsWith(all, StringComparison.OrdinalIgnoreCase)
+        AHS.Plugins.PluginList.Installed.Also = path => path.StartsWith(all, StringComparison.OrdinalIgnoreCase)
             && !path[all.Length..].Split('/', '\\').Any(part => part.StartsWith("unlisted", StringComparison.OrdinalIgnoreCase));
         AppDomain.CurrentDomain.ProcessExit += (_, _) => Clear(mine);
     }

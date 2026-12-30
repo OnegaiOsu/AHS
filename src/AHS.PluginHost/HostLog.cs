@@ -1,10 +1,10 @@
 using System.Text;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
-/// A diagnostic log for the host: lines go to %LOCALAPPDATA%\HSAssist\logs\pluginhost.log (and to the console
-/// when one is attached). Off unless HSASSIST_HOSTLOG is set or the probe runs, so a normal session writes nothing.
+/// A diagnostic log for the host: lines go to %LOCALAPPDATA%\AHS\logs\pluginhost.log (and to the console
+/// when one is attached). Off unless AHS_HOSTLOG is set or the probe runs, so a normal session writes nothing.
 /// </summary>
 internal static class HostLog
 {
@@ -14,7 +14,7 @@ internal static class HostLog
 
     public static bool Enabled
     {
-        get => _enabled ??= Environment.GetEnvironmentVariable("HSASSIST_HOSTLOG") is { Length: > 0 };
+        get => _enabled ??= Environment.GetEnvironmentVariable("AHS_HOSTLOG") is { Length: > 0 };
         set => _enabled = value;
     }
 
@@ -28,7 +28,7 @@ internal static class HostLog
     {
         lock (Gate)
         {
-            string folder = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist", "logs");
+            string folder = System.IO.Path.Combine(AHS.Core.Platform.UserFolders.Own, "logs");
             Directory.CreateDirectory(folder);
             Path = System.IO.Path.Combine(folder, $"{name}-{DateTime.Now:yyyyMMdd-HHmmss}.log");
             _file?.Dispose();

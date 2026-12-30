@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace HSAssist.Core.IO;
+namespace AHS.Core.IO;
 
 /// <summary>
 /// Writes a file whole or not at all: into a temporary file of its own beside it, then moved over it. A reader on

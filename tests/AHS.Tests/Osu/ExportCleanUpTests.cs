@@ -1,15 +1,15 @@
 using System.Text.Json.Nodes;
-using HSAssist.Core.Audio;
-using HSAssist.Core.IO;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Core.IO;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>What exports may take away again: only what the app made itself, only when nothing plays it, and nothing when in doubt.</summary>
 public sealed class ExportCleanUpTests : IDisposable
 {
     private const string Normal = "A - T (c) [Normal].osu", Other = "A - T (c) [Other].osu";
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-clean-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-clean-" + Guid.NewGuid().ToString("N"));
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string Work => Path.Combine(_root, "project", "osu");
     private string In(string name) => Path.Combine(Mapset, name);

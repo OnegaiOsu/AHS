@@ -1,6 +1,6 @@
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// Live's overview, above the ruler: the whole song in the strip's width (sections, and every lane's

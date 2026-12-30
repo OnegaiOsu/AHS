@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Separation;
+namespace AHS.Core.Separation;
 
 /// <summary>
 /// One forward pass of a separation network over a fixed-length segment.

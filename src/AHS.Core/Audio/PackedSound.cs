@@ -1,9 +1,9 @@
 using System.Buffers;
 using System.Globalization;
-using HSAssist.Core.IO;
-using static HSAssist.Core.Audio.LibSndFile;
+using AHS.Core.IO;
+using static AHS.Core.Audio.LibSndFile;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// The sounds AHS renders for a project, kept small: 24-bit FLAC, about a third of a float WAV. Everything calls such a sound

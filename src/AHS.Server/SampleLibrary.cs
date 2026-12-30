@@ -1,8 +1,8 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Sounds;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Core.Sounds;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 public sealed record SampleEntry(string Path, string Name, string Folder, string[] Tags);
 

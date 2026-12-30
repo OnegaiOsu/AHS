@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// A group of tracks (as Live's group tracks): sample lanes and MIDI tracks under one head that
@@ -20,19 +20,19 @@ public static class TrackGroups
 
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
 
-    private static readonly HSAssist.Core.IO.FileCache<IReadOnlyList<TrackGroup>> Files = new(Read);
+    private static readonly AHS.Core.IO.FileCache<IReadOnlyList<TrackGroup>> Files = new(Read);
 
     public static List<TrackGroup> Load(ProjectSession p) => [.. Files.Get(PathOf(p))];
 
-    private static List<TrackGroup> Read(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? [];
+    private static List<TrackGroup> Read(string path) => AHS.Core.IO.DamagedFile.Read(path, Parse) ?? [];
 
     /// <summary>The file's groups, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
-    internal static List<TrackGroup>? Parse(string path) => HSAssist.Core.IO.DamagedFile.Parse<List<TrackGroup>>(path, Json);
+    internal static List<TrackGroup>? Parse(string path) => AHS.Core.IO.DamagedFile.Parse<List<TrackGroup>>(path, Json);
 
     public static void Save(ProjectSession p, List<TrackGroup> groups)
     {
         var before = Load(p);
-        HSAssist.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(groups.Where(g => g.Members.Count > 0).ToList(), Json));
+        AHS.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(groups.Where(g => g.Members.Count > 0).ToList(), Json));
         // The devices of a group that is gone go with it (a later group of the same id starts empty). Not those of groups that only
         // their damaged file knows: made again, they have them back.
         lock (ChainEndpoints.Gate)

@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Every key in the app, in one list (? or Help in the menu shows it). Each entry names, after its text, the pieces of
@@ -75,12 +75,12 @@ public static class Shortcuts
             E("Double-click a volume or pan box", "Back to its default", "if (e.ClickCount == 2) { TakeOver(); Set(_default)"),
         ]),
         ("Hits and time", [
-            E("Click / drag on a lane", "Set the start point / select time", "case HSAssist.Server.LaneClick.SetStart:"),
-            E("Click a hit (Shift)", "Select it (extend to it)", "case HSAssist.Server.LaneClick.Select:"),
+            E("Click / drag on a lane", "Set the start point / select time", "case AHS.Server.LaneClick.SetStart:"),
+            E("Click a hit (Shift)", "Select it (extend to it)", "case AHS.Server.LaneClick.Select:"),
             E("Drag a hit (Ctrl)", "Move it (copy it)"),
             E("B", "Draw mode on or off", "case Avalonia.Input.Key.B when !ctrl"),
-            E("Click / drag on a lane in Draw mode", "Add a hit / fill the grid", "case HSAssist.Server.LaneClick.Add:"),
-            E("Click or right-click a hit in Draw mode", "Delete it", "case HSAssist.Server.LaneClick.Remove:"),
+            E("Click / drag on a lane in Draw mode", "Add a hit / fill the grid", "case AHS.Server.LaneClick.Add:"),
+            E("Click or right-click a hit in Draw mode", "Delete it", "case AHS.Server.LaneClick.Remove:"),
             E("Ctrl+1 / 2 / 3 / 4 / 5", "Grid: finer / coarser / triplets / snap / auto", "Editing.GridKey(e.Key - Avalonia.Input.Key.D0)"),
             E("Ctrl+U", "Quantise the selection, or the lane", "case Avalonia.Input.Key.U when ctrl: Quantise()", "case Key.U when ctrl:"),
             E("Ctrl+C / X / V", "Copy / cut / paste hits, clips or automation", "case Avalonia.Input.Key.C when ctrl: Say(Editing.Copy())", "case Avalonia.Input.Key.X when ctrl: Say(Editing.Cut())", "case Avalonia.Input.Key.V when ctrl: Say(Editing.Paste", "points.CopyPicked()", "points.CutPicked()", "Say(whole.CopyCurve())", "Say(PasteAutomation(Editing.SelectedLane))"),

@@ -2,15 +2,15 @@ using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using HSAssist.PluginHost.Live;
-using HSAssist.Plugins;
+using AHS.PluginHost.Live;
+using AHS.Plugins;
 using NAudio.Vst3;
 using NAudio.Wave;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
-/// HSAssist.PluginHost --probe &lt;vst3 path&gt; --window &lt;job.json&gt;: a lane with one sample and one automated parameter, played
+/// AHS.PluginHost --probe &lt;vst3 path&gt; --window &lt;job.json&gt;: a lane with one sample and one automated parameter, played
 /// by the live engine without an audio device, with the plug-in's window open but hidden (drawn by Windows, shown to nobody).
 /// Writes what goes into the plug-in and what comes out (dry.wav, wet.wav), pictures of the window as it plays and, once it has
 /// stopped, with the playhead put at each place in "stand", and every edit the plug-in reports.

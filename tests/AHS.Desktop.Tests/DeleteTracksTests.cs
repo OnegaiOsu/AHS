@@ -1,6 +1,6 @@
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>One undo brings a deleted track back, whatever it was in and whatever was open on it.</summary>
 public sealed class DeleteTracksTests
@@ -25,7 +25,7 @@ public sealed class DeleteTracksTests
     private static void Group(Desk desk, params string[] members)
     {
         TrackGroups.Save(desk.Project, [new TrackGroup("g1", "Synths", [.. members])]);
-        desk.PutChain("group:g1", new HSAssist.Plugins.LaneChain([desk.Plugin("d2", "Saturn 2", S0)]));
+        desk.PutChain("group:g1", new AHS.Plugins.LaneChain([desk.Plugin("d2", "Saturn 2", S0)]));
         desk.Timeline.Rebuild();
         Ui.Pump(600);
     }
@@ -71,7 +71,7 @@ public sealed class DeleteTracksTests
     {
         using var desk = new Desk(midiTracks: 2);
         TrackGroups.Save(desk.Project, [new TrackGroup("g1", "Synths", [Midi, "midi:m9"]), new TrackGroup("g2", "Gone", ["midi:m8"])]);
-        desk.PutChain("group:g2", new HSAssist.Plugins.LaneChain([desk.Plugin("d2", "Saturn 2", S0)]));
+        desk.PutChain("group:g2", new AHS.Plugins.LaneChain([desk.Plugin("d2", "Saturn 2", S0)]));
         desk.Reopen();
         Assert.Equal([Midi], TrackGroups.Load(desk.Project).Single().Members);
         Assert.Empty(Chains.Read(desk.Project).Of("group:g2").Devices);

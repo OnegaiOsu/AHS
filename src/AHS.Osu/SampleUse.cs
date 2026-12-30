@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 using Mapping_Tools.Core.BeatmapHelper;
 using MtGameMode = Mapping_Tools.Core.BeatmapHelper.Enums.GameMode;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// Which sample files the difficulties of a mapset play: the sounds of their objects, slider ends, bodies and ticks, looked

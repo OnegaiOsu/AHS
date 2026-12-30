@@ -2,13 +2,13 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json.Nodes;
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
-/// HSAssist.PluginHost --pipe NAME --parent PID [--record FILE] [--states FOLDER] [--plugins FILE]. Connects to the app's pipe and answers its
+/// AHS.PluginHost --pipe NAME --parent PID [--record FILE] [--states FOLDER] [--plugins FILE]. Connects to the app's pipe and answers its
 /// requests one at a time. Plug-ins are created and called on this process's UI thread (STA, with
 /// a message loop), as VST3 editors and controllers expect; the pipe is read on another thread.
 /// The host quits when the app does.
@@ -20,7 +20,7 @@ internal static class Program
     {
         if (Arg(args, "--probe") is not null) return Probe.Run(args);
         string? pipe = Arg(args, "--pipe");
-        if (pipe is null) { Console.Error.WriteLine("Usage: HSAssist.PluginHost --pipe NAME [--parent PID]   or   --probe <vst3 path> [--class ID] [--matrix] [--editor] (see Probe.cs)"); return 2; }
+        if (pipe is null) { Console.Error.WriteLine("Usage: AHS.PluginHost --pipe NAME [--parent PID]   or   --probe <vst3 path> [--class ID] [--matrix] [--editor] (see Probe.cs)"); return 2; }
         ApplicationConfiguration.Initialize();
         // An exception in a window event (a plug-in's editor) is reported to the app, never shown as
         // WinForms' own error dialog, which would sit in front of the plug-in window and block it.

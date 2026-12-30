@@ -1,4 +1,4 @@
-namespace HSAssist.Desktop.Midi;
+namespace AHS.Desktop.Midi;
 
 /// <summary>
 /// The chord maker's chords: each a name and its intervals in semitones above the root, and the

@@ -1,15 +1,15 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A Serum 2 window that was only opened is no change; everything done in it is one. The states are made up, in Serum's form.</summary>
 public sealed class PluginStateTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-state-{Guid.NewGuid():N}");
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-state-{Guid.NewGuid():N}");
     private string ChainsPath => Path.Combine(_folder, ChainFile.DefaultName);
     private readonly string _plugin;
 
@@ -231,10 +231,10 @@ public sealed class PluginStateTests : IDisposable
         var keys = Keys("midi:m1");
         ChainEndpoints.SetState(_folder, "midi:m1", "instrument", Changed("knob").State);
         var (after, changed) = (File.ReadAllBytes(ChainsPath), Keys("midi:m1"));
-        HSAssist.Core.IO.AtomicFile.WriteAllText(ChainsPath, Encoding.UTF8.GetString(before));                       // undo
+        AHS.Core.IO.AtomicFile.WriteAllText(ChainsPath, Encoding.UTF8.GetString(before));                       // undo
         ChainEndpoints.SetState(_folder, "midi:m1", "instrument", Opened.State);
         Assert.Equal(keys, Keys("midi:m1"));
-        HSAssist.Core.IO.AtomicFile.WriteAllText(ChainsPath, Encoding.UTF8.GetString(after));                        // redo
+        AHS.Core.IO.AtomicFile.WriteAllText(ChainsPath, Encoding.UTF8.GetString(after));                        // redo
         ChainEndpoints.SetState(_folder, "midi:m1", "instrument", (Changed("knob") with { Ratio = Saved.Ratio }).State);
         Assert.Equal(changed, Keys("midi:m1"));
         ChainEndpoints.SetState(_folder, "midi:m1", "instrument", Opened.State);                                // turned back by hand: a change again

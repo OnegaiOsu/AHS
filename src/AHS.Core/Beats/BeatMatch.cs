@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Beats;
+namespace AHS.Core.Beats;
 
 /// <summary>
 /// Moves times from one beat grid to another of the same song: every old beat goes to the closest new one and what lies

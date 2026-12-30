@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Intrinsics;
 
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// Short reverb: sixteen delays that feed each other (a feedback delay network, Jot 1991) behind three stages that break a hit up into

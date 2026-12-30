@@ -2,13 +2,13 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Effects;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Core.Effects;
+using AHS.Desktop.Timeline;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>The built-in effects in the window: found in the browser, turned on their cards, automated on their track.</summary>
 public sealed class BuiltInEffectsTests

@@ -1,6 +1,6 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// An effect on a sound, applied offline: on a lane's sample in its chain (the built-in Utility and

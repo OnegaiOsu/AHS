@@ -1,14 +1,14 @@
-using HSAssist.Core.Refinement;
-using HSAssist.Server;
+using AHS.Core.Refinement;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public class SavedProjectsTests
 {
     [Fact]
     public void A_project_whose_saved_song_path_is_gone_uses_the_song_in_its_own_folder()
     {
-        string folder = Path.Combine(Path.GetTempPath(), "hsassist-moved-" + Guid.NewGuid().ToString("N"));
+        string folder = Path.Combine(Path.GetTempPath(), "ahs-moved-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         try
         {
@@ -22,10 +22,10 @@ public class SavedProjectsTests
 
     /// <summary>Opt-in: lists the user's real projects folder (read only).</summary>
     [Fact]
-    public void Lists_the_projects_folder_given_by_HSASSIST_LIST_ROOT()
+    public void Lists_the_projects_folder_given_by_AHS_LIST_ROOT()
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_LIST_ROOT") is not { } root) return;
-        var listed = new AppState(HSAssist.Core.Platform.AppPaths.ForRepository(root), []).SavedProjects();
+        if (Environment.GetEnvironmentVariable("AHS_LIST_ROOT") is not { } root) return;
+        var listed = new AppState(AHS.Core.Platform.AppPaths.ForRepository(root), []).SavedProjects();
         foreach (var p in listed) Console.WriteLine($"LISTED {Path.GetFileName(p.Folder)} | {p.Song}");
         Console.WriteLine($"LISTED COUNT {listed.Count} of {Directory.GetDirectories(Path.Combine(root, "out", "app", "projects")).Length}");
     }

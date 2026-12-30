@@ -1,19 +1,19 @@
 using System.Globalization;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>The project follows its map's timing: made-up mapsets and projects in a temporary folder.</summary>
 public sealed class TimingUpdateTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-timing-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-timing-" + Guid.NewGuid().ToString("N"));
     private string Mapset => Path.Combine(_root, "mapset");
     private string Folder => Path.Combine(_root, "project");
     private string Osu => Path.Combine(Mapset, "a - b (c) [Hard].osu");
@@ -136,7 +136,7 @@ public sealed class TimingUpdateTests : IDisposable
         Assert.Equal(before, Heard(p));
         Assert.Equal(texts, Texts());
 
-        if (Environment.GetEnvironmentVariable("HSASSIST_TIMING_REPORT") is { Length: > 0 } report)
+        if (Environment.GetEnvironmentVariable("AHS_TIMING_REPORT") is { Length: > 0 } report)
             lock (Names) File.AppendAllText(report, string.Create(CultureInfo.InvariantCulture, $"{name} | {check.What} | {plan.Moving}, {plan.SectionsMoved} sections | largest {plan.LargestMs:0.###} ms | {plan.ToCheck.Count} of {before.Count} hits to check | {plan.LoopsToCheck.Count} loops to check | unfrozen {plan.Unfrozen.Count}\n"));
         return new(plan, by);
     }

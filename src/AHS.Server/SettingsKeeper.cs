@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>A device's settings for its project.</summary>
 /// <param name="ClassId">The plug-in they are from (null: whichever the device has).</param>

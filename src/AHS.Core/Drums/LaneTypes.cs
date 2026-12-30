@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Drums;
+namespace AHS.Core.Drums;
 
 /// <summary>
 /// The lane types a project's lanes are made of (kick, snare, clap, hat, openhat, crash, ride, tom)

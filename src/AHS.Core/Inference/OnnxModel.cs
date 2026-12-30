@@ -1,6 +1,6 @@
 using Microsoft.ML.OnnxRuntime;
 
-namespace HSAssist.Core.Inference;
+namespace AHS.Core.Inference;
 
 /// <summary>A float32 tensor in row-major order.</summary>
 public sealed record Tensor(float[] Data, long[] Shape)

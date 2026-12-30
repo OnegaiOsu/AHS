@@ -1,12 +1,12 @@
-using HSAssist.Core.IO;
-using HSAssist.Plugins;
+using AHS.Core.IO;
+using AHS.Plugins;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A new project has no chains.json yet: playback must read that as "no devices", not fail with file not found.</summary>
 public sealed class NewProjectChainsTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-newchains-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-newchains-" + Guid.NewGuid().ToString("N"));
 
     public NewProjectChainsTests() => Directory.CreateDirectory(_folder);
 

@@ -1,19 +1,19 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.IO;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Separation;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.IO;
+using AHS.Core.Pipeline;
+using AHS.Core.Separation;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Files written whole or not at all, and read again only when they changed.</summary>
 public sealed class SafeFilesTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-files-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-files-" + Guid.NewGuid().ToString("N"));
 
     public SafeFilesTests() => Directory.CreateDirectory(_folder);
     public void Dispose() => Directory.Delete(_folder, recursive: true);

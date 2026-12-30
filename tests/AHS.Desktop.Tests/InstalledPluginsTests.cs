@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>A project opened with plug-ins that the list of installed ones does not have: the user's plug-in folders are looked through again, and only what is there plays.</summary>
 public sealed class InstalledPluginsTests
@@ -26,7 +26,7 @@ public sealed class InstalledPluginsTests
         Assert.Contains($"hat/d1={S0}", Loaded(desk));
         Assert.Equal([file], Directory.GetFiles(strange));          // the scan writes down what it looks at beside it
         // It stays in the project, for when it is installed.
-        Assert.Equal(file, HSAssist.Server.Chains.Read(desk.Project).Of("kick").Devices[0].Path);
+        Assert.Equal(file, AHS.Server.Chains.Read(desk.Project).Of("kick").Devices[0].Path);
     });
 
     /// <summary>For 250 ms the list is taken for the one from before, which has another test's "Eq".</summary>
@@ -63,6 +63,6 @@ public sealed class InstalledPluginsTests
         desk.Reopen();
         Desk.Done(Task.Run(() => desk.Studio.Engine.Prepare(desk.Project)), "the arrangement");
         Ui.Until(() => Loaded(desk).Contains($"kick/d1={S0}"), "the plug-in in playback");
-        Assert.Equal(file, HSAssist.Server.Chains.Read(desk.Project).Of("kick").Devices[0].File);
+        Assert.Equal(file, AHS.Server.Chains.Read(desk.Project).Of("kick").Devices[0].File);
     });
 }

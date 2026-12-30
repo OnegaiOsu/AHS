@@ -1,7 +1,7 @@
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Hit edits (each one an undo step) and the hits worked out from them.</summary>
 public sealed partial class ProjectSession

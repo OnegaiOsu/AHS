@@ -1,15 +1,15 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Effects;
-using HSAssist.Core.IO;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Effects;
+using AHS.Core.IO;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server.Playback;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Devices of a group or Main that react to how loud everything together is (a compressor, a limiter, saturation). In

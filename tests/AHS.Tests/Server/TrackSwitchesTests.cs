@@ -1,6 +1,6 @@
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Mutes and solos: what they silence, and what becomes of them when their track is deleted.</summary>
 public sealed class TrackSwitchesTests

@@ -1,6 +1,6 @@
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 
-namespace HSAssist.Core.Refinement;
+namespace AHS.Core.Refinement;
 
 /// <summary>A run of whole bars, numbered from 1 like a DAW's bar ruler. <see cref="LastBar"/> is inclusive.</summary>
 public sealed record Section(int FirstBar, int LastBar, string Name)

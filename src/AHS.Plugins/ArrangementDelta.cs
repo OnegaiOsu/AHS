@@ -1,4 +1,4 @@
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
 /// Sends an edit as what changed: each lane (its definition and its hits) gets a 64-bit stamp, the lanes whose stamp is the

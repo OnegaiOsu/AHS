@@ -1,12 +1,12 @@
 using System.Globalization;
 using System.Text.Json;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
-using HSAssist.Osu;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Whether the project's timing is still the map's.</summary>
 public enum TimingState

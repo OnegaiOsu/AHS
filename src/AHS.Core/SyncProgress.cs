@@ -1,4 +1,4 @@
-namespace HSAssist.Core;
+namespace AHS.Core;
 
 /// <summary>
 /// Reports progress on the calling thread, in order. (<see cref="Progress{T}"/> posts reports

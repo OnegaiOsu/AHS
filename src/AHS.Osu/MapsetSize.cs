@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.IO.Compression;
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// What a mapset takes of the size osu! allows. osu! measures the packed .osz that is uploaded, not the folder: a WAV

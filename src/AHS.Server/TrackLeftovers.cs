@@ -1,4 +1,4 @@
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// A deleted track's devices, automation, level, hits and samples stay saved under its key, so that undo brings it back whole.

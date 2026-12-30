@@ -1,12 +1,12 @@
 using System.Collections.Concurrent;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Dsp;
-using HSAssist.Core.IO;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Dsp;
+using AHS.Core.IO;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server.Playback;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Notes of an instrument that plays one at a time (a mono synth): in playback the next note takes over from the one

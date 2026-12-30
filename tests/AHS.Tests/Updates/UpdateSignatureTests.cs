@@ -1,9 +1,9 @@
 using System.Net;
 using System.Security.Cryptography;
-using HSAssist.Core.Updates;
-using HSAssist.Sign;
+using AHS.Core.Updates;
+using AHS.Sign;
 
-namespace HSAssist.Tests.Updates;
+namespace AHS.Tests.Updates;
 
 /// <summary>What a signature is good for, and the tool that makes the key and the signatures. Every key in here is made for its test.</summary>
 public sealed class UpdateSignatureTests : IDisposable
@@ -77,7 +77,7 @@ public sealed class UpdateSignatureTests : IDisposable
     private (string List, string Keys) Repository()
     {
         Directory.CreateDirectory(At("repo", "src"));
-        File.WriteAllText(At("repo", "HSAssist.sln"), "");
+        File.WriteAllText(At("repo", "AHS.sln"), "");
         File.WriteAllText(At("repo", "src", "UpdateKeys.cs"), "public static readonly IReadOnlyList<string> Accepted =\r\n    [\r\n    ];\r\n");
         return (At("repo", "src", "UpdateKeys.cs"), At("keys"));
     }
@@ -139,7 +139,7 @@ public sealed class UpdateSignatureTests : IDisposable
         }
         // Nor in a build: the folder build.ps1 takes by itself, before there is one too, or another that has what it makes.
         Directory.CreateDirectory(At("out", "publish", "pluginhost"));
-        foreach (string inside in new[] { At("HSAssist-alpha"), At("HSAssist-alpha", "keys"), At("out", "publish"), At("out", "keys") })
+        foreach (string inside in new[] { At("repo-alpha"), At("repo-alpha", "keys"), At("out", "publish"), At("out", "keys") })
         {
             Assert.Equal(1, Run([], list, [Secret, Secret], "new-key", inside));
             Assert.Contains("inside the build folder", Assert.Single(_said));
@@ -164,7 +164,7 @@ public sealed class UpdateSignatureTests : IDisposable
         File.WriteAllText(At("repo", ".worktrees", "sprint", ".git"), $"gitdir: {At("repo").Replace('\\', '/')}/.git/worktrees/sprint\n");
         string list = At("repo", ".worktrees", "sprint", "src", "UpdateKeys.cs");
         File.WriteAllText(list, "    [\r\n    ];\r\n");
-        Assert.Equal(1, Run([], list, [Secret, Secret], "new-key", At("HSAssist-alpha", "keys")));
+        Assert.Equal(1, Run([], list, [Secret, Secret], "new-key", At("repo-alpha", "keys")));
         Assert.Contains("inside the build folder", Assert.Single(_said));
         Assert.Equal(0, Run([], list, [Secret, Secret], "new-key", At("keys")));
         Assert.Single(KeysIn(list));
@@ -198,10 +198,10 @@ public sealed class UpdateSignatureTests : IDisposable
             ([], ["sign", key, At(Setup)]),
             // A key that was moved to where it must not be.
             ([Secret], ["sign", At("repo", "moved.pem"), At(Setup)]),
-            ([Secret], ["sign", At("HSAssist-alpha", "moved.pem"), At(Setup)]),
+            ([Secret], ["sign", At("repo-alpha", "moved.pem"), At(Setup)]),
         ];
-        Directory.CreateDirectory(At("HSAssist-alpha"));
-        foreach (string to in new[] { "repo", "HSAssist-alpha" }) File.Copy(key, At(to, "moved.pem"));
+        Directory.CreateDirectory(At("repo-alpha"));
+        foreach (string to in new[] { "repo", "repo-alpha" }) File.Copy(key, At(to, "moved.pem"));
         foreach (var (passwords, args) in refused)
         {
             Assert.Equal(1, Run(KeysIn(list), list, passwords, args));

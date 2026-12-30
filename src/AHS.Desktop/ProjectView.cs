@@ -1,6 +1,6 @@
 using Avalonia.Controls;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The open project in Live's fixed layout: the browser on the left, the arrangement (timeline) in the
@@ -186,7 +186,7 @@ public sealed class ProjectView : Grid, IDisposable
     {
         if (_studio.Project is { } p)
         {
-            var there = p.Instruments.Concat(_studio.Midi.Tracks.Select(t => t.Lane)).Concat(HSAssist.Server.TrackGroups.Load(p).Select(g => g.Key)).Append(HSAssist.Server.Playback.MainTrack.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var there = p.Instruments.Concat(_studio.Midi.Tracks.Select(t => t.Lane)).Concat(AHS.Server.TrackGroups.Load(p).Select(g => g.Key)).Append(AHS.Server.Playback.MainTrack.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
             Timeline.Editing.KeepSelected(there.Contains);
         }
         Timeline.Rebuild();

@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>A track with sounds in files that were limited: how many files, and by how much at worst (dB).</summary>
 public sealed record LimitedTrack(string Track, int Files, double WorstDb);

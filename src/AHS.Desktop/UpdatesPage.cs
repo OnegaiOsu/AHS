@@ -3,10 +3,10 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using HSAssist.Core.Packs;
-using HSAssist.Core.Updates;
+using AHS.Core.Packs;
+using AHS.Core.Updates;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>Settings > Updates: the version, one button that goes through check, download and install, and what is new.</summary>
 public static class UpdatesPage

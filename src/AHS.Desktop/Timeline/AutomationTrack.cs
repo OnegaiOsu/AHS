@@ -3,11 +3,11 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using HSAssist.Core.Automation;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Server;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>What an automation lane edits: the lane's mixer parameter, or one plug-in parameter ("deviceId:parameterId").</summary>
 public sealed class AutomationTarget

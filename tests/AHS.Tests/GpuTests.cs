@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using HSAssist.Core.Inference;
+using AHS.Core.Inference;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 public sealed class GpuTests
 {

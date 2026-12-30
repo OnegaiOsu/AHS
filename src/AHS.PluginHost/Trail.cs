@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// What this process leaves behind for the app if a plug-in takes it down: its record (<see cref="HostRecord"/>), in the file the app

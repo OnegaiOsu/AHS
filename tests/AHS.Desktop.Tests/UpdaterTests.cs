@@ -4,9 +4,9 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Avalonia.Controls;
-using HSAssist.Core.Updates;
+using AHS.Core.Updates;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>The app's side of an update.</summary>
 public sealed class UpdaterTests : IDisposable

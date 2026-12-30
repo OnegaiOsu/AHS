@@ -1,13 +1,13 @@
 using System.Text.Json;
-using HSAssist.Core.Refinement;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Refinement;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public sealed class ProjectFoldersTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-folders-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-folders-" + Guid.NewGuid().ToString("N"));
 
     public ProjectFoldersTests() => Directory.CreateDirectory(_root);
     public void Dispose() => Directory.Delete(_root, recursive: true);

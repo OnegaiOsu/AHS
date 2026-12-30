@@ -1,8 +1,8 @@
 using System.Text.Json;
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>Playback goes without a plug-in that fails as it is loaded, and says which one; what is rendered for a file does not.</summary>
 [Collection("NativeSeams")]

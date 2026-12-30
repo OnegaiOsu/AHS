@@ -4,9 +4,9 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The start screen: saved projects (most recent first; double-click or Enter opens one, a right-click also renames or deletes it) and

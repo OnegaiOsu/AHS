@@ -1,9 +1,9 @@
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
 using Melanchall.DryWetMidi.Common;
 using Melanchall.DryWetMidi.Core;
 
-namespace HSAssist.Core.Midi;
+namespace AHS.Core.Midi;
 
 /// <summary>
 /// Writes drum hits as a Standard MIDI File whose tempo map follows the beat grid, so every

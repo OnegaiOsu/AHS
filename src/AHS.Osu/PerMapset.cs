@@ -1,8 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// Files of the project's osu folder that say something about one mapset: the numbers its sounds have, what its files hold. Every

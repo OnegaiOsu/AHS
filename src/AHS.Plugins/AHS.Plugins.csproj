@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The app's side of the plug-in host: the pipe protocol, the client that runs HSAssist.PluginHost,
+  <!-- The app's side of the plug-in host: the pipe protocol, the client that runs AHS.PluginHost,
        and the plug-in scan with its cache. No plug-in code is loaded in this process. -->
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -11,9 +11,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="HSAssist.Tests" />
-    <InternalsVisibleTo Include="HSAssist.Desktop.Tests" />
-    <InternalsVisibleTo Include="HSAssist.PluginHost.Tests" />
+    <!-- The app and the host look for the user's folders in one way. -->
+    <Compile Include="..\AHS.Core\Platform\UserFolders.cs" Link="UserFolders.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AHS.Tests" />
+    <InternalsVisibleTo Include="AHS.Desktop.Tests" />
+    <InternalsVisibleTo Include="AHS.PluginHost.Tests" />
   </ItemGroup>
 
 </Project>

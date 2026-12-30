@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// When the settings of a plug-in with an open window are told to the app, which saves them: a moment after the last thing done in the

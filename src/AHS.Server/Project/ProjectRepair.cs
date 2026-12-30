@@ -1,9 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
-using HSAssist.Core.IO;
-using HSAssist.Core.Refinement;
+using AHS.Core.IO;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Why a saved project does not open, and what gets it open again.</summary>
 /// <param name="Why">For the list of projects and for messages: whole sentences.</param>

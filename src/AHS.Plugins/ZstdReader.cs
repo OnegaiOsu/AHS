@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
 /// Unpacks one Zstandard frame (RFC 8878; .NET 10 has no reader for it), as Serum 2 packs its settings. No dictionaries. Throws

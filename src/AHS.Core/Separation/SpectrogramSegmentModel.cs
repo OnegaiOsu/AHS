@@ -1,8 +1,8 @@
 using System.Text.Json;
-using HSAssist.Core.Dsp;
-using HSAssist.Core.Inference;
+using AHS.Core.Dsp;
+using AHS.Core.Inference;
 
-namespace HSAssist.Core.Separation;
+namespace AHS.Core.Separation;
 
 /// <summary>
 /// A spectrogram-in, spectrogram-out network following unblend's ONNX contract (used for the

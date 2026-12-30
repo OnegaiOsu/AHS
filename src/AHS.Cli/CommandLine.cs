@@ -1,6 +1,6 @@
-using HSAssist.Core.Inference;
+using AHS.Core.Inference;
 
-namespace HSAssist.Cli;
+namespace AHS.Cli;
 
 /// <summary>Minimal parser: <c>command positional... --name value --flag</c>.</summary>
 public sealed class CommandLine
@@ -37,11 +37,11 @@ public sealed record RunSettings(string ModelsDirectory, string OutputRoot, Infe
 
 public static class Paths
 {
-    /// <summary>The folder holding HSAssist.sln, searched upwards from the executable.</summary>
+    /// <summary>The folder holding AHS.sln, searched upwards from the executable.</summary>
     public static string FindRepositoryRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "HSAssist.sln")))
+            if (File.Exists(Path.Combine(dir.FullName, "AHS.sln")))
                 return dir.FullName;
         return Directory.GetCurrentDirectory();
     }

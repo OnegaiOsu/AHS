@@ -1,12 +1,12 @@
 using System.IO.Compression;
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>What a mapset takes of the size osu! allows, against what a real .osz of it takes.</summary>
 public sealed class MapsetSizeTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-size-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-size-" + Guid.NewGuid().ToString("N"));
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string In(string name) => Path.Combine(Mapset, name);
     private const string Easy = "A - T (c) [Easy].osu", Hard = "A - T (c) [Hard].osu";
@@ -73,7 +73,7 @@ public sealed class MapsetSizeTests : IDisposable
     /// <summary>The folder as a .osz. What it holds beside the files may be a few bytes a file apart: programs write it a little differently.</summary>
     internal static void AssertAsPacked(string mapset, MapsetSize size)
     {
-        string osz = Path.Combine(Path.GetTempPath(), "hsassist-packed-" + Guid.NewGuid().ToString("N") + ".osz");
+        string osz = Path.Combine(Path.GetTempPath(), "ahs-packed-" + Guid.NewGuid().ToString("N") + ".osz");
         try
         {
             ZipFile.CreateFromDirectory(mapset, osz, CompressionLevel.Optimal, includeBaseDirectory: false);

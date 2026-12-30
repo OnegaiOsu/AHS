@@ -1,7 +1,7 @@
-using HSAssist.Core.Automation;
-using HSAssist.Plugins;
+using AHS.Core.Automation;
+using AHS.Plugins;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>A knob turned while the song plays, written into its parameter's curve.</summary>
 public sealed class AutomationTakeTests

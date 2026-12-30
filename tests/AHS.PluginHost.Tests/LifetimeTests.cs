@@ -1,7 +1,7 @@
-using HSAssist.PluginHost.Live;
+using AHS.PluginHost.Live;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>Plug-in lifetimes in the host: files that stay, instances freed only once the audio thread is past, and commands that are never lost.</summary>
 [Collection("NativeSeams")]
@@ -17,7 +17,7 @@ public sealed class LifetimeTests
         Vst3Module.SharedLibrary.ExitNative = ended.Add;
         try
         {
-            string At(string name) => Path.Combine(Path.GetTempPath(), "hsassist-test", name);
+            string At(string name) => Path.Combine(Path.GetTempPath(), "ahs-test", name);
             string path = At("Plug.vst3");
             var first = Vst3Module.SharedLibrary.Acquire(path);
             var second = Vst3Module.SharedLibrary.Acquire(path.ToUpperInvariant());      // Windows paths: same file, any case
@@ -177,7 +177,7 @@ public sealed class RenderClockTests
     [Fact]
     public void A_ramp_holds_each_value_from_its_time_on()
     {
-        var ramp = new HSAssist.Plugins.ParameterRamp(7, [0, 0.5, 1], [0.1, 0.4, 0.9]);
+        var ramp = new AHS.Plugins.ParameterRamp(7, [0, 0.5, 1], [0.1, 0.4, 0.9]);
         Assert.Equal(0.1, ramp.At(-1));
         Assert.Equal(0.1, ramp.At(0.49));
         Assert.Equal(0.4, ramp.At(0.5));
@@ -199,7 +199,7 @@ public sealed class EditAndStopTests
         for (int i = 0; i < song.Length; i++) song[i] = i * unit;
         var mixer = new LiveMixer(Rate);
         mixer.Load(new LivePrepared { Rate = Rate, Song = [song, song], SongSeconds = 1, MaxLatency = 960 });
-        mixer.SetMix(new HSAssist.Plugins.LiveMix(1, 1, 1, [], [], [], [0.5, 0.6], false));
+        mixer.SetMix(new AHS.Plugins.LiveMix(1, 1, 1, [], [], [], [0.5, 0.6], false));
         mixer.Play(0.5);
         var output = new float[Rate * 2];
         for (int at = 0; at < Rate; at += 256) mixer.Read(output.AsSpan(at * 2, Math.Min(256, Rate - at) * 2));
@@ -228,7 +228,7 @@ public sealed class EditAndStopTests
         };
         var mixer = new LiveMixer(Rate);
         mixer.Load(Arrangement());
-        mixer.SetMix(new HSAssist.Plugins.LiveMix(1, 1, 1, [], new() { ["kick"] = 1 }, [], null, false));
+        mixer.SetMix(new AHS.Plugins.LiveMix(1, 1, 1, [], new() { ["kick"] = 1 }, [], null, false));
         mixer.Play(0);
         var output = new float[2048 * 2];
         mixer.Read(output.AsSpan(0, 512 * 2));

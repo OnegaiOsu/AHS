@@ -1,5 +1,5 @@
 using System.Globalization;
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.HitsoundStuff;
 using Mapping_Tools.Core.Tools.HitsoundStudio;
@@ -7,7 +7,7 @@ using Mapping_Tools.Core.Tools.HitsoundStudio.Models;
 using MtHitsound = Mapping_Tools.Core.BeatmapHelper.Enums.Hitsound;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>Settings for one packed standard export.</summary>
 public sealed record StandardExportOptions
@@ -118,10 +118,10 @@ public sealed record StandardExportResult(
 }
 
 /// <summary>
-/// The packed standard export of Mapping Tools' Hitsound Studio, run on HSAssist layers: moments
+/// The packed standard export of Mapping Tools' Hitsound Studio, run on AHS layers: moments
 /// grouped, volumes moved onto green lines, custom indices allocated, a hitsound-only difficulty
 /// (one circle per moment) and one mixed sample file per used slot. Mirrors
-/// HitsoundStudioService.ExportStandardAsync, with HSAssist's own audio code for the files.
+/// HitsoundStudioService.ExportStandardAsync, with AHS's own audio code for the files.
 /// </summary>
 public static class StandardExport
 {
@@ -303,7 +303,7 @@ public static class StandardExport
 
     /// <summary>
     /// Stands for "the skin's hitnormal" at a moment with no hitnormal hit: a requirement an index must
-    /// meet (no hitnormal file), never written as a file.
+    /// meet (no hitnormal file), never written as a file. The schemas of earlier exports have it, so the name stays.
     /// </summary>
     internal const string SkinHitnormal = "hsassist:skin-hitnormal";
 

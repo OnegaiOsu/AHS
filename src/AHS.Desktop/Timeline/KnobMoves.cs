@@ -1,9 +1,9 @@
 using Avalonia.Threading;
-using HSAssist.Core.Automation;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// Knobs turned in a plug-in's own window. On a track that shows its automation (A) the knob's parameter comes up on the

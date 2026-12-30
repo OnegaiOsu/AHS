@@ -1,15 +1,15 @@
 using System.Text.Json.Nodes;
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 using Mapping_Tools.Core.HitsoundStuff;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>The lists a project keeps of its samples and backups give names to files, plain ones only, and are never left half written.</summary>
 public sealed class MapsetNameTests : IDisposable
 {
     private const string Normal = "A - T (c) [Normal].osu";
-    private readonly string _root = Directory.CreateTempSubdirectory("hsassist-names-").FullName;
+    private readonly string _root = Directory.CreateTempSubdirectory("ahs-names-").FullName;
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string Work => Path.Combine(_root, "project", "osu");
     private string Schema => Path.Combine(Work, "sample-schema.json");
@@ -139,8 +139,8 @@ public sealed class MapsetNameTests : IDisposable
     public void The_lists_are_replaced_whole()
     {
         string backup = MapsetApply.Write(Plan()).BackupFolder;
-        Assert.True(HSAssist.Core.IO.AtomicFile.Version(Path.Combine(backup, "manifest.json")) >= 2);       // before and after the files are copied
-        Assert.True(HSAssist.Core.IO.AtomicFile.Version(Schema) >= 1);
+        Assert.True(AHS.Core.IO.AtomicFile.Version(Path.Combine(backup, "manifest.json")) >= 2);       // before and after the files are copied
+        Assert.True(AHS.Core.IO.AtomicFile.Version(Schema) >= 1);
         Assert.Empty(Directory.GetFiles(Work, "*.tmp", SearchOption.AllDirectories));
     }
 }

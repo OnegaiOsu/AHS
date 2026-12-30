@@ -3,12 +3,12 @@ using System.Security.Cryptography;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Packs;
-using HSAssist.Server;
-using HSAssist.Tests;
+using AHS.Core.Inference;
+using AHS.Core.Packs;
+using AHS.Server;
+using AHS.Tests;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>The window of the first start, sample folders without a restart, and downloads that go on in the background and after a break.</summary>
 public sealed class FirstStartTests
@@ -83,7 +83,7 @@ public sealed class FirstStartTests
     private static void Press(Hand h, string text) { Ui.Pump(50); h.Click(Button(h, text), 10, 10); }
     private static void Picture(Hand h, string name)
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, name + ".png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, name + ".png"));
     }
     private static void Quick(Studio studio, params int[] waits)
     {
@@ -102,7 +102,7 @@ public sealed class FirstStartTests
         {
             // Each another sound: the same one twice is listed once among the closest.
             float[] x = [.. Enumerable.Range(0, 4000).Select(i => (float)(0.5 * Math.Sin(i * 0.01 * file[0]) * Math.Exp(-i / 500.0)))];
-            HSAssist.Core.Audio.AudioFile.WriteWav(Path.Combine(folder, file), new HSAssist.Core.Audio.AudioBuffer(44100, [x]));
+            AHS.Core.Audio.AudioFile.WriteWav(Path.Combine(folder, file), new AHS.Core.Audio.AudioBuffer(44100, [x]));
         }
         return folder;
     }

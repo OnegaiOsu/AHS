@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>osu! is found where Windows opens beatmaps with it, and its songs where its settings say.</summary>
 [Collection(nameof(OsuInstallTests))]
@@ -11,7 +11,7 @@ public sealed class OsuInstallTests : IDisposable
     [ModuleInitializer]
     internal static void None() => OsuInstall.OpensBeatmaps = () => [];
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-osu-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-osu-" + Guid.NewGuid().ToString("N"));
 
     public void Dispose()
     {

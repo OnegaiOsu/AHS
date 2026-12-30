@@ -1,4 +1,4 @@
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// What the mute, solo and arm switches come to. A switch is kept by its track's key ("kick", "midi:m1",

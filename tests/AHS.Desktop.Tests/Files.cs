@@ -5,7 +5,7 @@ using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Platform.Storage;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>Files as the system gives them to a window: dropped on it, or picked in the window that asks for one (there is none here, the test answers).</summary>
 internal static class Files

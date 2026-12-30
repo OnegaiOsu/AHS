@@ -1,6 +1,6 @@
 using NAudio.Midi;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>MIDI files made up for the tests.</summary>
 internal static class MidiFiles

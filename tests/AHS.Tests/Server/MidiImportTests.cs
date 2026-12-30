@@ -1,12 +1,12 @@
-using HSAssist.Core.Beats;
-using HSAssist.Server;
+using AHS.Core.Beats;
+using AHS.Server;
 using NAudio.Midi;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public sealed class MidiImportTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-midi-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-midi-" + Guid.NewGuid().ToString("N"));
 
     public MidiImportTests() => Directory.CreateDirectory(_folder);
 

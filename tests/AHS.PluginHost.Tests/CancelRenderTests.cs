@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HSAssist.PluginHost.Live;
-using HSAssist.Plugins;
+using AHS.PluginHost.Live;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>
 /// A cancel stops the render it names, whenever it arrives. Regression: a render cleared every cancel as it began, so one
@@ -11,7 +11,7 @@ namespace HSAssist.PluginHost.Tests;
 /// </summary>
 public sealed class CancelRenderTests : IDisposable
 {
-    private readonly string _wav = Path.Combine(Path.GetTempPath(), $"hsassist-cancel-{Guid.NewGuid():N}.wav");
+    private readonly string _wav = Path.Combine(Path.GetTempPath(), $"ahs-cancel-{Guid.NewGuid():N}.wav");
     public void Dispose() => File.Delete(_wav);
 
     private static readonly LiveArrangement Silence = new(null, [], [], [], [], 4, 2);

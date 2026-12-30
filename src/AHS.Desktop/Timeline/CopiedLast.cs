@@ -1,6 +1,6 @@
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>What automation was copied: points selected on a curve, one curve, or every curve of a track.</summary>
 internal enum CopyOf { Points, Curve, Track }

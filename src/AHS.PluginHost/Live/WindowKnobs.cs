@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>
 /// The knobs of a live plug-in's own window, both ways: automation turns them as it plays, and a hand on one is told to the

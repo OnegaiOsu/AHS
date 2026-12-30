@@ -1,6 +1,6 @@
 using Microsoft.ML.OnnxRuntime;
 
-namespace HSAssist.Core.Inference;
+namespace AHS.Core.Inference;
 
 public enum InferenceDevice
 {
@@ -19,7 +19,7 @@ public sealed class OnnxSessionFactory
     {
         // Created once per process, before any session. Warnings such as ScatterND's
         // "only correct if indices are not duplicated" (always true for these models) are noise here.
-        var options = new EnvironmentCreationOptions { logId = "HSAssist", logLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR };
+        var options = new EnvironmentCreationOptions { logId = "AHS", logLevel = OrtLoggingLevel.ORT_LOGGING_LEVEL_ERROR };
         return OrtEnv.CreateInstanceWithOptions(ref options);
     });
 

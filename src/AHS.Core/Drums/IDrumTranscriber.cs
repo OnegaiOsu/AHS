@@ -1,8 +1,8 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Models;
-using HSAssist.Core.Separation;
+using AHS.Core.Audio;
+using AHS.Core.Models;
+using AHS.Core.Separation;
 
-namespace HSAssist.Core.Drums;
+namespace AHS.Core.Drums;
 
 /// <summary>What a transcriber gets: the drum stem, and the kit split of it when one was made.</summary>
 public sealed record DrumTranscriptionInput(AudioBuffer DrumStem, StemSet? Kit);

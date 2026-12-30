@@ -1,6 +1,6 @@
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Dragging in the track list: a group moves whole, a lane never lands inside a group, a grouped lane moves among its group's.</summary>
 public sealed class TrackGroupsTests

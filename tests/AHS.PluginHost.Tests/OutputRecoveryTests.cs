@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.PluginHost.Live;
+using AHS.Plugins;
+using AHS.PluginHost.Live;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 public sealed class OutputRecoveryTests
 {

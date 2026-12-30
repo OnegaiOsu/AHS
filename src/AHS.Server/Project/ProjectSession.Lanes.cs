@@ -1,8 +1,8 @@
-using HSAssist.Core.IO;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
+using AHS.Core.IO;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>The project's lanes (instruments) and what each plays.</summary>
 public sealed partial class ProjectSession

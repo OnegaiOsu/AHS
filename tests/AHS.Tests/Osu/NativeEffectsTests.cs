@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Osu.Effects;
+using AHS.Core.Audio;
+using AHS.Osu.Effects;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 public sealed class NativeEffectsTests
 {

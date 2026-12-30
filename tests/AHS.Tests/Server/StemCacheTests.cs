@@ -1,15 +1,15 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Separation;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Separation;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A song's stems count as there only once all of them and their levels are saved.</summary>
 public sealed class StemCacheTests : IDisposable
 {
     private static readonly string[] Kit = ["kick", "snare", "toms", "hh", "ride", "crash"];
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-stems-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-stems-" + Guid.NewGuid().ToString("N"));
     private readonly StemCache _cache;
 
     public StemCacheTests() => _cache = new StemCache(_folder);

@@ -188,7 +188,7 @@ public sealed class Vst3PluginView : IDisposable
 		EnsureUiThread();
 		if (_view != null && _attached)
 		{
-			// HSAssist: noted before the call. A plug-in may let messages in meanwhile, and removed() comes once.
+			// AHS: noted before the call. A plug-in may let messages in meanwhile, and removed() comes once.
 			_attached = false;
 			_leaving = true;
 			try

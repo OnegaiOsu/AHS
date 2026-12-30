@@ -1,6 +1,6 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>An osu! sample set (the bank a hitsound file name starts with).</summary>
 public enum OsuSampleSet
@@ -29,7 +29,7 @@ public static class OsuHitsounds
 }
 
 /// <summary>
-/// One sound and every time it plays: what HSAssist hands to the export. A lane becomes one layer
+/// One sound and every time it plays: what AHS hands to the export. A lane becomes one layer
 /// per distinct rendered file (and per distinct volume), with its times in milliseconds.
 /// </summary>
 /// <param name="Name">Shown in reports only.</param>

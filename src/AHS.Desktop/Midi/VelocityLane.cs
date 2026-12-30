@@ -1,10 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Desktop.Timeline;
+using AHS.Desktop.Timeline;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Midi;
+namespace AHS.Desktop.Midi;
 
 /// <summary>
 /// The piano roll's velocity lane (as Live's, under the notes): a stem per note in view, as tall as its

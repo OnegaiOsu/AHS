@@ -1,23 +1,23 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
 using Mapping_Tools.Core.Audio;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Group and Main devices that react to the sum: the export runs a moment's sounds through them together, as playback does.</summary>
 public sealed class BusSumsTests : IDisposable
 {
     private const int Rate = 44100;
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-bussums-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-bussums-" + Guid.NewGuid().ToString("N"));
     private readonly string _kick, _hat;
 
     public BusSumsTests()
@@ -66,10 +66,10 @@ public sealed class BusSumsTests : IDisposable
         return p;
     }
 
-    private static ChainDevice Limiter(double ceilingDb) => new("l1", NativeDevices.LimiterPath, "", "Limiter", "HSAssist",
+    private static ChainDevice Limiter(double ceilingDb) => new("l1", NativeDevices.LimiterPath, "", "Limiter", "AHS",
         $"{{\"ceilingDb\":{ceilingDb.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"releaseMs\":60,\"lookaheadMs\":1.5}}");
 
-    private static ChainDevice Gain(double db) => new("u1", NativeDevices.UtilityPath, "", "Utility", "HSAssist", $"{{\"gainDb\":{db.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"width\":1}}");
+    private static ChainDevice Gain(double db) => new("u1", NativeDevices.UtilityPath, "", "Utility", "AHS", $"{{\"gainDb\":{db.ToString(System.Globalization.CultureInfo.InvariantCulture)},\"width\":1}}");
 
     private static void Chain(ProjectSession p, string key, params ChainDevice[] devices)
     {
@@ -159,7 +159,7 @@ public sealed class BusSumsTests : IDisposable
     }
 
     private static ChainDevice Effect(string path, params (string Key, double Value)[] set) =>
-        new("e", path, "", NativeDevices.NameOf(path), "HSAssist", Effects.EffectSounds.State(HSAssist.Core.Effects.BuiltInEffect.Of(path)!, set));
+        new("e", path, "", NativeDevices.NameOf(path), "AHS", Effects.EffectSounds.State(AHS.Core.Effects.BuiltInEffect.Of(path)!, set));
 
     private bool Reacts(params ChainDevice[] devices) =>
         BusSums.ReactsToTheSum(ChainEndpoints.Renderer(null, "Main", new LaneChain([.. devices]), new RenderRules(Rate: Rate), _folder, []), Rate, shapes: true);

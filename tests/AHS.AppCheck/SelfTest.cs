@@ -1,10 +1,10 @@
 using System.Diagnostics;
-using HSAssist.Core.Packs;
-using HSAssist.Core.Platform;
-using HSAssist.Core.Updates;
-using HSAssist.Server;
+using AHS.Core.Packs;
+using AHS.Core.Platform;
+using AHS.Core.Updates;
+using AHS.Server;
 
-namespace HSAssist.Desktop.AppCheck;
+namespace AHS.Desktop.AppCheck;
 
 /// <summary>Checks of an install on a machine, without a window. This program lies in the folder of that install then.</summary>
 internal static class SelfTest

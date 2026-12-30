@@ -1,6 +1,6 @@
-using HSAssist.Core.Inference;
+using AHS.Core.Inference;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>The graphics card's files are found through this process's PATH: their folders stand first in it, once.</summary>
 [Collection("Alone")]

@@ -1,4 +1,4 @@
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Track colours as numbers: what a new MIDI track gets, and what text reads on a colour.</summary>
 public static class TrackColours

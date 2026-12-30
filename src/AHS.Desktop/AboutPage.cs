@@ -5,7 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>Settings > About: the version, the licence, and the components and models the app uses with theirs.</summary>
 public static class AboutPage
@@ -43,7 +43,7 @@ public static class AboutPage
             FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 6, 0, 6),
         });
         var folder = studio.State.Paths.InstallDir;
-        if (studio.State.Paths.IsDevelopment && HSAssist.Core.Platform.AppPaths.FindRepository(folder) is { } repo) folder = repo;
+        if (studio.State.Paths.IsDevelopment && AHS.Core.Platform.AppPaths.FindRepository(folder) is { } repo) folder = repo;
         var open = new Button { Content = Icons.WithLabel("folder", "Licence files"), HorizontalAlignment = HorizontalAlignment.Left };
         open.Click += (_, _) => { try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true }); } catch (Exception e) when (e is System.ComponentModel.Win32Exception or InvalidOperationException) { studio.Say(e.Message); } };
         page.Children.Add(open);

@@ -1,8 +1,8 @@
 using System.Net;
 using System.Text.Json;
-using HSAssist.Core.Updates;
+using AHS.Core.Updates;
 
-namespace HSAssist.Tests.Updates;
+namespace AHS.Tests.Updates;
 
 /// <summary>Which release counts as an update, and what is refused.</summary>
 public sealed class UpdateFeedTests

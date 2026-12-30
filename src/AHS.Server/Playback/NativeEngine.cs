@@ -1,12 +1,12 @@
 using System.Text;
-using HSAssist.Core.Automation;
-using HSAssist.Core.IO;
-using HSAssist.Osu;
-using HSAssist.Plugins;
+using AHS.Core.Automation;
+using AHS.Core.IO;
+using AHS.Osu;
+using AHS.Plugins;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>What the arrangement plays, as the UI's mixer has it: mode, loop, click, gains (already squared) and mutes.</summary>
 public sealed record MixState(

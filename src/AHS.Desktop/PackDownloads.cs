@@ -1,7 +1,7 @@
-using HSAssist.Core.Packs;
-using HSAssist.Server;
+using AHS.Core.Packs;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The components that are being downloaded, one after the other, whether a window shows them or not. What was asked for is in the

@@ -1,9 +1,9 @@
 using Avalonia.Threading;
-using HSAssist.Core.IO;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.IO;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Undo and redo of everything saved in the project: hits, lanes and samples, sections, levels and

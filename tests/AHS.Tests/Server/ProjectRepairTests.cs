@@ -1,12 +1,12 @@
-using HSAssist.Core.Refinement;
-using HSAssist.Server;
+using AHS.Core.Refinement;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Projects that do not open stay in the list, with the reason, and can be put right.</summary>
 public sealed class ProjectRepairTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-repair-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-repair-" + Guid.NewGuid().ToString("N"));
     private readonly string _projects;
 
     public ProjectRepairTests() => _projects = Directory.CreateDirectory(Path.Combine(_root, "projects")).FullName;
@@ -21,7 +21,7 @@ public sealed class ProjectRepairTests : IDisposable
     }
 
     private static string FileOf(string folder) => Path.Combine(folder, RefineFile.DefaultName);
-    private AppState State() => new(HSAssist.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _projects }, []);
+    private AppState State() => new(AHS.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _projects }, []);
     private SavedProject Listed(string folder) => State().SavedProjects().Single(p => p.Folder == folder);
     private static string Text(string folder, string file) => File.ReadAllText(Path.Combine(folder, file));
 

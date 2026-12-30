@@ -1,13 +1,13 @@
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>An export has the sounds its difficulties play and no others, the same ones each time, and empty slider slides on request.</summary>
 public sealed class ExportedSoundsTests : IDisposable
 {
     private const string Normal = "A - T (c) [Normal].osu", Other = "A - T (c) [Other].osu";
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-sounds-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-sounds-" + Guid.NewGuid().ToString("N"));
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string Work => Path.Combine(_root, "project", "osu");
     private string In(string name) => Path.Combine(Mapset, name);

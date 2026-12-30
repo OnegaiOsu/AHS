@@ -1,11 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using HSAssist.Server;
-using HSAssist.Plugins;
-using HSAssist.Server.Playback;
+using AHS.Server;
+using AHS.Plugins;
+using AHS.Server.Playback;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>Audio output for live playback: driver, device and latency. Saved to settings.json; the output opens again with it at once.</summary>
 public sealed class SettingsDialog : Window
@@ -157,7 +157,7 @@ public sealed class SettingsDialog : Window
         var cancel = new Button { Content = "Cancel" };
         cancel.Click += (_, _) => Close();
         DialogKeys.Attach(this, enter: save);
-        var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = HSAssist.Osu.OsuInstall.SongsFolder() ?? "Not found" };
+        var songs = new TextBox { Text = settings.OsuSongsFolder ?? "", PlaceholderText = AHS.Osu.OsuInstall.SongsFolder() ?? "Not found" };
         var samples = new TextBox { Text = string.Join(Environment.NewLine, settings.SampleFolders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
         var vst3 = new TextBox { Text = string.Join(Environment.NewLine, settings.Vst3Folders), AcceptsReturn = true, Height = 96, PlaceholderText = "One per line" };
         var offset = new NumericUpDown { Minimum = -200, Maximum = 500, Increment = 5, Value = (decimal)settings.RecordOffsetMs, FormatString = "0", Width = 160, HorizontalAlignment = HorizontalAlignment.Left };

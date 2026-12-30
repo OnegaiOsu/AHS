@@ -1,8 +1,8 @@
-using HSAssist.Core.Automation;
-using HSAssist.Plugins;
+using AHS.Core.Automation;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>
 /// An automated parameter as the audio thread plays it: the curve's value goes to the device whenever it changes, not only

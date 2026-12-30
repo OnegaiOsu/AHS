@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>What a sound file holds, whatever it is called.</summary>
 public enum SoundKind

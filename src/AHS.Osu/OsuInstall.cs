@@ -1,7 +1,7 @@
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 using Microsoft.Win32;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>Where osu! is on this computer, and the few of its settings that say what it plays from where.</summary>
 public static class OsuInstall

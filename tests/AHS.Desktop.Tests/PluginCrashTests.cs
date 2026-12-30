@@ -1,10 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>The plug-in process goes down while the song plays: what is read then, and that it stays there to be read.</summary>
 public sealed class PluginCrashTests

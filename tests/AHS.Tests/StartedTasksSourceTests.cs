@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>
 /// Work that nobody waits for starts through Studio.Start or Studio.Background, which say what goes wrong in it. An error in a task that is

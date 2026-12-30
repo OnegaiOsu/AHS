@@ -1,8 +1,8 @@
 using Avalonia.Threading;
-using HSAssist.Core.Beats;
-using HSAssist.Server;
+using AHS.Core.Beats;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Keeps an eye on the map's timing for the open project: when it opens, when the app gets the focus back and before an export,

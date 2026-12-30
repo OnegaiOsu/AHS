@@ -1,6 +1,6 @@
 using Mapping_Tools.Core.BeatmapHelper;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>What the preview export wrote.</summary>
 /// <param name="BeatmapPath">The preview difficulty.</param>

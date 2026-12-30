@@ -1,8 +1,8 @@
-using HSAssist.Core.Drums;
-using HSAssist.Core.Automation;
-using HSAssist.Osu;
+using AHS.Core.Drums;
+using AHS.Core.Automation;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Volume, pan and pitch automation per lane (saved as automation.json in the project), and the

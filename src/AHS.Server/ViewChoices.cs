@@ -1,6 +1,6 @@
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>What a view shows by itself: which clip, and how high the tracks are when they are to fit.</summary>
 public static class ViewChoices

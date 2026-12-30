@@ -2,7 +2,7 @@ using System.Diagnostics;
 using NAudio.Vst3;
 using NAudio.Wave;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>One device of a lane's live chain: a plug-in, or a built-in.</summary>
 internal sealed class LiveChainDevice
@@ -163,7 +163,7 @@ internal sealed record LiveHitState(long Frame, int Lane, float[][]? Data, int S
 
 internal sealed record LiveFillSource(float[][] Data, int Start = 0, int FadeIn = 0);
 
-/// <summary>The hitnormals added where a moment has none (<see cref="HSAssist.Plugins.LiveFill"/>), ready for the audio thread.</summary>
+/// <summary>The hitnormals added where a moment has none (<see cref="AHS.Plugins.LiveFill"/>), ready for the audio thread.</summary>
 internal sealed class LiveFillState
 {
     public required LiveFillSource[] Sounds { get; init; }
@@ -278,7 +278,7 @@ internal sealed class LiveMixer : ISampleProvider
     private volatile Playing _now;
     // The mix as it was last asked for, by names: every new arrangement gets its levels from it. Writers only (never the audio thread).
     private readonly object _writers = new();
-    private HSAssist.Plugins.LiveMix? _mix;
+    private AHS.Plugins.LiveMix? _mix;
     // Playing (odd) or stopped (even), and how often it changed: the audio thread stopping at the song's end must not
     // stop a Play that came while it was getting there.
     private int _transport;
@@ -426,7 +426,7 @@ internal sealed class LiveMixer : ISampleProvider
         lock (_writers) _now = new Playing(prepared, GainsFor(prepared, _mix));
     }
 
-    public void SetMix(HSAssist.Plugins.LiveMix mix)
+    public void SetMix(AHS.Plugins.LiveMix mix)
     {
         lock (_writers)
         {
@@ -436,12 +436,12 @@ internal sealed class LiveMixer : ISampleProvider
         }
     }
 
-    private Gains GainsFor(LivePrepared? p, HSAssist.Plugins.LiveMix? mix)
+    private Gains GainsFor(LivePrepared? p, AHS.Plugins.LiveMix? mix)
     {
         if (mix is null) return new Gains(1, 1, 1, [], [], [], null, false);
-        double speed = Offline ? 1 : Math.Clamp(mix.Speed, HSAssist.Core.Audio.TimeStretch.Slowest, 1);
+        double speed = Offline ? 1 : Math.Clamp(mix.Speed, AHS.Core.Audio.TimeStretch.Slowest, 1);
         // Made here, not in the callback that needs it first.
-        if (speed < 1) _stretch ??= new HSAssist.Core.Audio.TimeStretch(Rate);
+        if (speed < 1) _stretch ??= new AHS.Core.Audio.TimeStretch(Rate);
         var lanes = p?.Lanes ?? [];
         return new Gains((float)mix.Master, (float)mix.Song, (float)mix.Pattern,
             (p?.Stems ?? []).Select(s => (float)(mix.Stems.TryGetValue(s.Name, out double g) ? g : 0)).ToArray(),
@@ -450,10 +450,10 @@ internal sealed class LiveMixer : ISampleProvider
             mix.Loop is [var a, var b] && b > a ? [(long)(a * Rate), (long)(b * Rate)] : null, mix.Metronome)
         {
             Groups = (p?.Groups ?? []).Select(grp => (float)(mix.Lanes.TryGetValue(grp.Id, out double g) ? g : 1)).ToArray(),
-            SongL = HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault("song") ?? 0).Left,
-            SongR = HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault("song") ?? 0).Right,
-            StemL = (p?.Stems ?? []).Select(s => HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Left).ToArray(),
-            StemR = (p?.Stems ?? []).Select(s => HSAssist.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Right).ToArray(),
+            SongL = AHS.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault("song") ?? 0).Left,
+            SongR = AHS.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault("song") ?? 0).Right,
+            StemL = (p?.Stems ?? []).Select(s => AHS.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Left).ToArray(),
+            StemR = (p?.Stems ?? []).Select(s => AHS.Core.Audio.PanLaw.Gains(mix.Pans?.GetValueOrDefault($"stem:{s.Name}") ?? 0).Right).ToArray(),
             Limit = mix.Limit, Fill = mix.Fill, Speed = speed,
         };
     }
@@ -584,7 +584,7 @@ internal sealed class LiveMixer : ISampleProvider
     /// Makes the finished mix longer (null until that was wanted once). Tracks and plug-ins run as always, in the song's own time, only
     /// not as often: none of them notices.
     /// </summary>
-    private volatile HSAssist.Core.Audio.TimeStretch? _stretch;
+    private volatile AHS.Core.Audio.TimeStretch? _stretch;
     private readonly float[] _mixed = new float[2 * Chunk];
     /// <summary>The speed of the last callback.</summary>
     private double _speed = 1;
@@ -616,7 +616,7 @@ internal sealed class LiveMixer : ISampleProvider
     /// A buffer of the song slowed down. What is heard needs about a tenth of a second of the mix after it: at the start a few buffers stay
     /// silent until that is there (false), each with no more than four times its own length mixed for it.
     /// </summary>
-    private bool Slowly(Span<float> output, int frames, HSAssist.Core.Audio.TimeStretch stretch)
+    private bool Slowly(Span<float> output, int frames, AHS.Core.Audio.TimeStretch stretch)
     {
         // A tap is heard at once.
         if (Volatile.Read(ref _stopVoices) == 0 && Interlocked.Exchange(ref _pendingPreview, null) is { } taps) foreach (var v in taps) Take().CopyFrom(v);
@@ -1043,7 +1043,7 @@ internal sealed class LiveMixer : ISampleProvider
         float share = !heard ? 0 : !normal ? fill.Level : synths ? fill.UnderSynths : 0;
         if (share <= 0) return 0;
         // Under the quietest line the export makes the project's own one quieter in its file; the skin's stays at the line.
-        double played = loudest * g.Pattern, line = HSAssist.Core.Audio.LineBoost.Line(played);
+        double played = loudest * g.Pattern, line = AHS.Core.Audio.LineBoost.Line(played);
         return share * (float)(fill.Skin ? line : Math.Min(played, line));
     }
 

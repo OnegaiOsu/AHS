@@ -1,9 +1,9 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>What an exported note's render is told: the song's tempo and place in the bar, and automation that moves during the note.</summary>
 public sealed class RenderTransportTests
@@ -50,7 +50,7 @@ public sealed class RenderTransportTests
         automation.SetDevice("midi:m1", "synth:7", new DeviceCurve([new(0, 0.1), new(4, 0.9)], 0, "Cutoff", 0.5));
         automation.SetDevice("midi:m1", "synth:9", new DeviceCurve([new(0, 0.3)], 0, "Mix", 0.5));
         automation.SetDevice("midi:m1", "fx:2", new DeviceCurve([new(0, 0.3), new(4, 1)], 0, "Other device", 0.5));
-        var instrument = new HSAssist.Plugins.ChainDevice("synth", "C:/x.vst3", "cid", "Serum 2", "Xfer", "");
+        var instrument = new AHS.Plugins.ChainDevice("synth", "C:/x.vst3", "cid", "Serum 2", "Xfer", "");
         var (start, ramps) = ChainEndpoints.InstrumentAutomation(automation, "midi:m1", instrument, 2, 0.5);
         Assert.Equal([7u, 9u], start.Keys.Order());
         Assert.Equal(0.5, start[7], 3);

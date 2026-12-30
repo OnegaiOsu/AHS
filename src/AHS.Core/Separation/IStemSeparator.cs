@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Models;
+using AHS.Core.Audio;
+using AHS.Core.Models;
 
-namespace HSAssist.Core.Separation;
+namespace AHS.Core.Separation;
 
 /// <summary>Audio in, named stems out. Implemented by single models and by ensembles alike.</summary>
 public interface IStemSeparator : IModel

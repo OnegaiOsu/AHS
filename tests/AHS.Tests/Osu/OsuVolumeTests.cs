@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>osu!'s volumes as they were measured, and what the export makes of a moment that no line can carry.</summary>
 public sealed class OsuVolumeTests

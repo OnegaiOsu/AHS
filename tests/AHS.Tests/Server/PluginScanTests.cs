@@ -1,11 +1,11 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>The plug-in scan: every module is looked at, whatever some of them do to the process that looks.</summary>
 public sealed class PluginScanTests : IDisposable
 {
-    private readonly string _folder = Directory.CreateTempSubdirectory("hsassist-scan-").FullName;
+    private readonly string _folder = Directory.CreateTempSubdirectory("ahs-scan-").FullName;
     private string Cache => Path.Combine(_folder, "plugins.json");
     private string Log => Path.Combine(_folder, "scan.log");
     public void Dispose() => Directory.Delete(_folder, recursive: true);
@@ -13,7 +13,7 @@ public sealed class PluginScanTests : IDisposable
     private async Task<PluginCache> Scan(bool full = false, params string[] names)
     {
         foreach (string name in names) File.WriteAllText(Path.Combine(_folder, name + ".vst3"), "");
-        using var host = new PluginHostClient(Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe"));
+        using var host = new PluginHostClient(Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe"));
         return await PluginScanner.ScanAsync(host, [_folder], Cache, full, null, limit: TimeSpan.FromSeconds(3));
     }
 

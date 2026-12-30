@@ -1,8 +1,8 @@
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Sounds;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
+using AHS.Core.Sounds;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Sound proximity (restored from before the cleanup, where the picker opened on "closest sound

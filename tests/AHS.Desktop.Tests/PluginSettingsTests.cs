@@ -1,8 +1,8 @@
-using HSAssist.Core.Automation;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>What is changed in a plug-in's own window: saved while the window is open, and a step to undo like any other edit.</summary>
 public sealed class PluginSettingsTests

@@ -4,7 +4,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>What Windows wrote down about a crash: the file it happened in ("…_unloaded": one that was not loaded any more).</summary>
 public sealed record WindowsCrash(string Module, string Path, uint Code, ulong Offset)

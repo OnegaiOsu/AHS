@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// Planar floating-point audio: <c>Channels[channel][sample]</c>, nominally in [-1, 1].

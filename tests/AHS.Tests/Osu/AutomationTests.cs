@@ -1,12 +1,12 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 public sealed class AutomationTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-auto-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-auto-" + Guid.NewGuid().ToString("N"));
 
     public AutomationTests() => Directory.CreateDirectory(_folder);
 
@@ -138,16 +138,16 @@ public sealed class AutomationTests : IDisposable
     [Fact]
     public void Built_in_device_curves_set_its_settings_and_an_override_leaves_the_device_its_own()
     {
-        string utility = HSAssist.Osu.Effects.NativeDevices.UtilityPath;
-        var gain = HSAssist.Osu.Effects.NativeDevices.Parameters(utility).Single(x => x.Title == "Gain");
+        string utility = AHS.Osu.Effects.NativeDevices.UtilityPath;
+        var gain = AHS.Osu.Effects.NativeDevices.Parameters(utility).Single(x => x.Title == "Gain");
         var file = new AutomationFile();
         file.SetDevice("main", "u1:0", new DeviceCurve([new(0, gain.Normalized(-12))], 0, "Utility: Gain", gain.Normalized(0)));
         var values = file.DeviceValuesAt("main", 1).ToDictionary(kv => uint.Parse(kv.Key.Split(':')[1]), kv => kv.Value);
-        string state = HSAssist.Osu.Effects.NativeDevices.WithParameters(utility, HSAssist.Osu.Effects.NativeDevices.DefaultState(utility), values);
-        Assert.Equal(-12, HSAssist.Osu.Effects.NativeDevices.ValueOf(utility, state, 0), 6);
+        string state = AHS.Osu.Effects.NativeDevices.WithParameters(utility, AHS.Osu.Effects.NativeDevices.DefaultState(utility), values);
+        Assert.Equal(-12, AHS.Osu.Effects.NativeDevices.ValueOf(utility, state, 0), 6);
 
         // The rendered sound is 12 dB down: a quarter of the amplitude.
-        var effect = HSAssist.Osu.Effects.NativeDevices.Create(utility, state);
+        var effect = AHS.Osu.Effects.NativeDevices.Create(utility, state);
         var tone = new AudioBuffer(44100, [[0.8f, -0.8f], [0.8f, -0.8f]]);
         Assert.Equal(0.8 * Math.Pow(10, -12 / 20.0), effect.Process(tone).Channels[0][0], 4);
 
@@ -204,7 +204,7 @@ public sealed class DeviceAutomationTests
     [Fact]
     public void Plugin_parameter_curves_survive_a_save()
     {
-        string path = Path.Combine(Path.GetTempPath(), $"hsassist-devauto-{Guid.NewGuid():N}.json");
+        string path = Path.Combine(Path.GetTempPath(), $"ahs-devauto-{Guid.NewGuid():N}.json");
         try
         {
             var file = new AutomationFile();

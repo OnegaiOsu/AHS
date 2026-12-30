@@ -1,6 +1,6 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// Checks on one sample file from the ranking criteria: at least 25 ms long, its peak within

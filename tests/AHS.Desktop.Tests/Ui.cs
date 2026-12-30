@@ -5,7 +5,7 @@ using Avalonia.Threading;
 
 [assembly: CollectionBehavior(DisableTestParallelization = true)]
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>
 /// The app's UI thread for the tests. Avalonia is set up once in a process and belongs to one thread, so every test runs on
@@ -22,10 +22,10 @@ internal static class Ui
     {
         Directory.CreateDirectory(Root);
         // Never the user's own settings, projects or graphics card.
-        Environment.SetEnvironmentVariable("HSASSIST_SETTINGS_DIR", Path.Combine(Root, "settings"));
-        Environment.SetEnvironmentVariable("HSASSIST_PROJECTS_DIR", Path.Combine(Root, "projects"));
-        Environment.SetEnvironmentVariable("HSASSIST_CPU", "1");
-        HSAssist.Osu.OsuInstall.OpensBeatmaps = () => [];
+        Environment.SetEnvironmentVariable("AHS_SETTINGS_DIR", Path.Combine(Root, "settings"));
+        Environment.SetEnvironmentVariable("AHS_PROJECTS_DIR", Path.Combine(Root, "projects"));
+        Environment.SetEnvironmentVariable("AHS_CPU", "1");
+        AHS.Osu.OsuInstall.OpensBeatmaps = () => [];
         var thread = new Thread(() =>
         {
             AppBuilder.Configure<App>().UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();

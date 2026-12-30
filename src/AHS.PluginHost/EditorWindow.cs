@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// A chain device's editor: a live instance of the plug-in with the device's state, its own view in

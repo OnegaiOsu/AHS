@@ -30,7 +30,7 @@ internal sealed partial class Vst3HostParamValueQueue : IParamValueQueue
 	/// <summary>Host-side population — appends a point. Order matters; offsets should be monotonic.</summary>
 	internal void Append(int sampleOffset, double value)
 	{
-		// HSAssist: a later value at the same offset replaces the one before (a queue holds one point per offset).
+		// AHS: a later value at the same offset replaces the one before (a queue holds one point per offset).
 		if (_points.Count > 0 && _points[^1].SampleOffset == sampleOffset)
 		{
 			_points[^1] = (sampleOffset, value);

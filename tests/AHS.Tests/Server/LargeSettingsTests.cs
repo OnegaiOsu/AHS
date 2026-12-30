@@ -1,15 +1,15 @@
 using System.Text;
 using System.Text.Json;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A synth that keeps its samples in its settings (114 MB in one preset): they are once on the disk, not many times in memory.</summary>
 public sealed class LargeSettingsTests : IDisposable
 {
     private const int Size = 114 << 20;
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-large-{Guid.NewGuid():N}");
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-large-{Guid.NewGuid():N}");
     private string ChainsPath => Path.Combine(_folder, ChainFile.DefaultName);
 
     public LargeSettingsTests() => Directory.CreateDirectory(_folder);
@@ -157,7 +157,7 @@ public sealed class LargeSettingsTests : IDisposable
     public async Task Every_host_is_told_where_they_are()
     {
         string name = StateStore.Keep(Settings(41, StateStore.Large));
-        using var host = new PluginHostClient(Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe"));
+        using var host = new PluginHostClient(Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe"));
         Assert.Equal(StateStore.Large, await host.CallAsync<int>("lengthOf", new StateBlob(0, name), TimeSpan.FromSeconds(20)));
     }
 

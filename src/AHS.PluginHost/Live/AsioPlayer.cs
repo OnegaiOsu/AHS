@@ -1,6 +1,6 @@
 using NAudio.Wave;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>
 /// NAudio's AsioDevice as an output the engine drives like the WASAPI one: playback on two outputs,

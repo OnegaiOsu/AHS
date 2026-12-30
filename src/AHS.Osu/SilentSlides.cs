@@ -1,6 +1,6 @@
 using Mapping_Tools.Core.BeatmapHelper;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// Empty sliderslide files: with one for a sample set and custom index, the sliders there make no slide sound (without one

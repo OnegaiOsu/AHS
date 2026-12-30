@@ -1,11 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Server;
+using AHS.Desktop.Timeline;
+using AHS.Server;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Midi;
+namespace AHS.Desktop.Midi;
 
 /// <summary>
 /// The piano roll's ruler: bar and beat numbers over the snaps' ticks, and under them the clip as a strip in

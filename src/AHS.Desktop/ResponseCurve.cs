@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>What a filter does to each frequency, as a small curve: 20 Hz to 20 kHz across, each octave as wide as the next, with lines at 0 dB and at 100 Hz, 1 and 10 kHz.</summary>
 internal sealed class ResponseCurve : Control

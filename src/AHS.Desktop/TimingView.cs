@@ -2,9 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The project's timing (detail view, Timing). The map is where timing is made: this shows the difficulty the project follows,
@@ -35,7 +35,7 @@ public sealed class TimingView : ScrollViewer
     private static Button B(string text, Action click, bool enabled = true) { var b = new Button { Content = text, IsEnabled = enabled }; b.Click += (_, _) => click(); return b; }
 
     /// <summary>A difficulty in a list: its name, mode, objects and tempo.</summary>
-    internal static string NameOf(HSAssist.Osu.OsuTimingCandidate c) =>
+    internal static string NameOf(AHS.Osu.OsuTimingCandidate c) =>
         $"{c.Version} · {Modes.ElementAtOrDefault(c.Mode) ?? c.Mode.ToString()} · {c.Objects} objects · {c.Bpm:0.##} BPM{(c.RedLines > 1 ? $" ({c.RedLines} red lines)" : "")}";
 
     private void Build()

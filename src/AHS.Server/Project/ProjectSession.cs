@@ -1,12 +1,12 @@
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Midi;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Midi;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// One open song and its project: the audio, stems and beat grid, plus everything the user decides
@@ -57,14 +57,14 @@ public sealed partial class ProjectSession
         Recompute();
     }
 
-    private static Func<string, AudioBuffer> FromKit(HSAssist.Core.Separation.StemSet kit) => name => kit[name];
+    private static Func<string, AudioBuffer> FromKit(AHS.Core.Separation.StemSet kit) => name => kit[name];
 
     /// <summary>SHA-256 of the song's file: the key of its stems in the shared cache.</summary>
     public string Hash { get; }
 
     public string AudioPath { get; }
-    /// <summary>Where the song was imported from, if AHS looks there (<see cref="HSAssist.Core.IO.PathRule"/>).</summary>
-    public string? SourcePath => HSAssist.Core.IO.PathRule.Allows(Refine.SourcePath, OutDir) ? Refine.SourcePath : null;
+    /// <summary>Where the song was imported from, if AHS looks there (<see cref="AHS.Core.IO.PathRule"/>).</summary>
+    public string? SourcePath => AHS.Core.IO.PathRule.Allows(Refine.SourcePath, OutDir) ? Refine.SourcePath : null;
     /// <summary>What the project refers to that this computer does not have (samples, plug-ins), for the message after opening.</summary>
     public IReadOnlyList<string> OpenNotes { get; private set; } = [];
     /// <summary>The files it was opened without, as they were damaged (<see cref="ProjectFormat.About"/>).</summary>
@@ -290,7 +290,7 @@ public static class TranscribedHitsFile
     private sealed record Entry(DrumLane Lane, double Time, double Velocity, double Confidence, string? Flag);
 
     public static void Write(string path, IEnumerable<DrumHit> hits) =>
-        HSAssist.Core.IO.AtomicFile.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new Entry(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag))));
+        AHS.Core.IO.AtomicFile.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new Entry(h.Lane, h.Time, h.Velocity, h.Confidence, h.Flag))));
 
     public static List<DrumHit> Read(string path) =>
         (System.Text.Json.JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? [])
@@ -301,7 +301,7 @@ public static class TranscribedHitsFile
 public static class HitsFile
 {
     public static void Write(string path, IEnumerable<DrumHit> hits) =>
-        HSAssist.Core.IO.AtomicFile.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new
+        AHS.Core.IO.AtomicFile.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new
         {
             lane = h.Lane.ToString(),
             time = Math.Round(h.Time, 4),

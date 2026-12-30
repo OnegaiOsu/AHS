@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Beats;
+namespace AHS.Core.Beats;
 
 /// <summary>A run of grid beats. A steady segment was fitted with one constant tempo.</summary>
 public sealed record TempoSegment(int FirstBeat, int LastBeat, double SecondsPerBeat, bool Steady, double MaxResidualMs)

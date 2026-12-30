@@ -1,8 +1,8 @@
 using System.Text.Json;
-using HSAssist.Core.Dsp;
-using HSAssist.Core.Inference;
+using AHS.Core.Dsp;
+using AHS.Core.Inference;
 
-namespace HSAssist.Core.Separation;
+namespace AHS.Core.Separation;
 
 /// <summary>
 /// An MDX23C (TFC-TDF v3) network exported without its STFT (see tools/convert/export_drumsep_mdx23c.py).

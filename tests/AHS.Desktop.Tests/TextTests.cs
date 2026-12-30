@@ -4,17 +4,17 @@ using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Effects;
-using HSAssist.Core.Inference;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Effects;
+using AHS.Core.Inference;
+using AHS.Desktop.Timeline;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 file static class Sequences
 {

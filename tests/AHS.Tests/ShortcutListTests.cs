@@ -1,6 +1,6 @@
 using System.Text.RegularExpressions;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>
 /// The in-app shortcut list (Shortcuts.cs) names, for each entry, the code that handles its keys. Every one of those
@@ -11,8 +11,8 @@ public sealed partial class ShortcutListTests
     private static string DesktopFolder()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "HSAssist.sln"))) return Path.Combine(dir.FullName, "src", "HSAssist.Desktop");
-        throw new DirectoryNotFoundException("HSAssist.sln not found above the test folder.");
+            if (File.Exists(Path.Combine(dir.FullName, "AHS.sln"))) return Path.Combine(dir.FullName, "src", "AHS.Desktop");
+        throw new DirectoryNotFoundException("AHS.sln not found above the test folder.");
     }
 
     [GeneratedRegex("\"((?:[^\"\\\\]|\\\\.)*)\"")]

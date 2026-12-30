@@ -1,11 +1,11 @@
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>The line under the export window's bar: the stage, the track, how much is left, the time left and the memory in use.</summary>
 public sealed class ExportStatusTests
@@ -64,7 +64,7 @@ public sealed class ExportStatusTests
         Click(h, "Dry run");
         d.Studio.JobChanged += Look;             // after the window's own
         Ui.Until(() => seen.Any(s => s.Text[0] == "Rendering sounds" && Number(s.Text[2]) <= 8), "half of them", 30);
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, "export-progress.png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, "export-progress.png"));
         Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Dry run done"), "the dry run's result", 30);
         d.Studio.JobChanged -= Look;
 

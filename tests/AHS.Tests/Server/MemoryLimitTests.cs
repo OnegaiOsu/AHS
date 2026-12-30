@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A plug-in that takes more and more memory ends its host, and the message says so.</summary>
 public sealed class MemoryLimitTests
@@ -21,7 +21,7 @@ public sealed class MemoryLimitTests
         MemoryLimit.Instead = 512L << 20;
         try
         {
-            using var host = new PluginHostClient(Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe"));
+            using var host = new PluginHostClient(Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe"));
             var crashed = new TaskCompletionSource<HostCrash>();
             host.HostCrashed += crash => crashed.TrySetResult(crash);
             await Assert.ThrowsAnyAsync<Exception>(() => host.CallAsync("allocate", new { megabytes = tooMuch ? 1000 : 100 }, TimeSpan.FromSeconds(20)));

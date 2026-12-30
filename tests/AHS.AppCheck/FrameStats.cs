@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using HSAssist.Desktop.Timeline;
+using AHS.Desktop.Timeline;
 
-namespace HSAssist.Desktop.AppCheck;
+namespace AHS.Desktop.AppCheck;
 
 /// <summary>Draw times per control and frame times, for the timeline's numbers.</summary>
 internal static class FrameStats

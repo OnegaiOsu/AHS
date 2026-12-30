@@ -1,8 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Media;
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The line under the bar of a dry run, a write or a restore: the stage, the track, how much is left, the time left and the memory

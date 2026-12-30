@@ -1,11 +1,11 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Core.Beats;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Server;
+using AHS.Core.Beats;
+using AHS.Desktop.Timeline;
+using AHS.Server;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Midi;
+namespace AHS.Desktop.Midi;
 
 /// <summary>
 /// A MIDI track in the arrangement, made of clips as in Live: double-click an empty bar for a

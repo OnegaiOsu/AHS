@@ -2,10 +2,10 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using HSAssist.Server;
-using HSAssist.Tests;
+using AHS.Server;
+using AHS.Tests;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>Samples of every kind get to a lane by the browser, the file window and a drop.</summary>
 public sealed class SamplesTests
@@ -51,7 +51,7 @@ public sealed class SamplesTests
         {
             Desk.Apart();
             d.Said.Clear();
-            var row = Row(HSAssist.Core.Sounds.SampleFiles.NameOf(name));
+            var row = Row(AHS.Core.Sounds.SampleFiles.NameOf(name));
             d.Click(row, 30, 8);
             d.Click(row, 30, 8);
             Assert.Equal(Path.Combine(mapset, name), Plays(d, "snare"));
@@ -159,6 +159,6 @@ public sealed class SamplesTests
         Select(d, "kick");
         d.Click(d.Row("kick").Head, 60, 10);
         Ui.Pump(200);
-        Assert.Equal((0, 0, 0), new SampleBox(Path.Combine(mapset, "broken.ogg"), new HSAssist.Osu.SampleTrim()).Readout());
+        Assert.Equal((0, 0, 0), new SampleBox(Path.Combine(mapset, "broken.ogg"), new AHS.Osu.SampleTrim()).Readout());
     });
 }

@@ -1,9 +1,9 @@
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Separation;
+using AHS.Core.Audio;
+using AHS.Core.Pipeline;
+using AHS.Core.Separation;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Separated stems shared by every project of the same song: one folder per song, named by the
@@ -21,7 +21,7 @@ public sealed class StemCache(string root)
 
     public string Root { get; } = root;
 
-    public string Folder(string hash) => Path.Combine(Root, HSAssist.Core.IO.PathRule.NameOf(hash));
+    public string Folder(string hash) => Path.Combine(Root, AHS.Core.IO.PathRule.NameOf(hash));
 
     private string ManifestPath(string hash) => Path.Combine(Folder(hash), "stems.json");
 
@@ -56,7 +56,7 @@ public sealed class StemCache(string root)
         try
         {
             return File.Exists(ManifestPath(hash))
-                && JsonSerializer.Deserialize<Manifest>(HSAssist.Core.IO.AtomicFile.ReadAllText(ManifestPath(hash))) is { Gains: not null } manifest
+                && JsonSerializer.Deserialize<Manifest>(AHS.Core.IO.AtomicFile.ReadAllText(ManifestPath(hash))) is { Gains: not null } manifest
                 ? manifest
                 : new Manifest([]);
         }
@@ -67,7 +67,7 @@ public sealed class StemCache(string root)
     {
         var manifest = Load(hash);
         manifest.Gains[name] = gain;
-        HSAssist.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(manifest));
+        AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(manifest));
     }
 
     /// <summary>A cached stem's file ("drums", "kit_snare") and the factor that restores its level, or null when it is not cached (for a stem: not with all the others).</summary>
@@ -147,45 +147,45 @@ public sealed class StemCache(string root)
         }
     }
 
-    private sealed record GridFile(List<double> BeatTimes, int BeatsPerBar, List<HSAssist.Core.Beats.TempoSegment> Segments, double DurationSeconds);
+    private sealed record GridFile(List<double> BeatTimes, int BeatsPerBar, List<AHS.Core.Beats.TempoSegment> Segments, double DurationSeconds);
 
     private string GridPath(string hash) => Path.Combine(Folder(hash), "grid.json");
 
     /// <summary>The checked beat grid saved with a song's stems, or null (then the beat tracker runs).</summary>
-    public HSAssist.Core.Beats.BeatGrid? LoadGrid(string hash)
+    public AHS.Core.Beats.BeatGrid? LoadGrid(string hash)
     {
         try
         {
             if (!File.Exists(GridPath(hash))) return null;
-            var g = JsonSerializer.Deserialize<GridFile>(HSAssist.Core.IO.AtomicFile.ReadAllText(GridPath(hash)));
-            return g is null ? null : new HSAssist.Core.Beats.BeatGrid(g.BeatTimes, g.BeatsPerBar, g.Segments, g.DurationSeconds);
+            var g = JsonSerializer.Deserialize<GridFile>(AHS.Core.IO.AtomicFile.ReadAllText(GridPath(hash)));
+            return g is null ? null : new AHS.Core.Beats.BeatGrid(g.BeatTimes, g.BeatsPerBar, g.Segments, g.DurationSeconds);
         }
         catch (Exception e) when (e is JsonException or ArgumentException or IOException) { return null; }
     }
 
-    public void SaveGrid(string hash, HSAssist.Core.Beats.BeatGrid grid)
+    public void SaveGrid(string hash, AHS.Core.Beats.BeatGrid grid)
     {
         lock (_gate)
         {
             Directory.CreateDirectory(Folder(hash));
-            HSAssist.Core.IO.AtomicFile.WriteAllText(GridPath(hash), JsonSerializer.Serialize(new GridFile([.. grid.BeatTimes], grid.BeatsPerBar, [.. grid.Segments], grid.DurationSeconds)));
+            AHS.Core.IO.AtomicFile.WriteAllText(GridPath(hash), JsonSerializer.Serialize(new GridFile([.. grid.BeatTimes], grid.BeatsPerBar, [.. grid.Segments], grid.DurationSeconds)));
         }
     }
 
     /// <summary>Stores a song's stems and transcription. They count (<see cref="Has"/>) once the levels are written, which is last.</summary>
-    public void Save(string hash, AudioBuffer drums, StemSet kit, IEnumerable<HSAssist.Core.Drums.DrumHit> transcribed)
+    public void Save(string hash, AudioBuffer drums, StemSet kit, IEnumerable<AHS.Core.Drums.DrumHit> transcribed)
     {
         lock (_gate)
         {
             string dir = Folder(hash);
             Directory.CreateDirectory(dir);
             // From here on what is there no longer belongs together.
-            HSAssist.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest([])));
+            AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest([])));
             var gains = new Dictionary<string, double> { ["drums"] = FlacWriter.Write(Path.Combine(dir, "drums.flac"), drums) };
             foreach (string stem in kit.Names)
                 gains[$"kit_{stem}"] = FlacWriter.Write(Path.Combine(dir, $"kit_{stem}.flac"), kit[stem]);
             TranscribedHitsFile.Write(Path.Combine(dir, TranscribedHitsFile.Name), transcribed);
-            HSAssist.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest(gains, Whole: true)));
+            AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest(gains, Whole: true)));
         }
     }
 

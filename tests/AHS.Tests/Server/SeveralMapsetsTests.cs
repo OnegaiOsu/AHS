@@ -1,21 +1,21 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>One project exported to several mapsets: each keeps its ticks, its sounds' numbers and its files.</summary>
 public sealed class SeveralMapsetsTests : IDisposable
 {
     private const int Rate = 44100;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-mapsets-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-mapsets-" + Guid.NewGuid().ToString("N"));
     private readonly PluginService _plugins = new();
     private string One => Path.Combine(_root, "Songs", "1 First");
     private string Two => Path.Combine(_root, "Songs", "2 Second");

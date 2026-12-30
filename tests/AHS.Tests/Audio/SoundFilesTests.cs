@@ -1,12 +1,12 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Sounds;
+using AHS.Core.Audio;
+using AHS.Core.Sounds;
 
-namespace HSAssist.Tests.Audio;
+namespace AHS.Tests.Audio;
 
 /// <summary>Samples of every kind are known by what is in them, and read.</summary>
 public sealed class SoundFilesTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-kinds-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-kinds-" + Guid.NewGuid().ToString("N"));
     public SoundFilesTests() => Directory.CreateDirectory(_folder);
     public void Dispose() => Directory.Delete(_folder, recursive: true);
     private string At(string name) => Path.Combine(_folder, name);

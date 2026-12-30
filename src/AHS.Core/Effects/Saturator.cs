@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// Saturator: a gain into a curve that ends at full scale, rounded (soft) or with a corner (hard). It runs at four times the rate,

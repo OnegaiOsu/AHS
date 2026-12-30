@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// The shape of a second-order filter as a state-variable one runs it: where it turns (<paramref name="G"/>), how much it is damped

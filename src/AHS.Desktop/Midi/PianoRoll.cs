@@ -2,12 +2,12 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
-using HSAssist.Core.Beats;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Server;
+using AHS.Core.Beats;
+using AHS.Desktop.Timeline;
+using AHS.Server;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Midi;
+namespace AHS.Desktop.Midi;
 
 /// <summary>
 /// The piano roll: a row per pitch (or, folded, per pitch the clip uses) over the clip's time. As in
@@ -128,7 +128,7 @@ public sealed class PianoRoll : SkiaControl
 
     private void OnGrid() => Moved();
 
-    private void OnStatus(HSAssist.Server.Playback.EngineStatus s)
+    private void OnStatus(AHS.Server.Playback.EngineStatus s)
     {
         if (!s.Playing) _playing = null;
         if (Math.Abs(PlayheadTime - _playheadDrawn) > 0.0005) Moved();

@@ -1,6 +1,6 @@
-using HSAssist.Core.Automation;
+using AHS.Core.Automation;
 
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>
 /// The Main track (as in Live): one fader, one device chain and one automation lane over every lane.

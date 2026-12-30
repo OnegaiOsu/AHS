@@ -1,6 +1,6 @@
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 
-namespace HSAssist.Tests.Beats;
+namespace AHS.Tests.Beats;
 
 public class GridNamesTests
 {

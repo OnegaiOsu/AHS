@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace HSAssist.Core.Refinement;
+namespace AHS.Core.Refinement;
 
 /// <summary>One lane's hits, in seconds of the original audio.</summary>
 public sealed class LaneCorrections

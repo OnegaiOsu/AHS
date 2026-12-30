@@ -1,7 +1,7 @@
-using HSAssist.Core.Refinement;
-using HSAssist.Server.Playback;
+using AHS.Core.Refinement;
+using AHS.Server.Playback;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>What tracks are called wherever the app names one: the user's name, else its sound's. Never an id ("kick-2", "midi:m1", "kit_hh").</summary>
 public static class TrackNames

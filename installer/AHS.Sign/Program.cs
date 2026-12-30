@@ -1,6 +1,6 @@
 using System.Text;
-using HSAssist.Core.Updates;
-using HSAssist.Sign;
+using AHS.Core.Updates;
+using AHS.Sign;
 
 // Typed blind; from a pipe it is one line.
 static string? Password(string question)
@@ -20,5 +20,5 @@ static string? Password(string question)
     return typed.ToString();
 }
 
-string? list = SignTool.RepositoryOf(AppContext.BaseDirectory) is { } root ? Path.Combine(root, "src", "HSAssist.Core", "Updates", "UpdateKeys.cs") : null;
+string? list = SignTool.RepositoryOf(AppContext.BaseDirectory) is { } root ? Path.Combine(root, "src", "AHS.Core", "Updates", "UpdateKeys.cs") : null;
 return new SignTool(Password, Console.WriteLine, UpdateKeys.Accepted, list).Run(args);

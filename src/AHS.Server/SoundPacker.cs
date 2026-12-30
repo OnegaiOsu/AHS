@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Packs the rendered sounds an earlier version left in a project as WAVs (<see cref="PackedSound"/>), one after another while the

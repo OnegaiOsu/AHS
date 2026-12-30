@@ -1,11 +1,11 @@
-using HSAssist.Core.Refinement;
-using HSAssist.Server;
+using AHS.Core.Refinement;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public sealed class ProjectFormatTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-format-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-format-" + Guid.NewGuid().ToString("N"));
 
     public ProjectFormatTests() => Directory.CreateDirectory(_folder);
 
@@ -32,12 +32,12 @@ public sealed class ProjectFormatTests : IDisposable
     private ProjectSession Open()
     {
         const int rate = 8000;
-        var silence = new HSAssist.Core.Audio.AudioBuffer(rate, [new float[rate * 4], new float[rate * 4]]);
-        var grid = new HSAssist.Core.Beats.BeatGrid([.. Enumerable.Range(0, 9).Select(i => i * 0.5)], 4, [new HSAssist.Core.Beats.TempoSegment(0, 8, 0.5, true, 0)], 4);
-        var result = new HSAssist.Core.Pipeline.DrumPipelineResult
+        var silence = new AHS.Core.Audio.AudioBuffer(rate, [new float[rate * 4], new float[rate * 4]]);
+        var grid = new AHS.Core.Beats.BeatGrid([.. Enumerable.Range(0, 9).Select(i => i * 0.5)], 4, [new AHS.Core.Beats.TempoSegment(0, 8, 0.5, true, 0)], 4);
+        var result = new AHS.Core.Pipeline.DrumPipelineResult
         {
-            Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, HSAssist.Core.Audio.AudioBuffer>(), DrumStem = silence,
-            Kit = new HSAssist.Core.Separation.StemSet([new("kick", silence)]), Alignment = new HSAssist.Core.Drums.GridAlignment(grid, 0, 0, "test"),
+            Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AHS.Core.Audio.AudioBuffer>(), DrumStem = silence,
+            Kit = new AHS.Core.Separation.StemSet([new("kick", silence)]), Alignment = new AHS.Core.Drums.GridAlignment(grid, 0, 0, "test"),
             TranscribedHits = [], Timings = [],
         };
         var refine = new RefineFile { InstrumentLanes = [new() { Id = "kick", Type = "kick" }], PlacedOnly = true, AudioHash = "test", FormatVersion = ProjectFormat.Current };
@@ -51,8 +51,8 @@ public sealed class ProjectFormatTests : IDisposable
     {
         var p = Open();
         p.Flush();
-        await Chains.AddDevice(p, null!, "kick", HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null);
-        await Chains.AddDevice(p, null!, "main", HSAssist.Osu.Effects.NativeDevices.LimiterPath, "", null);
+        await Chains.AddDevice(p, null!, "kick", AHS.Osu.Effects.NativeDevices.UtilityPath, "", null);
+        await Chains.AddDevice(p, null!, "main", AHS.Osu.Effects.NativeDevices.LimiterPath, "", null);
         Assert.Equal(3, Saved);             // 0.2.1 reads up to 3
         await Chains.AddDevice(p, null!, "kick", "native:reverb", "", 0);
         Assert.Equal((4, 4), (Saved, p.Refine.FormatVersion));
@@ -120,7 +120,7 @@ public sealed class ProjectFormatTests : IDisposable
         refine.LaneSamples.Remove("kick");
         Assert.Equal(@"A sample is missing: Z:\gone\snare.wav. Its lane is silent until you pick another.", ProjectFormat.MissingSamples(_folder, refine));
         Assert.Null(ProjectFormat.MissingSamples(_folder, new RefineFile()));
-        HSAssist.Plugins.ChainDevice Gone(string id, string name = "Pro-L 2") => new(id, $@"Z:\gone\{id}.vst3", id, name, "FabFilter", "");
+        AHS.Plugins.ChainDevice Gone(string id, string name = "Pro-L 2") => new(id, $@"Z:\gone\{id}.vst3", id, name, "FabFilter", "");
         Assert.Equal("Not installed: Pro-L 2. Its devices are skipped.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b")]));
         Assert.Equal("Not installed: Pro-L 2, Pro-Q 3. Their devices are skipped.", ProjectFormat.MissingPlugins([Gone("a"), Gone("b", "Pro-Q 3")]));
         Assert.Null(ProjectFormat.MissingPlugins([]));

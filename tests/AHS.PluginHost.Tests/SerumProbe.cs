@@ -1,8 +1,8 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 using Xunit.Abstractions;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 [Collection("NativeSeams")]
 public sealed class SerumProbe(ITestOutputHelper output)
@@ -13,7 +13,7 @@ public sealed class SerumProbe(ITestOutputHelper output)
     [Fact]
     public void Probe()
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_SERUMPROBE") is not { Length: > 0 } folder) return;
+        if (Environment.GetEnvironmentVariable("AHS_SERUMPROBE") is not { Length: > 0 } folder) return;
         uint vol;
         string state;
         using (var module = Vst3Module.Load(PluginScanner.Binary(Path)))
@@ -36,10 +36,10 @@ public sealed class SerumProbe(ITestOutputHelper output)
         }
         foreach (double settle in new[] { 0.0, 0.05, 0.1, 0.2, 0.3, 0.5 })
         {
-            HSAssist.Plugins.RenderSettle.Seconds = settle;
+            AHS.Plugins.RenderSettle.Seconds = settle;
             output.WriteLine($"settle {settle * 1000:0} ms: vol 0 {Peak(new() { [vol] = 0 }, $"s{settle}"):0.0} dB, vol 0.25 {Peak(new() { [vol] = 0.25 }, $"t{settle}"):0.0} dB");
         }
-        HSAssist.Plugins.RenderSettle.Seconds = 0.5;
+        AHS.Plugins.RenderSettle.Seconds = 0.5;
         output.WriteLine($"plain {Peak(null, "plain"):0.0} dB");
         foreach (double v in new[] { 0.0, 0.25, 0.5 }) output.WriteLine($"vol {v}: {Peak(new() { [vol] = v }, $"v{v}"):0.0} dB");
         // A second instance alive in the process (as live playback's is), processing.

@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using Avalonia.Threading;
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The lengths the browser shows beside its samples. A row asks when it comes on screen; the headers are read off the UI

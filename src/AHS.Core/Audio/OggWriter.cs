@@ -1,6 +1,6 @@
-using static HSAssist.Core.Audio.LibSndFile;
+using static AHS.Core.Audio.LibSndFile;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// Writes Ogg Vorbis with libsndfile (libvorbis inside), variable bit rate at a quality from 0 to 1

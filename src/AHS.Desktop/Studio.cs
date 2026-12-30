@@ -1,8 +1,8 @@
 using Avalonia.Threading;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The app's model: the project state, the plug-in service and the live engine (the same classes the
@@ -14,10 +14,10 @@ public sealed class Studio : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private volatile EngineStatus? _status;
 
-    public Studio() : this(HSAssist.Core.Platform.AppPaths.Resolve(), new PluginService()) { }
+    public Studio() : this(AHS.Core.Platform.AppPaths.Resolve(), new PluginService()) { }
 
     /// <summary>With folders and a plug-in host of its own (the tests).</summary>
-    internal Studio(HSAssist.Core.Platform.AppPaths paths, PluginService plugins)
+    internal Studio(AHS.Core.Platform.AppPaths paths, PluginService plugins)
     {
         var settings = AppSettings.Load();
         var library = settings.SampleFolders;
@@ -84,18 +84,18 @@ public sealed class Studio : IDisposable
     public event Action? DevicesChanged;
 
     /// <summary>The plug-in that takes long just now, and for how long already (null: none does).</summary>
-    public HSAssist.Plugins.PluginSlow? SlowPlugin { get; private set; }
+    public AHS.Plugins.PluginSlow? SlowPlugin { get; private set; }
     public event Action? SlowChanged;
 
     /// <summary>"Serum 2 (Lead) has been loading for 40 s."</summary>
-    internal string SlowText(HSAssist.Plugins.PluginSlow s) =>
-        $"{s.Name}{(s.Lane.Length > 0 ? $" ({NameOf(s.Lane)})" : "")} has been {HSAssist.Plugins.PluginSlow.Doing(s.Step)} for {s.Seconds} s.{(s.Answers ? " It may be asking something in a window of its own." : "")}";
+    internal string SlowText(AHS.Plugins.PluginSlow s) =>
+        $"{s.Name}{(s.Lane.Length > 0 ? $" ({NameOf(s.Lane)})" : "")} has been {AHS.Plugins.PluginSlow.Doing(s.Step)} for {s.Seconds} s.{(s.Answers ? " It may be asking something in a window of its own." : "")}";
 
     /// <summary>What a click on "Stop it" does with that plug-in.</summary>
     internal string StopsSlow =>
         // On no track: it is loaded for a sound of the export, which there is none of without it.
         SlowPlugin is { Lane: "" } && Job is not null ? "Ends the export"
-            : SlowPlugin is { } slow && HSAssist.Plugins.PluginSlow.Loads(slow.Step) ? "Stop waiting and play without it" : "Stop waiting. Plug-ins reload with their last saved settings";
+            : SlowPlugin is { } slow && AHS.Plugins.PluginSlow.Loads(slow.Step) ? "Stop waiting and play without it" : "Stop waiting. Plug-ins reload with their last saved settings";
 
     /// <summary>The user does not wait any longer for that plug-in: its process ends, and the rest comes back; without it, if it was being loaded.</summary>
     public void StopSlow()
@@ -107,20 +107,20 @@ public sealed class Studio : IDisposable
         {
             void LeaveOut()
             {
-                if (Project is { } p && slow.Lane.Length > 0 && HSAssist.Plugins.PluginSlow.Loads(slow.Step)) Engine.LeaveOut(p, slow.Lane, slow.Device, StoppedAfter(slow.Seconds, slow.Step));
+                if (Project is { } p && slow.Lane.Length > 0 && AHS.Plugins.PluginSlow.Loads(slow.Step)) Engine.LeaveOut(p, slow.Lane, slow.Device, StoppedAfter(slow.Seconds, slow.Step));
             }
             if (!Plugins.StopSlow(slow, LeaveOut)) Say($"{slow.Name} is done. Nothing was stopped.", info: true);
         }, "Stopping a plug-in");
     }
 
-    private static string StoppedAfter(int seconds, HSAssist.Plugins.HostStep step) => $"was stopped {HSAssist.Plugins.PluginSlow.After(seconds, step)}";
+    private static string StoppedAfter(int seconds, AHS.Plugins.HostStep step) => $"was stopped {AHS.Plugins.PluginSlow.After(seconds, step)}";
 
     /// <summary>Why a device is not heard, as in "Serum 2 …" (null: it is, or it is switched off).</summary>
-    internal string? NotHeard(string lane, HSAssist.Plugins.ChainDevice d) =>
-        d.Bypass ? null : !HSAssist.Plugins.LaneChain.Installed(d) ? "is not installed" : Engine.LeftOut.Why(lane, d);
+    internal string? NotHeard(string lane, AHS.Plugins.ChainDevice d) =>
+        d.Bypass ? null : !AHS.Plugins.LaneChain.Installed(d) ? "is not installed" : Engine.LeftOut.Why(lane, d);
 
     /// <summary>Playback has a plug-in again that it went without, or says once more why not. Waits for the plug-in.</summary>
-    public void TryAgain(string lane, HSAssist.Plugins.ChainDevice d)
+    public void TryAgain(string lane, AHS.Plugins.ChainDevice d)
     {
         if (Project is { } p && Engine.TryAgain(p, lane, d.Id) is null) Say($"{d.Name} ({NameOf(lane)}) is loaded.", info: true);
     }
@@ -135,7 +135,7 @@ public sealed class Studio : IDisposable
     /// Plug-ins run in a process of their own; it went down, by itself or because it did not answer any more. Says which plug-in it
     /// probably was, then whether playback goes on and which settings the open ones have now. Not on the UI thread.
     /// </summary>
-    private void Crashed(HSAssist.Plugins.HostCrash crash)
+    private void Crashed(AHS.Plugins.HostCrash crash)
     {
         // One after the other: a window that comes back may be what takes the next one down.
         lock (_crashes)
@@ -143,12 +143,12 @@ public sealed class Studio : IDisposable
             string? report = PluginCrashes.Write(crash, AboutPage.Version, NameOf);
             string what = crash.Say(NameOf);
             // It was being loaded: the next time would end the same way.
-            if (Project is { } open && crash.Record?.Ui is { Plugin: { } loading, Step: var step } && HSAssist.Plugins.PluginSlow.Loads(step) && crash.Likely is [var likely] && likely == loading
+            if (Project is { } open && crash.Record?.Ui is { Plugin: { } loading, Step: var step } && AHS.Plugins.PluginSlow.Loads(step) && crash.Likely is [var likely] && likely == loading
                 && crash.Stuck is not { Cancelled: true } && (crash.Stuck is { ByUser: true } stopped ? Engine.LeaveOut(open, loading.Lane, loading.Device, StoppedAfter(stopped.Seconds, step))
                     : Engine.LeaveOut(open, loading.Lane, loading.Device, "crashed while loading", crashed: crash.At)))
                 what += " Playing without it.";
             void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
-            if (crash.Stuck is null or { In: HSAssist.Plugins.StuckIn.Window } && crash.Record?.Ui is { Step: HSAssist.Plugins.HostStep.SettingsOut, Plugin: { } asked })
+            if (crash.Stuck is null or { In: AHS.Plugins.StuckIn.Window } && crash.Record?.Ui is { Step: AHS.Plugins.HostStep.SettingsOut, Plugin: { } asked })
             {
                 Plugins.AskAtEnd(asked.Path);
                 what += $" From now on AHS saves {asked.Name}'s settings when its window closes.";
@@ -181,8 +181,8 @@ public sealed class Studio : IDisposable
             if (!open) continue;
             _reopened = DateTime.UtcNow;
             try { Chains.OpenEditor(p, Plugins, Engine, w.Lane, w.Device, w.Place).GetAwaiter().GetResult(); }
-            catch (HSAssist.Plugins.PluginHostCrashedException) { return ""; }           // that one is told next
-            catch (Exception e) when (e is HSAssist.Plugins.PluginHostException or InvalidOperationException or IOException) { /* it stays closed */ }
+            catch (AHS.Plugins.PluginHostCrashedException) { return ""; }           // that one is told next
+            catch (Exception e) when (e is AHS.Plugins.PluginHostException or InvalidOperationException or IOException) { /* it stays closed */ }
         }
         return restored.Count == 0 ? "" : $" Settings restored: {string.Join(", ", restored)}.{(open ? "" : " The windows stay closed this time.")}";
     }
@@ -203,7 +203,7 @@ public sealed class Studio : IDisposable
     /// <summary>The components being downloaded.</summary>
     public PackDownloads Downloads { get; }
     /// <summary>Whether the GPU pack runs on this PC (asked for off the UI thread).</summary>
-    internal Func<HSAssist.Core.Inference.Gpu.Fit> GraphicsCard { get; set; } = HSAssist.Core.Inference.Gpu.FitNow;
+    internal Func<AHS.Core.Inference.Gpu.Fit> GraphicsCard { get; set; } = AHS.Core.Inference.Gpu.FitNow;
 
     /// <summary>Other sample folders were picked: what lists samples has theirs now.</summary>
     public event Action? LibraryChanged;
@@ -238,7 +238,7 @@ public sealed class Studio : IDisposable
     /// <param name="Cancelling">It was cancelled, and ends in a moment.</param>
     /// <param name="Export">Where an osu! export is (<see cref="RunExport"/>).</param>
     /// <param name="Memory">What AHS and its plug-ins have of memory meanwhile, in bytes.</param>
-    public sealed record JobState(string What, double Fraction, bool CanCancel, bool Cancelling = false, HSAssist.Osu.ExportProgress.Reading? Export = null, long Memory = 0);
+    public sealed record JobState(string What, double Fraction, bool CanCancel, bool Cancelling = false, AHS.Osu.ExportProgress.Reading? Export = null, long Memory = 0);
 
     /// <summary>The export or bounce running now (shown with a progress bar), or null.</summary>
     public JobState? Job { get; private set; }
@@ -257,9 +257,9 @@ public sealed class Studio : IDisposable
     }, canCancel);
 
     /// <summary>A dry run, a write or a restore as such a job. The work only counts; where it is is looked at a few times a second, on a thread of its own.</summary>
-    public Task<T?> RunExport<T>(string what, Func<HSAssist.Osu.ExportProgress, CancellationToken, T> work, bool canCancel = true) => Run<T>(what, change => cancel =>
+    public Task<T?> RunExport<T>(string what, Func<AHS.Osu.ExportProgress, CancellationToken, T> work, bool canCancel = true) => Run<T>(what, change => cancel =>
     {
-        var progress = new HSAssist.Osu.ExportProgress();
+        var progress = new AHS.Osu.ExportProgress();
         long memory = 0;
         void Look()
         {
@@ -305,13 +305,13 @@ public sealed class Studio : IDisposable
         {
             return await Task.Run(() => { cancel.Token.ThrowIfCancellationRequested(); return runs(cancel.Token); });
         }
-        catch (Exception e) when (cancel.IsCancellationRequested && e is OperationCanceledException or HSAssist.Plugins.PluginHostException)
+        catch (Exception e) when (cancel.IsCancellationRequested && e is OperationCanceledException or AHS.Plugins.PluginHostException)
         {
             Say($"{what}: cancelled.", info: true);
             return default;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or ArgumentException or InvalidDataException or UnauthorizedAccessException
-                                   or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException)
+                                   or System.Runtime.InteropServices.COMException or AHS.Plugins.PluginHostException or AHS.Plugins.PluginHostCrashedException)
         {
             Say($"{what}: {e.Message}");
             return default;
@@ -402,7 +402,7 @@ public sealed class Studio : IDisposable
 
     public OpenJob ImportSong(string path)
     {
-        if (State.Sessions.Device == HSAssist.Core.Inference.InferenceDevice.Cpu && AppSettings.Load().SeparateStems)
+        if (State.Sessions.Device == AHS.Core.Inference.InferenceDevice.Cpu && AppSettings.Load().SeparateStems)
             Say("Separating on the CPU. This takes several minutes.", info: true);
         return Watch(State.NewProject(path));
     }
@@ -490,7 +490,7 @@ public sealed class Studio : IDisposable
             if (File.Exists(marker)) return null;
             // Every project is marked at its first open in this version, so only one that already had Main devices is told.
             File.WriteAllText(marker, "Main's devices run once on everything summed (as in a DAW), not once per lane.");
-            if (HSAssist.Server.Chains.Read(p).Of(MainTrack.Id).Devices.Count == 0) return null;
+            if (AHS.Server.Chains.Read(p).Of(MainTrack.Id).Devices.Count == 0) return null;
             return "Main's devices now work on the whole mix, so limiters and compressors there sound different. The export still applies them per sound.";
         }
         catch (IOException) { return null; /* noted next time */ }
@@ -568,8 +568,8 @@ public sealed class Studio : IDisposable
         double Level(string key, double fallback) => _dragging.TryGetValue(key, out double d) ? d : levels.TryGetValue(key, out double v) ? v : fallback;
         static double Gain(double level) => level * level;       // slider position to gain, as the web UI did
         // A group's box is its own entry ("group:id"): the engine puts it over the group's tracks, after the group's devices.
-        var groups = Project is { } gp ? HSAssist.Server.TrackGroups.Load(gp) : [];
-        var lanes = Project?.Instruments.Concat(Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id)))
+        var groups = Project is { } gp ? AHS.Server.TrackGroups.Load(gp) : [];
+        var lanes = Project?.Instruments.Concat(Midi.Tracks.Select(t => AHS.Desktop.Midi.MidiStore.LaneOf(t.Id)))
                         .ToDictionary(l => l, l => Gain(Level(l, 1)), StringComparer.OrdinalIgnoreCase) ?? [];
         foreach (var g in groups) lanes[g.Key] = Gain(Level(g.Key, 1));
         // The global volume is the master (the song, the stems and Main); Main's volume is every lane's (the pattern bus).
@@ -587,7 +587,7 @@ public sealed class Studio : IDisposable
     /// <summary>Another speed; the song goes on from where it is.</summary>
     public void SetSpeed(double speed)
     {
-        speed = Math.Clamp(speed, HSAssist.Core.Audio.TimeStretch.Slowest, 1);
+        speed = Math.Clamp(speed, AHS.Core.Audio.TimeStretch.Slowest, 1);
         if (speed == Speed) return;
         Speed = speed;
         if (speed < 1) _slower = speed;
@@ -840,7 +840,7 @@ public sealed class Studio : IDisposable
     /// <summary>What can go wrong in the engine's work without it being a fault in the app.</summary>
     private static bool Sayable(Exception e) =>
         e is InvalidOperationException or IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or TimeoutException
-            or System.Runtime.InteropServices.COMException or HSAssist.Plugins.PluginHostException or HSAssist.Plugins.PluginHostCrashedException;
+            or System.Runtime.InteropServices.COMException or AHS.Plugins.PluginHostException or AHS.Plugins.PluginHostCrashedException;
 
     private async Task PollEngine()
     {
@@ -865,18 +865,18 @@ public sealed class Studio : IDisposable
     // ---- Edits ---------------------------------------------------------------------------
 
     /// <summary>The project's tracks from the top, lanes and MIDI tracks as they are shown.</summary>
-    public List<string> TrackOrder() => Project is { } p ? HSAssist.Server.TrackOrder.Of(p, Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id))) : [];
+    public List<string> TrackOrder() => Project is { } p ? AHS.Server.TrackOrder.Of(p, Midi.Tracks.Select(t => AHS.Desktop.Midi.MidiStore.LaneOf(t.Id))) : [];
 
     /// <summary>The tracks in a new order, and the groups with it when they change too; one undo step.</summary>
-    public void SetTrackOrder(IReadOnlyList<string> order, List<HSAssist.Server.TrackGroup>? groups = null)
+    public void SetTrackOrder(IReadOnlyList<string> order, List<AHS.Server.TrackGroup>? groups = null)
     {
         if (Project is not { } p) return;
         History.Join(() =>
         {
-            if (groups is not null) HSAssist.Server.TrackGroups.Save(p, groups);
-            HSAssist.Server.TrackOrder.Save(p, order);
-            p.SetLaneOrder([.. order.Where(l => !HSAssist.Server.TrackOrder.IsMidi(l))]);
-            Midi.Reorder([.. order.Select(HSAssist.Desktop.Midi.MidiStore.TrackOf).OfType<string>()]);
+            if (groups is not null) AHS.Server.TrackGroups.Save(p, groups);
+            AHS.Server.TrackOrder.Save(p, order);
+            p.SetLaneOrder([.. order.Where(l => !AHS.Server.TrackOrder.IsMidi(l))]);
+            Midi.Reorder([.. order.Select(AHS.Desktop.Midi.MidiStore.TrackOf).OfType<string>()]);
         });
         Changed();
     }

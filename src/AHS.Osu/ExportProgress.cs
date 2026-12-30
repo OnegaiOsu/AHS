@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>What an export is at, in the order it comes to it: a dry run up to the check, then a write, or a restore.</summary>
 public enum ExportStage

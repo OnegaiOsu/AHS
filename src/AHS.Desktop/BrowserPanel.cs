@@ -8,12 +8,12 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HSAssist.Core.Effects;
-using HSAssist.Core.Sounds;
-using HSAssist.Osu.Effects;
-using HSAssist.Server;
+using AHS.Core.Effects;
+using AHS.Core.Sounds;
+using AHS.Osu.Effects;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Live's browser, on the left: a column of places (Closest, Samples, Mapset, Plug-ins) beside one list of
@@ -455,7 +455,7 @@ public sealed class BrowserPanel : DockPanel
         if (_studio.Status?.Playing == true && _lane() is { } lane && _studio.Project is { } p && p.Instruments.Contains(lane, StringComparer.OrdinalIgnoreCase))
         {
             if (!SamplePicking.IsSound(_studio, e.Path)) return;
-            _studio.Trial = new HSAssist.Server.Playback.TrialRef(lane, e.Path);
+            _studio.Trial = new AHS.Server.Playback.TrialRef(lane, e.Path);
             _studio.ApplyMix();
             _studio.Say($"Trying {e.Name} (Enter: keep, Esc: back).", info: true);
             return;
@@ -594,8 +594,8 @@ public sealed class BrowserPanel : DockPanel
             _studio.Say("Select a track first.", info: true);
             return;
         }
-        if (item.Instrument && (lane == HSAssist.Server.Playback.MainTrack.Id || lane.StartsWith("group:", StringComparison.Ordinal))) { _studio.Say("Main and groups take effects only.", info: true); return; }
-        if (lane.StartsWith("group:", StringComparison.Ordinal) && HSAssist.Server.TrackGroups.Load(p).All(g => g.Key != lane))
+        if (item.Instrument && (lane == AHS.Server.Playback.MainTrack.Id || lane.StartsWith("group:", StringComparison.Ordinal))) { _studio.Say("Main and groups take effects only.", info: true); return; }
+        if (lane.StartsWith("group:", StringComparison.Ordinal) && AHS.Server.TrackGroups.Load(p).All(g => g.Key != lane))
         {
             _studio.Say("That group is gone. Select a track.", info: true);       // e.g. after an undo
             return;

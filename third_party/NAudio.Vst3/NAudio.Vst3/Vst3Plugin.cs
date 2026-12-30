@@ -57,12 +57,12 @@ public sealed class Vst3Plugin : IDisposable
 
 	private IAudioProcessor? _processor;
 
-	/// <summary>HSAssist: <see cref="_processor" />'s own interface pointer (the wrapper holds the reference) and its process function, for the audio thread.</summary>
+	/// <summary>AHS: <see cref="_processor" />'s own interface pointer (the wrapper holds the reference) and its process function, for the audio thread.</summary>
 	private nint _processorPtr;
 
 	private unsafe delegate* unmanaged[Stdcall]<nint, ProcessData*, int> _processFunction;
 
-	/// <summary>HSAssist: IAudioProcessor::process in the interface's table (three of FUnknown, then the seventh of its own).</summary>
+	/// <summary>AHS: IAudioProcessor::process in the interface's table (three of FUnknown, then the seventh of its own).</summary>
 	internal const int ProcessSlot = 9;
 
 	private IEditController? _controller;
@@ -101,12 +101,12 @@ public sealed class Vst3Plugin : IDisposable
 
 	private unsafe AudioBusBuffers* _outputBus;
 
-	/// <summary>HSAssist: each bus's negotiated arrangement (index 0 is the main bus), for the aux buses' channel counts.</summary>
+	/// <summary>AHS: each bus's negotiated arrangement (index 0 is the main bus), for the aux buses' channel counts.</summary>
 	private ulong[] _inputArrangements = Array.Empty<ulong>();
 
 	private ulong[] _outputArrangements = Array.Empty<ulong>();
 
-	/// <summary>HSAssist: this instance's own aux-bus memory: silence for side-chain inputs, a sink for extra outputs.</summary>
+	/// <summary>AHS: this instance's own aux-bus memory: silence for side-chain inputs, a sink for extra outputs.</summary>
 	private unsafe float* _auxSilence;
 
 	private unsafe float* _auxSink;
@@ -115,11 +115,11 @@ public sealed class Vst3Plugin : IDisposable
 
 	private unsafe nint* _auxOutputPtrs;
 
-	/// <summary>HSAssist: channel pointers each aux bus gets (a plug-in that ignores the channel count still finds memory).</summary>
+	/// <summary>AHS: channel pointers each aux bus gets (a plug-in that ignores the channel count still finds memory).</summary>
 	private const int AuxPointerSlots = 32;
 
 	/// <summary>
-	/// HSAssist: who is inside the processor. 0: nobody; 1: <see cref="Process" /> (the audio thread); 2: a state
+	/// AHS: who is inside the processor. 0: nobody; 1: <see cref="Process" /> (the audio thread); 2: a state
 	/// change (loading a state or preset, which stops processing around setState, or dispose) holds it. A state call waits for the block in flight to end; a block
 	/// that comes while a state call holds the processor is skipped (silence) instead of running beside it.
 	/// </summary>
@@ -129,7 +129,7 @@ public sealed class Vst3Plugin : IDisposable
 
 	private int _holdDepth;
 
-	/// <summary>HSAssist: blocks skipped because a state call held the processor (diagnostics, tests).</summary>
+	/// <summary>AHS: blocks skipped because a state call held the processor (diagnostics, tests).</summary>
 	public long SkippedBlocks => Interlocked.Read(ref _skippedBlocks);
 
 	private long _skippedBlocks;
@@ -184,7 +184,7 @@ public sealed class Vst3Plugin : IDisposable
 
 	private Vst3MusicalContext? _musicalContext;
 
-	// HSAssist: a sequence counter instead of a lock (odd while the audio thread writes the two fields below), so a
+	// AHS: a sequence counter instead of a lock (odd while the audio thread writes the two fields below), so a
 	// parameter moved in the plug-in's window never makes the audio thread wait.
 	private int _clockSequence;
 
@@ -222,7 +222,7 @@ public sealed class Vst3Plugin : IDisposable
 
 	private bool _processing;
 
-	/// <summary>HSAssist: a window of it was made: something may have been turned in it.</summary>
+	/// <summary>AHS: a window of it was made: something may have been turned in it.</summary>
 	private bool _hadView;
 
 	private int _latencySamples;
@@ -365,11 +365,11 @@ public sealed class Vst3Plugin : IDisposable
 	/// </summary>
 	public event EventHandler? LatencyChanged;
 
-	/// <summary>HSAssist: how the plug-in is presented (process mode, note ids, contexts); see <see cref="Vst3PluginOptions"/>.</summary>
+	/// <summary>AHS: how the plug-in is presented (process mode, note ids, contexts); see <see cref="Vst3PluginOptions"/>.</summary>
 	public Vst3PluginOptions Options { get; }
 
 	/// <summary>
-	/// HSAssist diagnostics: when set, called on the processing thread for each block with the events given to the plug-in
+	/// AHS diagnostics: when set, called on the processing thread for each block with the events given to the plug-in
 	/// (block start sample, frames, events, count). Allocation-free once the buffer is big enough; leave null in production.
 	/// </summary>
 	public Action<long, int, Vst3EventInfo[], int>? BlockObserver { get; set; }
@@ -1006,7 +1006,7 @@ public sealed class Vst3Plugin : IDisposable
 	/// </remarks>
 	public byte[] SaveState()
 	{
-		// HSAssist: getState runs beside process() (the SDK allows it: no processing bracket), so it does not hold the processor.
+		// AHS: getState runs beside process() (the SDK allows it: no processing bracket), so it does not hold the processor.
 		IEditController? editController = _controller ?? throw new ObjectDisposedException("Vst3Plugin");
 		byte[] array = CaptureBlob((_component ?? throw new ObjectDisposedException("Vst3Plugin")).GetState);
 		byte[] array2 = CaptureBlob(editController.GetState);
@@ -1133,7 +1133,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: a little silence before a plug-in's settings are replaced, with the processor held, so that it is done with
+	/// AHS: a little silence before a plug-in's settings are replaced, with the processor held, so that it is done with
 	/// what was turned in its window a moment ago. Serum 2 hands such a turn to its processor as a pointer to one of its own
 	/// parts. New settings do away with those parts, and its next block went through the pointer all the same and crashed.
 	/// No note and no value goes in, and the clock stands still: what waits on the host's side is for the next real block.
@@ -1307,7 +1307,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: real buffers for the buses past the main one. Stock 3.3.0 tells the plug-in about every bus but
+	/// AHS: real buffers for the buses past the main one. Stock 3.3.0 tells the plug-in about every bus but
 	/// fills in only bus 0, so an aux bus (a synth's extra outputs, an effect's side-chain) arrived with no
 	/// channels and a null pointer, and plug-ins that use it without checking crashed in process() (Serum 2:
 	/// 0xC0000005, VB-DANDY: 0xC0000409). Each aux bus gets its negotiated channel count and pointers into
@@ -1354,14 +1354,14 @@ public sealed class Vst3Plugin : IDisposable
 		}
 	}
 
-	/// <summary>HSAssist: an aux bus's channel count from its arrangement (stereo when it reports none), at most the pointer slots.</summary>
+	/// <summary>AHS: an aux bus's channel count from its arrangement (stereo when it reports none), at most the pointer slots.</summary>
 	internal static int AuxChannels(ulong[] arrangements, int bus)
 	{
 		int channels = bus < arrangements.Length ? ChannelCount(arrangements[bus]) : 0;
 		return Math.Clamp(channels == 0 ? 2 : channels, 1, AuxPointerSlots);
 	}
 
-	/// <summary>HSAssist: how many channels each aux bus was given (input, then output), for diagnostics and tests.</summary>
+	/// <summary>AHS: how many channels each aux bus was given (input, then output), for diagnostics and tests.</summary>
 	public unsafe (int[] Inputs, int[] Outputs) AuxBusChannels()
 	{
 		int[] inputs = new int[Math.Max(0, _inputBusCount - 1)];
@@ -1378,7 +1378,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: keeps the audio thread out of the processor while a state call runs (see <see cref="_gate" />).
+	/// AHS: keeps the audio thread out of the processor while a state call runs (see <see cref="_gate" />).
 	/// Waits for a block in flight (a few ms) and is re-entrant on its own thread.
 	/// </summary>
 	private void EnterHold()
@@ -1414,7 +1414,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: runs <paramref name="action" /> with the processor held: no <see cref="Process" /> call runs
+	/// AHS: runs <paramref name="action" /> with the processor held: no <see cref="Process" /> call runs
 	/// beside it (one that comes meanwhile is skipped). For calls a plug-in must not get during process().
 	/// </summary>
 	public T WhileHeld<T>(Func<T> action)
@@ -1471,7 +1471,7 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			throw new ObjectDisposedException("Vst3Plugin");
 		}
-		// HSAssist: never beside a state call (setState with setProcessing around it, a preset, dispose).
+		// AHS: never beside a state call (setState with setProcessing around it, a preset, dispose).
 		if (Interlocked.CompareExchange(ref _gate, 1, 0) != 0)
 		{
 			SkipHeldBlock(numSamples);
@@ -1489,7 +1489,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: one block of a stereo path, in place, straight between the caller's buffers and the plug-in's own (no
+	/// AHS: one block of a stereo path, in place, straight between the caller's buffers and the plug-in's own (no
 	/// interleaved copy on the way in or out). The first two input channels get left and right (none when
 	/// <paramref name="silentInput" />); the first two output channels come back (a mono output on both sides). Returns
 	/// the plug-in's HRESULT instead of throwing: when it is not 0, or a state call held the processor, the block is silent.
@@ -1542,7 +1542,7 @@ public sealed class Vst3Plugin : IDisposable
 		}
 	}
 
-	/// <summary>HSAssist: a block that came while a state call held the processor: the clock moves on as if it ran (the caller's output is silence).</summary>
+	/// <summary>AHS: a block that came while a state call held the processor: the clock moves on as if it ran (the caller's output is silence).</summary>
 	private void SkipHeldBlock(int numSamples)
 	{
 		_samplePosition += Math.Clamp(numSamples, 0, MaxBlockSize);
@@ -1550,21 +1550,21 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: something waits for the next block: a note, an event or a parameter value. Ask on the thread that calls
+	/// AHS: something waits for the next block: a note, an event or a parameter value. Ask on the thread that calls
 	/// <see cref="Process" />.
 	/// </summary>
 	public bool HasQueued => _scheduledEvents.Count > (Options.LegacyScheduleReplay ? _scheduleCursor : 0) || HasQueuedValues
 		|| !_immediateEvents.IsEmpty || !_liveEvents.IsEmpty || _pendingLiveEvents.Count > 0;
 
-	/// <summary>HSAssist: a parameter value waits for the next block: the processor, and a state saved now, does not have it yet. Any thread.</summary>
+	/// <summary>AHS: a parameter value waits for the next block: the processor, and a state saved now, does not have it yet. Any thread.</summary>
 	public bool HasQueuedValues => !_immediateParamChanges.IsEmpty || !_liveParamChanges.IsEmpty || _pendingLiveParamChanges.Count > 0;
 
-	/// <summary>HSAssist: a window shows this instance, so it keeps running (its meters and analyser live on process calls).</summary>
+	/// <summary>AHS: a window shows this instance, so it keeps running (its meters and analyser live on process calls).</summary>
 	public bool Watched { get => Volatile.Read(ref _watched); set => Volatile.Write(ref _watched, value); }
 
 	private bool _watched;
 
-	/// <summary>HSAssist: a block the plug-in is not asked for (it is silent and nothing comes in): its clock moves on as if it ran.</summary>
+	/// <summary>AHS: a block the plug-in is not asked for (it is silent and nothing comes in): its clock moves on as if it ran.</summary>
 	public void RestBlock(int numSamples)
 	{
 		Interlocked.Increment(ref _clockSequence);
@@ -1574,7 +1574,7 @@ public sealed class Vst3Plugin : IDisposable
 		_samplePosition += numSamples;
 	}
 
-	/// <summary>HSAssist: room made off the audio thread for what it queues while playing (a note per hit, parameter values, note ids).</summary>
+	/// <summary>AHS: room made off the audio thread for what it queues while playing (a note per hit, parameter values, note ids).</summary>
 	private void ReserveForAudioThread()
 	{
 		_scheduledEvents.EnsureCapacity(1024);
@@ -1637,7 +1637,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: one block from the plug-in's own input buffers into its own output buffers, with the events and
+	/// AHS: one block from the plug-in's own input buffers into its own output buffers, with the events and
 	/// parameter changes due in it. The clock moves on also when the plug-in refuses the block: notes are scheduled
 	/// against it, and a clock that stood still made every later one late.
 	/// </summary>
@@ -1672,7 +1672,7 @@ public sealed class Vst3Plugin : IDisposable
 				result2.SampleOffset = 0;
 				EmitInputEvent(result2);
 			}
-			// HSAssist: the list holds only what is still to come. 3.3.0 kept every event ever scheduled and, after
+			// AHS: the list holds only what is still to come. 3.3.0 kept every event ever scheduled and, after
 			// each new one, sorted the list and started again from its first entry, so every earlier note-on and
 			// note-off was sent again at offset 0 of the next block (live playback schedules a note per hit).
 			if (!_scheduleSorted)
@@ -1726,7 +1726,7 @@ public sealed class Vst3Plugin : IDisposable
 		return 0;
 	}
 
-	/// <summary>HSAssist: silence in the output buffers, and in what the side-chain inputs get.</summary>
+	/// <summary>AHS: silence in the output buffers, and in what the side-chain inputs get.</summary>
 	private unsafe void ClearOutputs(int numSamples)
 	{
 		for (int k = 0; k < _outputChannels; k++)
@@ -1739,7 +1739,7 @@ public sealed class Vst3Plugin : IDisposable
 		}
 	}
 
-	/// <summary>HSAssist: the call into the plug-in, at the clock's place.</summary>
+	/// <summary>AHS: the call into the plug-in, at the clock's place.</summary>
 	private unsafe int CallProcessor(int numSamples, nint inputParameterChanges, nint inputEvents)
 	{
 		ProcessContext processContext = default;
@@ -1764,7 +1764,7 @@ public sealed class Vst3Plugin : IDisposable
 			OutputEvents = _outputEventsPtr,
 			ProcessContext = ((_isInstrument || Options.EffectContext) ? ((nint)(&processContext)) : IntPtr.Zero)
 		};
-		// HSAssist: straight through the interface's table. The generated wrapper looks the interface up on every call.
+		// AHS: straight through the interface's table. The generated wrapper looks the interface up on every call.
 		return _processFunction(_processorPtr, &data);
 	}
 
@@ -1790,7 +1790,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist addition: queues a parameter value for the processor at offset 0 of the next
+	/// AHS addition: queues a parameter value for the processor at offset 0 of the next
 	/// <see cref="M:NAudio.Vst3.Vst3Plugin.Process(System.ReadOnlySpan{System.Single},System.Span{System.Single},System.Int32)" />
 	/// block, without touching the edit controller, so the audio thread can play automation.
 	/// </summary>
@@ -1800,7 +1800,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: ends every scheduled note at <paramref name="atSample" /> (transport stop or a jump). A note
+	/// AHS: ends every scheduled note at <paramref name="atSample" /> (transport stop or a jump). A note
 	/// still to start is dropped; a note already sounding gets its own scheduled note-off, with its own note
 	/// id, moved to <paramref name="atSample" />. Before, Stop sent a new note-off with no id (-1), which a
 	/// synth that tracks note ids ignores (the note hung), and the old note-off stayed queued and later cut
@@ -1822,7 +1822,7 @@ public sealed class Vst3Plugin : IDisposable
 		_openNoteIds.Clear();
 	}
 
-	/// <summary>HSAssist: the events from <paramref name="start" /> on as a stop at <paramref name="at" /> leaves them: no note-on, every later note-off moved to it, the rest as they were.</summary>
+	/// <summary>AHS: the events from <paramref name="start" /> on as a stop at <paramref name="at" /> leaves them: no note-on, every later note-off moved to it, the rest as they were.</summary>
 	internal static List<T> StopAt<T>(List<T> events, int start, long at, Func<T, bool> isOn, Func<T, bool> isOff, Func<T, long> time, Func<T, long, T> retime)
 	{
 		List<T> kept = new List<T>(Math.Max(0, events.Count - start));
@@ -1838,7 +1838,7 @@ public sealed class Vst3Plugin : IDisposable
 		return kept;
 	}
 
-	/// <summary>HSAssist: scheduled events not yet sent (tests): their sample, whether a note-on, and the note id.</summary>
+	/// <summary>AHS: scheduled events not yet sent (tests): their sample, whether a note-on, and the note id.</summary>
 	public unsafe IReadOnlyList<(long Sample, bool On, int NoteId)> PendingNotes()
 	{
 		List<(long, bool, int)> list = new List<(long, bool, int)>();
@@ -2239,17 +2239,17 @@ public sealed class Vst3Plugin : IDisposable
 		_musicalContext = null;
 	}
 
-	/// <summary>HSAssist: raised with the <c>RestartFlags</c> whenever the plug-in calls <c>IComponentHandler::restartComponent</c> (any thread).</summary>
+	/// <summary>AHS: raised with the <c>RestartFlags</c> whenever the plug-in calls <c>IComponentHandler::restartComponent</c> (any thread).</summary>
 	public event Action<Vst3Plugin, int>? RestartRequested;
 
-	/// <summary>HSAssist: a control in the plug-in's own window took a new value (id, normalised). On the thread the plug-in calls from, usually the UI's.</summary>
+	/// <summary>AHS: a control in the plug-in's own window took a new value (id, normalised). On the thread the plug-in calls from, usually the UI's.</summary>
 	public event Action<uint, double>? ControlMoved;
 
-	/// <summary>HSAssist: the mouse took hold of a control in the plug-in's own window (true) or let go of it (false).</summary>
+	/// <summary>AHS: the mouse took hold of a control in the plug-in's own window (true) or let go of it (false).</summary>
 	public event Action<uint, bool>? ControlHeld;
 
 	/// <summary>
-	/// HSAssist: the plug-in's own window shows this value; the processor is not told (it has it: automation reached it with
+	/// AHS: the plug-in's own window shows this value; the processor is not told (it has it: automation reached it with
 	/// <see cref="QueueProcessorParameter" />). On the UI thread, as every call to the edit controller.
 	/// </summary>
 	public void ShowParameter(uint id, double value) => _controller?.SetParamNormalized(id, Math.Clamp(value, 0, 1));
@@ -2296,7 +2296,7 @@ public sealed class Vst3Plugin : IDisposable
 			return 0L;
 		}
 		long num = (long)((double)(arrivalTicks - blockStartTimestampTicks) * (double)SampleRate / (double)Stopwatch.Frequency);
-		// HSAssist: no block for half a second means the plug-in is not being run (the output is let go, the device is off), and its
+		// AHS: no block for half a second means the plug-in is not being run (the output is let go, the device is off), and its
 		// sample clock stands. 3.3.0 counted that time too: a knob turned a minute after the last block reached the sound a minute
 		// after playback had started again. Then it is due with the next block.
 		return num > SampleRate / 2 ? blockStartSample : blockStartSample + num;
@@ -2351,7 +2351,7 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			_pendingLiveParamChanges.Add(result);
 		}
-		// HSAssist: values due at the same sample keep their order (List.Sort may turn them round, and a knob ended on an earlier value).
+		// AHS: values due at the same sample keep their order (List.Sort may turn them round, and a knob ended on an earlier value).
 		for (int i = 1; i < _pendingLiveParamChanges.Count; i++)
 		{
 			(long TargetSample, uint Id, double Value) change = _pendingLiveParamChanges[i];
@@ -2365,7 +2365,7 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// HSAssist: every parameter value that waits is due with the next block, in the order they came. For a plug-in that is not run in
+	/// AHS: every parameter value that waits is due with the next block, in the order they came. For a plug-in that is not run in
 	/// real time: its sample clock stands, so the moment a value came says nothing about the block it belongs in. Call on the thread
 	/// that calls <see cref="Process" />.
 	/// </summary>
@@ -2682,7 +2682,7 @@ public sealed class Vst3Plugin : IDisposable
 	/// <inheritdoc />
 	public void Dispose()
 	{
-		// HSAssist: a block in flight ends first, and none starts while the plug-in is torn down.
+		// AHS: a block in flight ends first, and none starts while the plug-in is torn down.
 		bool held = false;
 		try
 		{

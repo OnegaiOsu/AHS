@@ -1,9 +1,9 @@
 using System.Text.Json;
-using HSAssist.Core.IO;
-using HSAssist.Osu;
-using static HSAssist.Server.OsuEndpoints;
+using AHS.Core.IO;
+using AHS.Osu;
+using static AHS.Server.OsuEndpoints;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// What a project has chosen for each mapset it exports to: the ticks, and how the hitsounds go into its maps. How the project

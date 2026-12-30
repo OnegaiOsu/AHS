@@ -3,9 +3,9 @@ using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-// HSAssist.StandInHost --pipe <name>: answers as the plug-in host does and writes what it holds, one line per request, into
+// AHS.StandInHost --pipe <name>: answers as the plug-in host does and writes what it holds, one line per request, into
 // standin.log beside the first "plug-in" it is given (a file the test made). It keeps a record as the real one does. Note 1 fails, note 2 ends the process, note 3 takes long.
 // Every note's begin and end go into renders.log there, with the process. A plug-in called one-exit, one-fail, one-silent or one-hang
 // does that while another process renders with it. What a hand does in a plug-in's window is the request "turn" (Turn).
@@ -62,7 +62,7 @@ void Log(string line, string? plugin = null)
 // Several of these processes may write at once: one after the other (Windows alone sees to that, other systems do not).
 static void Append(string file, IEnumerable<string> lines)
 {
-    using var one = new Mutex(false, "hsassist-standin-log");
+    using var one = new Mutex(false, "ahs-standin-log");
     try { one.WaitOne(); }
     catch (AbandonedMutexException) { /* it ended in the middle: it is ours */ }
     try

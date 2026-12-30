@@ -1,13 +1,13 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Core.Automation;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using Dot = HSAssist.Core.Automation.AutomationPoint;
+using AHS.Core.Automation;
+using AHS.Desktop.Timeline;
+using AHS.Plugins;
+using AHS.Server;
+using Dot = AHS.Core.Automation.AutomationPoint;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>Ctrl+C, X, V and D on automation, and what the tracks' menus copy, with the keys and the mouse of the window.</summary>
 public sealed class CopyAutomationTests

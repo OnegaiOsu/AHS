@@ -1,7 +1,7 @@
-using HSAssist.Core.Automation;
-using HSAssist.Plugins;
+using AHS.Core.Automation;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>A copied curve, or a piece of one, with what finds its control on another track.</summary>
 /// <param name="Mixer">The mixer's control it is of (null: a device's).</param>

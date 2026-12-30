@@ -1,6 +1,6 @@
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>An export's progress as someone would see it who looks at every single change.</summary>
 internal sealed class SeenProgress

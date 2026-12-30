@@ -1,4 +1,4 @@
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// What a duplicated track takes along from the files beside refine.json: its devices (chains.json),

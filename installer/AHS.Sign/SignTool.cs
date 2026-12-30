@@ -1,9 +1,9 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
-using HSAssist.Core.Updates;
+using AHS.Core.Updates;
 
-namespace HSAssist.Sign;
+namespace AHS.Sign;
 
 /// <summary>
 /// The maker's side of <see cref="UpdateSignature"/>: a key in a file with a password, kept outside the repository, and the signatures made with it.
@@ -145,7 +145,7 @@ public sealed partial class SignTool(Func<string, string?> password, Action<stri
     public static string? RepositoryOf(string folder)
     {
         for (var dir = new DirectoryInfo(folder); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "HSAssist.sln")) || Path.Exists(Path.Combine(dir.FullName, ".git"))) return dir.FullName;
+            if (File.Exists(Path.Combine(dir.FullName, "AHS.sln")) || Path.Exists(Path.Combine(dir.FullName, ".git"))) return dir.FullName;
         return null;
     }
 
@@ -169,7 +169,7 @@ public sealed partial class SignTool(Func<string, string?> password, Action<stri
     /// <summary>The folder build.ps1 fills that this is in, or null: the one it takes by itself, beside the main checkout, or any that has what it makes.</summary>
     private string? BuildOf(string folder)
     {
-        string? usual = list is not null && RepositoryOf(Path.GetDirectoryName(list)!) is { } root ? Path.Combine(Path.GetDirectoryName(MainOf(root)) ?? root, "HSAssist-alpha") : null;
+        string? usual = list is not null && RepositoryOf(Path.GetDirectoryName(list)!) is { } root ? MainOf(root).TrimEnd('\\', '/') + "-alpha" : null;
         for (var dir = new DirectoryInfo(folder); dir is not null; dir = dir.Parent)
             if (string.Equals(dir.FullName, usual, StringComparison.OrdinalIgnoreCase) || Directory.Exists(Path.Combine(dir.FullName, "publish", "pluginhost"))) return dir.FullName;
         return null;

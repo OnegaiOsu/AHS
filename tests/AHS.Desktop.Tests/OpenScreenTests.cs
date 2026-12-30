@@ -1,9 +1,9 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Core.Refinement;
-using HSAssist.Server;
+using AHS.Core.Refinement;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>The list of projects with some that do not open: grey, with the reason, and one double-click away from what helps.</summary>
 public sealed class OpenScreenTests
@@ -59,7 +59,7 @@ public sealed class OpenScreenTests
         Assert.Equal((0.45, 1.0), (desk.Seen<TextBlock>().Single(t => t.Text == "Both").Opacity, desk.Seen<TextBlock>().Single(t => t.Text == "Whole").Opacity));
         Assert.Equal("Open its backup…", Primary(desk).Content);
         Assert.True(desk.At(desk.Seen<CheckBox>().Single(), 0, 0).X + desk.Seen<CheckBox>().Single().Bounds.Width < desk.At(desk.Seen<Button>().Single(b => b.Content as string == "Rename…"), 0, 0).X);
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) desk.Picture(Path.Combine(pictures, "projects.png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) desk.Picture(Path.Combine(pictures, "projects.png"));
 
         string? song = null;
         screen.AskForSong = (_, _) => Task.FromResult(song);

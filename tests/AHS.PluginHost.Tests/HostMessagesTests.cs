@@ -3,7 +3,7 @@ using System.Runtime.InteropServices.Marshalling;
 using NAudio.Vst3.Hosting;
 using NAudio.Vst3.Interop;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>The messages plug-ins get from the host to talk to themselves, called as a plug-in calls them.</summary>
 [Collection("messages")]

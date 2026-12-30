@@ -1,6 +1,6 @@
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>MIDI clips as Live has them: what a track plays, cutting a clip, and tracks from before clips.</summary>
 public sealed class MidiClipTests

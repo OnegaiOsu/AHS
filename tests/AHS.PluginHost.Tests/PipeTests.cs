@@ -1,7 +1,7 @@
 using System.IO.Pipes;
 using System.Text;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>
 /// The host's pipe end. Regression: on a synchronous pipe a line sent from another thread (a plug-in
@@ -13,7 +13,7 @@ public sealed class PipeTests
     [Fact]
     public async Task A_line_sent_while_the_reader_waits_arrives_at_once()
     {
-        string name = $"hsassist-test-{Guid.NewGuid():N}";
+        string name = $"ahs-test-{Guid.NewGuid():N}";
         using var app = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         var waiting = app.WaitForConnectionAsync();
         using var hostEnd = Serve.Connect(name, 5000);         // the host's own way of opening its end

@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 using Mapping_Tools.Core.BeatmapHelper;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// The sounds earlier exports put into sliders: hits on slider ticks, and before 0.2.1 on slider bodies too. Every export

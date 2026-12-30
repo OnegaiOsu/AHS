@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Inference;
+namespace AHS.Core.Inference;
 
 /// <summary>
 /// Makes the CUDA and cuDNN DLLs findable by ONNX Runtime's CUDA provider.

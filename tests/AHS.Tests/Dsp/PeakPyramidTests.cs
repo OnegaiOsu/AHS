@@ -1,10 +1,10 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Tests.Dsp;
+namespace AHS.Tests.Dsp;
 
 public sealed class PeakPyramidTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-peaks-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-peaks-" + Guid.NewGuid().ToString("N"));
 
     public PeakPyramidTests() => Directory.CreateDirectory(_folder);
 

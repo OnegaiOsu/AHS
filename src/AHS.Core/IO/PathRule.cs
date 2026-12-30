@@ -1,4 +1,4 @@
-namespace HSAssist.Core.IO;
+namespace AHS.Core.IO;
 
 /// <summary>
 /// Which of the paths that stand in a project's or a mapset's files AHS looks at. One on a share counts only where the user has a folder of

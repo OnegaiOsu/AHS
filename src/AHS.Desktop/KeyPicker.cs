@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>"Press the key that records this lane": the next key pressed (Esc cancels; Space and Enter stay the transport's).</summary>
 public static class KeyPicker

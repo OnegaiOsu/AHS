@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Beats;
+namespace AHS.Core.Beats;
 
 /// <summary>
 /// What a grid step is called: its part of a beat, as osu!'s editor has it. 1/1 is a beat, 1/4 four to

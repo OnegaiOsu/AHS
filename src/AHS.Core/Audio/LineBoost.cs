@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// What osu!'s volume line cannot carry: a moment louder than 100 % (a track turned up above 0 dB), or quieter than the quietest

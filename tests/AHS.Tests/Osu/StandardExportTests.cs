@@ -1,9 +1,9 @@
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 using Mapping_Tools.Core.Audio;
 using NAudio.Wave;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 public sealed class StandardExportTests : IDisposable
 {
@@ -30,8 +30,8 @@ public sealed class StandardExportTests : IDisposable
         [Metadata]
         Title:Test
         TitleUnicode:Test
-        Artist:HSAssist
-        ArtistUnicode:HSAssist
+        Artist:AHS
+        ArtistUnicode:AHS
         Creator:tester
         Version:Normal
         Source:
@@ -68,7 +68,7 @@ public sealed class StandardExportTests : IDisposable
 
         """;
 
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-osu-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-osu-" + Guid.NewGuid().ToString("N"));
     private readonly string _basePath;
     private readonly string _kick;
     private readonly string _clap;
@@ -366,7 +366,7 @@ public sealed class StandardExportTests : IDisposable
         Assert.Equal(1, result.CustomIndices);
         Assert.Equal(["drum-hitnormal.wav", "normal-hitclap.wav"], result.SampleFiles);
         Assert.Empty(result.Warnings);
-        Assert.Equal("HSAssist - Test (tester) [Hitsounds].osu", Path.GetFileName(result.BeatmapPath));
+        Assert.Equal("AHS - Test (tester) [Hitsounds].osu", Path.GetFileName(result.BeatmapPath));
 
         // The lone kick at full volume is copied byte for byte; the clap at volume 0.5 is rendered.
         Assert.Equal(File.ReadAllBytes(_kick), File.ReadAllBytes(Path.Combine(output, "drum-hitnormal.wav")));
@@ -661,7 +661,7 @@ public sealed class StandardExportTests : IDisposable
         Assert.Equal(["normal-hitclap.ogg"], ogg.SampleFiles);
         string oggFile = Path.Combine(_folder, "ogg", "normal-hitclap.ogg");
         Assert.DoesNotContain(SampleChecks.Check(oggFile), problem => problem.Contains("later than 5 ms"));
-        var back = HSAssist.Core.Audio.AudioFile.Read(oggFile);
+        var back = AHS.Core.Audio.AudioFile.Read(oggFile);
         Assert.InRange(back.Length, 0.1 * 48000 - 64, 0.1 * 48000 + 64);
         Assert.True(new FileInfo(oggFile).Length < new FileInfo(Path.Combine(_folder, "small", "normal-hitclap.wav")).Length * 4);
     }
@@ -670,9 +670,9 @@ public sealed class StandardExportTests : IDisposable
     public void Stereo_share_tells_panned_from_centred()
     {
         var sine = Enumerable.Range(0, 4800).Select(i => MathF.Sin(i * 0.1f)).ToArray();
-        Assert.Equal(0, SampleChecks.StereoShare(new HSAssist.Core.Audio.AudioBuffer(48000, [sine, sine])), 6);
-        Assert.Equal(1, SampleChecks.StereoShare(new HSAssist.Core.Audio.AudioBuffer(48000, [sine, new float[4800]])), 6);
-        Assert.Equal(0, SampleChecks.StereoShare(new HSAssist.Core.Audio.AudioBuffer(48000, [sine])));
+        Assert.Equal(0, SampleChecks.StereoShare(new AHS.Core.Audio.AudioBuffer(48000, [sine, sine])), 6);
+        Assert.Equal(1, SampleChecks.StereoShare(new AHS.Core.Audio.AudioBuffer(48000, [sine, new float[4800]])), 6);
+        Assert.Equal(0, SampleChecks.StereoShare(new AHS.Core.Audio.AudioBuffer(48000, [sine])));
     }
 
     [Fact]

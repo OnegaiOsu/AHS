@@ -1,14 +1,14 @@
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>Hits that land on no object: on a slider tick they play a bit quieter, and an export leaves none of an earlier one's sounds in a slider.</summary>
 public sealed class SliderSoundsTests : IDisposable
 {
     private const string Normal = "A - T (c) [Normal].osu", Other = "A - T (c) [Other].osu";
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-sliders-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-sliders-" + Guid.NewGuid().ToString("N"));
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string Work => Path.Combine(_root, "project", "osu");
     private string In(string name) => Path.Combine(Mapset, name);

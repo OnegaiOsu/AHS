@@ -1,12 +1,12 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
-using HSAssist.Core.Automation;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Automation;
+using AHS.Desktop.Timeline;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>One plug-in that cannot be loaded, or that nobody wants to wait for, does not silence the others, and it is said which one it is.</summary>
 public sealed class LeftOutPluginsTests

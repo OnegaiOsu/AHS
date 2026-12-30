@@ -1,17 +1,17 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A new project's sections come from the bookmarks of the map its timing comes from, and from nothing else.</summary>
 public sealed class MapSectionsTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-sections-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-sections-" + Guid.NewGuid().ToString("N"));
     private string Mapset => Path.Combine(_root, "mapset");
     private string Song => Path.Combine(Mapset, "audio.mp3");
 

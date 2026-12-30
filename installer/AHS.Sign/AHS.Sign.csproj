@@ -10,9 +10,9 @@
 
   <ItemGroup>
     <!-- What the app itself checks with, without the rest of it. -->
-    <Compile Include="..\..\src\HSAssist.Core\Updates\AppVersion.cs" Link="AppVersion.cs" />
-    <Compile Include="..\..\src\HSAssist.Core\Updates\UpdateKeys.cs" Link="UpdateKeys.cs" />
-    <Compile Include="..\..\src\HSAssist.Core\Updates\UpdateSignature.cs" Link="UpdateSignature.cs" />
+    <Compile Include="..\..\src\AHS.Core\Updates\AppVersion.cs" Link="AppVersion.cs" />
+    <Compile Include="..\..\src\AHS.Core\Updates\UpdateKeys.cs" Link="UpdateKeys.cs" />
+    <Compile Include="..\..\src\AHS.Core\Updates\UpdateSignature.cs" Link="UpdateSignature.cs" />
   </ItemGroup>
 
 </Project>

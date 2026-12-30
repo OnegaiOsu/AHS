@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// A built-in device's control: its id (as a plug-in parameter's, so curves are "deviceId:id") and what a curve's 0..1 stands

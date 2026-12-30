@@ -1,12 +1,12 @@
-using HSAssist.Core.Beats;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Models;
-using HSAssist.Core.Separation;
+using AHS.Core.Beats;
+using AHS.Core.Inference;
+using AHS.Core.Models;
+using AHS.Core.Separation;
 
-namespace HSAssist.Core.Pipeline;
+namespace AHS.Core.Pipeline;
 
 /// <summary>
-/// Knows every model HSAssist can use, where its files live and how to build it.
+/// Knows every model AHS can use, where its files live and how to build it.
 /// Pipelines ask for models by id, so swapping or ensembling models is a configuration change.
 /// </summary>
 public sealed class ModelCatalog
@@ -84,7 +84,7 @@ public sealed class ModelCatalog
 
     /// <summary>The drum-stem ensemble: each member's drums, averaged with the given weights.</summary>
     public EnsembleSeparator CreateDrumEnsemble(IReadOnlyDictionary<string, double> weights, int shifts = 1, double overlap = 0.25) => new(
-        new ModelInfo("drums_ensemble", $"Drum ensemble ({string.Join(" + ", weights.Keys)})", "mixed", "HSAssist"),
+        new ModelInfo("drums_ensemble", $"Drum ensemble ({string.Join(" + ", weights.Keys)})", "mixed", "AHS"),
         stems: ["drums"],
         weights.Select(w => new EnsembleMember(CreateSeparator(w.Key, shifts, overlap), w.Value)));
 

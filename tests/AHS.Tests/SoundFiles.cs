@@ -1,8 +1,8 @@
 using System.Buffers.Binary;
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 using NAudio.Codecs;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>Files of every kind a sample comes in, made for a test.</summary>
 internal static class SoundFiles
@@ -48,7 +48,7 @@ internal static class SoundFiles
 
     /// <summary>The sound as another kind, where it is not in the way of the test.</summary>
     private static string Beside(string path, string kind, AudioBuffer sound) =>
-        Write(Path.Combine(Path.GetTempPath(), "hsassist-made-" + Path.GetRandomFileName()), kind, sound);
+        Write(Path.Combine(Path.GetTempPath(), "ahs-made-" + Path.GetRandomFileName()), kind, sound);
 
     private static byte[] Interleaved(AudioBuffer sound, Func<float, byte[]> sample) =>
         [.. Enumerable.Range(0, sound.Length).SelectMany(i => sound.Channels.SelectMany(c => sample(c[i])))];

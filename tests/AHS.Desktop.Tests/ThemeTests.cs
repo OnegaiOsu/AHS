@@ -2,7 +2,7 @@ using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.Media;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>Every theme's colours: texts can be read, track colours are seen and told apart, and all of them can be picked.</summary>
 public sealed class ThemeTests
@@ -79,7 +79,7 @@ public sealed class ThemeTests
     public void The_settings_offer_all_eight_and_keep_the_default_for_one_they_do_not_know() => Ui.Run(() =>
     {
         using var d = new Desk();
-        var before = HSAssist.Server.AppSettings.Load();
+        var before = AHS.Server.AppSettings.Load();
         try
         {
             (before with { Theme = "a theme of a later version" }).Save();
@@ -108,7 +108,7 @@ public sealed class ThemeTests
         {
             RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = AppContext.BaseDirectory,
         };
-        start.Environment["HSASSIST_THEME"] = id;
+        start.Environment["AHS_THEME"] = id;
         foreach (string name in new[] { "TMP", "TEMP", "TMPDIR" }) start.Environment[name] = temp;
         using var run = Process.Start(start)!;
         var said = run.StandardOutput.ReadToEndAsync();

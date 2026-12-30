@@ -1,6 +1,6 @@
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>What an export's progress says, on a clock the tests move.</summary>
 public sealed class ExportProgressTests

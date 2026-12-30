@@ -1,12 +1,12 @@
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Settings that plug-ins in use hand over end up in their projects: in order, off the thread that hears them, and never lost.</summary>
 public sealed class SettingsKeeperTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-keeper-{Guid.NewGuid():N}");
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-keeper-{Guid.NewGuid():N}");
     private readonly SettingsKeeper _keeper = new();
     private static readonly TimeSpan Long = TimeSpan.FromSeconds(10);
 

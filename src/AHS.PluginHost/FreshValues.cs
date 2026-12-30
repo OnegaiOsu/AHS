@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// The values a plug-in has when it is newly loaded, noted once per plug-in from an instance that is made anyway, before its

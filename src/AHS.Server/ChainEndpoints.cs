@@ -1,11 +1,11 @@
-using HSAssist.Core.Automation;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Effects;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
+using AHS.Core.Automation;
+using AHS.Core.Audio;
+using AHS.Core.Effects;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// Each lane's plug-in chain (chains.json in the project folder), the routes that change it, and
@@ -27,7 +27,7 @@ public static class ChainEndpoints
     public static long Saves(string path) => ChainSaves.Count(path);
 
     /// <inheritdoc cref="ChainSaves.Stamp"/>
-    public static HSAssist.Core.IO.FileStamp Stamp(string path) => ChainSaves.Stamp(path);
+    public static AHS.Core.IO.FileStamp Stamp(string path) => ChainSaves.Stamp(path);
 
     /// <summary>Saves the project's changed chains. With a built-in effect in them it is not for the versions that do not know those.</summary>
     internal static void Save(ProjectSession p, ChainFile chains)
@@ -216,7 +216,7 @@ public static class ChainEndpoints
     public static (double Bpm, double PhaseBeats, int BeatsPerBar) MusicalAt(ProjectSession p, double time) => MusicalAt(p.Grid, time);
 
     /// <inheritdoc cref="MusicalAt(ProjectSession, double)"/>
-    public static (double Bpm, double PhaseBeats, int BeatsPerBar) MusicalAt(HSAssist.Core.Beats.BeatGrid? grid, double time)
+    public static (double Bpm, double PhaseBeats, int BeatsPerBar) MusicalAt(AHS.Core.Beats.BeatGrid? grid, double time)
     {
         if (grid is null || grid.BeatTimes.Count < 2) return (120, 0, 4);
         int perBar = Math.Max(1, grid.BeatsPerBar);
@@ -479,7 +479,7 @@ public static class Chains
     {
         if (NativeDevices.IsNative(path))
         {
-            var native = new ChainDevice(Guid.NewGuid().ToString("N")[..8], path, "", NativeDevices.NameOf(path), "HSAssist", NativeDevices.DefaultState(path));
+            var native = new ChainDevice(Guid.NewGuid().ToString("N")[..8], path, "", NativeDevices.NameOf(path), "AHS", NativeDevices.DefaultState(path));
             Change(p, lane, list => { list.Insert(Math.Clamp(index ?? list.Count, 0, list.Count), native); return list; });
             return;
         }

@@ -1,13 +1,13 @@
 using System.Buffers.Binary;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Sounds;
+using AHS.Core.Audio;
+using AHS.Core.Sounds;
 
-namespace HSAssist.Tests.Audio;
+namespace AHS.Tests.Audio;
 
 /// <summary>WAVs in the long form and compressed ones, whole and broken.</summary>
 public sealed class OtherWavTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-wavs-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-wavs-" + Guid.NewGuid().ToString("N"));
     public OtherWavTests() => Directory.CreateDirectory(_folder);
     public void Dispose() => Directory.Delete(_folder, recursive: true);
     private string At(string name) => Path.Combine(_folder, name);

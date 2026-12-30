@@ -1,9 +1,9 @@
 using System.Text.Json;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Refinement;
-using HSAssist.Osu;
+using AHS.Core.Beats;
+using AHS.Core.Refinement;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>The project's timing (osu! red lines, or the detected beats).</summary>
 public sealed partial class ProjectSession
@@ -22,16 +22,16 @@ public sealed partial class ProjectSession
         lock (_gate)
         {
             string[] files = [RefinePath, MidiTracks.PathOf(this), AutomationEndpoints.PathOf(this), TimingPath];
-            var before = files.ToDictionary(f => f, f => HSAssist.Core.IO.AtomicFile.Exists(f) ? HSAssist.Core.IO.AtomicFile.ReadAllText(f) : null);
+            var before = files.ToDictionary(f => f, f => AHS.Core.IO.AtomicFile.Exists(f) ? AHS.Core.IO.AtomicFile.ReadAllText(f) : null);
             try
             {
-                var refine = HSAssist.Core.Refinement.RefineFile.Parse(Refine.ToJson());
+                var refine = AHS.Core.Refinement.RefineFile.Parse(Refine.ToJson());
                 refine.Corrections = plan.Corrections;
                 refine.Sections = plan.Sections;
                 refine.Save(RefinePath);
                 if (before[files[1]] is not null) MidiTracks.SaveAll(this, plan.Tracks);
                 if (before[files[2]] is not null) AutomationEndpoints.Change(this, file => { (file.Lanes, file.Devices) = (plan.Automation.Lanes, plan.Automation.Devices); return true; });
-                HSAssist.Core.IO.AtomicFile.WriteAllText(TimingPath, JsonSerializer.Serialize(plan.Next, TimingJson));
+                AHS.Core.IO.AtomicFile.WriteAllText(TimingPath, JsonSerializer.Serialize(plan.Next, TimingJson));
                 ReloadFromDisk();
                 LastEdit = "Update the timing";
             }
@@ -40,8 +40,8 @@ public sealed partial class ProjectSession
                 foreach (var (file, text) in before)
                 {
                     // Only those that were written: the one that could not be is as it was.
-                    if (text == (HSAssist.Core.IO.AtomicFile.Exists(file) ? HSAssist.Core.IO.AtomicFile.ReadAllText(file) : null)) continue;
-                    if (text is not null) HSAssist.Core.IO.AtomicFile.WriteAllText(file, text);
+                    if (text == (AHS.Core.IO.AtomicFile.Exists(file) ? AHS.Core.IO.AtomicFile.ReadAllText(file) : null)) continue;
+                    if (text is not null) AHS.Core.IO.AtomicFile.WriteAllText(file, text);
                     else File.Delete(file);
                 }
                 ReloadFromDisk();
@@ -65,15 +65,15 @@ public sealed partial class ProjectSession
     public IReadOnlyList<OsuTimingCandidate> OsuTimingCandidates() =>
         SourcePath is { } source && File.Exists(source) ? OsuTimingSource.Find(source) : [];
 
-    private TimingMap? LoadTiming() => HSAssist.Core.IO.DamagedFile.Read(TimingPath, ParseTiming);
+    private TimingMap? LoadTiming() => AHS.Core.IO.DamagedFile.Read(TimingPath, ParseTiming);
 
     /// <summary>The file's timing, null without one; a damaged file throws a <see cref="JsonException"/>, as does one without a red line.</summary>
     internal static TimingMap? ParseTiming(string path) =>
-        HSAssist.Core.IO.DamagedFile.Parse<TimingMap>(path, TimingJson) is { } timing
-            ? timing.RedLines is { Count: > 0 } ? timing.OsuFile is { } map ? timing with { OsuFile = HSAssist.Core.IO.PathRule.Look(map, Path.GetDirectoryName(path)!) } : timing : throw new JsonException("The timing has no red line.")
+        AHS.Core.IO.DamagedFile.Parse<TimingMap>(path, TimingJson) is { } timing
+            ? timing.RedLines is { Count: > 0 } ? timing.OsuFile is { } map ? timing with { OsuFile = AHS.Core.IO.PathRule.Look(map, Path.GetDirectoryName(path)!) } : timing : throw new JsonException("The timing has no red line.")
             : null;
 
-    private void SaveTiming() => HSAssist.Core.IO.AtomicFile.WriteAllText(TimingPath, JsonSerializer.Serialize(Timing, TimingJson));
+    private void SaveTiming() => AHS.Core.IO.AtomicFile.WriteAllText(TimingPath, JsonSerializer.Serialize(Timing, TimingJson));
 
     /// <summary>
     /// A song imported from an osu! mapset takes the timing of its difficulty with the most objects,

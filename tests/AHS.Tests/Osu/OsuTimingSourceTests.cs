@@ -1,11 +1,11 @@
-using HSAssist.Core.Beats;
-using HSAssist.Osu;
+using AHS.Core.Beats;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 public sealed class OsuTimingSourceTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-timing-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-timing-" + Guid.NewGuid().ToString("N"));
 
     public OsuTimingSourceTests() => Directory.CreateDirectory(_folder);
 

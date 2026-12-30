@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// Transient shaper: turns the start of a hit up or down, and what follows it. It goes by how the level moves, in dB, not by how

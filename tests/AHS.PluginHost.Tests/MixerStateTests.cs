@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.PluginHost.Live;
+using AHS.Plugins;
+using AHS.PluginHost.Live;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>The mixer while things change under it: lanes moved, seeks, previews, the end of the song, and what it allocates.</summary>
 public sealed class MixerStateTests

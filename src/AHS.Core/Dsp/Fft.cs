@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 
-namespace HSAssist.Core.Dsp;
+namespace AHS.Core.Dsp;
 
 /// <summary>
 /// In-place iterative radix-2 complex FFT in double precision.

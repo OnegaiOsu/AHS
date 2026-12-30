@@ -1,6 +1,6 @@
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// What part of the song the timeline shows (shared by the ruler, the tracks and the playhead): its

@@ -1,8 +1,8 @@
-using HSAssist.Core.Automation;
-using HSAssist.PluginHost.Live;
-using HSAssist.Plugins;
+using AHS.Core.Automation;
+using AHS.PluginHost.Live;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>Automation as playback plays it: a device's parameter follows its curve all the time.</summary>
 public sealed class LiveCurveTests

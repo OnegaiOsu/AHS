@@ -4,10 +4,10 @@ using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>
 /// The plug-in host as it runs, but in the test's process: its thread with the message loop and the requests on it, on a desktop of its
@@ -16,7 +16,7 @@ namespace HSAssist.PluginHost.Tests;
 internal sealed class Rig : IDisposable
 {
     private readonly IDisposable _standIn = StandIn.Install();
-    private readonly string _folder = Directory.CreateTempSubdirectory("hsassist-rig-").FullName;
+    private readonly string _folder = Directory.CreateTempSubdirectory("ahs-rig-").FullName;
     private readonly Thread _ui;
     private readonly TaskCompletionSource _runs = new();
     private Exception? _failed;
@@ -32,7 +32,7 @@ internal sealed class Rig : IDisposable
         {
             try
             {
-                nint desktop = CreateDesktop($"hsassist-tests-{Environment.ProcessId}", 0, 0, 0, 0x10000000, 0);
+                nint desktop = CreateDesktop($"ahs-tests-{Environment.ProcessId}", 0, 0, 0, 0x10000000, 0);
                 if (desktop == 0 || !SetThreadDesktop(desktop)) throw new InvalidOperationException($"No desktop of its own: {Marshal.GetLastPInvokeError()}");
                 ImmDisableIME(0);           // or each window of a second thread waits 2 s for the text service, which is not on this desktop
                 using var thread = Thread = new HostThread();

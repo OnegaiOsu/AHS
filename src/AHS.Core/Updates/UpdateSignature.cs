@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 
-namespace HSAssist.Core.Updates;
+namespace AHS.Core.Updates;
 
 /// <summary>
 /// An installer's signature: a small file beside it in the release, named as it is with ".sig" at the end. It is made on the maker's

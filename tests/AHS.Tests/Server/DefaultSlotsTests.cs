@@ -1,21 +1,21 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Server;
-using static HSAssist.Osu.OsuHitsound;
-using static HSAssist.Osu.OsuSampleSet;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Server;
+using static AHS.Osu.OsuHitsound;
+using static AHS.Osu.OsuSampleSet;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>The osu! sample set and sound a lane starts with: the ones of now for a new lane, the ones of then for a lane from before.</summary>
 public sealed class DefaultSlotsTests : IDisposable
 {
     private static readonly string[] Types = ["kick", "snare", "clap", "hat", "openhat", "tom", "crash", "ride", "perc"];
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-slots-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-slots-" + Guid.NewGuid().ToString("N"));
 
     public DefaultSlotsTests() => Directory.CreateDirectory(_folder);
 

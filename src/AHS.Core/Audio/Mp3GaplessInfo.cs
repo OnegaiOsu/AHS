@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// The Xing/Info header that LAME and FFmpeg write into the first MP3 frame. It holds the

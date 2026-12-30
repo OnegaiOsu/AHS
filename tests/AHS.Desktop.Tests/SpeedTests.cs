@@ -1,8 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Desktop;
+using AHS.Desktop;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>Playback slowed down, from the window: the button beside the tempo, its key, the playhead, and hits tapped in while it is slow.</summary>
 public sealed class SpeedTests
@@ -12,7 +12,7 @@ public sealed class SpeedTests
     /// <summary>For a look at it, where a folder for that is given.</summary>
     private static void Picture(Hand h, string name)
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, name + ".png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, name + ".png"));
     }
 
     [Fact]
@@ -64,7 +64,7 @@ public sealed class SpeedTests
         Assert.InRange(gone / passed, 0.45, 0.55);
 
         // Half a second late, by the tap offset: a quarter of a second of the song.
-        var settings = HSAssist.Server.AppSettings.Load();
+        var settings = AHS.Server.AppSettings.Load();
         (settings with { RecordOffsetMs = 500 }).Save();
         double tapped = desk.Timeline.PlayheadTime();
         desk.Press(Key.D1);

@@ -1,9 +1,9 @@
 using System.Reflection;
-using HSAssist.Core.IO;
-using HSAssist.Core.Refinement;
-using HSAssist.Plugins;
+using AHS.Core.IO;
+using AHS.Core.Refinement;
+using AHS.Plugins;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>A project's file that can't be seen for a moment is not a deleted one: undo never takes it away.</summary>
 public sealed class UndoFilesTests

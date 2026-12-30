@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>A plug-in failed as it was loaded: which one and at what, in words for the user ("Serum 2 did not take its settings: …").</summary>
 internal sealed class PluginFailedException(string name, string what, Exception why) : Exception($"{name} {what}: {why.Message}", why)

@@ -1,6 +1,6 @@
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// The lists of a project's backups, each read again only when its file changed (its time, its size, or a write by this program).

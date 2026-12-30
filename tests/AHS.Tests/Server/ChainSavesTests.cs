@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>
 /// Chains with very large settings in them count at once and are written on a thread of their own. Nobody ever reads something older
@@ -11,7 +11,7 @@ namespace HSAssist.Tests.Server;
 [Collection("Alone")]
 public sealed class ChainSavesTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-late-{Guid.NewGuid():N}");
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-late-{Guid.NewGuid():N}");
     private readonly List<(string File, string? Why)> _told = [];
     private readonly TimeSpan _again = ChainSaves.Again;
     private string ChainsPath => Path.Combine(_folder, ChainFile.DefaultName);
@@ -185,7 +185,7 @@ public sealed class ChainSavesTests : IDisposable
     [Fact]
     public void A_project_that_is_renamed_right_after_an_edit_takes_it_along()
     {
-        File.WriteAllText(Path.Combine(_folder, HSAssist.Core.Refinement.RefineFile.DefaultName), "{}");
+        File.WriteAllText(Path.Combine(_folder, AHS.Core.Refinement.RefineFile.DefaultName), "{}");
         ChainSaves.Save(ChainsPath, With(Large.Value[1]));
         string moved = ProjectFolders.Rename(_folder, Path.GetFileName(_folder) + "-new");
         try
@@ -201,7 +201,7 @@ public sealed class ChainSavesTests : IDisposable
     public void A_deleted_project_is_not_written_any_more()
     {
         ChainSaves.Again = TimeSpan.FromMilliseconds(50);
-        File.WriteAllText(Path.Combine(_folder, HSAssist.Core.Refinement.RefineFile.DefaultName), "{}");
+        File.WriteAllText(Path.Combine(_folder, AHS.Core.Refinement.RefineFile.DefaultName), "{}");
         Directory.CreateDirectory(Path.Combine(ChainsPath, "in the way"));
         ChainSaves.Save(ChainsPath, With(Large.Value[1]));
         ProjectFolders.Delete(_folder, folder => { Directory.Delete(folder, recursive: true); return null; });

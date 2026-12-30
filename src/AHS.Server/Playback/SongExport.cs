@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Osu.Effects;
+using AHS.Core.Audio;
+using AHS.Osu.Effects;
 
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>The MP3 of what is heard: a render of the song, limited and encoded.</summary>
 public static class SongExport
@@ -14,7 +14,7 @@ public static class SongExport
     public static double WriteMp3(string path, Action<string> render, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        string wav = Path.Combine(Path.GetTempPath(), $"hsassist-mp3-{Guid.NewGuid():N}.wav");
+        string wav = Path.Combine(Path.GetTempPath(), $"ahs-mp3-{Guid.NewGuid():N}.wav");
         try
         {
             render(wav);

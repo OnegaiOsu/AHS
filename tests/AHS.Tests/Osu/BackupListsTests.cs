@@ -1,7 +1,7 @@
-using HSAssist.Core.IO;
-using HSAssist.Osu;
+using AHS.Core.IO;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>
 /// A backup's list is read once, and again only when there is something new in it. The app keeps the lists of one project: tests that
@@ -10,7 +10,7 @@ namespace HSAssist.Tests.Osu;
 [Collection("Alone")]
 public sealed class BackupListsTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-lists-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-lists-" + Guid.NewGuid().ToString("N"));
     private string Work => Path.Combine(_root, "osu");
     private readonly List<string> _read = [];
 

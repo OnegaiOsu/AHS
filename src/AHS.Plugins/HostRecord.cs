@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Unicode;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>What the plug-in host does with a plug-in. The numbers are in the record: a new one goes at the end.</summary>
 public enum HostStep { None, Load, SettingsIn, SettingsOut, WarmUp, OpenWindow, CloseWindow, Remove, Message, Knobs, Values, Render, Scan }

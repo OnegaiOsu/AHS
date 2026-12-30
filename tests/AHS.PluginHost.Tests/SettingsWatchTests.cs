@@ -1,8 +1,8 @@
 using System.Text;
-using HSAssist.Plugins;
-using HSAssist.PluginHost.Live;
+using AHS.Plugins;
+using AHS.PluginHost.Live;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>What is changed in a plug-in's window is told to the app a moment later, and what nobody changed never is.</summary>
 public sealed class SettingsWatchTests

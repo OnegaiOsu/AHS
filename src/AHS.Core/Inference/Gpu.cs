@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 
-namespace HSAssist.Core.Inference;
+namespace AHS.Core.Inference;
 
 /// <summary>Live GPU name, memory and load, read from nvidia-smi (null when it is not available).</summary>
 public sealed record Gpu(string Name, int UsedMiB, int TotalMiB, int UtilizationPercent)

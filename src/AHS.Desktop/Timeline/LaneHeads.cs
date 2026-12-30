@@ -1,14 +1,14 @@
 using System.Diagnostics;
 using System.Text.Json;
-using HSAssist.Core.Automation;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Server;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// A Live-style number box (a track's volume or pan, a clip's gain): drag up or down to change it,
@@ -275,7 +275,7 @@ public sealed class MiniMeter : Control
     }
 }
 
-/// <summary>The track colour picker (right-click the head, or click its colour strip): HSAssist's 5 x 14, in Live's hue order.</summary>
+/// <summary>The track colour picker (right-click the head, or click its colour strip): AHS's 5 x 14, in Live's hue order.</summary>
 public static class Swatches
 {
     public static readonly string[][] Rows = Look.TrackColours;
@@ -322,7 +322,7 @@ public sealed class RowHeights
         _path = Path.Combine(projectFolder, "view.json");
         try
         {
-            if (File.Exists(_path) && JsonSerializer.Deserialize<ViewFile>(HSAssist.Core.IO.AtomicFile.ReadAllText(_path), Json) is { } saved)
+            if (File.Exists(_path) && JsonSerializer.Deserialize<ViewFile>(AHS.Core.IO.AtomicFile.ReadAllText(_path), Json) is { } saved)
             {
                 foreach (var (k, v) in saved.Heights ?? []) _heights[k] = Math.Clamp(v, Min, Max);
                 Muted = saved.Muted ?? [];
@@ -376,7 +376,7 @@ public sealed class RowHeights
     public void Save()
     {
         if (_path is null) return;
-        try { HSAssist.Core.IO.AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key, Detail, SongMuted), Json)); }
+        try { AHS.Core.IO.AtomicFile.WriteAllText(_path, JsonSerializer.Serialize(new ViewFile(new(_heights), Muted, Soloed, StemsOn, Automation, SongWithoutDrums, ShowWaveforms, Armed, RecordKeys, Key, Detail, SongMuted), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

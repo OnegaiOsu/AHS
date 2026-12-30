@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Updates;
+namespace AHS.Core.Updates;
 
 /// <summary>
 /// The public keys whose signature an update needs: one of them is enough, so a spare key can be kept elsewhere. While there is none,

@@ -1,7 +1,7 @@
-using HSAssist.PluginHost.Live;
-using HSAssist.Plugins;
+using AHS.PluginHost.Live;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>A plug-in window's knobs: automation turns them, and a hand on one is told to the app.</summary>
 public sealed class WindowKnobsTests

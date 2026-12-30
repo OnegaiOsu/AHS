@@ -2,7 +2,7 @@ using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Themes.Fluent;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 public static class Program
 {
@@ -18,10 +18,10 @@ public class App : Avalonia.Application
         Look.Apply(this);
     }
 
-    /// <summary>HSASSIST_TRACE=file: shutdown steps are appended there (diagnostics).</summary>
+    /// <summary>AHS_TRACE=file: shutdown steps are appended there (diagnostics).</summary>
     public static void Trace(string text)
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_TRACE") is { Length: > 0 } file)
+        if (Environment.GetEnvironmentVariable("AHS_TRACE") is { Length: > 0 } file)
             File.AppendAllText(file, $"{DateTime.Now:HH:mm:ss.fff} {text}{Environment.NewLine}");
     }
 
@@ -36,15 +36,15 @@ public class App : Avalonia.Application
         studio.Say($"Something went wrong: {e.Message.TrimEnd('.')} (details in {CrashLog})", reveal: CrashLog);
     }
 
-    /// <summary>%LocalAppData%\HSAssist\crash.log (or the test instance's settings folder).</summary>
-    public static string CrashLog => Path.Combine(HSAssist.Server.AppSettings.Folder, "crash.log");
+    /// <summary>%LocalAppData%\AHS\crash.log (or the test instance's settings folder).</summary>
+    public static string CrashLog => Path.Combine(AHS.Server.AppSettings.Folder, "crash.log");
 
     /// <summary>Writes something into crash.log. Past <paramref name="most"/> bytes it starts again; the one before stays as crash.old.log.</summary>
     internal static void NoteCrash(string text, long most = 4 << 20)
     {
         try
         {
-            Directory.CreateDirectory(HSAssist.Server.AppSettings.Folder);
+            Directory.CreateDirectory(AHS.Server.AppSettings.Folder);
             if (new FileInfo(CrashLog) is { Exists: true } log && log.Length > most) log.MoveTo(Path.ChangeExtension(CrashLog, ".old.log"), overwrite: true);
             File.AppendAllText(CrashLog, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {text}{Environment.NewLine}{Environment.NewLine}");
         }
@@ -55,7 +55,7 @@ public class App : Avalonia.Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            bool first = !File.Exists(HSAssist.Server.AppSettings.FilePath);
+            bool first = !File.Exists(AHS.Server.AppSettings.FilePath);
             var studio = new Studio();
             // A UI action that throws must not take the app (and the user's unsaved edits) down:
             // it is written to crash.log and shown in the status bar.
@@ -84,8 +84,8 @@ public class App : Avalonia.Application
     {
         if (first) window.Opened += (_, _) => studio.Start(() => FirstStart.Show(studio, window));
         // What a crash left on the disk.
-        studio.Background(HSAssist.Plugins.StateStore.Tidy);
-        studio.Background(() => HSAssist.Server.ProjectFileEndpoints.Tidy(studio.State.ProjectsRoot));
+        studio.Background(AHS.Plugins.StateStore.Tidy);
+        studio.Background(() => AHS.Server.ProjectFileEndpoints.Tidy(studio.State.ProjectsRoot));
         studio.Downloads.AtStart();
         studio.Start(studio.Updates.AtStart);
     }

@@ -1,10 +1,10 @@
 using System.Text.Json;
-using HSAssist.Core.Platform;
-using HSAssist.Core.Refinement;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Platform;
+using AHS.Core.Refinement;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>What AHS 0.2.3 and earlier left on a computer is found where it is and stays there.</summary>
 public sealed class OldNameTests : IDisposable
@@ -56,6 +56,31 @@ public sealed class OldNameTests : IDisposable
         Assert.Equal(before, Directory.GetFileSystemEntries(_root, "*", SearchOption.AllDirectories));       // nothing moved, nothing new
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Without_anything_of_0_2_3_the_folders_have_the_new_name(bool emptyOnes)
+    {
+        if (emptyOnes)
+        {
+            Directory.CreateDirectory(Path.Combine(Local, Old));
+            Directory.CreateDirectory(Path.Combine(Documents, Old, "Projects"));
+        }
+        var paths = AppPaths.ForInstall(Program, Local, Documents);
+        Assert.Equal(Path.Combine(Local, "AHS"), paths.DataDir);
+        Assert.Equal(Path.Combine(Documents, "AHS", "Projects"), paths.ProjectsDir);
+    }
+
+    [Fact]
+    public void Settings_and_projects_are_looked_for_each_on_its_own()
+    {
+        Setup023();
+        Directory.Delete(Path.Combine(Documents, Old), recursive: true);
+        var paths = AppPaths.ForInstall(Program, Local, Documents);
+        Assert.Equal(Path.Combine(Local, Old), paths.DataDir);
+        Assert.Equal(Path.Combine(Documents, "AHS", "Projects"), paths.ProjectsDir);
+    }
+
     [Fact]
     public void Projects_of_0_2_3_are_listed()
     {
@@ -65,6 +90,14 @@ public sealed class OldNameTests : IDisposable
         var listed = new AppState(AppPaths.ForInstall(Program, Local, Documents), []).SavedProjects();
 
         Assert.Equal(Path.Combine(Documents, Old, "Projects", "Song"), Assert.Single(listed).Folder);
+    }
+
+    /// <summary>The settings, the list of plug-ins and the rest go together, wherever a test instance or an old folder has them.</summary>
+    [Fact]
+    public void The_settings_and_the_list_of_plug_ins_are_in_one_folder()
+    {
+        Assert.Equal(AppPaths.SettingsDir, AppSettings.Folder);
+        Assert.Equal(Path.Combine(AppPaths.SettingsDir, "plugins.json"), PluginScanner.DefaultCachePath);
     }
 
     [Fact]

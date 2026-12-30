@@ -2,7 +2,7 @@ using System.Text.RegularExpressions;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.BeatmapHelper.Serialization;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>One difficulty of a mapset, as listed for the export screen.</summary>
 /// <param name="FileName">The .osu file name in the mapset folder.</param>
@@ -10,13 +10,13 @@ namespace HSAssist.Osu;
 /// <param name="Mode">0 standard, 1 taiko, 2 catch, 3 mania (-1 when unreadable).</param>
 /// <param name="Objects">Hit objects.</param>
 /// <param name="Error">Why Mapping Tools cannot read it; such a file is never written.</param>
-/// <param name="Notes">Things HSAssist corrects when it writes the file back.</param>
+/// <param name="Notes">Things AHS corrects when it writes the file back.</param>
 public sealed record OsuDifficulty(string FileName, string Version, int Mode, int Objects, string? Error, IReadOnlyList<string> Notes);
 
 /// <summary>Reading .osu files and sample folders the way the export needs them.</summary>
 public static class OsuFiles
 {
-    /// <summary>Formats osu! plays for hitsound samples, in the order HSAssist prefers them.</summary>
+    /// <summary>Formats osu! plays for hitsound samples, in the order AHS prefers them.</summary>
     public static readonly string[] SampleFormats = [".wav", ".ogg", ".mp3"];
 
     private static readonly Regex ApproachRateLine = new(@"^\s*ApproachRate\s*:", RegexOptions.Multiline | RegexOptions.CultureInvariant);
@@ -24,7 +24,7 @@ public static class OsuFiles
     /// <summary>
     /// Decodes a .osu text with Mapping Tools, keeping what its codec would otherwise change in
     /// play: a file without an ApproachRate line (format v7 and older) plays at AR = OD, but the
-    /// codec fills in AR 5, so HSAssist writes AR = OD back explicitly.
+    /// codec fills in AR 5, so AHS writes AR = OD back explicitly.
     /// </summary>
     public static (Beatmap? Beatmap, string? Error, IReadOnlyList<string> Notes) Decode(string text)
     {
@@ -144,7 +144,7 @@ public static class OsuFiles
     /// <summary>
     /// Sound files in a folder keyed by full path without extension, mapped to the file osu! would
     /// play for that name (the first of wav, ogg, mp3 present). This is what Mapping Tools'
-    /// Copier calls the "first samples" of a folder; HSAssist does not merge identical files.
+    /// Copier calls the "first samples" of a folder; AHS does not merge identical files.
     /// </summary>
     public static Dictionary<string, string> FirstSamples(string folder)
     {

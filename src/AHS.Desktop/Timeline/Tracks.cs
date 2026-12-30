@@ -1,10 +1,10 @@
 using Avalonia.Media;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>Skia colours of the design tokens and lane types, and the grid drawing every track shares.</summary>
 public static class Paints
@@ -24,7 +24,7 @@ public static class Paints
 
     public static SKColor Lane(string type) => Sk(Look.LaneDefaults.TryGetValue(type, out var c) ? c : Look.LaneDefaults["perc"]);
     /// <summary>A lane's colour: its own (picked from the palette), else its type's.</summary>
-    public static SKColor Of(HSAssist.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var c) ? c : Lane(lane.Type);
+    public static SKColor Of(AHS.Core.Refinement.InstrumentEntry lane) => lane.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var c) ? c : Lane(lane.Type);
 
     public static readonly SKFont Small = Font(TextSize.Small), Text = Font(TextSize.Text);
     private static SKFont Font(double size) => new(SKTypeface.FromFamilyName("Segoe UI"), (float)size);
@@ -350,28 +350,28 @@ public sealed class LaneTrack : SkiaControl
         _gesture = new Gesture { Kind = draw ? "draw" : "select", DownX = x, DownTime = t, Draw = draw };
     }
 
-    /// <summary>A click (no drag) on a hit, or on the empty lane at a time: see <see cref="HSAssist.Server.LaneClicks"/>.</summary>
+    /// <summary>A click (no drag) on a hit, or on the empty lane at a time: see <see cref="AHS.Server.LaneClicks"/>.</summary>
     internal void Click(DrumHit? hit, double time, bool draw, bool right = false, bool shift = false)
     {
-        switch (HSAssist.Server.LaneClicks.Of(draw, right, hit is not null))
+        switch (AHS.Server.LaneClicks.Of(draw, right, hit is not null))
         {
-            case HSAssist.Server.LaneClick.Add:
+            case AHS.Server.LaneClick.Add:
                 // A selection elsewhere is dropped; a click inside it keeps it.
                 if (!(_editing.Covers(Lane.Id) && _editing.Selection is { } s && s.Contains(time))) _editing.Select(null, null);
                 Say(_editing.AddHit(Lane.Id, time));
                 break;
-            case HSAssist.Server.LaneClick.Remove:
+            case AHS.Server.LaneClick.Remove:
                 Say(_editing.RemoveHit(Lane.Id, hit!.Time));
                 break;
-            case HSAssist.Server.LaneClick.Select:
+            case AHS.Server.LaneClick.Select:
                 _editing.SelectHit(Lane.Id, hit!.OutputTime, extend: shift);
                 break;
-            case HSAssist.Server.LaneClick.SetStart:
+            case AHS.Server.LaneClick.SetStart:
                 _editing.Select(null, null);
                 _setStart(time);
                 break;
         }
-        if (HSAssist.Server.LaneClicks.Hints(draw, right, hit is not null)) Say(_editing.DrawHint.Next());
+        if (AHS.Server.LaneClicks.Hints(draw, right, hit is not null)) Say(_editing.DrawHint.Next());
     }
 
     protected override void OnPointerMoved(Avalonia.Input.PointerEventArgs e)
@@ -395,7 +395,7 @@ public sealed class LaneTrack : SkiaControl
                 g.Drawn.Clear();
                 for (double c = _editing.SnapTime(a); c <= b + 1e-6; c = _editing.SnapTime(c + Math.Max(0.01, cell)))
                 {
-                    if (HSAssist.Server.LaneClicks.IsFree(c, cell, there)) g.Drawn.Add(c);
+                    if (AHS.Server.LaneClicks.IsFree(c, cell, there)) g.Drawn.Add(c);
                     if (++crossed > 2000) break;
                 }
                 _editing.Drawing = (Lane.Id, [.. g.Drawn]);

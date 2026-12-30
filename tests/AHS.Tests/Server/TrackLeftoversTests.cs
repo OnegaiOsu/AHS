@@ -1,19 +1,19 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A new track never starts with what a deleted one left saved, and what it left stays for undo.</summary>
 public sealed class TrackLeftoversTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-leftovers-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-leftovers-" + Guid.NewGuid().ToString("N"));
 
     public TrackLeftoversTests() => Directory.CreateDirectory(_folder);
 
@@ -80,7 +80,7 @@ public sealed class TrackLeftoversTests : IDisposable
         Save("UzE=");
         Assert.Equal("UzE=", State());
         var at = File.GetLastWriteTimeUtc(file);
-        HSAssist.Core.IO.AtomicFile.WriteAllText(file, before);
+        AHS.Core.IO.AtomicFile.WriteAllText(file, before);
         File.SetLastWriteTimeUtc(file, at);
         Assert.Equal("UzA=", State());
     }

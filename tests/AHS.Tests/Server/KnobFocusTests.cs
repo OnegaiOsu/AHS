@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Which control a track goes to when knobs are turned in a plug-in's window.</summary>
 public sealed class KnobFocusTests

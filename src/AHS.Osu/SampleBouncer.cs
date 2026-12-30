@@ -1,10 +1,10 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using HSAssist.Core.Audio;
-using HSAssist.Core.IO;
+using AHS.Core.Audio;
+using AHS.Core.IO;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>A lane's sample box: where the sample starts and ends (ms in the file; 0 = its own end) and its gain.</summary>
 public sealed record SampleTrim(double StartMs = 0, double EndMs = 0, double GainDb = 0)

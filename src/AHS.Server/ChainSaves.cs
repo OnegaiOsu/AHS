@@ -1,9 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using HSAssist.Core.IO;
-using HSAssist.Plugins;
+using AHS.Core.IO;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// The saves of chains.json, and which chains a project has now. A synth may keep its samples in its settings (<see cref="StateStore"/>): the

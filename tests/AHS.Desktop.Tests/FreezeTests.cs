@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>A MIDI track is frozen in the project the freeze started in, whatever is open once it is done.</summary>
 public sealed class FreezeTests

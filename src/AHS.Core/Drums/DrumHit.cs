@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Drums;
+namespace AHS.Core.Drums;
 
 /// <summary>The drum lanes of the editor, in display order.</summary>
 public enum DrumLane

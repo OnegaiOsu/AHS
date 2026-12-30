@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>The host loads the installed plug-ins and no other file, whatever it is asked for.</summary>
 [Collection("NativeSeams")]

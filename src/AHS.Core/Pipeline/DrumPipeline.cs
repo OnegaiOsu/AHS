@@ -1,11 +1,11 @@
 using System.Diagnostics;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
 
-namespace HSAssist.Core.Pipeline;
+namespace AHS.Core.Pipeline;
 
 /// <param name="DrumEnsemble">Separator id to weight for the drum stem; one entry means no ensemble.</param>
 /// <param name="KitSeparator">Separator id that splits the drum stem into kit pieces; null: not installed, the drum stem stands in for every lane.</param>

@@ -1,10 +1,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Server;
+using AHS.Desktop.Timeline;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>
 /// Windows can take the mouse away in the middle of a drag (another window comes up, Alt+Tab, the lock screen): the release never

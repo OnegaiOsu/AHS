@@ -1,14 +1,14 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
-using HSAssist.Core.Audio;
-using HSAssist.Core.IO;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Core.IO;
+using AHS.Osu;
 
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>
-/// The float WAV files live playback reads (%LocalAppData%\HSAssist\live-cache): each song, stem and sample decoded
+/// The float WAV files live playback reads (%LocalAppData%\AHS\live-cache): each song, stem and sample decoded
 /// once at the output's rate, and a sample pitched or cut once per sound. Named by what they were made from, so a
 /// changed source is a new file. The ones used longest ago go when the folder passes <see cref="CapBytes"/>.
 /// </summary>

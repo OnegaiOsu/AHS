@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
 /// The most memory one plug-in host may have, its plug-ins' included: a plug-in that takes more and more ends the host, and not every

@@ -1,7 +1,7 @@
-using HSAssist.Core.Beats;
-using HSAssist.Osu;
+using AHS.Core.Beats;
+using AHS.Osu;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// How well a timing fits the song. The project's timing comes from a difficulty of its osu! mapset

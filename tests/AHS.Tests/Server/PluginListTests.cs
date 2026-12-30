@@ -1,12 +1,12 @@
 using System.Text.Json;
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A plug-in a project names is looked up among the installed ones, and only a file of that list is loaded.</summary>
 public sealed class PluginListTests : IDisposable
 {
-    private readonly string _folder = Directory.CreateTempSubdirectory("hsassist-list-").FullName;
+    private readonly string _folder = Directory.CreateTempSubdirectory("ahs-list-").FullName;
     private string ListFile => Path.Combine(_folder, "plugins.json");
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
@@ -106,7 +106,7 @@ public sealed class PluginListTests : IDisposable
     [Fact]
     public void A_projects_file_has_nothing_of_where_it_was_found()
     {
-        string json = JsonSerializer.Serialize(new ChainDevice("d1", "native:utility", "", "Utility", "HSAssist", "{}"));
+        string json = JsonSerializer.Serialize(new ChainDevice("d1", "native:utility", "", "Utility", "AHS", "{}"));
         Assert.DoesNotContain("\"File\"", json);
     }
 }

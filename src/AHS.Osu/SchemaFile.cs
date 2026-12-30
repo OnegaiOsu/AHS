@@ -1,13 +1,13 @@
 using System.Globalization;
 using System.Text.Json;
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 using Mapping_Tools.Core.HitsoundStuff;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// Saves and loads the sample schema (file name to the sounds mixed into it), so a later export
-/// keeps the same custom index for the same mix. Only the fields HSAssist sets are stored.
+/// keeps the same custom index for the same mix. Only the fields AHS sets are stored.
 /// </summary>
 internal static class SchemaFile
 {

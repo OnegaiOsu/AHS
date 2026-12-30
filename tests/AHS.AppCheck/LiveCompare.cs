@@ -1,11 +1,11 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Drums;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Drums;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Desktop.AppCheck;
+namespace AHS.Desktop.AppCheck;
 
 /// <summary>
 /// The live versus export check: one stretch of the song, track by track, played the live way (the arrangement

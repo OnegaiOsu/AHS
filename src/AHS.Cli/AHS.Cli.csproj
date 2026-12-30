@@ -1,8 +1,8 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <ItemGroup>
-    <ProjectReference Include="..\HSAssist.Core\HSAssist.Core.csproj" />
-    <ProjectReference Include="..\HSAssist.Osu\HSAssist.Osu.csproj" />
+    <ProjectReference Include="..\AHS.Core\AHS.Core.csproj" />
+    <ProjectReference Include="..\AHS.Osu\AHS.Osu.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

@@ -1,14 +1,14 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A project of 0.2.0 opened now: its volume boxes say what osu! played, so its map keeps its volumes.</summary>
 public sealed class PlayedVolumesTests : IDisposable

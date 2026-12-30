@@ -1,6 +1,6 @@
-using HSAssist.Server.Playback;
+using AHS.Server.Playback;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>What playback knows of itself, moment by moment: which answers, Stops and crashes count, and which come too late.</summary>
 public sealed class PlayStateTests

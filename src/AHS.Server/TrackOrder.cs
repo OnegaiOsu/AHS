@@ -1,6 +1,6 @@
 using System.Text.Json;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// order.json in the project folder: the tracks from the top, sample lanes and MIDI tracks mixed (a lane's id, or "midi:" and
@@ -11,14 +11,14 @@ public static class TrackOrder
 {
     public const string FileName = "order.json";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly HSAssist.Core.IO.FileCache<IReadOnlyList<string>> Files = new(Read);
+    private static readonly AHS.Core.IO.FileCache<IReadOnlyList<string>> Files = new(Read);
 
     public static string PathOf(ProjectSession p) => Path.Combine(p.OutDir, FileName);
 
-    private static IReadOnlyList<string> Read(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? [];
+    private static IReadOnlyList<string> Read(string path) => AHS.Core.IO.DamagedFile.Read(path, Parse) ?? [];
 
     /// <summary>The file's order, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
-    internal static List<string>? Parse(string path) => HSAssist.Core.IO.DamagedFile.Parse<List<string>>(path, Json);
+    internal static List<string>? Parse(string path) => AHS.Core.IO.DamagedFile.Parse<List<string>>(path, Json);
 
     public static bool IsMidi(string track) => track.StartsWith("midi:", StringComparison.Ordinal);
 
@@ -30,7 +30,7 @@ public static class TrackOrder
     public static List<string> Of(ProjectSession p, IEnumerable<string> midi) =>
         [.. TrackGroups.Units(Merge(Files.Get(PathOf(p)), [.. p.Instruments], [.. midi]), TrackGroups.Load(p)).SelectMany(u => u.Lanes)];
 
-    public static void Save(ProjectSession p, IReadOnlyList<string> order) => HSAssist.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(order, Json));
+    public static void Save(ProjectSession p, IReadOnlyList<string> order) => AHS.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(order, Json));
 
     /// <summary>
     /// The saved order with today's tracks: ones that are gone left out, a new one right after the track before it in its own

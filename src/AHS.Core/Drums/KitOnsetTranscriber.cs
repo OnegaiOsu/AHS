@@ -1,6 +1,6 @@
-using HSAssist.Core.Models;
+using AHS.Core.Models;
 
-namespace HSAssist.Core.Drums;
+namespace AHS.Core.Drums;
 
 /// <summary>An onset found in one kit stem, already given a lane, velocity and confidence.</summary>
 public sealed record KitOnset(string Stem, Onset Onset, DrumLane Lane, double Velocity, double Confidence)
@@ -26,7 +26,7 @@ public sealed record KitOnset(string Stem, Onset Onset, DrumLane Lane, double Ve
 /// </summary>
 public sealed class KitOnsetTranscriber : IDrumTranscriber
 {
-    public ModelInfo Info { get; } = new("kit_onsets", "Onsets per kit stem (rules)", "n/a", "HSAssist");
+    public ModelInfo Info { get; } = new("kit_onsets", "Onsets per kit stem (rules)", "n/a", "AHS");
 
     public IReadOnlyList<DrumHit> Transcribe(DrumTranscriptionInput input, CancellationToken cancellationToken = default) =>
         KitOnsets.Detect(input, cancellationToken).Select(o => o.ToHit()).ToList();

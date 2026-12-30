@@ -1,14 +1,14 @@
-using HSAssist.Core.Refinement;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Refinement;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>A synth that keeps its samples in its settings: the steps to undo do not each take hundreds of megabytes.</summary>
 public sealed class LargeStepsTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-steps-{Guid.NewGuid():N}");
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-steps-{Guid.NewGuid():N}");
     private string ChainsPath => Path.Combine(_folder, ChainFile.DefaultName);
 
     public LargeStepsTests() => Directory.CreateDirectory(_folder);
@@ -72,7 +72,7 @@ public sealed class LargeStepsTests : IDisposable
     {
         var refine = new RefineFile { InstrumentLanes = [new() { Id = "kick", Type = "kick" }], PlacedOnly = true, AudioHash = "test" };
         refine.Corrections["kick"] = new LaneCorrections { Hits = [.. hits] };
-        string file = Path.Combine(Path.GetTempPath(), $"hsassist-hits-{Guid.NewGuid():N}.json");
+        string file = Path.Combine(Path.GetTempPath(), $"ahs-hits-{Guid.NewGuid():N}.json");
         refine.Save(file);
         try { return File.ReadAllBytes(file); }
         finally { File.Delete(file); }

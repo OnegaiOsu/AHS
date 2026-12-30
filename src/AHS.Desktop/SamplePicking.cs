@@ -1,8 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
-using HSAssist.Core.Sounds;
+using AHS.Core.Sounds;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>A lane's sample from outside the browser: picked in a file window, or dropped on the lane.</summary>
 internal static class SamplePicking

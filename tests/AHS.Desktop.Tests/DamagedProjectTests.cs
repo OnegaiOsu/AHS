@@ -1,10 +1,10 @@
 using Avalonia.Controls;
 using Avalonia.Input;
-using HSAssist.Core.Pipeline;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Pipeline;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>A project with damaged files, as the user meets it: a window says what is not there, and the project goes on.</summary>
 public sealed class DamagedProjectTests
@@ -25,7 +25,7 @@ public sealed class DamagedProjectTests
         Assert.Contains("Part of this project is damaged", texts);
         Assert.Contains("It opened without its plug-ins and MIDI tracks. The damaged files are kept in its folder as chains.json.damaged and midi.json.damaged.", texts);
         Assert.Contains("Show in folder", texts);
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) new Hand(notice).Picture(Path.Combine(pictures, "damaged.png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) new Hand(notice).Picture(Path.Combine(pictures, "damaged.png"));
         new Hand(notice).Press(Key.Enter);
         Ui.Pump(50);
         Assert.Empty(desk.Window.OwnedWindows);

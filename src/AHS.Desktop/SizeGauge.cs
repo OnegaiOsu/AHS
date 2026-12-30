@@ -4,10 +4,10 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>What the mapset takes of the size osu! allows: a bar of its parts, the figure, and what each part takes.</summary>
 internal sealed class SizeGauge : Grid

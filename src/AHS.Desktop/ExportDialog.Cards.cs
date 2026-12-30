@@ -3,10 +3,10 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>What the cards are made of, and the smaller ones: the mapset, the clicks without a sound, the backups.</summary>
 public sealed partial class ExportDialog

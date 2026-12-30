@@ -1,6 +1,6 @@
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>What osu! plays by itself where none of the project's sounds is a hitnormal: the one of the player's skin, of the sample set the map is on there.</summary>
 internal static class SkinHitnormals

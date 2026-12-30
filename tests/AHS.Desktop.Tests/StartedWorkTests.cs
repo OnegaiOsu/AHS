@@ -1,6 +1,6 @@
-using HSAssist.Desktop.Midi;
+using AHS.Desktop.Midi;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>What nobody waits for says what went wrong in it.</summary>
 public sealed class StartedWorkTests

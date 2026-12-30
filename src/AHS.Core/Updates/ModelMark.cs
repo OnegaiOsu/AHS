@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 
-namespace HSAssist.Core.Updates;
+namespace AHS.Core.Updates;
 
 /// <summary>
 /// The models that came with AHS, as one short mark of their names and sizes. An update without models carries the mark of those it was

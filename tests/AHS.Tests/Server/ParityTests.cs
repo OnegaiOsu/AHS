@@ -1,24 +1,24 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Playback and the osu! export of the same project: the export is the reference, playback must play what it writes.</summary>
 [Collection("The folder of playback's files")]
 public sealed class ParityTests : IDisposable
 {
     private const int Rate = 44100;
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-parity-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-parity-" + Guid.NewGuid().ToString("N"));
     private readonly string _kick, _hat;
 
     public ParityTests()
@@ -224,7 +224,7 @@ public sealed class ParityTests : IDisposable
         var without = Assert.Single(Live(p).Arrangement.Hits);
         Assert.Equal((1f, 1f, 1f), (without.PostGain, without.PanL, without.PanR));
         var chains = ChainEndpoints.Load(p);
-        chains.Lanes["kick"] = new LaneChain([new("u1", NativeDevices.UtilityPath, "", "Utility", "HSAssist", NativeDevices.DefaultState(NativeDevices.UtilityPath))]);
+        chains.Lanes["kick"] = new LaneChain([new("u1", NativeDevices.UtilityPath, "", "Utility", "AHS", NativeDevices.DefaultState(NativeDevices.UtilityPath))]);
         chains.Save(ChainEndpoints.PathOf(p));
         var with = Assert.Single(Live(p).Arrangement.Hits);
         Assert.Equal((1f, 1f), (with.Left, with.Right));
@@ -338,7 +338,7 @@ public sealed class ParityTests : IDisposable
         public int GetHashCode(double x) => 0;
     }
 
-    private static ChainDevice BuiltIn(string id, string path, bool bypass = false) => new(id, path, "", NativeDevices.NameOf(path), "HSAssist", NativeDevices.DefaultState(path), bypass);
+    private static ChainDevice BuiltIn(string id, string path, bool bypass = false) => new(id, path, "", NativeDevices.NameOf(path), "AHS", NativeDevices.DefaultState(path), bypass);
 
     private static void Devices(ProjectSession p, string lane, params ChainDevice[] devices)
     {

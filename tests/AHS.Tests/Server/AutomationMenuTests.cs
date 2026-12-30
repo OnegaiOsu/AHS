@@ -1,15 +1,15 @@
-using HSAssist.Core.Automation;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>What a track's automation menus list, the merged list of automated controls, clearing, and values typed and shown.</summary>
 public sealed class AutomationMenuTests
 {
     private static ChainDevice Plugin(string id, string name) => new(id, $@"C:\VST3\{name}.vst3", "class-" + name, name, "Maker", "");
-    private static ChainDevice Utility(string id) => new(id, NativeDevices.UtilityPath, "", "Utility", "HSAssist", NativeDevices.DefaultState(NativeDevices.UtilityPath));
+    private static ChainDevice Utility(string id) => new(id, NativeDevices.UtilityPath, "", "Utility", "AHS", NativeDevices.DefaultState(NativeDevices.UtilityPath));
     private static LaneChain Chain() => new([Plugin("q", "Pro-Q 3"), Utility("u1"), Utility("u2")]);
 
     private static ParameterInfo P(uint id, string title, bool automatable = true) => new(id, title, "", 0, 0, 0.5, automatable, "");
@@ -185,7 +185,7 @@ public sealed class AutomationMenuTests
     [Fact]
     public void An_effects_frequencies_times_and_choices_read_as_people_write_them()
     {
-        var chain = new LaneChain([new("f", "native:filter", "", "Filter", "HSAssist", ""), new("r", "native:reverb", "", "Short reverb", "HSAssist", "")]);
+        var chain = new LaneChain([new("f", "native:filter", "", "Filter", "AHS", ""), new("r", "native:reverb", "", "Short reverb", "AHS", "")]);
         var type = AutomationMenu.NativeOf(chain, "f:0");
         var cutoff = AutomationMenu.NativeOf(chain, "f:1");
         var decay = AutomationMenu.NativeOf(chain, "r:1");

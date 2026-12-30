@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>
 /// Notes scheduled one after another while processing (as live playback does, a note per hit) reach the plug-in

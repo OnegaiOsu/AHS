@@ -8,7 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
 /// Very large settings of plug-ins, each once, in files that last as long as the app runs. A synth may keep its samples in its settings:
@@ -45,7 +45,7 @@ public static class StateStore
         return own;
     }
 
-    private static string Everyones => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist", "states");
+    private static string Everyones => Path.Combine(AHS.Core.Platform.UserFolders.Own, "states");
 
     /// <summary>This process's folder, named by its number: several copies of the app may run.</summary>
     internal static string Own(string all)

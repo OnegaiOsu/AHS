@@ -1,20 +1,20 @@
 using System.Globalization;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Desktop.AppCheck;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
-using HSAssist.Tests.Osu;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Desktop.AppCheck;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
+using AHS.Tests.Osu;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>
 /// What AHS plays against what osu! plays of the map it exports: the arrangement rendered by the plug-in host, and the written
@@ -25,7 +25,7 @@ public sealed class OsuPlaybackTests : IDisposable
     private const int Rate = 44100;
     private const string Difficulty = "A - T (c) [Normal].osu";
     private const double Seconds = 16;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-osuplay-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-osuplay-" + Guid.NewGuid().ToString("N"));
     private readonly PluginService _plugins = new() { HostExe = Host() };
     private string Osu => Path.Combine(_root, "osu!");
     private string Mapset => Path.Combine(Osu, "Songs", "1 Made up");
@@ -36,8 +36,8 @@ public sealed class OsuPlaybackTests : IDisposable
     private static string Host()
     {
         string? folder = AppContext.BaseDirectory;
-        while (folder is not null && !File.Exists(Path.Combine(folder, "HSAssist.sln"))) folder = Path.GetDirectoryName(folder);
-        return Directory.GetFiles(Path.Combine(folder!, "src", "HSAssist.PluginHost", "bin"), "HSAssist.PluginHost.exe", SearchOption.AllDirectories)
+        while (folder is not null && !File.Exists(Path.Combine(folder, "AHS.sln"))) folder = Path.GetDirectoryName(folder);
+        return Directory.GetFiles(Path.Combine(folder!, "src", "AHS.PluginHost", "bin"), "AHS.PluginHost.exe", SearchOption.AllDirectories)
             .MaxBy(f => File.GetLastWriteTimeUtc(Path.ChangeExtension(f, ".dll")))!;
     }
 
@@ -192,7 +192,7 @@ public sealed class OsuPlaybackTests : IDisposable
         if (how.Contains("limiter"))
         {
             var chains = ChainEndpoints.Load(p);
-            chains.Lanes["group:g1"] = new LaneChain([new("l1", NativeDevices.LimiterPath, "", "Limiter", "HSAssist", """{"ceilingDb":-14,"releaseMs":60,"lookaheadMs":1.5}""")]);
+            chains.Lanes["group:g1"] = new LaneChain([new("l1", NativeDevices.LimiterPath, "", "Limiter", "AHS", """{"ceilingDb":-14,"releaseMs":60,"lookaheadMs":1.5}""")]);
             chains.Save(ChainEndpoints.PathOf(p));
         }
         if (how.Contains("own"))

@@ -1,20 +1,20 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
-using HSAssist.Osu;
+using AHS.Osu;
 
-namespace HSAssist.Cli;
+namespace AHS.Cli;
 
 /// <summary>
-/// <c>hsassist osu ...</c>: the osu! export layer. Reads mapsets in place, writes only under the
+/// <c>ahs osu ...</c>: the osu! export layer. Reads mapsets in place, writes only under the
 /// output folder (out/osu by default), never into an osu! Songs folder.
 /// </summary>
 public static class OsuCommands
 {
     private const string Usage = """
-        hsassist osu roundtrip <.osu file or folder>... [--show 5] [--dump changes.tsv]
+        ahs osu roundtrip <.osu file or folder>... [--show 5] [--dump changes.tsv]
             Decode and re-encode every .osu with Mapping Tools (read-only) and count the lines that change.
-        hsassist osu export-project <HSAssist project folder> <mapset folder> [--diff name] [--out dir]
+        ahs osu export-project <AHS project folder> <mapset folder> [--diff name] [--out dir]
             Copy the mapset under --out, turn the project's hits into layers (one per lane,
             default slot table) and run the packed standard export against a copy of one standard difficulty.
         """;

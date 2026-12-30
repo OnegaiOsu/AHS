@@ -5,7 +5,7 @@ using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>The mouse and the keys in one window. They go in where the system's do; places are given in a control's own pixels.</summary>
 internal class Hand

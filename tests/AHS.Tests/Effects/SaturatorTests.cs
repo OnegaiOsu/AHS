@@ -1,7 +1,7 @@
-using HSAssist.Core.Effects;
-using static HSAssist.Tests.Effects.EffectSounds;
+using AHS.Core.Effects;
+using static AHS.Tests.Effects.EffectSounds;
 
-namespace HSAssist.Tests.Effects;
+namespace AHS.Tests.Effects;
 
 public sealed class SaturatorTests
 {

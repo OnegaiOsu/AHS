@@ -2,12 +2,12 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Sounds;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Sounds;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>The options: how objects get their hitsounds, the project's own hitnormal, volumes and the files' format.</summary>
 public sealed partial class ExportDialog

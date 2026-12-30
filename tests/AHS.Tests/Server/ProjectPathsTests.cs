@@ -1,14 +1,14 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.IO;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.IO;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>
 /// Paths in a project's files that lead where AHS does not look (<see cref="PathRule"/>). The files here are really there, so whatever
@@ -16,7 +16,7 @@ namespace HSAssist.Tests.Server;
 /// </summary>
 public sealed class ProjectPathsTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-paths-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-paths-" + Guid.NewGuid().ToString("N"));
     private readonly string _projects, _away, _folder;
 
     public ProjectPathsTests()
@@ -42,7 +42,7 @@ public sealed class ProjectPathsTests : IDisposable
     }
 
     private void Save(RefineFile refine) => refine.Save(Path.Combine(_folder, RefineFile.DefaultName));
-    private AppState State() => new(HSAssist.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _projects }, []);
+    private AppState State() => new(AHS.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _projects }, []);
 
     private ProjectSession Open()
     {

@@ -1,9 +1,10 @@
-namespace HSAssist.Core.Platform;
+namespace AHS.Core.Platform;
 
 /// <summary>
 /// Where the app finds its files. Installed, the program folder is read-only: models and the plug-in host
-/// ship in it, everything the app writes goes to %LocalAppData%\HSAssist (caches, settings, downloaded
-/// packs) and Documents\HSAssist\Projects (the user's projects). Run from the repository (a HSAssist.sln
+/// ship in it, everything the app writes goes to %LocalAppData%\AHS (caches, settings, downloaded
+/// packs) and Documents\AHS\Projects (the user's projects), or to the folders an earlier version made
+/// under the app's old name (<see cref="UserFolders"/>). Run from the repository (an AHS.sln
 /// above the executable) it keeps using the repository's models\ and out\app\, so a development build
 /// still sees the projects made so far.
 /// </summary>
@@ -28,7 +29,10 @@ public sealed record AppPaths
     /// <summary>Run from a repository checkout.</summary>
     public bool IsDevelopment { get; init; }
 
-    /// <summary>HSASSIST_PROJECTS_DIR (a test instance working on copies) still overrides the projects folder.</summary>
+    /// <summary>Where the settings and what goes with them are: %LocalAppData%\AHS, or AHS_SETTINGS_DIR (a test instance's own settings and caches).</summary>
+    public static string SettingsDir => UserFolders.Settings;
+
+    /// <summary>AHS_PROJECTS_DIR (a test instance working on copies) still overrides the projects folder.</summary>
     public static AppPaths Resolve(string? baseDirectory = null, string? localAppData = null, string? documents = null)
     {
         baseDirectory ??= AppContext.BaseDirectory;
@@ -37,7 +41,7 @@ public sealed record AppPaths
             : ForInstall(baseDirectory,
                 localAppData ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 documents ?? Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
-        return Environment.GetEnvironmentVariable("HSASSIST_PROJECTS_DIR") is { Length: > 0 } own ? paths with { ProjectsDir = own } : paths;
+        return UserFolders.Given("PROJECTS_DIR") is { } own ? paths with { ProjectsDir = own } : paths;
     }
 
     /// <summary>The development layout: models\ and out\app\ of the repository.</summary>
@@ -59,7 +63,7 @@ public sealed record AppPaths
     /// <summary>The installed layout.</summary>
     public static AppPaths ForInstall(string installDirectory, string localAppData, string documents)
     {
-        string data = Path.Combine(localAppData, "HSAssist");
+        string data = UserFolders.Data(localAppData);
         return new()
         {
             InstallDir = installDirectory,
@@ -67,15 +71,15 @@ public sealed record AppPaths
             ModelDirs = [Path.Combine(installDirectory, "models"), Path.Combine(data, "models")],
             GpuDirs = [Path.Combine(installDirectory, "gpu"), Path.Combine(data, "gpu")],
             CacheDir = Path.Combine(data, "cache"),
-            ProjectsDir = Path.Combine(documents, "HSAssist", "Projects"),
+            ProjectsDir = UserFolders.Projects(documents),
         };
     }
 
-    /// <summary>The folder holding HSAssist.sln, searched upwards, or null when installed.</summary>
+    /// <summary>The folder holding AHS.sln, searched upwards, or null when installed.</summary>
     public static string? FindRepository(string from)
     {
         for (var dir = new DirectoryInfo(from); dir is not null; dir = dir.Parent)
-            if (File.Exists(Path.Combine(dir.FullName, "HSAssist.sln"))) return dir.FullName;
+            if (File.Exists(Path.Combine(dir.FullName, "AHS.sln"))) return dir.FullName;
         return null;
     }
 }

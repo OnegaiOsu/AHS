@@ -3,11 +3,11 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using HSAssist.Core.IO;
-using HSAssist.Core.Refinement;
-using HSAssist.Plugins;
+using AHS.Core.IO;
+using AHS.Core.Refinement;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Renaming a saved project and moving it to the Recycle Bin. A project is its folder, so its name is the folder's.</summary>
 public static class ProjectFolders

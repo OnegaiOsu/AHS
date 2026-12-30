@@ -2,9 +2,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// The grid, as Live shows it under the arrangement and the clip: Auto (follows the zoom) or a fixed

@@ -1,4 +1,4 @@
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>What a click (a press without a drag) on a drum lane comes to.</summary>
 public enum LaneClick { Nothing, Add, Remove, Select, SetStart }

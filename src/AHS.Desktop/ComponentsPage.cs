@@ -3,10 +3,10 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Packs;
+using AHS.Core.Inference;
+using AHS.Core.Packs;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Settings > Components: the downloadable packs (stem-cleaning model, GPU libraries), whether each is installed,
@@ -35,7 +35,7 @@ public static class ComponentsPage
     {
         var text = new TextBlock { FontSize = TextSize.Text, TextWrapping = TextWrapping.Wrap };
         var s = studio.State.Sessions;
-        text.Text = s.Device == HSAssist.Core.Inference.InferenceDevice.Cuda && s.FallbackReason is null
+        text.Text = s.Device == AHS.Core.Inference.InferenceDevice.Cuda && s.FallbackReason is null
             ? "NVIDIA GPU (CUDA)"
             : s.FallbackReason is { } why
                 ? $"CPU (several times slower). GPU not used: {Short(why)}"

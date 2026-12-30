@@ -1,8 +1,8 @@
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 using Mapping_Tools.Core.BeatmapHelper;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>The sample set a beatmap is set to along the song: what an object plays that names none of its own.</summary>
 public sealed class MapSampleSets

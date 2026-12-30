@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>A plug-in that hangs in a call is told about; one that only works hard, or waits for an answer, is not.</summary>
 public sealed class HangWatchTests : IDisposable

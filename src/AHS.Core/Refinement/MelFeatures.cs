@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Dsp;
+using AHS.Core.Audio;
+using AHS.Core.Dsp;
 
-namespace HSAssist.Core.Refinement;
+namespace AHS.Core.Refinement;
 
 /// <summary>
 /// The feature space the template fit works in, kept identical to the research prototype

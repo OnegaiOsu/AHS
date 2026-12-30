@@ -1,6 +1,6 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Core.Sounds;
+namespace AHS.Core.Sounds;
 
 /// <summary>Which files are samples: the kinds sample packs and osu! mapsets come with, and an export writes.</summary>
 public static class SampleFiles

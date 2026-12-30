@@ -1,9 +1,9 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.IO;
+using AHS.Core.Audio;
+using AHS.Core.IO;
 using Mapping_Tools.Core.HitsoundStuff;
 using NAudio.Wave;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>A hitsound file whose sounds went over the ceiling together, or its one alone, and were held down by its limiter.</summary>
 /// <param name="Key">Its name without the ending.</param>

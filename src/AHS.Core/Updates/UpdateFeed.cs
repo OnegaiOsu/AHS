@@ -3,9 +3,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
-using HSAssist.Core.Packs;
+using AHS.Core.Packs;
 
-namespace HSAssist.Core.Updates;
+namespace AHS.Core.Updates;
 
 /// <summary>A newer release that can be installed: its installer, with the size and SHA-256 GitHub lists for it.</summary>
 public sealed record AppUpdate(AppVersion Version, string Title, string Notes, string Page, string FileName, string Url, long Size, string Sha256)
@@ -140,7 +140,7 @@ public sealed partial class UpdateFeed(HttpClient? client = null, string? releas
     private static bool Ours(Asset a, string downloads) => a.State == "uploaded" && a.Size > 0 && a.Url?.StartsWith(downloads, StringComparison.Ordinal) == true;
 }
 
-/// <summary>The downloaded installers: %LocalAppData%\HSAssist\updates\&lt;version&gt;\.</summary>
+/// <summary>The downloaded installers: %LocalAppData%\AHS\updates\&lt;version&gt;\.</summary>
 public static class UpdateFolder
 {
     /// <summary>Removes installers that are no longer needed: every version folder but <paramref name="keep"/> that is not after <paramref name="current"/>, or all others when one is kept.</summary>

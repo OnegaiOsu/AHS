@@ -1,10 +1,10 @@
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Midi;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Midi;
 using Melanchall.DryWetMidi.Core;
 using Melanchall.DryWetMidi.Interaction;
 
-namespace HSAssist.Tests.Drums;
+namespace AHS.Tests.Drums;
 
 public class DrumMidiWriterTests
 {
@@ -15,7 +15,7 @@ public class DrumMidiWriterTests
         var times = new List<double> { -0.25, 0.25, 0.75, 1.25, 1.75, 2.35, 2.95, 3.55 };
         var grid = new BeatGrid(times, 4, [new TempoSegment(0, 7, 0.5, true, 0)], 3.6);
         var hits = new[] { new DrumHit(DrumLane.Kick, 0.25, 1, 1), new DrumHit(DrumLane.Snare, 2.35, 0.5, 1) };
-        string path = Path.Combine(Path.GetTempPath(), $"hsassist-test-{Guid.NewGuid():N}.mid");
+        string path = Path.Combine(Path.GetTempPath(), $"ahs-test-{Guid.NewGuid():N}.mid");
         try
         {
             DrumMidiWriter.Write(path, hits, grid);

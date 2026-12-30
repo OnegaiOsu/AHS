@@ -1,15 +1,15 @@
 using System.Diagnostics;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>
 /// What playback does in each case: started, stopped, still loading, the plug-in process down, a plug-in left out, another project,
@@ -17,8 +17,8 @@ namespace HSAssist.Tests.Server;
 /// </summary>
 public sealed class PlaybackTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-playback-{Guid.NewGuid():N}");
-    private readonly PluginService _plugins = new() { HostExe = Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe") };
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-playback-{Guid.NewGuid():N}");
+    private readonly PluginService _plugins = new() { HostExe = Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe") };
     private readonly NativeEngine _engine;
     private static readonly MixState Mix = new("layered", null, false, 1, 1, 1, [], [], [], null);
     private const string Whole = "load hat/h1=SA== kick/k1=Sw==|song", WithoutHat = "load kick/k1=Sw==|song";

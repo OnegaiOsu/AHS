@@ -1,9 +1,9 @@
 using System.Text.Json;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
-/// The app's own settings (Settings dialog), kept in %LocalAppData%\HSAssist\settings.json:
+/// The app's own settings (Settings dialog), kept in %LocalAppData%\AHS\settings.json:
 /// the osu! Songs folder, the sample folders, the VST3 folders and the render tail cap.
 /// </summary>
 public sealed record AppSettings
@@ -39,27 +39,26 @@ public sealed record AppSettings
     /// <summary>The components that were asked for and are not there yet, by their ids: their downloads go on when the app starts.</summary>
     public List<string> Downloads { get; init; } = [];
 
-    /// <summary>%LocalAppData%\HSAssist, or HSASSIST_SETTINGS_DIR (a test instance's own settings and caches).</summary>
-    public static string Folder => Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own
-        ? own : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist");
+    /// <summary>%LocalAppData%\AHS, or AHS_SETTINGS_DIR (a test instance's own settings and caches).</summary>
+    public static string Folder => AHS.Core.Platform.AppPaths.SettingsDir;
     public static string FilePath => Path.Combine(Folder, "settings.json");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    private static readonly HSAssist.Core.IO.FileCache<AppSettings> Files = new(Read);
+    private static readonly AHS.Core.IO.FileCache<AppSettings> Files = new(Read);
 
     /// <summary>The settings as saved now (read again only when the file changed: the engine asks many times a second).</summary>
     public static AppSettings Load() => Files.Get(FilePath);
 
     private static AppSettings Read(string path)
     {
-        try { return HSAssist.Core.IO.AtomicFile.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new() : new(); }
+        try { return AHS.Core.IO.AtomicFile.Exists(path) ? JsonSerializer.Deserialize<AppSettings>(AHS.Core.IO.AtomicFile.ReadAllText(path), Json) ?? new() : new(); }
         catch (JsonException) { return new(); }
     }
 
     public void Save()
     {
         Directory.CreateDirectory(Folder);
-        HSAssist.Core.IO.AtomicFile.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
+        AHS.Core.IO.AtomicFile.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json));
     }
 
     /// <summary>The standard VST3 folder plus the user's own, existing ones only.</summary>

@@ -1,8 +1,8 @@
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Effects;
+using AHS.Core.Audio;
+using AHS.Core.Effects;
 
-namespace HSAssist.Osu.Effects;
+namespace AHS.Osu.Effects;
 
 /// <summary>
 /// Utility: gain, stereo width, mono and polarity, the plain tools a lane needs before or after its
@@ -138,7 +138,7 @@ public static class NativeDevices
 
     public static string NameOf(string path) => path == UtilityPath ? "Utility" : path == LimiterPath ? "Limiter" : BuiltInEffect.Of(path)?.Name ?? path;
 
-    /// <summary>A device's automatable controls. The live engine (HSAssist.PluginHost NativeProcessor) has the same.</summary>
+    /// <summary>A device's automatable controls. The live engine (AHS.PluginHost NativeProcessor) has the same.</summary>
     public static IReadOnlyList<NativeParameter> Parameters(string path) => path switch
     {
         UtilityPath => [new(0, "Gain", -36, 12, "dB"), new(1, "Width", 0, 2, "") { Default = 1 }, new(2, "Mono", 0, 1, "", Switch: true)],

@@ -1,21 +1,21 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A group's devices in the export: its tracks' sounds go through them, and sounds that end up the same share a file.</summary>
 public sealed class GroupChainExportTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-groupchain-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-groupchain-" + Guid.NewGuid().ToString("N"));
 
     public GroupChainExportTests() => Directory.CreateDirectory(_folder);
 
@@ -41,7 +41,7 @@ public sealed class GroupChainExportTests : IDisposable
     }
 
     private static ChainDevice Utility(string id, double normalizedGain, bool bypass = false) =>
-        new(id, NativeDevices.UtilityPath, "", "Utility", "HSAssist",
+        new(id, NativeDevices.UtilityPath, "", "Utility", "AHS",
             NativeDevices.WithParameters(NativeDevices.UtilityPath, NativeDevices.DefaultState(NativeDevices.UtilityPath), new Dictionary<uint, double> { [0] = normalizedGain }), bypass);
 
     private static void Chain(ProjectSession p, string key, params ChainDevice[] devices)

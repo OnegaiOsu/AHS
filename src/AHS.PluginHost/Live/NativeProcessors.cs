@@ -1,11 +1,11 @@
 using System.Text.Json;
-using HSAssist.Core.Effects;
+using AHS.Core.Effects;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>
 /// The built-in devices for live playback, streaming in place on a lane's buffers. The effects are the export's own code
-/// (<see cref="BuiltInEffect"/>). Utility and Limiter match the export's (HSAssist.Osu.Effects): the same settings JSON and the
+/// (<see cref="BuiltInEffect"/>). Utility and Limiter match the export's (AHS.Osu.Effects): the same settings JSON and the
 /// same arithmetic; the limiter looks ahead by delaying the sound, so it reports that delay as its latency.
 /// </summary>
 internal abstract class NativeProcessor
@@ -23,7 +23,7 @@ internal abstract class NativeProcessor
     public virtual bool Take(string state, IReadOnlySet<uint>? automated) => false;
 
     /// <summary>
-    /// An automated parameter (0..1 over the range of HSAssist.Osu NativeDevices.Parameters:
+    /// An automated parameter (0..1 over the range of AHS.Osu NativeDevices.Parameters:
     /// Utility 0 gain -36..12 dB, 1 width 0..2, 2 mono; Limiter 0 ceiling -24..0 dB, 1 release 1..1000 ms).
     /// </summary>
     public virtual void Set(uint id, double normalized) { }

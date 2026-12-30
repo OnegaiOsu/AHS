@@ -8,12 +8,12 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Refinement;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Automation;
+using AHS.Core.Refinement;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// The arrangement: the ruler, the song's waveform, one track per lane (heads on the left), the
@@ -226,10 +226,10 @@ public sealed class TimelinePanel : Grid, IDisposable
         Editing.Overlay!.Reset(p);
         AddRow("song", SongHead(), new WaveTrack(_studio, _view, Editing, () => (_studio.SongWithoutDrums ? Editing.Overlay.Row("nodrums") : null) ?? Editing.Overlay.Row(StemMap.Song), _studio.SongSilenced || _studio.SongMuted ? Look.LineStrong : Look.Original), SongHeight);
         AddStems(p);
-        var groups = HSAssist.Server.TrackGroups.Load(p);
+        var groups = AHS.Server.TrackGroups.Load(p);
         // Only shown so: a track leaves its group where it is deleted (DeleteTracks), and drawing changes nothing in the project.
         var known = new HashSet<string>(p.Instruments.Concat(_studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))), StringComparer.OrdinalIgnoreCase);
-        if (groups.Any(g => g.Members.Any(m => !known.Contains(m)))) groups = HSAssist.Server.TrackGroups.Without(groups, known);
+        if (groups.Any(g => g.Members.Any(m => !known.Contains(m)))) groups = AHS.Server.TrackGroups.Without(groups, known);
         // A deleted track's mute, solo and arm count no more (a solo left behind would silence every other track).
         var present = new HashSet<string>(known.Concat(groups.Select(g => g.Key)), StringComparer.OrdinalIgnoreCase);
         bool tracksChanged = _present?.SetEquals(present) != true;
@@ -244,7 +244,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         // A group's head comes before its first track; a folded group hides its tracks.
         bool Grouped(string lane)
         {
-            if (HSAssist.Server.TrackGroups.Of(groups, lane) is not { } g) return false;
+            if (AHS.Server.TrackGroups.Of(groups, lane) is not { } g) return false;
             if (shown.Add(g.Id)) AddRow(g.Key, GroupHead(g), g.Folded ? new GroupTrack(_studio, _view, Editing, g.Members) : new Border { Background = Look.SurfaceBrush }, 30);
             return g.Folded;
         }
@@ -424,7 +424,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     {
         var blocks = new List<Block>();
         var lanes = _studio.Project?.Instruments ?? [];
-        var groups = _studio.Project is { } p ? HSAssist.Server.TrackGroups.Load(p) : [];
+        var groups = _studio.Project is { } p ? AHS.Server.TrackGroups.Load(p) : [];
         double y = 0;
         int open = -1;                // the group block the rows are inside of
         foreach (var row in _rows.Where(r => !r.Pinned))
@@ -438,7 +438,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             }
             else if (k is not null && (lanes.Contains(k, StringComparer.OrdinalIgnoreCase) || Midi.MidiStore.TrackOf(k) is not null))
             {
-                string? own = HSAssist.Server.TrackGroups.Of(groups, k)?.Key;
+                string? own = AHS.Server.TrackGroups.Of(groups, k)?.Key;
                 blocks.Add(new Block(k, y, y + h, own));
                 if (own is not null && open >= 0 && blocks[open].Key == own) blocks[open] = blocks[open] with { Bottom = y + h };
                 else open = -1;
@@ -497,7 +497,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     private int DropIndex(double y, IReadOnlyCollection<string> subjects, out double lineY)
     {
         var all = Blocks();
-        var (inside, keys) = HSAssist.Server.TrackGroups.Moving(_studio.TrackOrder(), _studio.Project is { } p ? HSAssist.Server.TrackGroups.Load(p) : [], subjects);
+        var (inside, keys) = AHS.Server.TrackGroups.Moving(_studio.TrackOrder(), _studio.Project is { } p ? AHS.Server.TrackGroups.Load(p) : [], subjects);
         var others = all.Where(b => b.Group == inside?.Key && !keys.Contains(b.Key)).ToList();
         int index = others.Count(b => (b.Top + b.Bottom) / 2 < y);
         lineY = others.Count == 0 ? all.FirstOrDefault(b => keys.Contains(b.Key))?.Top ?? 0 : index < others.Count ? others[index].Top : others[^1].Bottom;
@@ -552,7 +552,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     {
         if (_studio.Project is not { } p) return;
         var order = _studio.TrackOrder();
-        var moved = HSAssist.Server.TrackGroups.Move(order, HSAssist.Server.TrackGroups.Load(p), subjects, index);
+        var moved = AHS.Server.TrackGroups.Move(order, AHS.Server.TrackGroups.Load(p), subjects, index);
         if (moved.SequenceEqual(order)) return;
         _studio.SetTrackOrder(moved);
         Rebuild();
@@ -607,8 +607,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void Group(IReadOnlyCollection<string> tracks)
     {
         if (_studio.Project is not { } p) return;
-        var chains = HSAssist.Server.Chains.Read(p);
-        if (HSAssist.Server.TrackGroups.Together(HSAssist.Server.TrackGroups.Load(p), _studio.TrackOrder(), tracks, k => chains.Of(k).Devices.Count > 0, out string? why) is not var (groups, order, group))
+        var chains = AHS.Server.Chains.Read(p);
+        if (AHS.Server.TrackGroups.Together(AHS.Server.TrackGroups.Load(p), _studio.TrackOrder(), tracks, k => chains.Of(k).Devices.Count > 0, out string? why) is not var (groups, order, group))
         {
             Say(why!);
             return;
@@ -624,7 +624,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     public void UngroupSelected()
     {
         if (_studio.Project is not { } p) return;
-        var groups = HSAssist.Server.TrackGroups.Load(p);
+        var groups = AHS.Server.TrackGroups.Load(p);
         var apart = groups.Where(g => Editing.SelectedTracks.Any(t => t == g.Key || g.Members.Contains(t, StringComparer.OrdinalIgnoreCase))).ToList();
         if (apart.Count == 0) { Say("Select a group first."); return; }
         _studio.SetTrackOrder(_studio.TrackOrder(), [.. groups.Except(apart)]);
@@ -651,7 +651,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var rows = _rows.Where(r => !r.Pinned).ToList();
         bool Fits(Row r) => r.Key is not null && !r.Key.StartsWith("group:", StringComparison.Ordinal);
         double Total(double h) => rows.Sum(r => Fits(r) ? Fitted(r.Key, h, r.Natural) : r.Natural);
-        double? height = HSAssist.Server.ViewChoices.TrackHeight(room, RowHeights.Min, RowHeights.Max, Total);
+        double? height = AHS.Server.ViewChoices.TrackHeight(room, RowHeights.Min, RowHeights.Max, Total);
         foreach (var r in rows) if (r.Key is not null) _heights.Set(r.Key, Fits(r) ? height ?? RowHeights.Min : r.Natural);
         _unfolded.Clear();
         Rebuild();
@@ -705,11 +705,11 @@ public sealed class TimelinePanel : Grid, IDisposable
     }
 
     /// <summary>A MIDI track's head: number (on/off), name (double-click renames), its instrument, clips and notes, remove.</summary>
-    private Control MidiHead(HSAssist.Server.MidiTrack track, int number)
+    private Control MidiHead(AHS.Server.MidiTrack track, int number)
     {
         var p = _studio.Project!;
         string lane = Midi.MidiStore.LaneOf(track.Id);
-        var instrument = HSAssist.Server.Chains.Read(p).Of(lane).Instrument;
+        var instrument = AHS.Server.Chains.Read(p).Of(lane).Instrument;
         int notes = (track.Clips ?? []).Sum(c => Midi.MidiStore.Played(c).Count());
         var name = HeadName(track.Name);
         name.DoubleTapped += (_, _) => _studio.Start(() => Rename(lane));
@@ -751,7 +751,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// The stems group (click to open): the drum stem and each kit stem as audio tracks, muted until
     /// unmuted (then heard with the song, at their own level).
     /// </summary>
-    private void AddStems(HSAssist.Server.ProjectSession p)
+    private void AddStems(AHS.Server.ProjectSession p)
     {
         var names = new[] { "drums" }.Concat(p.Kit.Names.Select(n => $"kit_{n}")).ToList();
         var toggle = new Button { Content = Icons.WithLabel(_stemsOpen ? "fold-open" : "fold-shut", $"Stems ({names.Count}){(_studio.Stems.Count > 0 ? $" · {_studio.Stems.Count} on" : "")}", 12), Background = Brushes.Transparent, BorderThickness = new Thickness(0), CornerRadius = new CornerRadius(0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
@@ -773,7 +773,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             var fader = new DragBox(DragBox.DbOf(_studio.LevelOf($"stem:{name}", 1)), DragBox.Floor, 6, 0, 0.4, DragBox.Db, DragBox.VolumeFill, "Volume") { IsEnabled = on };
             fader.Changed += db => { if (_studio.Stems.ContainsKey(name)) { _studio.Stems[name] = DragBox.LevelOf(db); _studio.ApplyMix(); } };
             fader.Committed += db => _studio.SetLevel($"stem:{name}", DragBox.LevelOf(db));
-            string label = HSAssist.Server.TrackNames.OfStem(name);
+            string label = AHS.Server.TrackNames.OfStem(name);
             var head = HeadFrame($"stem:{name}", Look.LineStrongBrush, null, Switches(unmute), new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }, Line(null, fader, PanBox($"stem:{name}")), null, selectable: false);
             head.Background = Look.SurfaceBrush;
             AddRow($"stem:{name}", head, new WaveTrack(_studio, _view, Editing, () => Editing.Overlay!.Row(name), on ? Look.Original : Look.LineStrong), 52);
@@ -903,9 +903,9 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>Scrolls to a track's head. A track in a folded group has no row to show, so the group is opened.</summary>
     private void BringUp(string lane)
     {
-        if (_studio.Project is { } p && HSAssist.Server.TrackGroups.Of(HSAssist.Server.TrackGroups.Load(p), lane) is { Folded: true } folded)
+        if (_studio.Project is { } p && AHS.Server.TrackGroups.Of(AHS.Server.TrackGroups.Load(p), lane) is { Folded: true } folded)
         {
-            HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g.Id == folded.Id ? g with { Folded = false } : g)]);
+            AHS.Server.TrackGroups.Save(p, [.. AHS.Server.TrackGroups.Load(p).Select(g => g.Id == folded.Id ? g with { Folded = false } : g)]);
             _studio.Changed();
         }
         Rebuild();
@@ -1021,9 +1021,9 @@ public sealed class TimelinePanel : Grid, IDisposable
     private DragBox PanBox(string lane)
     {
         var p = _studio.Project!;
-        var box = new DragBox(HSAssist.Server.AutomationEndpoints.PanOf(p, lane) * 50, -50, 50, 0, 0.5, DragBox.Pan, DragBox.PanFill,
+        var box = new DragBox(AHS.Server.AutomationEndpoints.PanOf(p, lane) * 50, -50, 50, 0, 0.5, DragBox.Pan, DragBox.PanFill,
                               "Pan (double-click: centre)");
-        box.Committed += v => { HSAssist.Server.AutomationEndpoints.SetPan(p, lane, Math.Round(v) / 50); _studio.Changed(); _studio.ApplyMix(); };
+        box.Committed += v => { AHS.Server.AutomationEndpoints.SetPan(p, lane, Math.Round(v) / 50); _studio.Changed(); _studio.ApplyMix(); };
         Automate(box, lane, AutomationParameter.Pan);
         return box;
     }
@@ -1086,19 +1086,19 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// A group's head (as Live's group track): fold, the group's mute and solo for all its tracks,
     /// its volume over theirs, ungroup. Right-click a track's head to group it.
     /// </summary>
-    private Control GroupHead(HSAssist.Server.TrackGroup group)
+    private Control GroupHead(AHS.Server.TrackGroup group)
     {
         var p = _studio.Project!;
-        void Save(Func<List<HSAssist.Server.TrackGroup>, List<HSAssist.Server.TrackGroup>> change)
+        void Save(Func<List<AHS.Server.TrackGroup>, List<AHS.Server.TrackGroup>> change)
         {
-            HSAssist.Server.TrackGroups.Save(p, change(HSAssist.Server.TrackGroups.Load(p)));
+            AHS.Server.TrackGroups.Save(p, change(AHS.Server.TrackGroups.Load(p)));
             _studio.Changed();
             OnEditingChanged();
             Rebuild();
         }
         string arrow = group.Folded ? "fold-shut" : "fold-open";
         var fold = Target(Icons.Get(arrow, 12), group.Folded ? "Unfold" : "Fold", () => Save(gs => gs.Select(g => g.Id == group.Id ? g with { Folded = !g.Folded } : g).ToList()));
-        int devices = HSAssist.Server.Chains.Read(p).Of(group.Key).Devices.Count;
+        int devices = AHS.Server.Chains.Read(p).Of(group.Key).Devices.Count;
         var name = HeadName($"{group.Name} ({group.Members.Count}){(devices > 0 ? $" · {devices} fx" : "")}");
         name.DoubleTapped += (_, _) => _studio.Start(() => Rename(group.Key));
         var mute = Chip("icon:hear", !Editing.Muted.Contains(group.Key), Look.OriginalBrush, "Group on/off (all its tracks)", () => { Editing.Toggle(Editing.Muted, group.Key); Rebuild(); });
@@ -1133,8 +1133,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     private IEnumerable<MenuItem> GroupItems(string lane)
     {
         var p = _studio.Project!;
-        var groups = HSAssist.Server.TrackGroups.Load(p);
-        var own = HSAssist.Server.TrackGroups.Of(groups, lane);
+        var groups = AHS.Server.TrackGroups.Load(p);
+        var own = AHS.Server.TrackGroups.Of(groups, lane);
         var group = Item("Group", () => Group(Dragged(lane)));
         // Its text as the menu opens: what is selected then.
         group.AttachedToVisualTree += (_, _) => group.Header = Dragged(lane).Count is > 1 and var n ? $"Group the {n} selected" : "Group";
@@ -1144,7 +1144,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             var into = groups.First(g => g.Id == groupId);
             var picked = Dragged(lane);
             var tracks = _studio.TrackOrder().Where(t => picked.Contains(t, StringComparer.OrdinalIgnoreCase) && !into.Members.Contains(t, StringComparer.OrdinalIgnoreCase)).ToList();
-            var next = tracks.Aggregate(groups, (gs, t) => HSAssist.Server.TrackGroups.Add(gs, t, groupId));
+            var next = tracks.Aggregate(groups, (gs, t) => AHS.Server.TrackGroups.Add(gs, t, groupId));
             // Its tracks sit together, the new ones after those it had.
             var order = _studio.TrackOrder().Where(t => !tracks.Contains(t)).ToList();
             order.InsertRange(order.FindLastIndex(t => into.Members.Contains(t, StringComparer.OrdinalIgnoreCase)) + 1, tracks);
@@ -1157,7 +1157,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (own is not null)
             yield return Item($"Out of {own.Name}", () =>
             {
-                var next = Dragged(lane).Where(t => own.Members.Contains(t, StringComparer.OrdinalIgnoreCase)).Aggregate(groups, HSAssist.Server.TrackGroups.Remove);
+                var next = Dragged(lane).Where(t => own.Members.Contains(t, StringComparer.OrdinalIgnoreCase)).Aggregate(groups, AHS.Server.TrackGroups.Remove);
                 _studio.SetTrackOrder(_studio.TrackOrder(), next);
                 OnEditingChanged();
                 Rebuild();
@@ -1302,8 +1302,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>The mark of a track, group or Main with plug-ins that are not heard, and which those are (null: all are).</summary>
     private Border? NotHeard(string key)
     {
-        if (_studio.Project is not { } p || HSAssist.Server.Chains.Read(p).Lanes.GetValueOrDefault(key) is not { } chain) return null;
-        string[] why = [.. chain.Devices.Append(chain.Instrument).OfType<HSAssist.Plugins.ChainDevice>().Select(d => _studio.NotHeard(key, d) is { } x ? $"{d.Name} {x.TrimEnd('.')}." : null).OfType<string>()];
+        if (_studio.Project is not { } p || AHS.Server.Chains.Read(p).Lanes.GetValueOrDefault(key) is not { } chain) return null;
+        string[] why = [.. chain.Devices.Append(chain.Instrument).OfType<AHS.Plugins.ChainDevice>().Select(d => _studio.NotHeard(key, d) is { } x ? $"{d.Name} {x.TrimEnd('.')}." : null).OfType<string>()];
         return why.Length == 0 ? null : new Border { Classes = { NotHeardClass }, Background = Brushes.Transparent, Margin = new Thickness(0, 0, 4, 0), Child = Icons.Get("warning", 12, Look.FlagBrush), [ToolTip.TipProperty] = string.Join("\n", why) };
     }
     internal const string NotHeardClass = "not-heard";
@@ -1346,7 +1346,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         Border? activator = null, solo = null;
         activator = Chip(number.ToString(), !muted, colour, "Track on/off", () => { Editing.Toggle(Editing.Muted, lane.Id); Rebuild(); });
         solo = Chip("S", soloed, Look.AccentBrush, "Solo", () => { Editing.Toggle(Editing.Soloed, lane.Id); Rebuild(); });
-        string called = HSAssist.Server.TrackNames.Of(lane);
+        string called = AHS.Server.TrackNames.Of(lane);
         var detail = Detail(sample is null ? "no sample" : Beside(called, Path.GetFileNameWithoutExtension(sample)));
         ToolTip.SetTip(detail, sample ?? "Drop a sample here");
         void PickColour(Control at) => Swatches.Picker(hex => Run(p2 => p2.SetLaneColour(lane.Id, hex))).ShowAt(at);
@@ -1364,7 +1364,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             {
                 Item("Rename…", () => _studio.Start(() => Rename(lane.Id))),
                 Item("Sample…", () => _studio.Start(() => PickSample(lane.Id))),
-                Item("Duplicate", () => Run(p2 => { string copy = p2.DuplicateInstrument(lane.Id); HSAssist.Server.LaneCopy.Copy(p2, lane.Id, copy); Editing.SelectedLane = copy; })),
+                Item("Duplicate", () => Run(p2 => { string copy = p2.DuplicateInstrument(lane.Id); AHS.Server.LaneCopy.Copy(p2, lane.Id, copy); Editing.SelectedLane = copy; })),
                 CopyItem(lane.Id), PasteItem(lane.Id),
                 DeleteItem(lane.Id),
             }.Concat(GroupItems(lane.Id)).ToArray(),
@@ -1385,7 +1385,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     }
 
     /// <summary>A lane edit (one undo step), then the lanes are built again.</summary>
-    private void Run(Action<HSAssist.Server.ProjectSession> change)
+    private void Run(Action<AHS.Server.ProjectSession> change)
     {
         if (_studio.Project is not { } p) return;
         try { change(p); _studio.Changed(); Rebuild(); }
@@ -1400,17 +1400,17 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (TopLevel.GetTopLevel(this) is not Window owner || _studio.Project is not { } p) return;
         if (p.Lanes.FirstOrDefault(l => l.Id.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } lane)
         {
-            string? name = await Prompt.Ask(owner, $"Name of the lane (empty: {HSAssist.Server.TrackNames.OfId(lane.Id)})", lane.Name ?? "");
+            string? name = await Prompt.Ask(owner, $"Name of the lane (empty: {AHS.Server.TrackNames.OfId(lane.Id)})", lane.Name ?? "");
             if (name is not null) Run(p2 => p2.SetInstrument(lane.Id, string.IsNullOrWhiteSpace(name) ? null : name, lane.Note));
         }
         else if (Midi.MidiStore.TrackOf(key) is { } id && _studio.Midi.Track(id) is { } track)
         {
             if (await Prompt.Ask(owner, "Name of the MIDI track", track.Name) is { Length: > 0 } name) { _studio.Midi.Rename(id, name); Rebuild(); }
         }
-        else if (HSAssist.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == key) is { } group)
+        else if (AHS.Server.TrackGroups.Load(p).FirstOrDefault(g => g.Key == key) is { } group)
         {
             if (await Prompt.Ask(owner, "Name of the group", group.Name) is not { Length: > 0 } name) return;
-            HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g.Key == key ? g with { Name = name } : g)]);
+            AHS.Server.TrackGroups.Save(p, [.. AHS.Server.TrackGroups.Load(p).Select(g => g.Key == key ? g with { Name = name } : g)]);
             _studio.Changed();
             Rebuild();
         }
@@ -1433,7 +1433,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     public void DeleteTracks(IReadOnlyCollection<string> keys)
     {
         if (_studio.Project is not { } p) return;
-        var groups = HSAssist.Server.TrackGroups.Load(p).Where(g => keys.Contains(g.Key)).ToList();
+        var groups = AHS.Server.TrackGroups.Load(p).Where(g => keys.Contains(g.Key)).ToList();
         var lanes = p.Instruments.Where(l => keys.Contains(l, StringComparer.OrdinalIgnoreCase)).ToList();
         var midi = _studio.Midi.Tracks.Where(t => keys.Contains(Midi.MidiStore.LaneOf(t.Id), StringComparer.OrdinalIgnoreCase)).ToList();
         if (groups.Count + lanes.Count + midi.Count == 0) return;
@@ -1441,12 +1441,12 @@ public sealed class TimelinePanel : Grid, IDisposable
         _headPressed = false;
         // The deleted tracks leave their groups in the same step; a group with none left goes, with its devices.
         var deleted = lanes.Concat(midi.Select(t => t.Lane)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var old = HSAssist.Server.TrackGroups.Load(p);
-        var left = HSAssist.Server.TrackGroups.Without(old.Where(g => groups.All(x => x.Id != g.Id)), _studio.TrackOrder().Where(t => !deleted.Contains(t)).ToHashSet(StringComparer.OrdinalIgnoreCase));
+        var old = AHS.Server.TrackGroups.Load(p);
+        var left = AHS.Server.TrackGroups.Without(old.Where(g => groups.All(x => x.Id != g.Id)), _studio.TrackOrder().Where(t => !deleted.Contains(t)).ToHashSet(StringComparer.OrdinalIgnoreCase));
         _studio.KeepSettingsOf([.. deleted, .. old.Select(g => g.Key).Except(left.Select(g => g.Key))]);
         _studio.History.Join(() =>
         {
-            if (left.Sum(g => g.Members.Count) != old.Sum(g => g.Members.Count)) HSAssist.Server.TrackGroups.Save(p, left);
+            if (left.Sum(g => g.Members.Count) != old.Sum(g => g.Members.Count)) AHS.Server.TrackGroups.Save(p, left);
             foreach (string lane in lanes) p.RemoveInstrument(lane);
             foreach (var track in midi) _studio.Midi.Remove(track.Id);
         });
@@ -1752,7 +1752,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     }
 
     /// <summary>The bar (from 1) a time falls in.</summary>
-    private static int BarAt(HSAssist.Server.ProjectSession p, double time)
+    private static int BarAt(AHS.Server.ProjectSession p, double time)
     {
         var beats = p.Grid.BeatTimes;
         int perBar = Math.Max(1, p.Grid.BeatsPerBar), bar = 1;
@@ -1856,12 +1856,12 @@ public sealed class TimelinePanel : Grid, IDisposable
     private void FoldSelected()
     {
         if (Selected(k => k != MainTrack.Id, "Main does not fold.") is not { Count: > 0 } tracks || _studio.Project is not { } p) return;
-        var groups = HSAssist.Server.TrackGroups.Load(p);
+        var groups = AHS.Server.TrackGroups.Load(p);
         bool IsFolded(string k) => IsGroup(k) ? groups.FirstOrDefault(g => g.Key == k)?.Folded == true : Folded(k);
         bool fold = !IsFolded(tracks[0]);
         if (tracks.Any(k => IsGroup(k) && IsFolded(k) != fold))
         {
-            HSAssist.Server.TrackGroups.Save(p, [.. groups.Select(g => tracks.Contains(g.Key) ? g with { Folded = fold } : g)]);
+            AHS.Server.TrackGroups.Save(p, [.. groups.Select(g => tracks.Contains(g.Key) ? g with { Folded = fold } : g)]);
             _studio.Changed();
             OnEditingChanged();
         }

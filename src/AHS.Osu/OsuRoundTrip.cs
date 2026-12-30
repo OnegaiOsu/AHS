@@ -1,6 +1,6 @@
 using Mapping_Tools.Core.BeatmapHelper.Serialization;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>A line that only one side of a round trip has, with the section it sits in.</summary>
 public sealed record RoundTripLine(string Section, string Text);
@@ -23,7 +23,7 @@ public sealed record RoundTripResult(
 
 /// <summary>
 /// Read-only check that Mapping Tools' beatmap codec writes a map back as it read it, before
-/// HSAssist is allowed to write into any mapset. Lines are compared per section as multisets, so
+/// AHS is allowed to write into any mapset. Lines are compared per section as multisets, so
 /// a changed line shows as one removed and one added and blank lines and order are ignored.
 /// </summary>
 public static class OsuRoundTrip

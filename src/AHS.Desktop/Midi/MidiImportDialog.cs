@@ -4,9 +4,9 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
-using HSAssist.Server;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Midi;
+namespace AHS.Desktop.Midi;
 
 /// <summary>How a .mid comes in: which of its tracks, which of them hold drums, and how it lines up with the song.</summary>
 public static class MidiImportDialog

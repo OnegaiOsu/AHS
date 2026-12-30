@@ -1,18 +1,18 @@
 using System.Diagnostics;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Platform;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Platform;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>
-/// Opt-in (HSASSIST_REAL_SONG = an audio file, HSASSIST_REPO = the repository with the real models): imports a
+/// Opt-in (AHS_REAL_SONG = an audio file, AHS_REPO = the repository with the real models): imports a
 /// 20 s clip of the song through the real models on the CPU, once with every model and once with only the
-/// installed pair (HTDemucs and Beat This!), and writes the stage timings to HSASSIST_REPORT.
+/// installed pair (HTDemucs and Beat This!), and writes the stage timings to AHS_REPORT.
 /// </summary>
 public sealed class RealSeparationTests : IDisposable
 {
-    private readonly string _work = Path.Combine(Path.GetTempPath(), "hsassist-real-" + Guid.NewGuid().ToString("N"));
+    private readonly string _work = Path.Combine(Path.GetTempPath(), "ahs-real-" + Guid.NewGuid().ToString("N"));
 
     public RealSeparationTests() => Directory.CreateDirectory(_work);
 
@@ -35,9 +35,9 @@ public sealed class RealSeparationTests : IDisposable
     [Fact]
     public void A_real_short_song_separates_on_the_cpu_with_all_models_and_with_the_installed_pair_only()
     {
-        if (Opt("HSASSIST_REAL_SONG") is not { } song || Opt("HSASSIST_REPO") is not { } repo) return;
-        Assert.NotNull(Opt("HSASSIST_CPU"));
-        Environment.SetEnvironmentVariable("HSASSIST_SETTINGS_DIR", Path.Combine(_work, "settings"));      // the user's own settings (separation may be off there) are not read
+        if (Opt("AHS_REAL_SONG") is not { } song || Opt("AHS_REPO") is not { } repo) return;
+        Assert.NotNull(Opt("AHS_CPU"));
+        Environment.SetEnvironmentVariable("AHS_SETTINGS_DIR", Path.Combine(_work, "settings"));      // the user's own settings (separation may be off there) are not read
         var full = AudioFile.Read(song);
         int rate = full.SampleRate, start = Math.Min(30 * rate, Math.Max(0, full.Length - 20 * rate)), length = Math.Min(20 * rate, full.Length - start);
         var clip = new AudioBuffer(rate, full.Channels.Select(c => c[start..(start + length)]).ToArray());
@@ -66,7 +66,7 @@ public sealed class RealSeparationTests : IDisposable
         Assert.True(pair.Drums.Length > rate);
         Assert.NotNull(pair.StemFile("drums"));      // the drum stem is cached for the overlay behind every lane
 
-        if (Opt("HSASSIST_REPORT") is { } path) File.WriteAllLines(path, report);
+        if (Opt("AHS_REPORT") is { } path) File.WriteAllLines(path, report);
         foreach (string line in report) Console.WriteLine(line);
     }
 }

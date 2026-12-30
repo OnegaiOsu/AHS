@@ -6,12 +6,12 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using HSAssist.Core.Automation;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Desktop.Timeline;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// A plug-in's parameters unfolded inside its device card, as in Live: those changed from their default and the automated ones,

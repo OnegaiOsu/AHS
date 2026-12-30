@@ -1,9 +1,9 @@
 using System.Diagnostics;
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.Vst3;
 using NAudio.Wave;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// Offline rendering of a sample through a chain of effects. Each device is a fresh instance (a
@@ -75,7 +75,7 @@ internal static class ChainRenderer
         var warm = Stopwatch.StartNew();
         // Plug-ins glide to a new parameter value (Serum over a few hundred milliseconds): with automated
         // values the note waits until that glide is over, or it would sound part way.
-        int settleBlocks = HSAssist.Plugins.RenderSettle.Blocks(d.Parameters?.Count > 0, args.SampleRate, block);
+        int settleBlocks = AHS.Plugins.RenderSettle.Blocks(d.Parameters?.Count > 0, args.SampleRate, block);
         for (int i = 0; i < Math.Max(args.WarmupBlocks, settleBlocks) || warm.ElapsedMilliseconds < args.WarmupMs; i++)
         {
             EndIf(stopped);
@@ -169,7 +169,7 @@ internal static class ChainRenderer
         // processing (smoothing), so a hit at frame 0 of a fresh instance would come out quieter than
         // the same hit in a running one. The pre-roll is discarded.
         // Silence first: 0.2 s, or long enough for automated values to finish gliding (as for notes).
-        int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), HSAssist.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
+        int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), AHS.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
         // The song's tempo for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
         plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, 4, playing: false));
         for (int warm = 0; warm < warmBlocks; warm++)

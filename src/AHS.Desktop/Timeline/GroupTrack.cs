@@ -1,7 +1,7 @@
-using HSAssist.Server;
+using AHS.Server;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>A folded group's row: what its tracks hold, small, one line for each track in its own colour.</summary>
 public sealed class GroupTrack(Studio studio, TimelineView view, Editing editing, IReadOnlyList<string> members) : SkiaControl

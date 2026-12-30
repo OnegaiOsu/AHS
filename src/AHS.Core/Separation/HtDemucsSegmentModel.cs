@@ -1,6 +1,6 @@
-using HSAssist.Core.Inference;
+using AHS.Core.Inference;
 
-namespace HSAssist.Core.Separation;
+namespace AHS.Core.Separation;
 
 /// <summary>
 /// An HTDemucs export that contains its own STFT, so it maps waveform to waveforms directly

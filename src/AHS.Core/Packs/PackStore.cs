@@ -1,6 +1,6 @@
 using System.Security.Cryptography;
 
-namespace HSAssist.Core.Packs;
+namespace AHS.Core.Packs;
 
 public enum PackState { Installed, Missing, Partial, Unavailable }
 

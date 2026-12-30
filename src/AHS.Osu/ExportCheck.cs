@@ -1,7 +1,7 @@
 using Mapping_Tools.Core.BeatmapHelper.Serialization;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>What an exported hitsound difficulty asks osu! to play, read back from disk.</summary>
 /// <param name="Objects">Hit objects in the difficulty.</param>

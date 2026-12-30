@@ -2,9 +2,9 @@ using System.Collections.Concurrent;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Resources;
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// The hitnormals of the skin the player uses in osu!, which ring under every hit whose mapset has none. They are read where osu! is

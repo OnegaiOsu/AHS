@@ -1,11 +1,11 @@
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
 /// <summary>Which paths out of a project's files the disk is asked about.</summary>
 public sealed class PathRuleTests
 {
-    private const string Project = @"C:\Users\me\Documents\HSAssist\Projects\Song";
+    private const string Project = @"C:\Users\me\Documents\AHS\Projects\Song";
     private static bool Allows(string? path, string project = Project, params string[] user) => PathRule.Allows(path, project, () => user);
 
     [Theory]

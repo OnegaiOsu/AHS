@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Core.IO;
+using AHS.Core.Audio;
+using AHS.Core.IO;
 using Mapping_Tools.Core.BeatmapHelper;
 using Mapping_Tools.Core.BeatmapHelper.BeatDivisors;
 using Mapping_Tools.Core.HitsoundStuff;
@@ -9,7 +9,7 @@ using Mapping_Tools.Core.Tools.HitsoundCopier;
 using Mapping_Tools.Core.Tools.HitsoundCopier.Models;
 using MtSampleSet = Mapping_Tools.Core.BeatmapHelper.Enums.SampleSet;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>How the Copier treats a difficulty's own hitsounds.</summary>
 public enum CopyMode
@@ -173,7 +173,7 @@ public sealed record BackupManifest(
     bool? Schema = null);
 
 /// <summary>
-/// Applies HSAssist's hitsounds to a mapset in two steps. <see cref="Plan"/> runs everything on
+/// Applies AHS's hitsounds to a mapset in two steps. <see cref="Plan"/> runs everything on
 /// copies in the project's staging folder: the packed export, the Copier on each ticked
 /// difficulty, the preview difficulty, and the checks. <see cref="Write"/> then backs up every
 /// file it is about to replace or remove and copies the staged files in. <see cref="Restore"/>

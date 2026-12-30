@@ -1,8 +1,8 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>
 /// Plug-ins and their windows in the host, from being opened to being taken away: the plug-in's part of a window goes before the window,

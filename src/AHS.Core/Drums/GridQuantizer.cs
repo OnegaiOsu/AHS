@@ -1,6 +1,6 @@
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 
-namespace HSAssist.Core.Drums;
+namespace AHS.Core.Drums;
 
 public enum QuantizeMode
 {

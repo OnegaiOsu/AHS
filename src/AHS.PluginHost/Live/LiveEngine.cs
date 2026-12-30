@@ -1,11 +1,11 @@
 using System.Diagnostics;
 using System.Runtime;
-using HSAssist.Plugins;
+using AHS.Plugins;
 using NAudio.CoreAudioApi;
 using NAudio.Vst3;
 using NAudio.Wave;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>
 /// Live playback in the plug-in host: owns the audio output (WASAPI or ASIO) and one live instance
@@ -436,7 +436,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     }
 
     /// <summary>An ASIO driver's rates and buffer sizes (the one playing now is asked directly; another is opened briefly).</summary>
-    public global::HSAssist.Plugins.AsioInfo AsioInfo(string driver)
+    public global::AHS.Plugins.AsioInfo AsioInfo(string driver)
     {
         // The open device answers with what it knew when it was opened. While nothing plays it is let go and the driver asked afresh
         // (its panel may have changed since); the next Play opens it again.
@@ -449,7 +449,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         {
             var c = asio.Capabilities;
             int[] rates = [.. new[] { 44100, 48000, 88200, 96000, 176400, 192000 }.Where(asio.IsSampleRateSupported)];
-            return new global::HSAssist.Plugins.AsioInfo(driver, rates, (int)asio.CurrentSampleRate, c.BufferMinSize, c.BufferMaxSize, c.BufferPreferredSize, c.BufferGranularity);
+            return new global::AHS.Plugins.AsioInfo(driver, rates, (int)asio.CurrentSampleRate, c.BufferMinSize, c.BufferMaxSize, c.BufferPreferredSize, c.BufferGranularity);
         }
         finally { if (borrowed) asio.Dispose(); }
     }

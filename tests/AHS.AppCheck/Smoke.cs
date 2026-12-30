@@ -3,9 +3,9 @@ using Avalonia;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HSAssist.Desktop.Timeline;
+using AHS.Desktop.Timeline;
 
-namespace HSAssist.Desktop.AppCheck;
+namespace AHS.Desktop.AppCheck;
 
 /// <summary>An unattended check of a build: open a project, get live playback ready, report, close.</summary>
 internal static class Smoke
@@ -174,9 +174,9 @@ internal static class Smoke
         line("detail check:");
         var found = studio.State.Library.Search("kick", studio.State.ExtraSampleFolders()).Count();
         line($"  browser: {found} samples for \"kick\", {studio.Plugins.Catalog().Count} plug-ins scanned");
-        int before = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count;
-        HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane, HSAssist.Osu.Effects.NativeDevices.LimiterPath, "", null).GetAwaiter().GetResult();
-        int after = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count;
+        int before = AHS.Server.Chains.Load(p).Of(lane).Devices.Count;
+        AHS.Server.Chains.AddDevice(p, studio.Plugins, lane, AHS.Osu.Effects.NativeDevices.LimiterPath, "", null).GetAwaiter().GetResult();
+        int after = AHS.Server.Chains.Load(p).Of(lane).Devices.Count;
         line($"  {(after == before + 1 ? "ok  " : "FAIL")} built-in Limiter added to {lane}: {before} -> {after} devices");
         view.Timeline.Editing.SelectedLane = lane;
         view.Timeline.Editing.AutomationShown.Add(lane);
@@ -187,9 +187,9 @@ internal static class Smoke
             var size = new PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height);
             using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
             line($"  picture: {picture}");
-            var added = HSAssist.Server.Chains.Load(p).Of(lane).Devices.Last();
-            HSAssist.Server.Chains.RemoveDevice(p, lane, added.Id);
-            line($"  {(HSAssist.Server.Chains.Load(p).Of(lane).Devices.Count == before ? "ok  " : "FAIL")} removed again");
+            var added = AHS.Server.Chains.Load(p).Of(lane).Devices.Last();
+            AHS.Server.Chains.RemoveDevice(p, lane, added.Id);
+            line($"  {(AHS.Server.Chains.Load(p).Of(lane).Devices.Count == before ? "ok  " : "FAIL")} removed again");
             done();
         }, TimeSpan.FromSeconds(1.5));
     }
@@ -205,20 +205,20 @@ internal static class Smoke
         int tracksBefore = midi.Tracks.Count;
         var track = midi.Add();
         double barStart = p.Grid.TimeAt(4 * p.Grid.BeatsPerBar), bar = p.Grid.TimeAt(5 * p.Grid.BeatsPerBar) - barStart;
-        var clip = new HSAssist.Server.MidiClip("c1", barStart, bar, [new(0, 0.1, 60, 0.8), new(bar / 2, 0.1, 64, 0.8)]);
+        var clip = new AHS.Server.MidiClip("c1", barStart, bar, [new(0, 0.1, 60, 0.8), new(bar / 2, 0.1, 64, 0.8)]);
         double beatLen = bar / p.Grid.BeatsPerBar;
         midi.Checkpoint();
         midi.SetClips(track.Id, [clip]);
         midi.Selected = (track.Id, "c1");
-        Check($"a one-bar clip with 2 notes on {track.Name}", HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 2);
+        Check($"a one-bar clip with 2 notes on {track.Name}", AHS.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 2);
         midi.Checkpoint();
         midi.SetClip(track.Id, clip with { Length = bar * 4, Loop = bar });
-        Check($"looped over 4 bars: {HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count} notes play", HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
+        Check($"looped over 4 bars: {AHS.Server.MidiTracks.Played(midi.Track(track.Id)!).Count} notes play", AHS.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
         var t = midi.Track(track.Id)!;
         midi.Checkpoint();
         midi.SetClips(track.Id, Midi.MidiStore.Split(t, t.Clips![0], barStart + bar * 1.5));
-        Check($"split in the middle: {midi.Track(track.Id)!.Clips!.Count} clips, still {HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count} notes",
-              midi.Track(track.Id)!.Clips!.Count == 2 && HSAssist.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
+        Check($"split in the middle: {midi.Track(track.Id)!.Clips!.Count} clips, still {AHS.Server.MidiTracks.Played(midi.Track(track.Id)!).Count} notes",
+              midi.Track(track.Id)!.Clips!.Count == 2 && AHS.Server.MidiTracks.Played(midi.Track(track.Id)!).Count == 8);
         studio.Undo();
         Check("undo the split: one clip", midi.Track(track.Id)!.Clips!.Count == 1);
         // The chord maker: chord tables, a Major placed by a click, a selected note made a m7 (1st inversion); each one undo.
@@ -253,7 +253,7 @@ internal static class Smoke
                 Midi.PianoRoll.Chord = chordWas; Midi.PianoRoll.Inversion = invWas;
                 // Velocities go together by as much; the clip's length and loop follow a drag; each is one undo.
                 Midi.PianoRollView Shown() => (Midi.PianoRollView)view.Detail.Body!;
-                HSAssist.Server.MidiClip C1() => midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1");
+                AHS.Server.MidiClip C1() => midi.Track(track.Id)!.Clips!.First(c => c.Id == "c1");
                 double[] Vel() => [.. C1().Notes.Select(n => Math.Round(n.Velocity, 3))];
                 var softness = Vel();
                 roll.SelectNotes([0, 1]);
@@ -300,10 +300,10 @@ internal static class Smoke
             }
             events[1].Add(new NAudio.Midi.MetaEvent(NAudio.Midi.MetaEventType.EndTrack, 0, 3000));
             events.PrepareForExport();
-            string file = Path.Combine(Path.GetTempPath(), "hsassist-import-check.mid");
+            string file = Path.Combine(Path.GetTempPath(), "ahs-import-check.mid");
             NAudio.Midi.MidiFile.Export(file, events);
             int tracksNow = midi.Tracks.Count, hitsNow = p.Hits.Count;
-            var (r, _) = midi.Import(track.Id, file, barStart + 0.1, new HSAssist.Server.MidiImportOptions());
+            var (r, _) = midi.Import(track.Id, file, barStart + 0.1, new AHS.Server.MidiImportOptions());
             int kickHits = p.Hits.Count(h => h.Instrument == "kick" && Math.Abs(h.OutputTime - barStart) < 0.01);
             Check($"multi-channel .mid: {r.Tracks} tracks ({midi.Tracks.Count - tracksNow} new), {r.Notes} notes, {r.Hits} drum hits (a kick on bar {barStart:0.00} s: {kickHits}), no lane for {string.Join(", ", r.UnmatchedDrums)}",
                   r.Tracks == 2 && midi.Tracks.Count == tracksNow + 1 && r.Notes == 3 && r.Hits >= 2 && kickHits == 1);      // a hit within 35 ms of one already there replaces it
@@ -320,14 +320,14 @@ internal static class Smoke
             Check($"undone: {midi.Tracks.Count} tracks, {p.Hits.Count} hits", midi.Tracks.Count == tracksNow && p.Hits.Count == hitsNow);
             File.Delete(file);
         }
-        var saved = HSAssist.Server.MidiTracks.Load(p).Tracks.FirstOrDefault(x => x.Id == track.Id);
+        var saved = AHS.Server.MidiTracks.Load(p).Tracks.FirstOrDefault(x => x.Id == track.Id);
         Check($"midi.json has the track with {saved?.Clips?.Count ?? 0} clip(s)", saved?.Clips?.Count == 1);
         view.Timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(track.Id);
         view.Timeline.Rebuild();
         view.Detail.Show(device: false);
         view.Timeline.View.Set(barStart - beatLen / 2, 900);      // zoomed in on the clip's first bar: grid against notes
         // A second clip of different notes: clicking it (selecting it) opens it in the piano roll.
-        var other = new HSAssist.Server.MidiClip("c9", barStart + bar * 5, bar, [new(beatLen, 0.1, 67, 0.8)]);
+        var other = new AHS.Server.MidiClip("c9", barStart + bar * 5, bar, [new(beatLen, 0.1, 67, 0.8)]);
         midi.SetClips(track.Id, [.. midi.Track(track.Id)!.Clips!, other]);
         midi.Selected = (track.Id, "c9");
         bool opened = view.Detail.Body is Midi.PianoRollView prv && prv.ClipId == "c9";
@@ -380,8 +380,8 @@ internal static class Smoke
     private static void TimingCheck(MainWindow window, Studio studio, Action<string> line, string picture, Action done)
     {
         var p = studio.Project!;
-        var timing = p.Timing ?? HSAssist.Core.Beats.TimingMap.FromBeatGrid(p.DetectedGrid);
-        var scores = HSAssist.Server.TimingEndpoints.ScoresOf(p, timing);
+        var timing = p.Timing ?? AHS.Core.Beats.TimingMap.FromBeatGrid(p.DetectedGrid);
+        var scores = AHS.Server.TimingEndpoints.ScoresOf(p, timing);
         line($"timing check: {timing.RedLines.Count} red line(s), source {timing.Source}, offset {timing.AudioOffsetMs} ms; median beat error {scores.MedianErrorMs:0.#} ms, "
              + $"{scores.Within10Ms * 100:0} % within 10 ms{(scores.OnObjects is { } o ? $", {o * 100:0} % of hits on objects" : "")}");
         window.ProjectView!.Detail.ShowTiming();
@@ -407,54 +407,54 @@ internal static class Smoke
         {
             try
             {
-                string? mapset = HSAssist.Server.OsuEndpoints.SuggestedMapsetOf(p);
+                string? mapset = AHS.Server.OsuEndpoints.SuggestedMapsetOf(p);
                 if (mapset is not null)
                 {
-                    var first = HSAssist.Osu.OsuFiles.ListDifficulties(mapset).First(d => d.Error is null);
-                    HSAssist.Server.OsuEndpoints.SetSettings(p, HSAssist.Server.OsuEndpoints.SettingsOf(p) with { MapsetFolder = mapset, Difficulties = [first.FileName] });
+                    var first = AHS.Osu.OsuFiles.ListDifficulties(mapset).First(d => d.Error is null);
+                    AHS.Server.OsuEndpoints.SetSettings(p, AHS.Server.OsuEndpoints.SettingsOf(p) with { MapsetFolder = mapset, Difficulties = [first.FileName] });
                     var clock = Stopwatch.StartNew();
-                    var (plan, layers) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                    var (plan, layers) = AHS.Server.OsuEndpoints.DryRun(p, studio.Plugins);
                     {
                         // The green lines the hitsounds ride on, and how hot the files are.
                         var greens = File.ReadLines(plan.Export.BeatmapPath).SkipWhile(l => l != "[TimingPoints]").Skip(1).TakeWhile(l => l.Length > 0)
                             .Select(l => l.Split(',')).Select(f => int.Parse(f[5])).OrderBy(v => v).ToList();
                         string folder = Path.GetDirectoryName(plan.Export.BeatmapPath)!;
-                        var peaks = plan.Export.SampleFiles.Select(f => { try { var a = HSAssist.Core.Audio.AudioFile.Read(Path.Combine(folder, f)); return 20 * Math.Log10(a.Channels.Max(c => c.Max(Math.Abs)) + 1e-9); } catch (Exception) { return double.NaN; } })
+                        var peaks = plan.Export.SampleFiles.Select(f => { try { var a = AHS.Core.Audio.AudioFile.Read(Path.Combine(folder, f)); return 20 * Math.Log10(a.Channels.Max(c => c.Max(Math.Abs)) + 1e-9); } catch (Exception) { return double.NaN; } })
                             .Where(x => !double.IsNaN(x)).OrderBy(x => x).ToList();
                         if (greens.Count > 0 && peaks.Count > 0)
                             line($"    green lines: {greens.Count}, volume min {greens[0]} %, median {greens[greens.Count / 2]} %, max {greens[^1]} %; hitsound file peaks min {peaks[0]:0.0}, median {peaks[peaks.Count / 2]:0.0}, max {peaks[^1]:0.0} dBFS");
                     }
-                    Check($"osu! dry run in {clock.Elapsed.TotalSeconds:0.0} s: {layers.Count} layers, {plan.Export.Moments} moments, {plan.Export.CustomIndices} custom indices, {plan.Export.SampleFiles.Count} hitsound files, {plan.Files.Count} files would change, {plan.Warnings.Count} warnings; {HSAssist.Osu.ExportSummary.Of(plan).LimitedText ?? "none is limited"}",
+                    Check($"osu! dry run in {clock.Elapsed.TotalSeconds:0.0} s: {layers.Count} layers, {plan.Export.Moments} moments, {plan.Export.CustomIndices} custom indices, {plan.Export.SampleFiles.Count} hitsound files, {plan.Files.Count} files would change, {plan.Warnings.Count} warnings; {AHS.Osu.ExportSummary.Of(plan).LimitedText ?? "none is limited"}",
                           layers.Count > 0 && plan.Export.Moments > 0);
                     // The section hitnormal and slider-end muting against the project's own export settings.
-                    if (Environment.GetEnvironmentVariable("HSASSIST_HNEXP") is { Length: > 0 } ownSettings && File.Exists(ownSettings))
+                    if (Environment.GetEnvironmentVariable("AHS_HNEXP") is { Length: > 0 } ownSettings && File.Exists(ownSettings))
                     {
-                        var own = System.Text.Json.JsonSerializer.Deserialize<HSAssist.Server.OsuEndpoints.OsuSettings>(File.ReadAllText(ownSettings), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } })!;
-                        foreach (var (label, variant) in new (string, HSAssist.Server.OsuEndpoints.OsuSettings)[]
+                        var own = System.Text.Json.JsonSerializer.Deserialize<AHS.Server.OsuEndpoints.OsuSettings>(File.ReadAllText(ownSettings), new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web) { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } })!;
+                        foreach (var (label, variant) in new (string, AHS.Server.OsuEndpoints.OsuSettings)[]
                         {
                             ("Hitsound Studio's rule (no hitnormal fits any index)", own with { StrictHitnormals = false }),
                             ("strict (no hitnormal keeps an index without a hitnormal file)", own with { StrictHitnormals = true }),
                         })
                         {
-                            HSAssist.Server.OsuEndpoints.SetSettings(p, variant);
-                            var (pl, ls) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                            AHS.Server.OsuEndpoints.SetSettings(p, variant);
+                            var (pl, ls) = AHS.Server.OsuEndpoints.DryRun(p, studio.Plugins);
                             // Moments where two lanes want different sample sets for the additions (osu! has one per object).
                             var moments = ls.SelectMany(l => l.TimesMs.Select(t => (T: Math.Round(t), l.SampleSet, l.Hitsound))).GroupBy(x => x.T).ToList();
-                            int additionClash = moments.Count(g => g.Where(x => x.Hitsound != HSAssist.Osu.OsuHitsound.Normal).Select(x => x.SampleSet).Distinct().Count() > 1);
-                            int normalClash = moments.Count(g => g.Where(x => x.Hitsound == HSAssist.Osu.OsuHitsound.Normal).Select(x => x.SampleSet).Distinct().Count() > 1);
+                            int additionClash = moments.Count(g => g.Where(x => x.Hitsound != AHS.Osu.OsuHitsound.Normal).Select(x => x.SampleSet).Distinct().Count() > 1);
+                            int normalClash = moments.Count(g => g.Where(x => x.Hitsound == AHS.Osu.OsuHitsound.Normal).Select(x => x.SampleSet).Distinct().Count() > 1);
                             line($"    {label}: {pl.Export.Moments} moments, {pl.Export.CustomIndices} indices, {pl.Export.SampleFiles.Count} files, {pl.Export.IndexChanges} index changes; additions with two sets {additionClash}, hitnormals with two sets {normalClash}; under osu!'s quietest line {pl.Export.Quiet}; moments with no hitnormal hit that play a hitnormal file {pl.Export.BorrowedHitnormals}");
                             foreach (var d in pl.Difficulties)
                                 line($"      {d.Version}: matched {d.Matched}/{d.SourceHits}, objects changed {d.ObjectsChanged}, own hitsounds changed {d.ObjectsWithOwnHitsoundsChanged}, cleared {d.ObjectsCleared}");
                         }
-                        HSAssist.Server.OsuEndpoints.SetSettings(p, own);
+                        AHS.Server.OsuEndpoints.SetSettings(p, own);
                     }
                     // Sample formats: the set's hitsound files and their 5 ms problems per format.
                     // The preview difficulty: a normal difficulty with the export's own hitsounds and green lines, no hsa- files.
                     {
-                        var keptSettings = HSAssist.Server.OsuEndpoints.SettingsOf(p);
-                        HSAssist.Server.OsuEndpoints.SetSettings(p, keptSettings with { PreviewDifficulty = true });
-                        var (pv, _) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
-                        HSAssist.Server.OsuEndpoints.SetSettings(p, keptSettings);
+                        var keptSettings = AHS.Server.OsuEndpoints.SettingsOf(p);
+                        AHS.Server.OsuEndpoints.SetSettings(p, keptSettings with { PreviewDifficulty = true });
+                        var (pv, _) = AHS.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                        AHS.Server.OsuEndpoints.SetSettings(p, keptSettings);
                         var previewFile = pv.Files.FirstOrDefault(f => f.Kind == "preview" && f.Action != "remove");
                         string previewText = previewFile?.Source is { } src ? File.ReadAllText(src) : "";
                         int greens = previewText.Split('\n').SkipWhile(l => l.Trim() != "[TimingPoints]").Skip(1).TakeWhile(l => l.Trim().Length > 0).Count(l => l.Split(',').ElementAtOrDefault(6) == "0");
@@ -465,54 +465,54 @@ internal static class Smoke
                     }
                     // Mapset search: words in any order, punctuation ignored, the folder's id too.
                     {
-                        string mapsetName = Path.GetFileName(HSAssist.Server.OsuEndpoints.SettingsOf(p).MapsetFolder ?? "");
+                        string mapsetName = Path.GetFileName(AHS.Server.OsuEndpoints.SettingsOf(p).MapsetFolder ?? "");
                         var words = new string(mapsetName.Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries);
                         string reversed = string.Join(' ', words.Reverse().Take(2)), lower = string.Join(' ', words.Take(2)).ToLowerInvariant();
                         var c4 = Stopwatch.StartNew();
-                        bool byReversed = HSAssist.Server.OsuEndpoints.Mapsets(p, reversed).Any(f => Path.GetFileName(f) == mapsetName);
-                        bool byLower = HSAssist.Server.OsuEndpoints.Mapsets(p, lower).Any(f => Path.GetFileName(f) == mapsetName);
+                        bool byReversed = AHS.Server.OsuEndpoints.Mapsets(p, reversed).Any(f => Path.GetFileName(f) == mapsetName);
+                        bool byLower = AHS.Server.OsuEndpoints.Mapsets(p, lower).Any(f => Path.GetFileName(f) == mapsetName);
                         Check($"mapset search finds \"{mapsetName}\" by \"{reversed}\" ({byReversed}) and \"{lower}\" ({byLower}) ({c4.Elapsed.TotalMilliseconds:0} ms)", mapsetName.Length == 0 || (byReversed && byLower));
                     }
-                    if (Environment.GetEnvironmentVariable("HSASSIST_FORMATS") is { Length: > 0 })
+                    if (Environment.GetEnvironmentVariable("AHS_FORMATS") is { Length: > 0 })
                     {
-                        var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
+                        var kept = AHS.Server.OsuEndpoints.SettingsOf(p);
                         List<(double, int, int)> asIs = [];
-                        foreach (var fmt in new[] { HSAssist.Osu.SampleFormat.Default, new HSAssist.Osu.SampleFormat("wav", 44100, true), new HSAssist.Osu.SampleFormat("wav", 22050, true),
-                                                  new HSAssist.Osu.SampleFormat("ogg", OggQuality: 0.4), new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.4), new HSAssist.Osu.SampleFormat("ogg", 22050, true, OggQuality: 0.4),
-                                                  new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.0), new HSAssist.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.8) })
+                        foreach (var fmt in new[] { AHS.Osu.SampleFormat.Default, new AHS.Osu.SampleFormat("wav", 44100, true), new AHS.Osu.SampleFormat("wav", 22050, true),
+                                                  new AHS.Osu.SampleFormat("ogg", OggQuality: 0.4), new AHS.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.4), new AHS.Osu.SampleFormat("ogg", 22050, true, OggQuality: 0.4),
+                                                  new AHS.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.0), new AHS.Osu.SampleFormat("ogg", 0, true, OggQuality: 0.8) })
                         {
-                            HSAssist.Server.OsuEndpoints.SetSettings(p, kept with { Format = fmt });
+                            AHS.Server.OsuEndpoints.SetSettings(p, kept with { Format = fmt });
                             var c3 = Stopwatch.StartNew();
-                            var (pl, _) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
-                            string folder = Path.Combine(HSAssist.Server.OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
+                            var (pl, _) = AHS.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                            string folder = Path.Combine(AHS.Server.OsuEndpoints.WorkFolder(p), "staging", "hitsounds");
                             long bytes = pl.Export.SampleFiles.Sum(f => new FileInfo(Path.Combine(folder, f)).Length);
                             int late = pl.Warnings.Count(w => w.Text.Contains("later than 5 ms"));
                             // The window's estimate from the uncompressed files of the first run (as is).
-                            if (fmt == HSAssist.Osu.SampleFormat.Default)
+                            if (fmt == AHS.Osu.SampleFormat.Default)
                             {
-                                var read = pl.Export.SampleFiles.Select(f => HSAssist.Core.Audio.AudioFile.Read(Path.Combine(folder, f))).ToList();
+                                var read = pl.Export.SampleFiles.Select(f => AHS.Core.Audio.AudioFile.Read(Path.Combine(folder, f))).ToList();
                                 asIs = read.Select(a => (a.Length / (double)a.SampleRate, a.SampleRate, a.ChannelCount)).ToList();
-                                var shares = read.Select(HSAssist.Osu.SampleChecks.StereoShare).ToList();
+                                var shares = read.Select(AHS.Osu.SampleChecks.StereoShare).ToList();
                                 line($"    stereo: {read.Count(a => a.ChannelCount > 1)} of {read.Count} files have two channels; panned or wide (side over -26 dB): {shares.Count(x => x > 0.05)}; over -12 dB: {shares.Count(x => x > 0.25)}; hard (over -3 dB): {shares.Count(x => x > 0.7)}");
                             }
                             double estimated = asIs.Sum(a => fmt.EstimateBytes(a.Item1, a.Item2, a.Item3)) / 1048576.0;
                             line($"    estimate {estimated:0.00} MB; format {fmt.Kind}{(fmt.Kind == "ogg" ? $" q{fmt.OggQuality * 10:0}" : "")} {(fmt.SampleRate > 0 ? $"{fmt.SampleRate} Hz" : "as is")}{(fmt.Mono ? " mono" : "")}: {pl.Export.SampleFiles.Count} files, {bytes / 1048576.0:0.00} MB, {late} files with the peak later than 5 ms ({c3.Elapsed.TotalSeconds:0.0} s)");
                         }
-                        HSAssist.Server.OsuEndpoints.SetSettings(p, kept);
+                        AHS.Server.OsuEndpoints.SetSettings(p, kept);
                     }
                     // Green lines against baked levels, and the 5 ms peak rule, on this song.
-                    if (Environment.GetEnvironmentVariable("HSASSIST_TOLERANCES") is { Length: > 0 })
+                    if (Environment.GetEnvironmentVariable("AHS_TOLERANCES") is { Length: > 0 })
                     {
-                        var kept = HSAssist.Server.OsuEndpoints.SettingsOf(p);
+                        var kept = AHS.Server.OsuEndpoints.SettingsOf(p);
                         foreach (var (tol, trim) in new[] { (0.0, false), (0.0, true), (0.5, true), (1.0, true), (2.0, true) })
                         {
-                            HSAssist.Server.OsuEndpoints.SetSettings(p, kept with { LevelStepDb = tol, TrimLatePeaks = trim });
+                            AHS.Server.OsuEndpoints.SetSettings(p, kept with { LevelStepDb = tol, TrimLatePeaks = trim });
                             var c2 = Stopwatch.StartNew();
-                            var (pl, _) = HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins);
+                            var (pl, _) = AHS.Server.OsuEndpoints.DryRun(p, studio.Plugins);
                             int late = pl.Warnings.Count(w => w.Text.Contains("later than 5 ms")), trimmed = pl.Warnings.Count(w => w.Text.Contains("5 ms rule"));
                             line($"    level steps {tol:0.0} dB, trim {(trim ? "on " : "off")}: {pl.Export.CustomIndices} custom indices, {pl.Export.SampleFiles.Count} hitsound files, {pl.Export.IndexChanges} index changes; peaks later than 5 ms flagged {late}, trimmed {trimmed} ({c2.Elapsed.TotalSeconds:0.0} s)");
                         }
-                        HSAssist.Server.OsuEndpoints.SetSettings(p, kept);
+                        AHS.Server.OsuEndpoints.SetSettings(p, kept);
                     }
                 }
                 else line("  no mapset for this song: dry run skipped");
@@ -522,8 +522,8 @@ internal static class Smoke
                     int before = sections.Count;
                     if (first.LastBar > first.FirstBar)
                     {
-                        var split = sections.Select(x => new HSAssist.Core.Refinement.SectionEntry { Name = x.Name, FirstBar = x.FirstBar, LastBar = x.LastBar }).ToList();
-                        split.Insert(1, new HSAssist.Core.Refinement.SectionEntry { Name = $"{first.Name} b", FirstBar = first.LastBar, LastBar = first.LastBar });
+                        var split = sections.Select(x => new AHS.Core.Refinement.SectionEntry { Name = x.Name, FirstBar = x.FirstBar, LastBar = x.LastBar }).ToList();
+                        split.Insert(1, new AHS.Core.Refinement.SectionEntry { Name = $"{first.Name} b", FirstBar = first.LastBar, LastBar = first.LastBar });
                         split[0].LastBar = first.LastBar - 1;
                         p.SetSections(split);
                         int after = p.Refine.Sections!.Count;
@@ -546,7 +546,7 @@ internal static class Smoke
                     {
                         // As the export window does it: with playback's plug-ins loaded, a heavy project leaves no room to render several notes at once.
                         using var room = studio.Engine.MakeRoom(p, () => true);
-                        return (object?)HSAssist.Server.OsuEndpoints.DryRun(p, studio.Plugins, prog, ct);
+                        return (object?)AHS.Server.OsuEndpoints.DryRun(p, studio.Plugins, prog, ct);
                     }).GetAwaiter().GetResult();
                     Thread.Sleep(300);                     // the last reports arrive on the UI thread
                     double dryMax; int dryCount; lock (seen) { dryMax = seen.DefaultIfEmpty(0).Max(); dryCount = seen.Count; seen.Clear(); }
@@ -568,28 +568,28 @@ internal static class Smoke
                 // The MP3 is what playback plays: against an offline bounce of the whole song, second by
                 // second; then with Main's volume automated to 0 (every lane silent, the song left).
                 // Three more renders and two bounces of the whole song (a minute each on a heavy project):
-                // only when asked (HSASSIST_MP3CHECK).
-                if (studio.Status?.Output.Name == "offline" && Environment.GetEnvironmentVariable("HSASSIST_MP3CHECK") is { Length: > 0 })
+                // only when asked (AHS_MP3CHECK).
+                if (studio.Status?.Output.Name == "offline" && Environment.GetEnvironmentVariable("AHS_MP3CHECK") is { Length: > 0 })
                 {
-                    double[] Seconds(HSAssist.Core.Audio.AudioBuffer a)
+                    double[] Seconds(AHS.Core.Audio.AudioBuffer a)
                     {
                         var ch = a.Channels[0];
                         return Enumerable.Range(0, ch.Length / a.SampleRate).Select(i => 20 * Math.Log10(Math.Sqrt(ch.Skip(i * a.SampleRate).Take(a.SampleRate).Average(x => (double)x * x)) + 1e-9)).ToArray();
                     }
                     (double Mean, double Worst) Compare(string mp3File)
                     {
-                        string wav = Path.Combine(Path.GetTempPath(), "hsassist-mp3-live.wav");
+                        string wav = Path.Combine(Path.GetTempPath(), "ahs-mp3-live.wav");
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix() with { Metronome = false });
                         studio.Engine.Bounce(0, p.Mix.DurationSeconds, wav);
-                        var live = Seconds(HSAssist.Core.Audio.AudioFile.Read(wav));
-                        var made = Seconds(HSAssist.Core.Audio.AudioFile.Read(mp3File));
+                        var live = Seconds(AHS.Core.Audio.AudioFile.Read(wav));
+                        var made = Seconds(AHS.Core.Audio.AudioFile.Read(mp3File));
                         File.Delete(wav);
                         var diffs = live.Zip(made).Where(x => x.First > -60).Select(x => Math.Abs(x.First - x.Second)).ToList();
                         return (diffs.Average(), diffs.Max());
                     }
                     // Each export writes the same file: kept under its own name before the next.
-                    string Keep(string file, string tag) { string kept = Path.Combine(Path.GetTempPath(), $"hsassist-mp3-{tag}.mp3"); File.Copy(file, kept, true); return kept; }
+                    string Keep(string file, string tag) { string kept = Path.Combine(Path.GetTempPath(), $"ahs-mp3-{tag}.mp3"); File.Copy(file, kept, true); return kept; }
                     mp3 = Keep(mp3, "full");
                     var plainCmp = Compare(mp3);
                     // The lanes alone (the song down) for the automation's part.
@@ -597,19 +597,19 @@ internal static class Smoke
                     studio.PreviewLevel("song", 0);
                     var (lanesFile, _) = studio.ExportMp3();
                     string lanesOnly = Keep(lanesFile, "lanes");
-                    double plainLevel = Seconds(HSAssist.Core.Audio.AudioFile.Read(lanesOnly)).Where(x => x > -60).Average();
-                    var autoPath = HSAssist.Server.AutomationEndpoints.PathOf(p);
-                    var auto = HSAssist.Core.Automation.AutomationFile.Load(autoPath);
-                    auto.Set(HSAssist.Server.Playback.MainTrack.Id, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([new(0, 0)], 0));
+                    double plainLevel = Seconds(AHS.Core.Audio.AudioFile.Read(lanesOnly)).Where(x => x > -60).Average();
+                    var autoPath = AHS.Server.AutomationEndpoints.PathOf(p);
+                    var auto = AHS.Core.Automation.AutomationFile.Load(autoPath);
+                    auto.Set(AHS.Server.Playback.MainTrack.Id, AHS.Core.Automation.AutomationParameter.Volume, new AHS.Core.Automation.AutomationCurve([new(0, 0)], 0));
                     auto.Save(autoPath);
                     var (quietFile, _) = studio.ExportMp3();
                     string mp3Quiet = Keep(quietFile, "quiet");
                     var quietCmp = Compare(mp3Quiet);
-                    static double Rms(HSAssist.Core.Audio.AudioBuffer a) => 20 * Math.Log10(Math.Sqrt(a.Channels[0].Average(x => (double)x * x)) + 1e-9);
-                    double quietLevel = Rms(HSAssist.Core.Audio.AudioFile.Read(mp3Quiet));
-                    plainLevel = Rms(HSAssist.Core.Audio.AudioFile.Read(lanesOnly));
-                    line($"    levels: full {Rms(HSAssist.Core.Audio.AudioFile.Read(mp3)):0.0} dB, lanes only {plainLevel:0.0} dB, lanes with Main at 0 {quietLevel:0.0} dB; song level {studio.Mix().Song:0.###}, mode {studio.Mode}, files {Path.GetFileName(lanesOnly)} / {Path.GetFileName(mp3Quiet)}");
-                    auto.Set(HSAssist.Server.Playback.MainTrack.Id, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([], 0));
+                    static double Rms(AHS.Core.Audio.AudioBuffer a) => 20 * Math.Log10(Math.Sqrt(a.Channels[0].Average(x => (double)x * x)) + 1e-9);
+                    double quietLevel = Rms(AHS.Core.Audio.AudioFile.Read(mp3Quiet));
+                    plainLevel = Rms(AHS.Core.Audio.AudioFile.Read(lanesOnly));
+                    line($"    levels: full {Rms(AHS.Core.Audio.AudioFile.Read(mp3)):0.0} dB, lanes only {plainLevel:0.0} dB, lanes with Main at 0 {quietLevel:0.0} dB; song level {studio.Mix().Song:0.###}, mode {studio.Mode}, files {Path.GetFileName(lanesOnly)} / {Path.GetFileName(mp3Quiet)}");
+                    auto.Set(AHS.Server.Playback.MainTrack.Id, AHS.Core.Automation.AutomationParameter.Volume, new AHS.Core.Automation.AutomationCurve([], 0));
                     auto.Save(autoPath);
                     studio.SetLevel("song", songLevel);
                     studio.ExportMp3();
@@ -649,10 +649,10 @@ internal static class Smoke
             studio.Undo(); studio.Undo();
             Check($"quantise and hit undone ({p.Hits.Count(h => Math.Abs(h.OutputTime - t) < 0.01)} left there)", !p.Hits.Any(h => h.Instrument == lane && Math.Abs(h.OutputTime - t) < 0.002));
             // Main: a Utility that every lane's chain then ends with in playback.
-            foreach (var d in HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.ToList())
-                HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);     // left by an interrupted run
-            HSAssist.Server.Chains.AddDevice(p, studio.Plugins, HSAssist.Server.Playback.MainTrack.Id, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
-            Check($"Utility on Main ({HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count} device)", HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 1);
+            foreach (var d in AHS.Server.Chains.Load(p).Of(AHS.Server.Playback.MainTrack.Id).Devices.ToList())
+                AHS.Server.Chains.RemoveDevice(p, AHS.Server.Playback.MainTrack.Id, d.Id);     // left by an interrupted run
+            AHS.Server.Chains.AddDevice(p, studio.Plugins, AHS.Server.Playback.MainTrack.Id, AHS.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
+            Check($"Utility on Main ({AHS.Server.Chains.Load(p).Of(AHS.Server.Playback.MainTrack.Id).Devices.Count} device)", AHS.Server.Chains.Load(p).Of(AHS.Server.Playback.MainTrack.Id).Devices.Count == 1);
             // What is heard: the song (or the song without drums), silent while a stem is on. From
             // plain hearing (no stem, no [Stem]); the project's own choice is put back after.
             var stemsWere = studio.Stems.ToDictionary(kv => kv.Key, kv => kv.Value);
@@ -672,9 +672,9 @@ internal static class Smoke
             studio.SetLevel(lane, DragBox.LevelOf(6));
             double saved = studio.LevelOf(lane);
             studio.SetLevel(lane, 1);
-            HSAssist.Server.AutomationEndpoints.SetPan(p, lane, -14 / 50.0);
-            var at = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p)).At(lane, 10);
-            HSAssist.Server.AutomationEndpoints.SetPan(p, lane, 0);
+            AHS.Server.AutomationEndpoints.SetPan(p, lane, -14 / 50.0);
+            var at = AHS.Core.Automation.AutomationFile.Load(AHS.Server.AutomationEndpoints.PathOf(p)).At(lane, 10);
+            AHS.Server.AutomationEndpoints.SetPan(p, lane, 0);
             Check($"volume +6 dB saved as {saved:0.0000} ({DragBox.Db(DragBox.DbOf(saved))} dB), pan {DragBox.Pan(at.Pan * 50)} reaches the hits' values ({at.Pan:0.00})",
                   Math.Abs(DragBox.DbOf(saved) - 6) < 0.01 && Math.Abs(at.Pan + 0.28) < 1e-9);
             // Song pan: hard left in the mix, bounced offline; the right channel goes quiet, the left one plays as loud as PanLaw says.
@@ -684,21 +684,21 @@ internal static class Smoke
                 double Rms(float[] c) => Math.Sqrt(c.Select(x => (double)x * x).DefaultIfEmpty(0).Average());
                 (double L, double R) BounceSong(string name)
                 {
-                    string wav = Path.Combine(Path.GetTempPath(), $"hsassist-pan-{name}.wav");
+                    string wav = Path.Combine(Path.GetTempPath(), $"ahs-pan-{name}.wav");
                     studio.Engine.SetMix(p, studio.Mix());
                     studio.Engine.Bounce(20, 2, wav);
-                    var a2 = HSAssist.Core.Audio.AudioFile.Read(wav);
+                    var a2 = AHS.Core.Audio.AudioFile.Read(wav);
                     File.Delete(wav);
                     return (Rms(a2.Channels[0]), Rms(a2.Channels[a2.Channels.Length - 1]));
                 }
                 var silenced = studio.Silenced;
                 studio.Silenced = [.. p.Instruments, .. studio.Midi.Tracks.Select(t => Midi.MidiStore.LaneOf(t.Id))];           // the song alone (MIDI tracks too)
                 var centre = BounceSong("c");
-                HSAssist.Server.AutomationEndpoints.SetPan(p, "song", -1);
+                AHS.Server.AutomationEndpoints.SetPan(p, "song", -1);
                 var left = BounceSong("l");
-                HSAssist.Server.AutomationEndpoints.SetPan(p, "song", 0);
+                AHS.Server.AutomationEndpoints.SetPan(p, "song", 0);
                 studio.Silenced = silenced;
-                bool panned = left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L * HSAssist.Core.Audio.PanLaw.Gains(-1).Left) < centre.L * 0.05;
+                bool panned = left.R < centre.R * 0.1 && Math.Abs(left.L - centre.L * AHS.Core.Audio.PanLaw.Gains(-1).Left) < centre.L * 0.05;
                 if (!panned)
                 {
                     var m = studio.Mix();
@@ -708,15 +708,15 @@ internal static class Smoke
             }
             // Sound proximity: the library's one-shots closest to the kick lane's hits in the kick stem.
             var proximityClock = Stopwatch.StartNew();
-            var closest = HSAssist.Server.SoundProximity.Rank(studio.State, p, lane, 20);
+            var closest = AHS.Server.SoundProximity.Rank(studio.State, p, lane, 20);
             // Settings without sample folders have nothing to rank.
             if (studio.State.Library.Entries.Count == 0) line("  no sample folders in Settings: closest sounds not checked");
             else Check($"closest sounds to {lane}: {closest.Count} in {proximityClock.ElapsedMilliseconds} ms, best {(closest.Count > 0 ? $"{Path.GetFileName(closest[0].Sample.Path)} ({closest[0].Distance:0.000})" : "none")}, 20th {(closest.Count > 19 ? closest[19].Distance.ToString("0.000") : "-")}",
                   closest.Count > 0);
             // Reordering: the first lane dragged to the end, one undo step back. A lane of a group stays among its tracks: the end is the group's.
             var order = studio.TrackOrder();
-            string first = order.First(l => !HSAssist.Server.TrackOrder.IsMidi(l));
-            var mates = HSAssist.Server.TrackGroups.Of(HSAssist.Server.TrackGroups.Load(p), first)?.Members ?? [];
+            string first = order.First(l => !AHS.Server.TrackOrder.IsMidi(l));
+            var mates = AHS.Server.TrackGroups.Of(AHS.Server.TrackGroups.Load(p), first)?.Members ?? [];
             var expected = order.Where(l => l != first).ToList();
             int after = expected.FindLastIndex(mates.Contains);
             expected.Insert(after < 0 ? expected.Count : after + 1, first);
@@ -730,9 +730,9 @@ internal static class Smoke
             // A group: kick and snare together; its box lowers both, its mute and solo cover both, folding hides them.
             {
                 string ga = p.Instruments[0], gb = p.Instruments[^1];
-                var ownGroups = HSAssist.Server.TrackGroups.Load(p);
-                var groups = new List<HSAssist.Server.TrackGroup> { new("gtest", "Drums", [ga, gb]) };
-                HSAssist.Server.TrackGroups.Save(p, groups);
+                var ownGroups = AHS.Server.TrackGroups.Load(p);
+                var groups = new List<AHS.Server.TrackGroup> { new("gtest", "Drums", [ga, gb]) };
+                AHS.Server.TrackGroups.Save(p, groups);
                 // A group's level is an entry of its own, over its tracks' (the engine multiplies them after the group's devices).
                 double Heard() { var m = studio.Mix(); return m.Lanes[ga] * m.Lanes["group:gtest"]; }
                 double groupBefore = Heard();
@@ -744,10 +744,10 @@ internal static class Smoke
                 timeline.Editing.Toggle(timeline.Editing.Soloed, "group:gtest");
                 var soloNow = timeline.Editing.Silenced();
                 timeline.Editing.Toggle(timeline.Editing.Soloed, "group:gtest");
-                HSAssist.Server.TrackGroups.Save(p, [.. HSAssist.Server.TrackGroups.Load(p).Select(g => g with { Folded = true })]);
+                AHS.Server.TrackGroups.Save(p, [.. AHS.Server.TrackGroups.Load(p).Select(g => g with { Folded = true })]);
                 timeline.Rebuild();
                 bool hidden = !timeline.RowKeys.Contains(ga) && timeline.RowKeys.Contains("group:gtest");
-                HSAssist.Server.TrackGroups.Save(p, ownGroups);
+                AHS.Server.TrackGroups.Save(p, ownGroups);
                 studio.SetLevel("group:gtest", 1);
                 timeline.Rebuild();
                 Check($"group of {ga} and {gb}: its box at -6 dB takes {ga} from {groupBefore:0.000} to {groupLowered:0.000}; muted silences {string.Join(",", mutedNow)}; soloed silences {string.Join(",", soloNow)}; folded hides its tracks: {hidden}",
@@ -757,7 +757,7 @@ internal static class Smoke
             {
                 string dl = p.Instruments[0];
                 int hitsBefore = p.Hits.Count(h => h.Instrument == dl);
-                HSAssist.Server.AutomationEndpoints.SetPan(p, dl, 0.3);
+                AHS.Server.AutomationEndpoints.SetPan(p, dl, 0.3);
                 studio.History.Commit();
                 timeline.Editing.Select(null, null);
                 timeline.Editing.SelectedLane = dl;
@@ -766,8 +766,8 @@ internal static class Smoke
                 bool laneOk = twin != dl && p.Instruments.ToList().IndexOf(twin) == p.Instruments.ToList().IndexOf(dl) + 1
                               && p.Hits.Count(h => h.Instrument == twin) == hitsBefore
                               && p.LaneSamples(twin).Files.SequenceEqual(p.LaneSamples(dl).Files)
-                              && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, twin) - 0.3) < 1e-9
-                              && HSAssist.Server.ChainEndpoints.Load(p).Of(twin).Devices.Count == HSAssist.Server.ChainEndpoints.Load(p).Of(dl).Devices.Count;
+                              && Math.Abs(AHS.Server.AutomationEndpoints.PanOf(p, twin) - 0.3) < 1e-9
+                              && AHS.Server.ChainEndpoints.Load(p).Of(twin).Devices.Count == AHS.Server.ChainEndpoints.Load(p).Of(dl).Devices.Count;
                 var added = studio.Midi.Add();
                 studio.History.Commit();
                 timeline.Editing.SelectedLane = Midi.MidiStore.LaneOf(added.Id);
@@ -775,7 +775,7 @@ internal static class Smoke
                 var twinTrack = studio.Midi.Tracks.Last();
                 bool midiOk = studio.Midi.Tracks.Count >= 2 && twinTrack.Id != added.Id && twinTrack.Name == $"{added.Name} copy";
                 studio.Undo(); studio.Undo(); studio.Undo(); studio.Undo();
-                bool undone = !p.Instruments.Contains(twin) && studio.Midi.Track(added.Id) is null && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, dl)) < 1e-9;
+                bool undone = !p.Instruments.Contains(twin) && studio.Midi.Track(added.Id) is null && Math.Abs(AHS.Server.AutomationEndpoints.PanOf(p, dl)) < 1e-9;
                 Check($"duplicate: lane {dl} as {twin} under it with {hitsBefore} hits, its sample, pan and devices ({laneOk}); MIDI track as \"{twinTrack.Name}\" ({midiOk}); four undos back to before ({undone})", laneOk && midiOk && undone);
             }
             // A soloed track deleted: the others are heard; undo brings it back soloed; a new track that gets its key is not.
@@ -806,23 +806,23 @@ internal static class Smoke
             // Undo covers every saved edit: a level, a pan, a group, a MIDI track's name; each its own step, redo puts them back.
             {
                 string hl = p.Instruments[0];
-                double level0 = studio.LevelOf(hl), pan0 = HSAssist.Server.AutomationEndpoints.PanOf(p, hl);
-                int groups0 = HSAssist.Server.TrackGroups.Load(p).Count;
+                double level0 = studio.LevelOf(hl), pan0 = AHS.Server.AutomationEndpoints.PanOf(p, hl);
+                int groups0 = AHS.Server.TrackGroups.Load(p).Count;
                 studio.History.Commit();
                 studio.SetLevel(hl, 0.5); studio.History.Commit();
-                HSAssist.Server.AutomationEndpoints.SetPan(p, hl, -0.6); studio.History.Commit();
-                HSAssist.Server.TrackGroups.Save(p, HSAssist.Server.TrackGroups.Add([], hl, null, "Undo test")); studio.History.Commit();
+                AHS.Server.AutomationEndpoints.SetPan(p, hl, -0.6); studio.History.Commit();
+                AHS.Server.TrackGroups.Save(p, AHS.Server.TrackGroups.Add([], hl, null, "Undo test")); studio.History.Commit();
                 bool midiStep = studio.Midi.Tracks.Count > 0;
                 string? midiId = midiStep ? studio.Midi.Tracks[0].Id : null, midiName = midiStep ? studio.Midi.Tracks[0].Name : null;
                 if (midiId is not null) studio.Midi.Rename(midiId, "Undo test");
                 int undone = 0;
                 while (undone < (midiStep ? 4 : 3) && studio.Undo()) undone++;
-                bool back = Math.Abs(studio.LevelOf(hl) - level0) < 1e-9 && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, hl) - pan0) < 1e-9
-                            && HSAssist.Server.TrackGroups.Load(p).Count == groups0 && (midiId is null || studio.Midi.Track(midiId)!.Name == midiName);
+                bool back = Math.Abs(studio.LevelOf(hl) - level0) < 1e-9 && Math.Abs(AHS.Server.AutomationEndpoints.PanOf(p, hl) - pan0) < 1e-9
+                            && AHS.Server.TrackGroups.Load(p).Count == groups0 && (midiId is null || studio.Midi.Track(midiId)!.Name == midiName);
                 int redone = 0;
                 while (redone < undone && studio.Redo()) redone++;
-                bool again = Math.Abs(studio.LevelOf(hl) - 0.5) < 1e-9 && Math.Abs(HSAssist.Server.AutomationEndpoints.PanOf(p, hl) + 0.6) < 1e-9
-                             && HSAssist.Server.TrackGroups.Load(p).Count == 1 && (midiId is null || studio.Midi.Track(midiId)!.Name == "Undo test");
+                bool again = Math.Abs(studio.LevelOf(hl) - 0.5) < 1e-9 && Math.Abs(AHS.Server.AutomationEndpoints.PanOf(p, hl) + 0.6) < 1e-9
+                             && AHS.Server.TrackGroups.Load(p).Count == 1 && (midiId is null || studio.Midi.Track(midiId)!.Name == "Undo test");
                 while (undone-- > 0) studio.Undo();
                 Check($"undo history: level, pan, group{(midiStep ? ", MIDI rename" : "")} undone one step each ({back}), redone ({again}), undone again", back && again);
             }
@@ -831,27 +831,27 @@ internal static class Smoke
             studio.SetLevel(Studio.GlobalKey, DragBox.LevelOf(-6));
             double master = studio.Mix().Master;
             studio.SetLevel(Studio.GlobalKey, 1);
-            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
+            studio.SetLevel(AHS.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
             var withMain = studio.Mix();
-            studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, 1);
+            studio.SetLevel(AHS.Server.Playback.MainTrack.Id, 1);
             Check($"global at -6 dB: master gain {20 * Math.Log10(master):0.0} dB; Main at -6 dB: lanes {20 * Math.Log10(withMain.Pattern / pattern0):0.0} dB, song {20 * Math.Log10(withMain.Song / song0):0.0} dB, master {20 * Math.Log10(withMain.Master):0.0} dB",
                   Math.Abs(20 * Math.Log10(master) + 6) < 0.05 && Math.Abs(20 * Math.Log10(withMain.Pattern / pattern0) + 6) < 0.05 && Math.Abs(withMain.Song - song0) < 1e-9 && Math.Abs(withMain.Master - 1) < 1e-9);
             // The export's green-line volume: the lane's box and Main's box as heard (-6 dB each halves the
             // amplitude), Main's volume automation multiplied in, and a box above 0 dB carried too (its boost goes into the files).
             {
                 string gl = p.Instruments[0];
-                var autoNow = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
+                var autoNow = AHS.Core.Automation.AutomationFile.Load(AHS.Server.AutomationEndpoints.PathOf(p));
                 double t0 = 30;
-                double glPlain = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
-                double laneLevel = studio.LevelOf(gl, 1), mainLevel = studio.LevelOf(HSAssist.Server.Playback.MainTrack.Id, 1);
+                double glPlain = AHS.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
+                double laneLevel = studio.LevelOf(gl, 1), mainLevel = studio.LevelOf(AHS.Server.Playback.MainTrack.Id, 1);
                 studio.SetLevel(gl, laneLevel * DragBox.LevelOf(-6));
-                double laneDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
+                double laneDown = AHS.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
                 studio.SetLevel(gl, laneLevel);
-                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
-                double mainDown = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
-                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, DragBox.LevelOf(6));
-                double over = HSAssist.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
-                studio.SetLevel(HSAssist.Server.Playback.MainTrack.Id, mainLevel);
+                studio.SetLevel(AHS.Server.Playback.MainTrack.Id, DragBox.LevelOf(-6));
+                double mainDown = AHS.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
+                studio.SetLevel(AHS.Server.Playback.MainTrack.Id, DragBox.LevelOf(6));
+                double over = AHS.Server.OsuEndpoints.GreenLineVolume(p, autoNow, gl, t0);
+                studio.SetLevel(AHS.Server.Playback.MainTrack.Id, mainLevel);
                 double Db(double a, double b) => 20 * Math.Log10(a / b);
                 Check($"green-line volume on {gl}: {glPlain * 100:0}%; its box -6 dB -> {laneDown * 100:0}% ({Db(laneDown, glPlain):0.0} dB), Main -6 dB -> {mainDown * 100:0}% ({Db(mainDown, glPlain):0.0} dB), Main +6 dB -> {over * 100:0}% ({Db(over, glPlain):0.0} dB)",
                       Math.Abs(Db(laneDown, glPlain) + 6) < 0.3 && Math.Abs(Db(mainDown, glPlain) + 6) < 0.3 && Math.Abs(Db(over, glPlain) - 6) < 0.3);
@@ -873,16 +873,16 @@ internal static class Smoke
             // the curve) and export (each hit rendered with it) must agree, and be about 12 dB down.
             string lane2 = p.Instruments.Count > 1 ? p.Instruments[1] : lane;
             var unautomated = LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
-            HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane2, HSAssist.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
-            var util = HSAssist.Server.Chains.Load(p).Of(lane2).Devices.Last();
-            var gainParameter = HSAssist.Osu.Effects.NativeDevices.Parameters(util.Path)[0];
-            var autoFile = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
-            autoFile.SetDevice(lane2, $"{util.Id}:0", new HSAssist.Core.Automation.DeviceCurve([new(0, gainParameter.Normalized(-12))], 0, "Utility: Gain", gainParameter.Normalized(0)));
-            autoFile.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
+            AHS.Server.Chains.AddDevice(p, studio.Plugins, lane2, AHS.Osu.Effects.NativeDevices.UtilityPath, "", null).GetAwaiter().GetResult();
+            var util = AHS.Server.Chains.Load(p).Of(lane2).Devices.Last();
+            var gainParameter = AHS.Osu.Effects.NativeDevices.Parameters(util.Path)[0];
+            var autoFile = AHS.Core.Automation.AutomationFile.Load(AHS.Server.AutomationEndpoints.PathOf(p));
+            autoFile.SetDevice(lane2, $"{util.Id}:0", new AHS.Core.Automation.DeviceCurve([new(0, gainParameter.Normalized(-12))], 0, "Utility: Gain", gainParameter.Normalized(0)));
+            autoFile.Save(AHS.Server.AutomationEndpoints.PathOf(p));
             var automated = LiveCompare.Compare(p, studio.Plugins, 20, 8).FirstOrDefault(r => r.Lane == lane2);
-            autoFile.SetDevice(lane2, $"{util.Id}:0", new HSAssist.Core.Automation.DeviceCurve([], 0, "", 0));
-            autoFile.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
-            HSAssist.Server.Chains.RemoveDevice(p, lane2, util.Id);
+            autoFile.SetDevice(lane2, $"{util.Id}:0", new AHS.Core.Automation.DeviceCurve([], 0, "", 0));
+            autoFile.Save(AHS.Server.AutomationEndpoints.PathOf(p));
+            AHS.Server.Chains.RemoveDevice(p, lane2, util.Id);
             if (unautomated is not null && automated is not null)
                 Check($"Utility gain automated to -12 dB on {lane2}: export {unautomated.ExportDb:0.0} -> {automated.ExportDb:0.0} dB, live {unautomated.LiveDb:0.0} -> {automated.LiveDb:0.0} dB, live vs export difference {automated.ResidualDb:0.0} dB ({unautomated.ResidualDb:0.0} dB without it)",
                       // The gain changes must match; the live-vs-export difference only must not grow with the automation
@@ -892,25 +892,25 @@ internal static class Smoke
             else line($"  no {lane2} hits at 20-28 s: built-in automation not compared");
             // Each built-in effect at its defaults, live and exported. Live it hears the lane's hits as one stream, in the export each
             // alone: the same for EQ, filter and reverb, while the others react to a hit that rings into the next (told, not checked).
-            foreach (var effect in HSAssist.Core.Effects.BuiltInEffect.All)
+            foreach (var effect in AHS.Core.Effects.BuiltInEffect.All)
             {
-                HSAssist.Server.Chains.AddDevice(p, studio.Plugins, lane2, effect.Path, "", null).GetAwaiter().GetResult();
-                string id = HSAssist.Server.Chains.Load(p).Of(lane2).Devices.Last().Id;
+                AHS.Server.Chains.AddDevice(p, studio.Plugins, lane2, effect.Path, "", null).GetAwaiter().GetResult();
+                string id = AHS.Server.Chains.Load(p).Of(lane2).Devices.Last().Id;
                 var through = LiveCompare.Compare(p, studio.Plugins, 20, 8, lane2).FirstOrDefault();
-                HSAssist.Server.Chains.RemoveDevice(p, lane2, id);
+                AHS.Server.Chains.RemoveDevice(p, lane2, id);
                 if (unautomated is null || through is null) continue;
                 bool alone = effect.Path is "native:eq" or "native:filter" or "native:reverb";
                 string says = $"{effect.Name} on {lane2}: export {through.ExportDb:0.0} dB, live {through.LiveDb:0.0} dB, live vs export difference {through.ResidualDb:0.0} dB ({unautomated.ResidualDb:0.0} dB without it)";
                 if (alone) Check(says, through.ResidualDb < Math.Max(-30, unautomated.ResidualDb + 3)); else line("  " + says);
             }
-            var v = HSAssist.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
+            var v = AHS.Server.Playback.MainTrack.Combine(new(80, 0.5, 2), new(50, 0.75, -1));
             Check($"Main automation on a lane: volume 80 x 50 % = {v.Volume}, pan 0.5 + 0.75 = {v.Pan}, pitch 2 - 1 = {v.Pitch}", v is { Volume: 40, Pan: 1, Pitch: 1 });
         }
         catch (Exception e) when (e is not OutOfMemoryException) { line($"  FAIL {e}"); }
         studio.Changed();
         timeline.Editing.AutomationShown.Add(lane);
-        timeline.Editing.AutomationShown.Add(HSAssist.Server.Playback.MainTrack.Id);
-        timeline.Editing.SelectedLane = HSAssist.Server.Playback.MainTrack.Id;
+        timeline.Editing.AutomationShown.Add(AHS.Server.Playback.MainTrack.Id);
+        timeline.Editing.SelectedLane = AHS.Server.Playback.MainTrack.Id;
         timeline.Rebuild();
         double before = 64;
         // A lane in a folded group has no row to make taller: the first that shows one.
@@ -918,15 +918,15 @@ internal static class Smoke
         double h = timeline.SetRowHeight(tall, 110);
         // Automation on the controls: a dot where a lane has a volume or pan curve; an override keeps the curve but stops it.
         var dots = timeline.AutomatedControls;
-        var auto = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
-        string? autoLane = auto.Lanes.Keys.FirstOrDefault(l => auto.Has(l, HSAssist.Core.Automation.AutomationParameter.Volume));
+        var auto = AHS.Core.Automation.AutomationFile.Load(AHS.Server.AutomationEndpoints.PathOf(p));
+        string? autoLane = auto.Lanes.Keys.FirstOrDefault(l => auto.Has(l, AHS.Core.Automation.AutomationParameter.Volume));
         if (autoLane is not null)
         {
             double played = auto.At(autoLane, 30).Volume;
-            HSAssist.Server.AutomationEndpoints.SetOverride(p, autoLane, HSAssist.Core.Automation.AutomationParameter.Volume, true);
-            double overridden = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p)).At(autoLane, 30).Volume;
-            HSAssist.Server.AutomationEndpoints.SetOverride(p, autoLane, HSAssist.Core.Automation.AutomationParameter.Volume, false);
-            double back = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p)).At(autoLane, 30).Volume;
+            AHS.Server.AutomationEndpoints.SetOverride(p, autoLane, AHS.Core.Automation.AutomationParameter.Volume, true);
+            double overridden = AHS.Core.Automation.AutomationFile.Load(AHS.Server.AutomationEndpoints.PathOf(p)).At(autoLane, 30).Volume;
+            AHS.Server.AutomationEndpoints.SetOverride(p, autoLane, AHS.Core.Automation.AutomationParameter.Volume, false);
+            double back = AHS.Core.Automation.AutomationFile.Load(AHS.Server.AutomationEndpoints.PathOf(p)).At(autoLane, 30).Volume;
             Check($"automation dots on {dots.Count} controls ({string.Join(", ", dots.Select(d => $"{d.Lane} {d.Parameter} {d.State}"))}); {autoLane} volume plays {played:0}, overridden {overridden:0}, re-enabled {back:0}",
                   dots.Any(d => d.Lane == autoLane && d.Parameter == "Volume") && overridden == 100 && back == played);
         }
@@ -934,7 +934,7 @@ internal static class Smoke
         // Stem waveforms behind the lanes: which stem each lane draws, what the peak cache cost, and that G switches them.
         if (timeline.Editing.Overlay is { } overlay)
         {
-            var wanted = p.Instruments.Concat(studio.Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id))).ToList();
+            var wanted = p.Instruments.Concat(studio.Midi.Tracks.Select(t => AHS.Desktop.Midi.MidiStore.LaneOf(t.Id))).ToList();
             var mapping = wanted.Select(l => $"{l} -> {overlay.SourceOf(l)}").ToList();
             var loaded = overlay.Loads.Select(l => l.Source).ToHashSet();
             Check($"stem waveforms: {mapping.Count} rows ({string.Join(", ", mapping)}); {loaded.Count} sources loaded", wanted.All(l => loaded.Contains(overlay.SourceOf(l))));
@@ -957,11 +957,11 @@ internal static class Smoke
             using (var bitmap = new RenderTargetBitmap(size)) { bitmap.Render(window); bitmap.Save(picture, PngBitmapEncoderOptions.Default); }
             line($"  picture: {picture}");
             timeline.SetRowHeight(tall, before);
-            var main = HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id);
-            foreach (var d in main.Devices.ToList()) HSAssist.Server.Chains.RemoveDevice(p, HSAssist.Server.Playback.MainTrack.Id, d.Id);
+            var main = AHS.Server.Chains.Load(p).Of(AHS.Server.Playback.MainTrack.Id);
+            foreach (var d in main.Devices.ToList()) AHS.Server.Chains.RemoveDevice(p, AHS.Server.Playback.MainTrack.Id, d.Id);
             string lastEdit = p.LastEdit ?? "";
             p.SetLaneColour(lane, colourBefore);      // the colour back (the app's history has later steps on top by now)
-            Check($"colour undone (last edit \"{lastEdit}\"; {p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour == colourBefore && HSAssist.Server.Chains.Load(p).Of(HSAssist.Server.Playback.MainTrack.Id).Devices.Count == 0);
+            Check($"colour undone (last edit \"{lastEdit}\"; {p.Lanes[0].Colour ?? "type colour"}), Main empty again", p.Lanes[0].Colour == colourBefore && AHS.Server.Chains.Load(p).Of(AHS.Server.Playback.MainTrack.Id).Devices.Count == 0);
             timeline.Editing.AutomationShown.Clear();
             timeline.Rebuild();
             done();
@@ -1155,7 +1155,7 @@ internal static class Smoke
         var timeline = window.ProjectView!.Timeline;
         var project = studio.Project!;
         // An MP3 first (rendered on playback's own engine while stopped): playback must start after it.
-        if (Environment.GetEnvironmentVariable("HSASSIST_MP3FIRST") is { Length: > 0 })
+        if (Environment.GetEnvironmentVariable("AHS_MP3FIRST") is { Length: > 0 })
         {
             studio.Engine.Prepare(project);
             var mp3Clock = Stopwatch.StartNew();
@@ -1191,7 +1191,7 @@ internal static class Smoke
             }
             // A volume box dragged for 5 s (60 changes a second), as a hand does: what it does to the
             // thread pool and to how often the status comes back.
-            if (Environment.GetEnvironmentVariable("HSASSIST_STORM") is { Length: > 0 } && clock.Elapsed.TotalSeconds is >= 8 and < 13)
+            if (Environment.GetEnvironmentVariable("AHS_STORM") is { Length: > 0 } && clock.Elapsed.TotalSeconds is >= 8 and < 13)
             {
                 for (int k = 0; k < 6; k++) studio.PreviewLevel(armed, 0.5 + 0.5 * Math.Sin(clock.Elapsed.TotalSeconds * 7 + k));
                 if (clock.Elapsed.TotalMilliseconds % 1000 < 100)
@@ -1199,10 +1199,10 @@ internal static class Smoke
             }
             // A stuck plug-in (the host's UI thread busy for 20 s, from 6 s): the position must keep
             // coming, Stop must stop at once, and closing must not wait for it.
-            if (Environment.GetEnvironmentVariable("HSASSIST_BUSYCHECK") is { Length: > 0 } && !busyStarted && clock.Elapsed.TotalSeconds >= 6)
+            if (Environment.GetEnvironmentVariable("AHS_BUSYCHECK") is { Length: > 0 } && !busyStarted && clock.Elapsed.TotalSeconds >= 6)
             {
                 busyStarted = true;
-                _ = studio.Plugins.Host.CallAsync(HSAssist.Plugins.Ops.DebugBusy, new { ms = 20000 }, TimeSpan.FromSeconds(30));
+                _ = studio.Plugins.Host.CallAsync(AHS.Plugins.Ops.DebugBusy, new { ms = 20000 }, TimeSpan.FromSeconds(30));
                 line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  the host's UI thread is made busy for 20 s");
                 _ = Task.Run(async () =>
                 {
@@ -1225,7 +1225,7 @@ internal static class Smoke
                         timeline.Editing.Take.Clear();          // closing mid-take: nothing recorded into the copy
                         timeline.Editing.Armed.Clear();
                         studio.RecordOn = false;
-                        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "hsassist-busycheck.done"), ["closing"]);
+                        File.WriteAllLines(Path.Combine(Path.GetTempPath(), "ahs-busycheck.done"), ["closing"]);
                         done();
                     });
                 });
@@ -1272,14 +1272,14 @@ internal static class Smoke
         var track = studio.Midi.Add();
         string lane = Midi.MidiStore.LaneOf(track.Id);
         var clock = Stopwatch.StartNew();
-        HSAssist.Server.Chains.SetInstrument(p, studio.Plugins, lane, parts[0], parts[1]).GetAwaiter().GetResult();
+        AHS.Server.Chains.SetInstrument(p, studio.Plugins, lane, parts[0], parts[1]).GetAwaiter().GetResult();
         line($"midi check: {Path.GetFileNameWithoutExtension(parts[0])} on {lane} in {clock.ElapsedMilliseconds} ms");
         double start = p.Grid.TimeAt(4 * p.Grid.BeatsPerBar), beat = p.Grid.TimeAt(5 * p.Grid.BeatsPerBar) - start;    // bar 5
-        var notes = Enumerable.Range(0, 64).Select(i => new HSAssist.Server.MidiNote(i * beat / 4, beat / 8, 48 + i % 8 * 2, 100 / 127.0)).ToList();
-        var clip = new HSAssist.Server.MidiClip(Midi.MidiStore.NewId(studio.Midi.Track(track.Id)!), start, 16 * beat, notes);
+        var notes = Enumerable.Range(0, 64).Select(i => new AHS.Server.MidiNote(i * beat / 4, beat / 8, 48 + i % 8 * 2, 100 / 127.0)).ToList();
+        var clip = new AHS.Server.MidiClip(Midi.MidiStore.NewId(studio.Midi.Track(track.Id)!), start, 16 * beat, notes);
         studio.Midi.SetClips(track.Id, [clip]);
         studio.Background(() => studio.Engine.Prepare(p), "prepare");
-        if (Environment.GetEnvironmentVariable("HSASSIST_MIDIEXPORT") is { Length: > 0 })
+        if (Environment.GetEnvironmentVariable("AHS_MIDIEXPORT") is { Length: > 0 })
         {
             // The osu! export's MIDI layers: every note placed at its time, equal notes sharing a file,
             // a chord on one time, a hard-left pan and the mute honoured.
@@ -1289,13 +1289,13 @@ internal static class Smoke
                 {
                     // The chord maker's preview: a C major heard on the track's instrument while stopped.
                     {
-                        static double PeakOf(string file) => HSAssist.Core.Audio.AudioFile.Read(file).Channels.SelectMany(c => c).Select(x => Math.Abs((double)x)).DefaultIfEmpty(0).Max();
+                        static double PeakOf(string file) => AHS.Core.Audio.AudioFile.Read(file).Channels.SelectMany(c => c).Select(x => Math.Abs((double)x)).DefaultIfEmpty(0).Max();
                         studio.Silenced = [.. p.Instruments];
                         studio.PreviewLevel("song", 0);
                         studio.SetLevel(Studio.GlobalKey, 1);       // offline: nothing reaches the speakers
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix());
-                        string quiet = Path.Combine(Path.GetTempPath(), "hsassist-chord-quiet.wav"), heard = Path.Combine(Path.GetTempPath(), "hsassist-chord.wav");
+                        string quiet = Path.Combine(Path.GetTempPath(), "ahs-chord-quiet.wav"), heard = Path.Combine(Path.GetTempPath(), "ahs-chord.wav");
                         studio.Engine.Bounce(Math.Max(0, start - 3), 1, quiet);
                         studio.Engine.PreviewNotes(p, lane, [60, 64, 67], 0.8, 0.5);
                         studio.Engine.Bounce(Math.Max(0, start - 3), 1, heard);
@@ -1304,73 +1304,73 @@ internal static class Smoke
                         File.Delete(quiet); File.Delete(heard);
                         studio.SetLevel(Studio.GlobalKey, 0);
                     }
-                    var settings = HSAssist.Server.OsuEndpoints.SettingsOf(p);
-                    var renders = new List<HSAssist.Osu.ApplyWarning>();
+                    var settings = AHS.Server.OsuEndpoints.SettingsOf(p);
+                    var renders = new List<AHS.Osu.ApplyWarning>();
                     var c1 = Stopwatch.StartNew();
-                    var sounds = new HSAssist.Server.SoundNamer(p, studio.Plugins, renders);
-                    var layers = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, sounds, true, studio.Plugins, renders, 99);
+                    var sounds = new AHS.Server.SoundNamer(p, studio.Plugins, renders);
+                    var layers = AHS.Server.OsuEndpoints.MidiLayers(p, settings, sounds, true, studio.Plugins, renders, 99);
                     long first = c1.ElapsedMilliseconds;
                     var placed = layers.SelectMany(l => l.TimesMs).OrderBy(t => t).ToList();
                     var expected = notes.Select(n => p.Timing?.ToOsuMs(start + n.Time) ?? (start + n.Time) * 1000).OrderBy(t => t).ToList();
                     double worst = placed.Count == expected.Count ? placed.Zip(expected, (a, b) => Math.Abs(a - b)).Max() : double.NaN;
                     var files = layers.Select(l => l.SamplePath).Distinct().ToList();
-                    double peak = files.Select(f => HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x))).Max();
+                    double peak = files.Select(f => AHS.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x))).Max();
                     line($"  {(placed.Count == notes.Count && worst < 0.5 && files.Count == 8 && peak > 0.01 ? "ok  " : "FAIL")} MIDI export: {notes.Count} notes as {layers.Count} layers, {files.Count} files (8 pitches), placed within {worst:0.00} ms, peak {20 * Math.Log10(peak):0.0} dBFS, first render {first} ms{(renders.Count > 0 ? "; notes: " + string.Join(" / ", renders.Select(r => r.Text)) : "")}");
                     var c2 = Stopwatch.StartNew();
-                    HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
+                    AHS.Server.OsuEndpoints.MidiLayers(p, settings, new AHS.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
                     line($"  {(c2.ElapsedMilliseconds < 2000 ? "ok  " : "FAIL")} MIDI export again from the cache: {c2.ElapsedMilliseconds} ms");
                     // Pan hard left: the files' right channel goes quiet.
-                    HSAssist.Server.AutomationEndpoints.SetPan(p, lane, -1);
-                    var left = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
-                    HSAssist.Server.AutomationEndpoints.SetPan(p, lane, 0);
-                    var a1 = HSAssist.Core.Audio.AudioFile.Read(left[0].SamplePath);
+                    AHS.Server.AutomationEndpoints.SetPan(p, lane, -1);
+                    var left = AHS.Server.OsuEndpoints.MidiLayers(p, settings, new AHS.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
+                    AHS.Server.AutomationEndpoints.SetPan(p, lane, 0);
+                    var a1 = AHS.Core.Audio.AudioFile.Read(left[0].SamplePath);
                     double l = a1.Channels[0].Max(x => Math.Abs((double)x)), r = a1.Channels[^1].Max(x => Math.Abs((double)x));
                     line($"  {(r < l * 0.05 ? "ok  " : "FAIL")} MIDI export panned hard left: L {20 * Math.Log10(l + 1e-9):0.0} dB, R {20 * Math.Log10(r + 1e-9):0.0} dB");
                     // The instrument's own parameter automated (its main volume to 0): rendered into the notes.
                     {
-                        var chainNow = HSAssist.Server.Chains.Load(p).Of(lane);
+                        var chainNow = AHS.Server.Chains.Load(p).Of(lane);
                         var inst = chainNow.Instrument!;
-                        var pars = HSAssist.Server.Chains.Parameters(p, studio.Plugins, null, lane, inst.Id, null).GetAwaiter().GetResult();
+                        var pars = AHS.Server.Chains.Parameters(p, studio.Plugins, null, lane, inst.Id, null).GetAwaiter().GetResult();
                         var vol = pars.Parameters.FirstOrDefault(x => x.Automatable && x.Title.Contains("Vol", StringComparison.OrdinalIgnoreCase))
                                   ?? pars.Parameters.First(x => x.Automatable);
-                        var autoPath = HSAssist.Server.AutomationEndpoints.PathOf(p);
-                        var auto = HSAssist.Core.Automation.AutomationFile.Load(autoPath);
+                        var autoPath = AHS.Server.AutomationEndpoints.PathOf(p);
+                        var auto = AHS.Core.Automation.AutomationFile.Load(autoPath);
                         // Live before any automation, for the stale-value check below.
                         studio.SetLevel(Studio.GlobalKey, 1);
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix());
-                        string firstWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-first.wav");
+                        string firstWav = Path.Combine(Path.GetTempPath(), "ahs-midi-first.wav");
                         Thread.Sleep(2500);
                         studio.Engine.Bounce(start, 2, firstWav);
-                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([new(0, 0)], 0, vol.Title, vol.Default));
+                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new AHS.Core.Automation.DeviceCurve([new(0, 0)], 0, vol.Title, vol.Default));
                         auto.Save(autoPath);
-                        var quiet = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
+                        var quiet = AHS.Server.OsuEndpoints.MidiLayers(p, settings, new AHS.Server.SoundNamer(p, studio.Plugins, renders), true, studio.Plugins, renders, 99);
                         // The same automation heard live (offline bounce of the track alone), to compare.
                         studio.SetLevel(Studio.GlobalKey, 1);
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix());
-                        string liveWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-auto.wav"), plainWav = Path.Combine(Path.GetTempPath(), "hsassist-midi-plain.wav");
+                        string liveWav = Path.Combine(Path.GetTempPath(), "ahs-midi-auto.wav"), plainWav = Path.Combine(Path.GetTempPath(), "ahs-midi-plain.wav");
                         Thread.Sleep(2500);          // the reloaded instrument loads its sounds in the background
                         studio.Engine.Bounce(start, 2, liveWav);
-                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
+                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new AHS.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
                         auto.Save(autoPath);
                         studio.Engine.Prepare(p);
                         studio.Engine.SetMix(p, studio.Mix());
                         Thread.Sleep(2500);
                         studio.Engine.Bounce(start, 2, plainWav);
                         studio.SetLevel(Studio.GlobalKey, 0);
-                        double LateRms(string f) { var c = HSAssist.Core.Audio.AudioFile.Read(f); var ch = c.Channels[0]; int from = ch.Length / 2; return Math.Sqrt(ch.Skip(from).Average(x => (double)x * x)); }
+                        double LateRms(string f) { var c = AHS.Core.Audio.AudioFile.Read(f); var ch = c.Channels[0]; int from = ch.Length / 2; return Math.Sqrt(ch.Skip(from).Average(x => (double)x * x)); }
                         double lateAuto = LateRms(liveWav), lateFirst = LateRms(firstWav);
                         line($"    live, second half of the bounce (after the glide): {20 * Math.Log10((lateAuto + 1e-9) / (lateFirst + 1e-9)):0.0} dB with Main Vol at 0");
-                        double LivePeak(string f) { double v = HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x)); File.Delete(f); return v; }
+                        double LivePeak(string f) { double v = AHS.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x)); File.Delete(f); return v; }
                         double liveAuto = LivePeak(liveWav), livePlain = LivePeak(plainWav), liveFirst = LivePeak(firstWav);
                         line($"    live before the automation {20 * Math.Log10(liveFirst + 1e-9):0.0} dBFS, with it {20 * Math.Log10(liveAuto + 1e-9):0.0}, after it was removed {20 * Math.Log10(livePlain + 1e-9):0.0}");
                         line($"    for reference, live (offline bounce): '{vol.Title}' at 0 gives {20 * Math.Log10(liveAuto + 1e-9):0.0} dBFS against {20 * Math.Log10(livePlain + 1e-9):0.0} dBFS (a {20 * Math.Log10((liveAuto + 1e-9) / (livePlain + 1e-9)):0.0} dB change)");
-                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new HSAssist.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
+                        auto.SetDevice(lane, $"{inst.Id}:{vol.Id}", new AHS.Core.Automation.DeviceCurve([], 0, vol.Title, vol.Default));
                         auto.Save(autoPath);
-                        double PeakOf(string f) => HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x));
+                        double PeakOf(string f) => AHS.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x));
                         double loudPeak = files.Max(PeakOf), quietPeak = quiet.Select(l => l.SamplePath).Distinct().Max(PeakOf);
-                        var dv = HSAssist.Core.Automation.AutomationFile.Load(autoPath);
+                        var dv = AHS.Core.Automation.AutomationFile.Load(autoPath);
                         line($"    automated values at the first note: {string.Join(", ", dv.DeviceValuesAt(lane, start).Select(kv => $"{kv.Key}={kv.Value}"))}; instrument {inst.Id}, param {vol.Id} '{vol.Title}'");
                         line($"    quiet files: {string.Join(", ", quiet.Select(l => l.SamplePath).Distinct().Take(3).Select(f => $"{Path.GetFileName(f)} {20 * Math.Log10(PeakOf(f) + 1e-9):0.0}"))}");
                         double exportChange = 20 * Math.Log10(quietPeak / loudPeak), liveChange = 20 * Math.Log10((liveAuto + 1e-9) / (livePlain + 1e-9));
@@ -1378,11 +1378,11 @@ internal static class Smoke
                     }
                     // Freeze: the track rendered to audio, which then plays instead of the instrument.
                     {
-                        static double PeakOf(string f) => HSAssist.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x));
+                        static double PeakOf(string f) => AHS.Core.Audio.AudioFile.Read(f).Channels.SelectMany(c => c).Max(x => Math.Abs((double)x));
                         studio.SetLevel(Studio.GlobalKey, 1);
                         studio.Silenced = [.. p.Instruments];
                         studio.PreviewLevel("song", 0);
-                        string live = Path.Combine(Path.GetTempPath(), "hsassist-freeze-live.wav"), frozenPlay = Path.Combine(Path.GetTempPath(), "hsassist-freeze-play.wav");
+                        string live = Path.Combine(Path.GetTempPath(), "ahs-freeze-live.wav"), frozenPlay = Path.Combine(Path.GetTempPath(), "ahs-freeze-play.wav");
                         studio.Engine.Prepare(p); studio.Engine.SetMix(p, studio.Mix());
                         Thread.Sleep(1500);
                         studio.Engine.Bounce(start, 3, live);
@@ -1392,15 +1392,15 @@ internal static class Smoke
                         studio.Midi.SetFrozen(track.Id, true);
                         studio.Engine.Prepare(p); studio.Engine.SetMix(p, studio.Mix());
                         studio.Engine.Bounce(start, 3, frozenPlay);
-                        string file = HSAssist.Server.MidiTracks.FrozenPath(p, track.Id);
-                        double liveA = PeakOf(live), frozenA = PeakOf(frozenPlay), seconds = HSAssist.Core.Audio.AudioFile.Read(file).Length / 48000.0;
+                        string file = AHS.Server.MidiTracks.FrozenPath(p, track.Id);
+                        double liveA = PeakOf(live), frozenA = PeakOf(frozenPlay), seconds = AHS.Core.Audio.AudioFile.Read(file).Length / 48000.0;
                         line($"  {(File.Exists(file) && Math.Abs(20 * Math.Log10(frozenA / liveA)) < 1.5 ? "ok  " : "FAIL")} freeze in {freezeMs} ms: {seconds:0} s of audio; playing it {20 * Math.Log10(frozenA + 1e-9):0.0} dBFS against the instrument's {20 * Math.Log10(liveA + 1e-9):0.0} dBFS");
                         studio.Midi.SetFrozen(track.Id, false);
                         studio.SetLevel(Studio.GlobalKey, 0);
                         File.Delete(live); File.Delete(frozenPlay);
                     }
                     studio.Midi.Mute(track.Id);
-                    int muted = HSAssist.Server.OsuEndpoints.MidiLayers(p, settings, new HSAssist.Server.SoundNamer(p, studio.Plugins, renders), false, studio.Plugins, renders, 99).Count;
+                    int muted = AHS.Server.OsuEndpoints.MidiLayers(p, settings, new AHS.Server.SoundNamer(p, studio.Plugins, renders), false, studio.Plugins, renders, 99).Count;
                     line($"  {(muted == 0 ? "ok  " : "FAIL")} a muted MIDI track exports nothing ({muted} layers)");
                 }
                 catch (Exception e) { line($"  FAIL MIDI export: {e.GetType().Name}: {e.Message}"); }
@@ -1410,7 +1410,7 @@ internal static class Smoke
             }, TimeSpan.FromSeconds(2));
             return;
         }
-        if (Environment.GetEnvironmentVariable("HSASSIST_MIDIBOUNCE") is { Length: > 0 } wav)
+        if (Environment.GetEnvironmentVariable("AHS_MIDIBOUNCE") is { Length: > 0 } wav)
         {
             // Offline: the MIDI lane alone into a file, for note timing (each note's onset against its time).
             DispatcherTimer.RunOnce(() =>
@@ -1423,18 +1423,18 @@ internal static class Smoke
                 File.WriteAllText(Path.ChangeExtension(wav, ".json"), System.Text.Json.JsonSerializer.Serialize(new { from = start - 0.25, times = notes.Select(n => n.Time + 0.25).ToArray() }));
                 line($"  bounced {wav}: {notes.Count} notes from {start:0.000} s");
                 // The track's volume curve at 50 % (as a lane's: after its instrument), bounced again.
-                static double Peak(string file) => HSAssist.Core.Audio.AudioFile.Read(file).Channels.SelectMany(c => c).Select(x => Math.Abs((double)x)).DefaultIfEmpty(0).Max();
-                var auto = HSAssist.Core.Automation.AutomationFile.Load(HSAssist.Server.AutomationEndpoints.PathOf(p));
-                auto.Set(lane, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([new(0, 50)], 0));
-                auto.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
+                static double Peak(string file) => AHS.Core.Audio.AudioFile.Read(file).Channels.SelectMany(c => c).Select(x => Math.Abs((double)x)).DefaultIfEmpty(0).Max();
+                var auto = AHS.Core.Automation.AutomationFile.Load(AHS.Server.AutomationEndpoints.PathOf(p));
+                auto.Set(lane, AHS.Core.Automation.AutomationParameter.Volume, new AHS.Core.Automation.AutomationCurve([new(0, 50)], 0));
+                auto.Save(AHS.Server.AutomationEndpoints.PathOf(p));
                 studio.Engine.Prepare(p);
                 studio.Engine.SetMix(p, studio.Mix());
                 string wav2 = Path.ChangeExtension(wav, ".vol50.wav");
                 studio.Engine.Bounce(start - 0.25, 16 * beat + 0.5, wav2);
                 double expected = 20 * Math.Log10(0.5);
                 line($"  volume curve 50 %: peak {20 * Math.Log10(Peak(wav)):0.0} -> {20 * Math.Log10(Peak(wav2)):0.0} dBFS (expected {expected:0.0} dB)");
-                auto.Set(lane, HSAssist.Core.Automation.AutomationParameter.Volume, new HSAssist.Core.Automation.AutomationCurve([], 0));
-                auto.Save(HSAssist.Server.AutomationEndpoints.PathOf(p));
+                auto.Set(lane, AHS.Core.Automation.AutomationParameter.Volume, new AHS.Core.Automation.AutomationCurve([], 0));
+                auto.Save(AHS.Server.AutomationEndpoints.PathOf(p));
                 studio.Midi.Remove(track.Id);
                 DispatcherTimer.RunOnce(done, TimeSpan.FromSeconds(1));
             }, TimeSpan.FromSeconds(8));
@@ -1463,7 +1463,7 @@ internal static class Smoke
                 {
                     edits++;
                     var c = studio.Midi.Track(track.Id)!.Clips![0];
-                    var edited = c with { Notes = [.. c.Notes, new HSAssist.Server.MidiNote(edits * beat + beat / 8, beat / 8, 72, 0.8)] };
+                    var edited = c with { Notes = [.. c.Notes, new AHS.Server.MidiNote(edits * beat + beat / 8, beat / 8, 72, 0.8)] };
                     var editClock = Stopwatch.StartNew();
                     studio.Midi.SetClip(track.Id, edited);
                     line($"  {clock.Elapsed.TotalSeconds,5:0.0} s  edit {edits}: a note added ({editClock.ElapsedMilliseconds} ms on the UI thread)");
@@ -1483,7 +1483,7 @@ internal static class Smoke
     }
 
     /// <summary>
-    /// The window narrowed step by step at each UI size (HSASSIST_LAYOUTCHECK=picture folder): at each width the
+    /// The window narrowed step by step at each UI size (AHS_LAYOUTCHECK=picture folder): at each width the
     /// transport bar's groups must not overlap or leave the bar, and the window must stop at its minimum; the
     /// first and the last picture of each size are saved.
     /// </summary>
@@ -1543,7 +1543,7 @@ internal static class Smoke
     }
 
     /// <summary>
-    /// The automation choosers under a track's head and the parameters unfolded in a device card (HSASSIST_AUTOMATIONCHECK=picture
+    /// The automation choosers under a track's head and the parameters unfolded in a device card (AHS_AUTOMATIONCHECK=picture
     /// folder, on a project with a plug-in on a lane): what they list and do, clearing and its undo, the keys, and pictures at two UI sizes.
     /// </summary>
     private static async void AutomationCheck(MainWindow window, Studio studio, Action<string> line, string folder, Action done)
@@ -1556,8 +1556,8 @@ internal static class Smoke
             var timeline = view.Timeline;
             var p = studio.Project!;
             void Check(string what, bool ok) => line($"  {(ok ? "ok  " : "FAIL")} {what}");
-            HSAssist.Core.Automation.AutomationFile Now() => HSAssist.Server.AutomationEndpoints.Read(p);
-            string Text() => File.Exists(HSAssist.Server.AutomationEndpoints.PathOf(p)) ? File.ReadAllText(HSAssist.Server.AutomationEndpoints.PathOf(p)) : "";
+            AHS.Core.Automation.AutomationFile Now() => AHS.Server.AutomationEndpoints.Read(p);
+            string Text() => File.Exists(AHS.Server.AutomationEndpoints.PathOf(p)) ? File.ReadAllText(AHS.Server.AutomationEndpoints.PathOf(p)) : "";
             async Task Settle(int ms = 250) { await Task.Delay(ms); window.UpdateLayout(); }
             void Save(string name)
             {
@@ -1582,9 +1582,9 @@ internal static class Smoke
             line("automation check:");
             window.Scale(1, save: false);
             window.Width = 1500; window.Height = 900;
-            var chains = HSAssist.Server.Chains.Read(p);
-            string lane = p.Instruments.First(l => chains.Of(l).Devices.Any(d => !HSAssist.Plugins.LaneChain.IsNative(d) && HSAssist.Plugins.LaneChain.Installed(d)));
-            var large = chains.Of(lane).Devices.First(d => !HSAssist.Plugins.LaneChain.IsNative(d));
+            var chains = AHS.Server.Chains.Read(p);
+            string lane = p.Instruments.First(l => chains.Of(l).Devices.Any(d => !AHS.Plugins.LaneChain.IsNative(d) && AHS.Plugins.LaneChain.Installed(d)));
+            var large = chains.Of(lane).Devices.First(d => !AHS.Plugins.LaneChain.IsNative(d));
 
             foreach (double scale in new[] { 1.0, 1.25 })
             {
@@ -1603,7 +1603,7 @@ internal static class Smoke
                 if (shelf.List is null) line($"  on {lane}: loading {shelf.Loading}, error {shelf.Error}; engine {studio.Status?.Output.Name} {studio.Status?.Error}");
                 await Settle();
                 ParameterPanel Panel() => ((DeviceView)view.Detail.Body!).Unfolded.First();
-                var changed = shelf.List!.Where(HSAssist.Server.AutomationMenu.Changed).ToList();
+                var changed = shelf.List!.Where(AHS.Server.AutomationMenu.Changed).ToList();
                 line($"  changed from default: {string.Join(", ", changed.Select(x => $"{x.Title} {x.Default:0.000}->{x.Value:0.000}").Take(40))}");
                 Check($"{Panel().Rows.Items.Count} rows listed at first of {shelf.List!.Count}: the changed ones", Panel().Rows.Items.Select(x => x.Id).SequenceEqual(changed.Select(x => x.Id)));
                 Save($"panel-large-start-{at}");
@@ -1622,10 +1622,10 @@ internal static class Smoke
                 Check($"Show automation: choosers read \"{head.Device.Text}\" / \"{head.Control.Text}\", no curve made", head.Device.Text == large.Name && head.Control.Text == gain.Title && Text() == before && timeline.AutomationOf(lane).DeviceKey == key);
 
                 // Curves to look at: volume, the plug-in's gain, and a built-in's.
-                var native = HSAssist.Server.Chains.Read(p).Of(lane).Devices.FirstOrDefault(HSAssist.Plugins.LaneChain.IsNative);
-                HSAssist.Server.AutomationEndpoints.Change(p, f =>
+                var native = AHS.Server.Chains.Read(p).Of(lane).Devices.FirstOrDefault(AHS.Plugins.LaneChain.IsNative);
+                AHS.Server.AutomationEndpoints.Change(p, f =>
                 {
-                    f.Set(lane, HSAssist.Core.Automation.AutomationParameter.Volume, new([new(1, 100), new(6, 55), new(12, 90)], 5));
+                    f.Set(lane, AHS.Core.Automation.AutomationParameter.Volume, new([new(1, 100), new(6, 55), new(12, 90)], 5));
                     f.SetDevice(lane, key, new([new(1, 0.5), new(4, 0.75), new(8, 0.3), new(14, 0.6)], 0.125, $"{large.Name}: {gain.Title}", 0.5));
                     if (native is not null) f.SetDevice(lane, $"{native.Id}:0", new([new(2, 0.75), new(9, 0.5)], 0.125, $"{native.Name}: Gain", 0.75));
                     return true;
@@ -1650,7 +1650,7 @@ internal static class Smoke
 
                 head.Control.Open();
                 await Settle(600);
-                var now = shelf.List!.Where(x => x.Automatable && (HSAssist.Server.AutomationMenu.Changed(x) || x.Id == gain.Id)).Select(x => x.Title).ToList();
+                var now = shelf.List!.Where(x => x.Automatable && (AHS.Server.AutomationMenu.Changed(x) || x.Id == gain.Id)).Select(x => x.Title).ToList();
                 Check($"the changed and automated controls of {large.Name} ({head.Control.Listed.Count}), \"{head.Control.Filter.PlaceholderText}\"", head.Control.Listed.Select(i => i.Text).SequenceEqual(now) && head.Control.Filter.IsVisible);
                 Save($"lane-control-open-{at}");
                 head.Control.FilterBy("q band");
@@ -1685,7 +1685,7 @@ internal static class Smoke
                 Check($"None: \"{head.Device.Text}\", clicks reach the track", head.Device.Text == "None" && !timeline.CurveOf(lane)!.IsHitTestVisible);
                 head.PickDevice(large.Id);
                 Check($"back to {large.Name}: on the control shown last ({head.Control.Text})", head.Control.Text == wanted);
-                head.PickControl(HSAssist.Server.AutomationMenu.Controls(Now(), HSAssist.Server.Chains.Read(p).Of(lane), lane, large.Id).First(c => c.Key == key));
+                head.PickControl(AHS.Server.AutomationMenu.Controls(Now(), AHS.Server.Chains.Read(p).Of(lane), lane, large.Id).First(c => c.Key == key));
                 await Settle();
 
                 // The step: kept in the curve.
@@ -1712,8 +1712,8 @@ internal static class Smoke
                 // The mouse on a point: a click deletes it, a double-click holds it, a drag moves it, a shaky click is still a click.
                 track = timeline.CurveOf(lane)!;
                 points = Now().Devices[lane][key].Points.ToList();
-                Avalonia.Point On(HSAssist.Core.Automation.AutomationPoint x) => new(timeline.View.X(x.Time), track.Bounds.Height - 6 - x.Value * (track.Bounds.Height - 12));
-                List<HSAssist.Core.Automation.AutomationPoint> Left() => Now().Devices[lane][key].Points.ToList();
+                Avalonia.Point On(AHS.Core.Automation.AutomationPoint x) => new(timeline.View.X(x.Time), track.Bounds.Height - 6 - x.Value * (track.Bounds.Height - 12));
+                List<AHS.Core.Automation.AutomationPoint> Left() => Now().Devices[lane][key].Points.ToList();
                 var spot = On(points[2]);
                 track.Press(spot, 1); track.Drag(spot + new Avalonia.Point(2, 1)); track.Release();
                 Check($"a click deletes the point ({points.Count} -> {Left().Count})", Left().SequenceEqual(points.Where((_, i) => i != 2)));
@@ -1735,8 +1735,8 @@ internal static class Smoke
                     var item = timeline.AutomationHeadOf(lane)!.Menu().OfType<Avalonia.Controls.MenuItem>().First(m => (string?)m.Tag == clear);
                     item.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Avalonia.Controls.MenuItem.ClickEvent));
                     await Settle();
-                    bool gone = !Now().HasDevice(lane, key) && (clear != "Delete all automation of this track" || !Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume) && !Now().Devices.ContainsKey(lane));
-                    bool kept = clear == "Delete all automation of this track" || Now().Has(lane, HSAssist.Core.Automation.AutomationParameter.Volume);
+                    bool gone = !Now().HasDevice(lane, key) && (clear != "Delete all automation of this track" || !Now().Has(lane, AHS.Core.Automation.AutomationParameter.Volume) && !Now().Devices.ContainsKey(lane));
+                    bool kept = clear == "Delete all automation of this track" || Now().Has(lane, AHS.Core.Automation.AutomationParameter.Volume);
                     studio.Undo();
                     view.Refresh();
                     await Settle();
@@ -1787,26 +1787,26 @@ internal static class Smoke
                 await Settle(600);
 
                 // The rule: one turned joins the list, stays when it is back at its default, and is gone once the card was folded.
-                var plain = shelf.List!.First(x => x is { StepCount: 0, Automatable: true } && !HSAssist.Server.AutomationMenu.Changed(x) && !shelf.Kept.Contains(x.Id));
+                var plain = shelf.List!.First(x => x is { StepCount: 0, Automatable: true } && !AHS.Server.AutomationMenu.Changed(x) && !shelf.Kept.Contains(x.Id));
                 Check($"{plain.Title} is at its default: not listed", Panel().Rows.Items.All(x => x.Id != plain.Id));
                 await studio.Parameters.Set(lane, large, plain.Id, plain.Default > 0.5 ? 0.2 : 0.8);
                 await Settle();
                 Check("turned: listed", Panel().Rows.Items.Any(x => x.Id == plain.Id));
                 await studio.Parameters.Set(lane, large, plain.Id, plain.Default);
                 await Settle();
-                Check($"back at its default ({shelf.Find(plain.Id)!.Value:0.0000} of {plain.Default:0.0000}): still listed", Panel().Rows.Items.Any(x => x.Id == plain.Id) && !HSAssist.Server.AutomationMenu.Changed(shelf.Find(plain.Id)!));
+                Check($"back at its default ({shelf.Find(plain.Id)!.Value:0.0000} of {plain.Default:0.0000}): still listed", Panel().Rows.Items.Any(x => x.Id == plain.Id) && !AHS.Server.AutomationMenu.Changed(shelf.Find(plain.Id)!));
                 shelf.Open = false; view.Detail.Refresh(); await Settle();
                 shelf.Open = true; view.Detail.Refresh(); await Settle(600);
                 Check("folded and unfolded: not listed", Panel().Rows.Items.All(x => x.Id != plain.Id));
 
                 // A hand in the plug-in's window, as the host tells it.
-                HSAssist.Plugins.KnobMove Hand(HSAssist.Plugins.ParameterInfo x, bool began, bool ended, double value, bool byHand = true) => new(lane, large.Id, x.Id, x.Title, x.StepCount, x.Automatable, began, ended, byHand, x.Value, [new(null, value)]);
+                AHS.Plugins.KnobMove Hand(AHS.Plugins.ParameterInfo x, bool began, bool ended, double value, bool byHand = true) => new(lane, large.Id, x.Id, x.Title, x.StepCount, x.Automatable, began, ended, byHand, x.Value, [new(null, value)]);
                 string file = Text();
-                string KeyOf(HSAssist.Plugins.ParameterInfo x) => $"{large.Id}:{x.Id}";
+                string KeyOf(AHS.Plugins.ParameterInfo x) => $"{large.Id}:{x.Id}";
                 var slides = shelf.List!.Where(x => x is { StepCount: 0, Automatable: true }).Take(4).ToList();
                 var flips = shelf.List!.First(x => x is { StepCount: 1, Automatable: true });
                 var to = timeline.AutomationOf(lane);
-                async Task Turn(params HSAssist.Plugins.KnobMove[] moves) { foreach (var m in moves) timeline.Knobs.Moved(m); await Settle(300); }
+                async Task Turn(params AHS.Plugins.KnobMove[] moves) { foreach (var m in moves) timeline.Knobs.Moved(m); await Settle(300); }
                 timeline.ShowDeviceAutomation(lane, KeyOf(gain));
                 await Settle();
                 await Turn(Hand(slides[0], true, false, 0.4), Hand(slides[0], false, true, 0.45));
@@ -1854,8 +1854,8 @@ internal static class Smoke
                 Check($"A toggles automation ({on} -> {timeline.ShowsAutomation(lane)})", timeline.ShowsAutomation(lane) != on);
 
                 // A small plug-in: every parameter at once. Main's last one, else none.
-                string main = HSAssist.Server.Playback.MainTrack.Id;
-                foreach (var d in HSAssist.Server.Chains.Read(p).Of(main).Devices.Where(d => !HSAssist.Plugins.LaneChain.IsNative(d) && HSAssist.Plugins.LaneChain.Installed(d)))
+                string main = AHS.Server.Playback.MainTrack.Id;
+                foreach (var d in AHS.Server.Chains.Read(p).Of(main).Devices.Where(d => !AHS.Plugins.LaneChain.IsNative(d) && AHS.Plugins.LaneChain.Installed(d)))
                 {
                     var small = studio.Parameters.Of(main, d.Id);
                     studio.Parameters.Load(main, d);
@@ -1867,8 +1867,8 @@ internal static class Smoke
                     timeline.Editing.SelectedLane = main;
                     view.Detail.Show(device: true);
                     await Settle(1200);
-                    line($"  {d.Name}, new: {string.Join(", ", few.Where(HSAssist.Server.AutomationMenu.Changed).Select(x => $"{x.Title} {x.Default:0.000}->{x.Value:0.000}"))}");
-                    Check($"a small plug-in lists its changed ones too: {Panel().Rows.Items.Count} of {few.Count}", Panel().Rows.Items.Count == few.Count(HSAssist.Server.AutomationMenu.Changed));
+                    line($"  {d.Name}, new: {string.Join(", ", few.Where(AHS.Server.AutomationMenu.Changed).Select(x => $"{x.Title} {x.Default:0.000}->{x.Value:0.000}"))}");
+                    Check($"a small plug-in lists its changed ones too: {Panel().Rows.Items.Count} of {few.Count}", Panel().Rows.Items.Count == few.Count(AHS.Server.AutomationMenu.Changed));
                     Save($"panel-small-new-{at}");
                     foreach (var x in few.Where(x => x.StepCount == 0).Take(3)) await studio.Parameters.Set(main, d, x.Id, x.Default > 0.5 ? 0.3 : 0.7);
                     await Settle(600);
@@ -1878,7 +1878,7 @@ internal static class Smoke
                     small.Open = false;
                     break;
                 }
-                HSAssist.Server.AutomationEndpoints.Change(p, f => HSAssist.Server.AutomationMenu.ClearTrack(f, lane) > 0);
+                AHS.Server.AutomationEndpoints.Change(p, f => AHS.Server.AutomationMenu.ClearTrack(f, lane) > 0);
                 studio.Changed();
                 await Settle();
             }
@@ -1888,7 +1888,7 @@ internal static class Smoke
     }
 
     /// <summary>
-    /// The stem waveforms (HSASSIST_WAVECHECK=picture folder): what each peak file costs to build and to load again,
+    /// The stem waveforms (AHS_WAVECHECK=picture folder): what each peak file costs to build and to load again,
     /// whether the UI thread stalls while they build, pictures zoomed out and in, and frame times with the
     /// waveforms off and on while the zoom sweeps the whole song.
     /// </summary>
@@ -1911,11 +1911,11 @@ internal static class Smoke
             }
             line("wave check:");
             await Task.Delay(1500);
-            var rows = p.Instruments.Concat(studio.Midi.Tracks.Select(t => HSAssist.Desktop.Midi.MidiStore.LaneOf(t.Id))).ToList();
+            var rows = p.Instruments.Concat(studio.Midi.Tracks.Select(t => AHS.Desktop.Midi.MidiStore.LaneOf(t.Id))).ToList();
             line($"  rows -> audio: {string.Join(", ", rows.Select(r => $"{r} -> {overlay.SourceOf(r)}"))}");
-            var sources = rows.Select(overlay.SourceOf).Append(HSAssist.Server.StemMap.Song).Distinct().ToList();
+            var sources = rows.Select(overlay.SourceOf).Append(AHS.Server.StemMap.Song).Distinct().ToList();
             // Cold: every peak file deleted, then built on a worker thread while the UI thread is watched for stalls.
-            foreach (string source in sources) File.Delete(HSAssist.Server.StemPeaks.PathOf(p, source));
+            foreach (string source in sources) File.Delete(AHS.Server.StemPeaks.PathOf(p, source));
             double worst = 0, last = Stopwatch.GetTimestamp();
             var watch = new DispatcherTimer(TimeSpan.FromMilliseconds(4), DispatcherPriority.Background, (_, _) =>
             {
@@ -1925,14 +1925,14 @@ internal static class Smoke
             });
             watch.Start();
             last = Stopwatch.GetTimestamp();
-            var cold = new List<(string Source, HSAssist.Server.PeaksResult Result)>();
+            var cold = new List<(string Source, AHS.Server.PeaksResult Result)>();
             var coldClock = Stopwatch.StartNew();
-            foreach (string source in sources) cold.Add((source, await Task.Run(() => HSAssist.Server.StemPeaks.Get(p, source))));
+            foreach (string source in sources) cold.Add((source, await Task.Run(() => AHS.Server.StemPeaks.Get(p, source))));
             watch.Stop();
             line($"  cold build of {sources.Count} peak files: {coldClock.Elapsed.TotalMilliseconds:0} ms in all, {cold.Sum(c => c.Result.Bytes) / 1024.0:0} KB on disk (the audio: {p.Mix.DurationSeconds:0} s); longest UI thread gap meanwhile {worst:0.0} ms");
             foreach (var (source, r) in cold) line($"    {source}: {(r.Cached ? "cached?" : "built")} {r.Milliseconds:0} ms (decode of the stem included), {r.Bytes / 1024.0:0} KB");
             var warm = new List<double>();
-            foreach (string source in sources) warm.Add((await Task.Run(() => HSAssist.Server.StemPeaks.Get(p, source))).Milliseconds);
+            foreach (string source in sources) warm.Add((await Task.Run(() => AHS.Server.StemPeaks.Get(p, source))).Milliseconds);
             Check($"warm load of the same {sources.Count} files: {warm.Sum():0} ms in all (largest {warm.Max():0} ms)", warm.All(w => w < 250));
             Check("the file made again is the same: peak levels", cold.All(c => c.Result.Peaks.Levels.Count > 3));
             overlay.Reset(null); overlay.Reset(p);
@@ -2010,18 +2010,18 @@ internal static class Smoke
                     Line($"{p.Lanes.Count} lanes, {p.Hits.Count} hits, placedOnly={p.Refine.PlacedOnly}, {p.Mix.DurationSeconds:0.0} s song");
                 if (studio.Project is { } pm)
                 {
-                    static double Mb(HSAssist.Core.Audio.AudioBuffer a) => a.Channels.Sum(c => (double)c.Length) * 4 / 1048576;
+                    static double Mb(AHS.Core.Audio.AudioBuffer a) => a.Channels.Sum(c => (double)c.Length) * 4 / 1048576;
                     GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
                     var info = GC.GetGCMemoryInfo();
                     Line($"memory after open: GC heap {info.HeapSizeBytes / 1048576.0:0} MB, committed {info.TotalCommittedBytes / 1048576.0:0} MB (LOH {GC.GetGCMemoryInfo().GenerationInfo[3].SizeAfterBytes / 1048576.0:0} MB), process private {Process.GetCurrentProcess().PrivateMemorySize64 / 1048576.0:0} MB; song {Mb(pm.Mix):0} MB ({pm.Mix.SampleRate} Hz, {pm.Mix.ChannelCount} ch), {pm.Kit.Names.Count} kit stems (decoded when read)");
                 }
                 // An import without stems: what it made, and that it plays the song whole.
-                if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTSTEMS") is { Length: > 0 } && studio.Project is not null)
+                if (Environment.GetEnvironmentVariable("AHS_IMPORTSTEMS") is { Length: > 0 } && studio.Project is not null)
                 {
                     End();
                     return;
                 }
-                if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTCHECK") is { Length: > 0 } && studio.Project is { } imported)
+                if (Environment.GetEnvironmentVariable("AHS_IMPORTCHECK") is { Length: > 0 } && studio.Project is { } imported)
                 {
                     var nodrums = imported.PlaybackAudio("nodrums");
                     var song = imported.PlaybackAudio("song");
@@ -2029,32 +2029,32 @@ internal static class Smoke
                     End();
                     return;
                 }
-                if (Environment.GetEnvironmentVariable("HSASSIST_MIDICHECK") is { Length: > 0 } instrumentPath)
+                if (Environment.GetEnvironmentVariable("AHS_MIDICHECK") is { Length: > 0 } instrumentPath)
                 {
                     MidiPlayCheck(studio, instrumentPath, Line, End);
                     return;
                 }
-                if (Environment.GetEnvironmentVariable("HSASSIST_WAVECHECK") is { Length: > 0 } wavePictures)
+                if (Environment.GetEnvironmentVariable("AHS_WAVECHECK") is { Length: > 0 } wavePictures)
                 {
                     WaveCheck(window, studio, Line, wavePictures, End);
                     return;
                 }
-                if (Environment.GetEnvironmentVariable("HSASSIST_AUTOMATIONCHECK") is { Length: > 0 } automationPictures)
+                if (Environment.GetEnvironmentVariable("AHS_AUTOMATIONCHECK") is { Length: > 0 } automationPictures)
                 {
                     AutomationCheck(window, studio, Line, automationPictures, End);
                     return;
                 }
-                if (Environment.GetEnvironmentVariable("HSASSIST_CLIPCHECK") is { Length: > 0 } clipPictures)
+                if (Environment.GetEnvironmentVariable("AHS_CLIPCHECK") is { Length: > 0 } clipPictures)
                 {
                     ClipCheck(window, studio, Line, clipPictures, End);
                     return;
                 }
-                if (Environment.GetEnvironmentVariable("HSASSIST_LAYOUTCHECK") is { Length: > 0 } pictures)
+                if (Environment.GetEnvironmentVariable("AHS_LAYOUTCHECK") is { Length: > 0 } pictures)
                 {
                     LayoutCheck(window, Line, pictures, End);
                     return;
                 }
-                if (Environment.GetEnvironmentVariable("HSASSIST_PLAYCHECK") is { Length: > 0 })
+                if (Environment.GetEnvironmentVariable("AHS_PLAYCHECK") is { Length: > 0 })
                 {
                     PlayCheck(studio, window, Line, End);
                     return;
@@ -2073,10 +2073,10 @@ internal static class Smoke
                 };
                 timer.Start();
             };
-            if (Environment.GetEnvironmentVariable("HSASSIST_IMPORTCHECK") is { Length: > 0 } song)
+            if (Environment.GetEnvironmentVariable("AHS_IMPORTCHECK") is { Length: > 0 } song)
             {
-                bool split = Environment.GetEnvironmentVariable("HSASSIST_IMPORTSTEMS") is { Length: > 0 };
-                (HSAssist.Server.AppSettings.Load() with { SeparateStems = split }).Save();
+                bool split = Environment.GetEnvironmentVariable("AHS_IMPORTSTEMS") is { Length: > 0 };
+                (AHS.Server.AppSettings.Load() with { SeparateStems = split }).Save();
                 Line($"importing {Path.GetFileName(song)} {(split ? "with" : "without")} stems");
                 studio.ImportSong(song);
                 return;

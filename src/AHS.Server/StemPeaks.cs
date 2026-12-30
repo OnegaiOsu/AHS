@@ -1,7 +1,7 @@
 using System.Diagnostics;
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>What <see cref="StemPeaks.Get"/> did: the peaks, whether they came from the cache, how long it took, and the file's size.</summary>
 public sealed record PeaksResult(PeakPyramid Peaks, bool Cached, double Milliseconds, long Bytes);

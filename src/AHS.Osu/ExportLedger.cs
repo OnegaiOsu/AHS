@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// What this app has put into a mapset, worked out from the project's backups of it: the files it made there (no file had the

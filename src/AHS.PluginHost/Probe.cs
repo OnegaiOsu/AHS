@@ -2,16 +2,16 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
-using HSAssist.Plugins;
-using HSAssist.PluginHost.Live;
+using AHS.Plugins;
+using AHS.PluginHost.Live;
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// A headless probe for a VST3 plug-in, run from the host's own exe:
-///   HSAssist.PluginHost --probe &lt;vst3 path&gt; [--class &lt;classId&gt;] [--matrix [filter]] [--rate 48000]
-/// It prints (console and %LOCALAPPDATA%\HSAssist\logs\probe-*.log) the plug-in's buses, what the host activated,
+///   AHS.PluginHost --probe &lt;vst3 path&gt; [--class &lt;classId&gt;] [--matrix [filter]] [--rate 48000]
+/// It prints (console and %LOCALAPPDATA%\AHS\logs\probe-*.log) the plug-in's buses, what the host activated,
 /// its view size, parameter count, latency and whether it is an instrument; then renders a held note (60) and a
 /// short drum-like note (36, 100 ms) and prints the peak level over time. With --matrix it repeats that for a set of
 /// variants (process mode, note ids, event channel, event flags, warm-up, transport state, block size).
@@ -37,7 +37,7 @@ internal static class Probe
         string? path = Arg(args, "--probe");
         if (path is null || !(File.Exists(path) || Directory.Exists(path)))
         {
-            HostLog.Line("Usage: HSAssist.PluginHost --probe <vst3 path> [--class <classId>] [--matrix [filter]] [--rate 48000] [--live <arrangement.json>] [--editor]");
+            HostLog.Line("Usage: AHS.PluginHost --probe <vst3 path> [--class <classId>] [--matrix [filter]] [--rate 48000] [--live <arrangement.json>] [--editor]");
             return 2;
         }
         ApplicationConfiguration.Initialize();

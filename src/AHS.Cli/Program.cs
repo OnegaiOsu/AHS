@@ -1,6 +1,6 @@
 using System.Diagnostics;
-using HSAssist.Cli;
-using HSAssist.Core.Inference;
+using AHS.Cli;
+using AHS.Core.Inference;
 
 var arguments = CommandLine.Parse(args);
 if (arguments.Command == "osu")
@@ -8,11 +8,11 @@ if (arguments.Command == "osu")
 if (arguments.Command is null or "help" || arguments.Positional.Count == 0)
 {
     Console.WriteLine("""
-        HSAssist command line: beat grids and osu! research.
+        AHS command line: beat grids and osu! research.
 
         Usage:
-          hsassist beats <audio>... [options]   Beat grid only (plus a click-track WAV to check by ear)
-          hsassist osu ...                      osu! mapset tools (hsassist osu help)
+          ahs beats <audio>... [options]   Beat grid only (plus a click-track WAV to check by ear)
+          ahs osu ...                      osu! mapset tools (ahs osu help)
 
         Options:
           --out <dir>        Output root (default: out/ in the repository)

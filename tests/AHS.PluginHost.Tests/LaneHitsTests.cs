@@ -1,7 +1,7 @@
-using HSAssist.PluginHost.Live;
-using HSAssist.Plugins;
+using AHS.PluginHost.Live;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 public sealed class LaneHitsTests
 {

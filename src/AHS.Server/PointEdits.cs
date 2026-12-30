@@ -1,6 +1,6 @@
-using HSAssist.Core.Automation;
+using AHS.Core.Automation;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Moving the points of an automation curve. None is ever lost: they pass neither their neighbours nor the song's ends.</summary>
 public static class PointEdits

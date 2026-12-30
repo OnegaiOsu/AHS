@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace HSAssist.Core.Automation;
+namespace AHS.Core.Automation;
 
 /// <summary>What an automation lane controls.</summary>
 public enum AutomationParameter
@@ -109,7 +109,7 @@ public sealed class AutomationFile
         _ => throw new ArgumentOutOfRangeException(nameof(parameter)),
     };
 
-    private static readonly HSAssist.Core.IO.FileCache<AutomationFile> Files = new(Load);
+    private static readonly AHS.Core.IO.FileCache<AutomationFile> Files = new(Load);
 
     /// <summary>The file as it is now, parsed again only when it changed. Shared: to read, never to change (that is <see cref="Load"/>'s).</summary>
     public static AutomationFile Shared(string path) => Files.Get(path);
@@ -123,13 +123,13 @@ public sealed class AutomationFile
         Overridden = new(Overridden, StringComparer.OrdinalIgnoreCase),
     };
 
-    /// <summary>The file, to change; none, or a damaged one (<see cref="HSAssist.Core.IO.DamagedFile"/>), is an empty one.</summary>
-    public static AutomationFile Load(string path) => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? new AutomationFile();
+    /// <summary>The file, to change; none, or a damaged one (<see cref="AHS.Core.IO.DamagedFile"/>), is an empty one.</summary>
+    public static AutomationFile Load(string path) => AHS.Core.IO.DamagedFile.Read(path, Parse) ?? new AutomationFile();
 
     /// <summary>The same, but a damaged file throws a <see cref="JsonException"/>.</summary>
     public static AutomationFile Parse(string path)
     {
-        if (HSAssist.Core.IO.DamagedFile.Parse<AutomationFile>(path, Json) is not { } file) return new AutomationFile();
+        if (AHS.Core.IO.DamagedFile.Parse<AutomationFile>(path, Json) is not { } file) return new AutomationFile();
         file.Lanes = new Dictionary<string, Dictionary<AutomationParameter, AutomationCurve>>(file.Lanes, StringComparer.OrdinalIgnoreCase);
         file.Devices = new Dictionary<string, Dictionary<string, DeviceCurve>>(file.Devices ?? [], StringComparer.OrdinalIgnoreCase);
         file.Pans = new Dictionary<string, double>(file.Pans ?? [], StringComparer.OrdinalIgnoreCase);
@@ -138,7 +138,7 @@ public sealed class AutomationFile
     }
 
     /// <summary>Written whole to a temporary file and moved over the old one, so a crash mid-write never leaves half a file.</summary>
-    public void Save(string path) => HSAssist.Core.IO.AtomicFile.WriteAllText(path, JsonSerializer.Serialize(this, Json));
+    public void Save(string path) => AHS.Core.IO.AtomicFile.WriteAllText(path, JsonSerializer.Serialize(this, Json));
 
     /// <summary>Sets or (with no points) clears one curve.</summary>
     public void Set(string lane, AutomationParameter parameter, AutomationCurve curve)

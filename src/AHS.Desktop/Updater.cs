@@ -3,11 +3,11 @@ using System.Diagnostics;
 using System.Reflection;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Threading;
-using HSAssist.Core.Packs;
-using HSAssist.Core.Updates;
-using HSAssist.Server;
+using AHS.Core.Packs;
+using AHS.Core.Updates;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The app's updates: looks for a newer release, downloads its installer when asked, and hands over to it. The

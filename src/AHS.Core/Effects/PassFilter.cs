@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>Filter: a low, high or band pass of 12 dB an octave, with resonance. A band pass keeps its peak at 0 dB.</summary>
 public sealed class PassFilter : StreamEffect

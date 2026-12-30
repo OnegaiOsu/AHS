@@ -7,10 +7,10 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The window: the transport bar on top, the status bar at the bottom, and in between the open
@@ -948,7 +948,7 @@ public sealed class StatusBar : Border
         // The GPU (asked off the UI thread: it runs nvidia-smi).
         studio.Background(() =>
         {
-            var g = HSAssist.Core.Inference.Gpu.Query();
+            var g = AHS.Core.Inference.Gpu.Query();
             Dispatcher.UIThread.Post(() => _right.Text = g is null ? "No GPU" : $"{g.Name} · {g.UsedMiB / 1024.0:0.0} / {g.TotalMiB / 1024.0:0.0} GB");
         });
     }
@@ -963,7 +963,7 @@ public sealed class StatusBar : Border
     }
 
     /// <summary>The newer release found, and how far it is.</summary>
-    public void ShowUpdate(HSAssist.Core.Updates.AppUpdate? update, Updater.Step step)
+    public void ShowUpdate(AHS.Core.Updates.AppUpdate? update, Updater.Step step)
     {
         _update.IsVisible = update is not null;
         if (update is null) return;

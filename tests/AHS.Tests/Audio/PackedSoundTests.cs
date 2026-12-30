@@ -1,11 +1,11 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Tests.Audio;
+namespace AHS.Tests.Audio;
 
 /// <summary>Rendered sounds are kept as FLAC and come back as they were, to 24 bits.</summary>
 public sealed class PackedSoundTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-packed-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-packed-" + Guid.NewGuid().ToString("N"));
     public PackedSoundTests() => Directory.CreateDirectory(_folder);
     public void Dispose() => Directory.Delete(_folder, recursive: true);
     private string At(string name) => Path.Combine(_folder, name);

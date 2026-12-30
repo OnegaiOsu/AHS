@@ -21,16 +21,16 @@
 
   <ItemGroup>
     <!-- Playback against the export, track by track: the app check measures it too, with real plug-ins. -->
-    <Compile Include="..\HSAssist.AppCheck\LiveCompare.cs" Link="Server\LiveCompare.cs" />
+    <Compile Include="..\AHS.AppCheck\LiveCompare.cs" Link="Server\LiveCompare.cs" />
     <!-- The maker's side of a signature, against the app's. -->
-    <Compile Include="..\..\installer\HSAssist.Sign\SignTool.cs" Link="Updates\SignTool.cs" />
+    <Compile Include="..\..\installer\AHS.Sign\SignTool.cs" Link="Updates\SignTool.cs" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\src\HSAssist.Core\HSAssist.Core.csproj" />
-    <ProjectReference Include="..\..\src\HSAssist.Osu\HSAssist.Osu.csproj" />
-    <ProjectReference Include="..\..\src\HSAssist.Server\HSAssist.Server.csproj" />
-    <ProjectReference Include="..\HSAssist.StandInHost\HSAssist.StandInHost.csproj" />
+    <ProjectReference Include="..\..\src\AHS.Core\AHS.Core.csproj" />
+    <ProjectReference Include="..\..\src\AHS.Osu\AHS.Osu.csproj" />
+    <ProjectReference Include="..\..\src\AHS.Server\AHS.Server.csproj" />
+    <ProjectReference Include="..\AHS.StandInHost\AHS.StandInHost.csproj" />
   </ItemGroup>
 
 </Project>

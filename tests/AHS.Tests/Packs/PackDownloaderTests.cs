@@ -1,15 +1,15 @@
 using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Packs;
+using AHS.Core.Inference;
+using AHS.Core.Packs;
 
-namespace HSAssist.Tests.Packs;
+namespace AHS.Tests.Packs;
 
 /// <summary>The downloader against a local HTTP server: a dead first mirror, a corrupt file, an interrupted download.</summary>
 public sealed class PackDownloaderTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-packs-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-packs-" + Guid.NewGuid().ToString("N"));
     private readonly HttpListener _listener = new();
     private readonly byte[] _good;
     private readonly string _goodHash;

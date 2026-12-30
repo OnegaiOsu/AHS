@@ -1,7 +1,7 @@
-using HSAssist.Core.Refinement;
-using HSAssist.Server;
+using AHS.Core.Refinement;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public class TrackNamesTests
 {

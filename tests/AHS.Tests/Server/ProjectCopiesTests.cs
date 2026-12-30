@@ -1,15 +1,15 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>
-/// Opt-in (HSASSIST_PROJECT_COPIES = a folder holding copies of projects, JSON files only): every project is
+/// Opt-in (AHS_PROJECT_COPIES = a folder holding copies of projects, JSON files only): every project is
 /// opened over a silent stand-in for its song, which runs the format check, the backup, the migrations and the
 /// project's real files through the same code a full open does. Never point it at the originals.
 /// </summary>
@@ -18,7 +18,7 @@ public sealed class ProjectCopiesTests
     [Fact]
     public void Every_copied_project_opens_migrates_and_saves_with_the_current_version()
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_PROJECT_COPIES") is not { Length: > 0 } root) return;
+        if (Environment.GetEnvironmentVariable("AHS_PROJECT_COPIES") is not { Length: > 0 } root) return;
         var report = new List<string>();
         int opened = 0, migrated = 0, withNotes = 0;
         foreach (string folder in Directory.GetDirectories(root).Order())
@@ -54,14 +54,14 @@ public sealed class ProjectCopiesTests
     }
 }
 
-/// <summary>Opt-in (HSASSIST_FULL_OPEN = a copy of a project folder, HSASSIST_REPO = the repository whose stem cache holds its song): a real open, stems and all.</summary>
+/// <summary>Opt-in (AHS_FULL_OPEN = a copy of a project folder, AHS_REPO = the repository whose stem cache holds its song): a real open, stems and all.</summary>
 public sealed class FullOpenTests
 {
     [Fact]
     public void A_copied_project_opens_through_the_app_state_with_its_real_song_and_stems()
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_FULL_OPEN") is not { Length: > 0 } folder || Environment.GetEnvironmentVariable("HSASSIST_REPO") is not { Length: > 0 } repo) return;
-        var state = new AppState(HSAssist.Core.Platform.AppPaths.ForRepository(repo), []);
+        if (Environment.GetEnvironmentVariable("AHS_FULL_OPEN") is not { Length: > 0 } folder || Environment.GetEnvironmentVariable("AHS_REPO") is not { Length: > 0 } repo) return;
+        var state = new AppState(AHS.Core.Platform.AppPaths.ForRepository(repo), []);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var job = state.OpenProject(folder);
         while (!job.Finished) Thread.Sleep(100);

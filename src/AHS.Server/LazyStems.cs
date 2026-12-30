@@ -1,6 +1,6 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// A song's kit stems by name, decoded only when a feature reads one (closest sounds, a stem's

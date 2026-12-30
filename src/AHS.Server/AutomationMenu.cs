@@ -1,10 +1,10 @@
 using System.Globalization;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Effects;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
+using AHS.Core.Automation;
+using AHS.Core.Effects;
+using AHS.Osu.Effects;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>A device in a track's automation menu: the mixer, its instrument or a device of its chain.</summary>
 /// <param name="Id">The device's id (<see cref="AutomationMenu.Mixer"/>: the mixer).</param>

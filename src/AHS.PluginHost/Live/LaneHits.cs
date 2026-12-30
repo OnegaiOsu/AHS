@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>
 /// The lanes' hits as the audio thread plays them. A lane an edit left alone keeps the ones it had: an edit to one track

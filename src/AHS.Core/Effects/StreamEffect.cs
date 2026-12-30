@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// A built-in effect while it runs, in place on two channels, in pieces of any length: the same sound comes out however it is cut

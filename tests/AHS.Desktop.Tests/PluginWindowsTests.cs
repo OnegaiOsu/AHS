@@ -1,8 +1,8 @@
-using HSAssist.Core.Audio;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>
 /// The windows of plug-ins that are deleted, and those on tracks that do not play. The stand-in host closes no window by itself, so a

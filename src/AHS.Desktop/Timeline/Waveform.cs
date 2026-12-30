@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 using SkiaSharp;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>
 /// A recording's waveform for drawing at any zoom, from its <see cref="PeakPyramid"/> (min/max peaks, each level up

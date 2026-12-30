@@ -7,11 +7,11 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
-using HSAssist.Core.Beats;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Server;
+using AHS.Core.Beats;
+using AHS.Desktop.Timeline;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Midi;
+namespace AHS.Desktop.Midi;
 
 /// <summary>
 /// A MIDI track's clip view, laid out as Live's: the clip's settings in a column on the left (two, side by side,

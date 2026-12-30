@@ -1,12 +1,12 @@
-using HSAssist.Core.IO;
+using AHS.Core.IO;
 using System.Diagnostics;
-using HSAssist.Core;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Packs;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Platform;
+using AHS.Core;
+using AHS.Core.Inference;
+using AHS.Core.Packs;
+using AHS.Core.Pipeline;
+using AHS.Core.Platform;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 public sealed record StageState(string Name, double Fraction, string? Detail, double Seconds, bool Done);
 
@@ -63,7 +63,7 @@ public sealed class AppState
         OutputRoot = paths.CacheDir;
         NativeLibrarySetup.AddGpuLibraryFolders(gpuPackFolders: paths.GpuDirs);
         NativeLibrarySetup.PreferGpuRuntime(paths.GpuDirs);
-        Sessions = new OnnxSessionFactory(Environment.GetEnvironmentVariable("HSASSIST_CPU") is { Length: > 0 } ? InferenceDevice.Cpu : InferenceDevice.Cuda);
+        Sessions = new OnnxSessionFactory(Environment.GetEnvironmentVariable("AHS_CPU") is { Length: > 0 } ? InferenceDevice.Cpu : InferenceDevice.Cuda);
         Models = new ModelCatalog(paths.ModelDirs, Sessions);
         string manifest = Path.Combine(paths.InstallDir, PackManifest.FileName);
         Packs = File.Exists(manifest) ? PackManifest.Load(manifest) : new PackManifest(1, []);
@@ -76,7 +76,7 @@ public sealed class AppState
             // osu!'s settings and the registry are read for it, and a project can have a thousand paths.
             if (Environment.TickCount64 - now.At < 2000) return now.Folders;
             var settings = AppSettings.Load();
-            string[] folders = [ProjectsRoot, .. settings.SampleFolders, .. new[] { settings.OsuSongsFolder, HSAssist.Osu.OsuInstall.SongsFolder() }.OfType<string>()];
+            string[] folders = [ProjectsRoot, .. settings.SampleFolders, .. new[] { settings.OsuSongsFolder, AHS.Osu.OsuInstall.SongsFolder() }.OfType<string>()];
             known = (Environment.TickCount64, folders);
             return folders;
         };
@@ -105,7 +105,7 @@ public sealed class AppState
     public ProjectSession? Session { get; internal set; }
     public OpenJob? Job { get; private set; }
 
-    /// <summary>Where projects live, one folder each (the song's copy, its stems, the project files): Documents\HSAssist\Projects (out\app\projects from a checkout), or HSASSIST_PROJECTS_DIR (a test instance working on copies).</summary>
+    /// <summary>Where projects live, one folder each (the song's copy, its stems, the project files): Documents\AHS\Projects (out\app\projects from a checkout), or AHS_PROJECTS_DIR (a test instance working on copies).</summary>
     public string ProjectsRoot => Paths.ProjectsDir;
 
     /// <summary>
@@ -158,11 +158,11 @@ public sealed class AppState
         Directory.CreateDirectory(folder);
         string song = Path.Combine(folder, Path.GetFileName(sourcePath));
         File.Copy(sourcePath, song);
-        new HSAssist.Core.Refinement.RefineFile
+        new AHS.Core.Refinement.RefineFile
         {
             SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, InstrumentLanes = [], PlacedOnly = true, FormatVersion = ProjectFormat.Current,
             NoStems = !AppSettings.Load().SeparateStems,
-        }.Save(Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName));
+        }.Save(Path.Combine(folder, AHS.Core.Refinement.RefineFile.DefaultName));
         return StartOpen(song, folder);
     }
 
@@ -177,7 +177,7 @@ public sealed class AppState
     /// <summary>Opens a saved project folder (its own song copy, or the original song for older projects).</summary>
     public OpenJob OpenProject(string folder)
     {
-        string file = Path.Combine(folder, HSAssist.Core.Refinement.RefineFile.DefaultName);
+        string file = Path.Combine(folder, AHS.Core.Refinement.RefineFile.DefaultName);
         if (!File.Exists(file)) throw new FileNotFoundException("No project in that folder.", file);
         var (parsed, song, trouble) = ProjectRepair.Look(folder);
         if (trouble is not null) throw new InvalidOperationException($"\"{Path.GetFileName(folder)}\" can't be opened. {trouble.Why}");
@@ -189,7 +189,7 @@ public sealed class AppState
     /// A project's song: the saved path, or, when that is gone (the projects folder was moved or
     /// reached by another path), the file of the same name in the project's own folder.
     /// </summary>
-    public static string? SongOf(string folder, HSAssist.Core.Refinement.RefineFile project)
+    public static string? SongOf(string folder, AHS.Core.Refinement.RefineFile project)
     {
         if (project.SongPath is not { } saved) return null;
         if (PathRule.Allows(saved, folder) && File.Exists(saved)) return saved;
@@ -211,7 +211,7 @@ public sealed class AppState
         ProjectFolders()
             .Select(dir =>
             {
-                string file = Path.Combine(dir, HSAssist.Core.Refinement.RefineFile.DefaultName);
+                string file = Path.Combine(dir, AHS.Core.Refinement.RefineFile.DefaultName);
                 var saved = File.Exists(file) ? File.GetLastWriteTimeUtc(file) : ProjectRepair.LastBackup(dir) ?? default;
                 return _looked.TryGetValue(dir, out var known) && known.Saved == saved ? known : new SavedProject(dir, null, Path.GetFileName(dir), null, null, saved);
             })
@@ -225,7 +225,7 @@ public sealed class AppState
         try
         {
             var (project, song, trouble) = ProjectRepair.Look(dir);
-            string file = Path.Combine(dir, HSAssist.Core.Refinement.RefineFile.DefaultName);
+            string file = Path.Combine(dir, AHS.Core.Refinement.RefineFile.DefaultName);
             // Projects of osu! songs show "Artist - Title - Mapper" unless their folder was renamed by hand.
             return _looked[dir] = new SavedProject(dir, song, DisplayName(dir, project?.SourcePath ?? song), project?.SourcePath,
                 project?.InstrumentLanes?.Select(TrackNames.Of).ToList() ?? project?.Instruments?.Select(TrackNames.OfId).ToList(),
@@ -238,17 +238,17 @@ public sealed class AppState
     /// <summary>Every folder holding a project (under projects\), or what is left of one: its backups.</summary>
     public IEnumerable<string> ProjectFolders() =>
         new[] { ProjectsRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
-            .Where(d => File.Exists(Path.Combine(d, HSAssist.Core.Refinement.RefineFile.DefaultName)) || Directory.Exists(Path.Combine(d, ProjectFormat.BackupsFolder)));
+            .Where(d => File.Exists(Path.Combine(d, AHS.Core.Refinement.RefineFile.DefaultName)) || Directory.Exists(Path.Combine(d, ProjectFormat.BackupsFolder)));
 
     /// <summary>
     /// A new project's name: "Artist - Title - Mapper" for a song from an osu! mapset, else the
     /// song's file name (or its folder's, for a generic name such as audio.mp3).
     /// </summary>
     public static string ProjectName(string songPath) =>
-        HSAssist.Osu.OsuTimingSource.MapsetName(songPath) ?? FileProjectName(songPath);
+        AHS.Osu.OsuTimingSource.MapsetName(songPath) ?? FileProjectName(songPath);
 
     /// <summary>
-    /// The name shown for a project. While its folder still carries a name HSAssist gave it (the
+    /// The name shown for a project. While its folder still carries a name AHS gave it (the
     /// song's file name, "audio", the mapset folder, or for projects from before project folders
     /// the name of the folder the song sat in, such as an album folder; with or without " (2)"),
     /// it shows "Artist - Title - Mapper" for an osu! song, else the song's own file name. A folder
@@ -260,7 +260,7 @@ public sealed class AppState
         string folder = Path.GetFileName(Path.GetFullPath(projectFolder).TrimEnd('\\', '/'));
         if (songPath is null) return folder;
         songPath = PathRule.Look(songPath, projectFolder);
-        string? mapset = HSAssist.Osu.OsuTimingSource.MapsetName(songPath);
+        string? mapset = AHS.Osu.OsuTimingSource.MapsetName(songPath);
         string own = mapset ?? FileProjectName(songPath);
         var match = System.Text.RegularExpressions.Regex.Match(folder, @"^(.*?)( \(\d+\))?$");
         string stem = match.Groups[1].Value, suffix = match.Groups[2].Value;
@@ -272,8 +272,8 @@ public sealed class AppState
             Safe(own), Safe(FileProjectName(songPath)), Safe(Path.GetFileNameWithoutExtension(songPath)),
             songFolder.Length > 0 ? Safe(songFolder) : "", string.Concat(songFolder.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)),
         ];
-        bool byHsAssist = generated.Contains(stem, StringComparer.OrdinalIgnoreCase) || GenericNames.Contains(stem);
-        return byHsAssist ? own + suffix : folder;
+        bool byAhs = generated.Contains(stem, StringComparer.OrdinalIgnoreCase) || GenericNames.Contains(stem);
+        return byAhs ? own + suffix : folder;
     }
 
     /// <summary>The song's file name without a leading track number ("33. VOLTAGE" is "VOLTAGE").</summary>

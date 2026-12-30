@@ -1,20 +1,20 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Lanes whose samples sit in the mapset they are exported to: however often it is written, they keep their own sound.</summary>
 public sealed class KeptSamplesTests : IDisposable
 {
     private const int Rate = 44100;
     private const string Difficulty = "A - T (c) [Normal].osu";
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-kept-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-kept-" + Guid.NewGuid().ToString("N"));
     private readonly PluginService _plugins = new();
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string Project => Path.Combine(_root, "project");
@@ -142,7 +142,7 @@ public sealed class KeptSamplesTests : IDisposable
     public void A_clean_up_that_cannot_read_the_project_takes_nothing_it_may_still_use(string file)
     {
         var p = Made("kick.wav", "snare.wav");
-        AutomationEndpoints.Change(p, f => { f.Lanes["kick"] = new() { [HSAssist.Core.Automation.AutomationParameter.Pan] = new([new(0, 0.5)], 0) }; return true; });
+        AutomationEndpoints.Change(p, f => { f.Lanes["kick"] = new() { [AHS.Core.Automation.AutomationParameter.Pan] = new([new(0, 0.5)], 0) }; return true; });
         Export(p);
         string bounce = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder), path = Path.Combine(p.OutDir, file);
         foreach (string f in Directory.GetFiles(bounce)) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddHours(-1));
@@ -182,7 +182,7 @@ public sealed class KeptSamplesTests : IDisposable
 
         void Pan(double at) => AutomationEndpoints.Change(p, f =>
         {
-            f.Lanes["kick"] = new() { [HSAssist.Core.Automation.AutomationParameter.Pan] = new([new(0, at)], 0) };
+            f.Lanes["kick"] = new() { [AHS.Core.Automation.AutomationParameter.Pan] = new([new(0, at)], 0) };
             return true;
         });
     }

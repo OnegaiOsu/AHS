@@ -1,6 +1,6 @@
-using HSAssist.Core.Dsp;
+using AHS.Core.Dsp;
 
-namespace HSAssist.Core.Drums;
+namespace AHS.Core.Drums;
 
 /// <param name="MinGapSeconds">Closest two onsets in one stem may be (a drummer's fastest roll on that piece).</param>
 /// <param name="Sensitivity">Peak-picking threshold above the local mean of the onset curve, as a

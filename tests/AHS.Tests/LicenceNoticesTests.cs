@@ -1,9 +1,9 @@
-namespace HSAssist.Tests;
+namespace AHS.Tests;
 
-/// <summary>Every component the About page lists (src/HSAssist.Desktop/AboutPage.cs) is in THIRD-PARTY-NOTICES.md.</summary>
+/// <summary>Every component the About page lists (src/AHS.Desktop/AboutPage.cs) is in THIRD-PARTY-NOTICES.md.</summary>
 public sealed class LicenceNoticesTests
 {
-    private static string Repo => HSAssist.Core.Platform.AppPaths.FindRepository(AppContext.BaseDirectory)!;
+    private static string Repo => AHS.Core.Platform.AppPaths.FindRepository(AppContext.BaseDirectory)!;
 
     [Fact]
     public void Every_licence_the_about_page_lists_is_in_the_notices_file_and_the_licence_is_MIT()

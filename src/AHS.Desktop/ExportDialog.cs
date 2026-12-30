@@ -4,12 +4,12 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Sounds;
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Sounds;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// Export to osu! (Ctrl+Shift+R): pick the mapset and its difficulties, give each lane a sample set

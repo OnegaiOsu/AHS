@@ -1,6 +1,6 @@
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Tests.Dsp;
+namespace AHS.Tests.Dsp;
 
 public class ResamplerTests
 {

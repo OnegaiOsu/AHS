@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Beats;
+namespace AHS.Core.Beats;
 
 /// <param name="MaxResidualSeconds">How far a detected beat may sit from the constant-tempo line
 /// predicted by the beats before it and still count as on it.</param>

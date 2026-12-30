@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Automation;
+namespace AHS.Core.Automation;
 
 /// <summary>A piece of a curve, in times from where it begins.</summary>
 /// <param name="Points">Its points in time order.</param>

@@ -3,7 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
 /// One plug-in on a lane: which plug-in (module path and class), its saved state (base64, as the
@@ -187,7 +187,7 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
 
     private static void Put(string path, Action<string> write, Func<bool>? wanted = null, Action? done = null)
     {
-        // Whole or not at all, through a temporary file of its own (this project stands alone, so not HSAssist.Core's AtomicFile).
+        // Whole or not at all, through a temporary file of its own (this project stands alone, so not AHS.Core's AtomicFile).
         string temp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {

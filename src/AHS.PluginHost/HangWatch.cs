@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// Notices a plug-in that does not come back from a call. After a block of sound nothing is heard any more, after a call on the windows'

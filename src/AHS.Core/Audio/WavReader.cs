@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using NAudio.Codecs;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// Reads the WAVs that are not plain samples in the short form (<see cref="SoundKind.OtherWav"/>): the long form, and the

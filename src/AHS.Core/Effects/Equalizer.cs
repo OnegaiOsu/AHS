@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>EQ: a low cut (12 dB an octave), a low shelf, a bell and a high shelf. The bell and the high shelf keep their shape up to the top.</summary>
 public sealed class Equalizer : StreamEffect

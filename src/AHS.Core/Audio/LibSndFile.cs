@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>libsndfile: writes our OGG files and packs rendered sounds (<see cref="PackedSound"/>). It reads those, and the FLACs Windows can't.</summary>
 internal static class LibSndFile

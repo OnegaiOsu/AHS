@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Automation;
+namespace AHS.Core.Automation;
 
 /// <summary>
 /// A knob turned by hand while the song plays, as points for its curve: what it did takes the curve's place where it was

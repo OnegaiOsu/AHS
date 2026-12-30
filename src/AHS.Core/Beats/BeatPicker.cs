@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Beats;
+namespace AHS.Core.Beats;
 
 /// <summary>Beat and downbeat times in seconds, as detected (before any grid fitting).</summary>
 public sealed record DetectedBeats(double[] Beats, double[] Downbeats);

@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
-using HSAssist.Core.Audio;
+using AHS.Core.Audio;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// The sounds one export reads: decoded once, not once for every file they are in. Those used last are kept, up to so many bytes. What

@@ -2,7 +2,7 @@ using NAudio.MediaFoundation;
 using NAudio.Wave;
 using NAudio.Wave.SampleProviders;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// Writes MP3 with Windows' own encoder (Media Foundation, built into Windows 8 and later), so no

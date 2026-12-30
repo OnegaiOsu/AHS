@@ -3,7 +3,7 @@ using System.IO.Compression;
 using System.Net;
 using System.Net.Http.Headers;
 
-namespace HSAssist.Core.Packs;
+namespace AHS.Core.Packs;
 
 /// <param name="File">The file or archive being fetched.</param>
 /// <param name="FileBytes">Bytes of it so far.</param>

@@ -1,4 +1,4 @@
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>
 /// Which names a project's own lists (a backup's, the samples') may give to files: files are written, copied and deleted by them, so a

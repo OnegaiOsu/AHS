@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// Bitcrusher: rounds the sound to fewer steps and holds each value for longer. The tones this folds down are what it is for, so

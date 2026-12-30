@@ -1,6 +1,6 @@
 using NAudio.Vst3;
 
-namespace HSAssist.PluginHost.Live;
+namespace AHS.PluginHost.Live;
 
 /// <summary>
 /// The song's beat grid as plug-ins see it while it plays: the tempo, and where in its bar the transport is. Without it

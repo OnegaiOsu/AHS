@@ -2,13 +2,13 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Tests;
+using AHS.Core.Audio;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Tests;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 public sealed class ExportDialogTests
 {
@@ -82,7 +82,7 @@ public sealed class ExportDialogTests
 
     private static void Picture(Hand h, string name)
     {
-        if (Environment.GetEnvironmentVariable("HSASSIST_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, name + ".png"));
+        if (Environment.GetEnvironmentVariable("AHS_PICTURES") is { Length: > 0 } pictures) h.Picture(Path.Combine(pictures, name + ".png"));
     }
 
     private static Button Button(Hand h, string begins) => h.Seen<Button>().Single(b => b is not CheckBox && (b.Content as string)?.StartsWith(begins, StringComparison.Ordinal) == true);
@@ -421,11 +421,11 @@ public sealed class ExportDialogTests
         using var d = new Desk(midiTracks: 1);
         Mapset(d);
         OsuEndpoints.OwnHitnormal Now() => OsuEndpoints.SettingsOf(d.Project).Hitnormal;
-        string sample = Path.Combine(d.Project.OutDir, "own", "soft tick.wav"), other = Path.Combine(Path.GetTempPath(), $"hsassist-own-{Guid.NewGuid():N}.wav");
+        string sample = Path.Combine(d.Project.OutDir, "own", "soft tick.wav"), other = Path.Combine(Path.GetTempPath(), $"ahs-own-{Guid.NewGuid():N}.wav");
         Directory.CreateDirectory(Path.GetDirectoryName(sample)!);
-        var sound = new HSAssist.Core.Audio.AudioBuffer(44100, [[.. Enumerable.Range(0, 4410).Select(i => (float)(0.5 * Math.Cos(i * 0.05) * Math.Exp(-i / 500.0)))]]);
-        HSAssist.Core.Audio.AudioFile.WriteWav(sample, sound);
-        HSAssist.Core.Audio.AudioFile.WriteWav(other, sound);
+        var sound = new AHS.Core.Audio.AudioBuffer(44100, [[.. Enumerable.Range(0, 4410).Select(i => (float)(0.5 * Math.Cos(i * 0.05) * Math.Exp(-i / 500.0)))]]);
+        AHS.Core.Audio.AudioFile.WriteWav(sample, sound);
+        AHS.Core.Audio.AudioFile.WriteWav(other, sound);
         var h = Open(d);
         CheckBox Under() => h.Seen<CheckBox>().Single(c => (c.Content as string)?.StartsWith("Also under", StringComparison.Ordinal) == true);
         Button Named(string name) => h.Seen<Button>().Single(b => b.Content is TextBlock t && t.Text == name);

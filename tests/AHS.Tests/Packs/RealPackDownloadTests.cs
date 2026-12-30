@@ -1,10 +1,10 @@
-using HSAssist.Core.Packs;
+using AHS.Core.Packs;
 
-namespace HSAssist.Tests.Packs;
+namespace AHS.Tests.Packs;
 
 /// <summary>
-/// Opt-in (HSASSIST_REAL_PACKS = an empty folder, HSASSIST_REPO = the repository, optional HSASSIST_PACK_IDS = comma
-/// separated pack ids, HSASSIST_REPORT = a log file): downloads the shipped packs.json's packs from the real sources
+/// Opt-in (AHS_REAL_PACKS = an empty folder, AHS_REPO = the repository, optional AHS_PACK_IDS = comma
+/// separated pack ids, AHS_REPORT = a log file): downloads the shipped packs.json's packs from the real sources
 /// through the real downloader and checks every installed file against the list.
 /// </summary>
 public sealed class RealPackDownloadTests
@@ -14,10 +14,10 @@ public sealed class RealPackDownloadTests
     [Fact]
     public async Task The_shipped_packs_download_from_their_real_sources_and_every_file_matches()
     {
-        if (Opt("HSASSIST_REAL_PACKS") is not { } target || Opt("HSASSIST_REPO") is not { } repo) return;
-        var manifest = PackManifest.Load(Path.Combine(repo, "src", "HSAssist.Desktop", PackManifest.FileName));
-        var ids = (Opt("HSASSIST_PACK_IDS") ?? string.Join(",", manifest.Packs.Where(p => p.Disabled is null).Select(p => p.Id))).Split(',');
-        string? report = Opt("HSASSIST_REPORT");
+        if (Opt("AHS_REAL_PACKS") is not { } target || Opt("AHS_REPO") is not { } repo) return;
+        var manifest = PackManifest.Load(Path.Combine(repo, "src", "AHS.Desktop", PackManifest.FileName));
+        var ids = (Opt("AHS_PACK_IDS") ?? string.Join(",", manifest.Packs.Where(p => p.Disabled is null).Select(p => p.Id))).Split(',');
+        string? report = Opt("AHS_REPORT");
         void Log(string line) { if (report is not null) File.AppendAllText(report, line + Environment.NewLine); }
         foreach (var id in ids)
         {

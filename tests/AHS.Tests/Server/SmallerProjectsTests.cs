@@ -1,20 +1,20 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Server;
-using HSAssist.Tests.Osu;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Server;
+using AHS.Tests.Osu;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>A project's rendered sounds are kept packed: the mapset gets what it always got, and what an earlier version rendered counts.</summary>
 public sealed class SmallerProjectsTests : IDisposable
 {
     private const string Difficulty = "A - T (c) [Normal].osu";
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-smaller-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-smaller-" + Guid.NewGuid().ToString("N"));
     private readonly PluginService _plugins = new();
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
     private string SampleOf(string lane) => Path.Combine(_root, "samples", lane + ".wav");

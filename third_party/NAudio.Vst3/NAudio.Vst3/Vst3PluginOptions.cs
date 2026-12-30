@@ -12,7 +12,7 @@ public enum Vst3ProcessMode
 }
 
 /// <summary>
-/// HSAssist addition: how a <see cref="Vst3Plugin"/> presents itself to the plug-in. The defaults are
+/// AHS addition: how a <see cref="Vst3Plugin"/> presents itself to the plug-in. The defaults are
 /// what 3.3.0 always did (kOffline, no note ids, kIsLive events, a stopped default context, no context
 /// for effects, no output lists), so existing callers are unchanged; callers opt in.
 /// </summary>

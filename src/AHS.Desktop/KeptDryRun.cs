@@ -1,7 +1,7 @@
-using HSAssist.Osu;
-using HSAssist.Server;
+using AHS.Osu;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// A project's last dry run, kept while the app runs: the export window is closed for every look at the timeline, and has

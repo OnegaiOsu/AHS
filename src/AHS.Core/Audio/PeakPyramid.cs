@@ -1,6 +1,6 @@
 using NAudio.Wave;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// A recording's waveform for drawing at any zoom: min/max peaks of the channels' mean, level 0 one pair

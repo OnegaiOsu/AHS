@@ -1,13 +1,13 @@
-using HSAssist.Core.Drums;
+using AHS.Core.Drums;
 using System.Text.Json;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Effects;
-using HSAssist.Core.Refinement;
-using HSAssist.Osu;
-using HSAssist.Plugins;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Effects;
+using AHS.Core.Refinement;
+using AHS.Osu;
+using AHS.Plugins;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// The osu! export screen's API: the project's lanes as osu! layers, the mapset and its
@@ -303,7 +303,7 @@ public static class OsuEndpoints
     private static string SettingsPath(ProjectSession p) => Path.Combine(p.OutDir, SettingsName);
 
     /// <summary>The settings as they are saved, with ticks of difficulties that are gone.</summary>
-    private static OsuSettings Kept(ProjectSession p) => HSAssist.Core.IO.DamagedFile.Read(SettingsPath(p), Parse) ?? new();
+    private static OsuSettings Kept(ProjectSession p) => AHS.Core.IO.DamagedFile.Read(SettingsPath(p), Parse) ?? new();
 
     private static OsuSettings Load(ProjectSession p)
     {
@@ -318,12 +318,12 @@ public static class OsuEndpoints
     }
 
     /// <summary>The settings in a file, null without one; a damaged file throws a <see cref="JsonException"/>.</summary>
-    internal static OsuSettings? Parse(string path) => HSAssist.Core.IO.AtomicFile.Exists(path) ? Allowed(Read(HSAssist.Core.IO.AtomicFile.ReadAllText(path)), Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path)))!) : null;
+    internal static OsuSettings? Parse(string path) => AHS.Core.IO.AtomicFile.Exists(path) ? Allowed(Read(AHS.Core.IO.AtomicFile.ReadAllText(path)), Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path)))!) : null;
 
-    /// <summary>The settings without the folders AHS does not look into (<see cref="HSAssist.Core.IO.PathRule"/>), and with names of difficulties only.</summary>
+    /// <summary>The settings without the folders AHS does not look into (<see cref="AHS.Core.IO.PathRule"/>), and with names of difficulties only.</summary>
     private static OsuSettings Allowed(OsuSettings settings, string project)
     {
-        string? Folder(string? folder) => HSAssist.Core.IO.PathRule.Allows(folder, project) ? folder : null;
+        string? Folder(string? folder) => AHS.Core.IO.PathRule.Allows(folder, project) ? folder : null;
         return settings with
         {
             MapsetFolder = Folder(settings.MapsetFolder), SongsFolder = Folder(settings.SongsFolder),
@@ -349,13 +349,13 @@ public static class OsuEndpoints
     private static void Save(ProjectSession p, OsuSettings settings)
     {
         Directory.CreateDirectory(WorkFolder(p));
-        HSAssist.Core.IO.AtomicFile.WriteAllText(SettingsPath(p), TextOf(settings));
+        AHS.Core.IO.AtomicFile.WriteAllText(SettingsPath(p), TextOf(settings));
         MapsetChoices.Keep(p, settings);
     }
 
     /// <summary>The file of the project's own hitnormal (null: none is picked). It may not be there any more.</summary>
     public static string? HitnormalFile(ProjectSession p, OsuSettings settings) =>
-        string.IsNullOrWhiteSpace(settings.Hitnormal.Sample) ? null : Path.GetFullPath(HSAssist.Core.IO.PathRule.Look(settings.Hitnormal.Sample, p.OutDir), Path.GetFullPath(p.OutDir));
+        string.IsNullOrWhiteSpace(settings.Hitnormal.Sample) ? null : Path.GetFullPath(AHS.Core.IO.PathRule.Look(settings.Hitnormal.Sample, p.OutDir), Path.GetFullPath(p.OutDir));
 
     /// <summary>The project's own hitnormal as the export and playback take it.</summary>
     /// <param name="kept">The project's copies of samples that lie in the mapset (<see cref="KeptSamples.Keep"/>).</param>
@@ -620,9 +620,9 @@ public static class OsuEndpoints
     public static SlotEntry SlotFor(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane);
 
     /// <summary>How loud osu! plays a lane's slot against a hitnormal: 1 for one, a little more for the additions.</summary>
-    internal static double SlotLevel(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane).Sound.Level() / HSAssist.Core.Audio.OsuVolume.Normal;
+    internal static double SlotLevel(ProjectSession p, OsuSettings settings, string lane) => SlotOf(p, settings, lane).Sound.Level() / AHS.Core.Audio.OsuVolume.Normal;
 
-    private static readonly HSAssist.Core.IO.FileCache<OsuSettings> Saved = new(path => HSAssist.Core.IO.DamagedFile.Read(path, Parse) ?? new());
+    private static readonly AHS.Core.IO.FileCache<OsuSettings> Saved = new(path => AHS.Core.IO.DamagedFile.Read(path, Parse) ?? new());
 
     /// <summary>As <see cref="BaseMapOf(OsuSettings)"/>, by the settings as they are saved (playback asks several times a second).</summary>
     internal static string? BaseMapOf(ProjectSession p) => BaseMapOf(Saved.Get(SettingsPath(p)));

@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!-- The plug-in host: loads VST3 plug-ins in its own process, so a plug-in that crashes takes only
-       this process down, never the app. The app talks to it over a named pipe (HSAssist.Plugins). -->
+       this process down, never the app. The app talks to it over a named pipe (AHS.Plugins). -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
@@ -16,21 +16,22 @@
 
   <ItemGroup>
     <!-- One pan law, one reading of an automation curve, one of osu!'s volume line and the same built-in effects for playback and the export; the host does not need the rest of the core. -->
-    <Compile Include="..\HSAssist.Core\Effects\*.cs" LinkBase="Live\Effects" />
-    <Compile Include="..\HSAssist.Core\Audio\PanLaw.cs" Link="Live\PanLaw.cs" />
-    <Compile Include="..\HSAssist.Core\Audio\OsuVolume.cs" Link="Live\OsuVolume.cs" />
-    <Compile Include="..\HSAssist.Core\Audio\LineBoost.cs" Link="Live\LineBoost.cs" />
-    <Compile Include="..\HSAssist.Core\Audio\TimeStretch.cs" Link="Live\TimeStretch.cs" />
-    <Compile Include="..\HSAssist.Core\Dsp\Fft.cs" Link="Live\Fft.cs" />
-    <Compile Include="..\HSAssist.Core\Automation\AutomationCurve.cs" Link="Live\AutomationCurve.cs" />
+    <Compile Include="..\AHS.Core\Effects\*.cs" LinkBase="Live\Effects" />
+    <Compile Include="..\AHS.Core\Audio\PanLaw.cs" Link="Live\PanLaw.cs" />
+    <Compile Include="..\AHS.Core\Audio\OsuVolume.cs" Link="Live\OsuVolume.cs" />
+    <Compile Include="..\AHS.Core\Audio\LineBoost.cs" Link="Live\LineBoost.cs" />
+    <Compile Include="..\AHS.Core\Audio\TimeStretch.cs" Link="Live\TimeStretch.cs" />
+    <Compile Include="..\AHS.Core\Dsp\Fft.cs" Link="Live\Fft.cs" />
+    <Compile Include="..\AHS.Core\Automation\AutomationCurve.cs" Link="Live\AutomationCurve.cs" />
+    <Compile Include="..\AHS.Core\Platform\UserFolders.cs" Link="UserFolders.cs" />
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="HSAssist.PluginHost.Tests" />
+    <InternalsVisibleTo Include="AHS.PluginHost.Tests" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\HSAssist.Plugins\HSAssist.Plugins.csproj" />
+    <ProjectReference Include="..\AHS.Plugins\AHS.Plugins.csproj" />
     <ProjectReference Include="..\..\third_party\NAudio.Vst3\NAudio.Vst3.csproj" />
   </ItemGroup>
 

@@ -1,17 +1,17 @@
 using Avalonia.Controls;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Platform;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Platform;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Desktop.Timeline;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>
 /// The main window with a made-up project open: 64 seconds at 120 BPM, a kick, a snare and a closed hat with hits on them, and
@@ -23,14 +23,14 @@ internal sealed class Desk : Hand, IDisposable
 
     /// <param name="host">The program plug-ins run in; null: the one for the tests, which loads none.</param>
     /// <param name="components">What AHS offers for download.</param>
-    public Desk(double width = 1500, double height = 900, int midiTracks = 0, Action<RefineFile>? project = null, string? host = null, HSAssist.Core.Packs.PackManifest? components = null)
+    public Desk(double width = 1500, double height = 900, int midiTracks = 0, Action<RefineFile>? project = null, string? host = null, AHS.Core.Packs.PackManifest? components = null)
     {
         string home = Path.Combine(Ui.Root, $"desk{++_made}");
-        if (components is not null) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(home, "program")).FullName, HSAssist.Core.Packs.PackManifest.FileName), components.ToJson());
+        if (components is not null) File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(home, "program")).FullName, AHS.Core.Packs.PackManifest.FileName), components.ToJson());
         Folder = Path.Combine(home, "projects", "Song");
         PluginFolder = Directory.CreateDirectory(Path.Combine(home, "unlisted-plugins")).FullName;
         Studio = new Studio(AppPaths.ForInstall(Path.Combine(home, "program"), Path.Combine(home, "local"), Path.Combine(home, "documents")) with { ProjectsDir = Path.Combine(home, "projects") },
-                            new PluginService { HostExe = host ?? Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe"), Folders = () => [PluginFolder] });
+                            new PluginService { HostExe = host ?? Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe"), Folders = () => [PluginFolder] });
         Studio.Message += (text, _, _) => Said.Add(text);
         base.Window = new MainWindow(Studio) { Width = width, Height = height };
         Window.Show();

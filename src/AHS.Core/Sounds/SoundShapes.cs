@@ -1,6 +1,6 @@
-using HSAssist.Core.Refinement;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Core.Sounds;
+namespace AHS.Core.Sounds;
 
 /// <summary>How a clip's sound is described: mel bands pooled to <see cref="Bands"/>, the head frame by
 /// frame, the tail in steps of several frames, log-compressed over <see cref="RangeDb"/>. The defaults

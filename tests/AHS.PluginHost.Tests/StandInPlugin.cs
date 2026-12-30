@@ -5,7 +5,7 @@ using System.Text;
 using NAudio.Vst3;
 using NAudio.Vst3.Interop;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>
 /// A plug-in made of managed objects, which the host loads and calls as any other: an effect with one knob, whose settings are the

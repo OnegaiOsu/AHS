@@ -1,17 +1,17 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>Save as: a whole copy under a name a project can have, or none at all.</summary>
 public sealed class SaveAsTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-saveas-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-saveas-" + Guid.NewGuid().ToString("N"));
     private readonly string _projects, _folder;
     private readonly AppState _state;
 
@@ -33,7 +33,7 @@ public sealed class SaveAsTests : IDisposable
             Mix = sound, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = sound,
             Kit = new StemSet([new("kick", sound)]), Alignment = new GridAlignment(grid, 0, 0, "test"), TranscribedHits = [], Timings = [],
         };
-        _state = new(HSAssist.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _projects }, []);
+        _state = new(AHS.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _projects }, []);
         _state.Session = ProjectSession.FromResult(Path.Combine(_folder, "song.wav"), _folder, result, refine, new StemCache(Path.Combine(_root, "stems")));
     }
 

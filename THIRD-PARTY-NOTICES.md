@@ -109,7 +109,7 @@ THE SOFTWARE.
 
 ## NAudio.Vst3 (with NAudio.Core and NAudio.Midi 3.3.0)
 
-Source: https://github.com/naudio/NAudio (NuGet package NAudio.Vst3 3.3.0), used only by the plug-in host (src/HSAssist.PluginHost). The host builds a patched copy of NAudio.Vst3 3.3.0 in third_party/NAudio.Vst3 (decompiled from the release, with a fix to the VST3 event size; see its README.md); NAudio.Core and NAudio.Midi 3.3.0 come from NuGet. Copyright © Mark Heath 2026. MIT licence (https://licenses.nuget.org/MIT); the permission notice is the same text as the one above.
+Source: https://github.com/naudio/NAudio (NuGet package NAudio.Vst3 3.3.0), used only by the plug-in host (src/AHS.PluginHost). The host builds a patched copy of NAudio.Vst3 3.3.0 in third_party/NAudio.Vst3 (decompiled from the release, with a fix to the VST3 event size; see its README.md); NAudio.Core and NAudio.Midi 3.3.0 come from NuGet. Copyright © Mark Heath 2026. MIT licence (https://licenses.nuget.org/MIT); the permission notice is the same text as the one above.
 
 VST is a registered trademark of Steinberg Media Technologies GmbH.
 
@@ -630,7 +630,7 @@ That's all there is to it!
 
 The optional GPU pack (Settings > Components) is NVIDIA's CUDA 13.2 runtime libraries (CUDA runtime, cuBLAS, cuFFT,
 NVRTC) and cuDNN 9.28, used by ONNX Runtime's CUDA provider, together with the ONNX Runtime 1.32.0 GPU libraries
-(MIT, above). They are not part of the installer and are not re-hosted by HSAssist: Settings > Components downloads
+(MIT, above). They are not part of the installer and are not re-hosted by AHS: Settings > Components downloads
 them to the user's own PC directly from NVIDIA's download server (developer.download.nvidia.com) and, for ONNX
 Runtime, from NuGet (api.nuget.org) or Microsoft's GitHub release, and checks each against a published checksum.
 They are NVIDIA's software under NVIDIA's own licence terms (the CUDA Toolkit and cuDNN licence agreements).
@@ -638,18 +638,18 @@ NVIDIA, CUDA and cuDNN are trademarks of NVIDIA Corporation.
 
 ## Models
 
-HSAssist's own code does not include model weights; the models it runs are ONNX files:
+AHS's own code does not include model weights; the models it runs are ONNX files:
 
 - HTDemucs fine-tuned drums model (`htdemucs_ft_drums`), shipped with the installer. The ONNX export
   (https://huggingface.co/StemSplitio/htdemucs-ft-drums-onnx) is MIT licensed; the weights are from Meta's Demucs
   (https://github.com/facebookresearch/demucs, MIT, Copyright (c) Meta Platforms, Inc. and affiliates).
 - Beat This! (`beat_this`), shipped with the installer: the beat tracker of Foscarin, Schlüter and Widmer
-  (https://github.com/CPJKU/beat_this, MIT), converted to ONNX for HSAssist.
+  (https://github.com/CPJKU/beat_this, MIT), converted to ONNX for AHS.
 - DrumSep MDX23C 6-stem drum model (`drumsep6`), shipped with the installer. Model by aufr33 and jarredou (original
   release https://github.com/jarredou/models/releases/tag/DrumSep, since deleted; mirrored with its inference code at
   https://github.com/openmirlab/mdxnet-infer). Licence: CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/),
   as tagged on Intel's converted copy (https://huggingface.co/Intel/drumsep_mdx23c_jarredou_openvino; Intel converted
-  it to OpenVINO). The authors themselves state no licence; HSAssist relies on that tag. The ONNX file shipped with
+  it to OpenVINO). The authors themselves state no licence; AHS relies on that tag. The ONNX file shipped with
   AHS is a conversion of the model made for AHS and is distributed under the same terms: attribution to aufr33 and
   jarredou, non-commercial use only, and share-alike (a changed or converted copy must carry the same licence).
   No changes were made to the model other than the format conversion.
@@ -660,7 +660,7 @@ HSAssist's own code does not include model weights; the models it runs are ONNX 
 ## Trademarks
 
 VST is a registered trademark of Steinberg Media Technologies GmbH. ASIO is a trademark and software of Steinberg
-Media Technologies GmbH. osu! and related names belong to their owners (ppy Pty Ltd); HSAssist is not affiliated
+Media Technologies GmbH. osu! and related names belong to their owners (ppy Pty Ltd); AHS is not affiliated
 with or endorsed by them. Windows is a trademark of the Microsoft group of companies. NVIDIA, CUDA and cuDNN are
 trademarks of NVIDIA Corporation. Plug-in names that appear in the app (for example in a project's device chains)
 belong to their makers; no plug-in is included or redistributed.

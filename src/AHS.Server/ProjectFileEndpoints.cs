@@ -1,6 +1,6 @@
-using HSAssist.Core.Refinement;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// File > Save and Save As. A project is a folder that saves itself as it is edited; Save writes

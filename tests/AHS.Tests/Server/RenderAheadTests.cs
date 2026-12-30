@@ -1,24 +1,24 @@
 using System.Diagnostics;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Server.Playback;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Server.Playback;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>An export's notes rendered several at once: the same export as one at a time, whatever the plug-ins do. The hosts are the stand-in.</summary>
 public sealed class RenderAheadTests : IDisposable
 {
     private const string Difficulty = "A - T (c) [Normal].osu";
     private const long GB = 1L << 30;
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-ahead-" + Guid.NewGuid().ToString("N"));
-    private readonly PluginService _plugins = new() { HostExe = Path.Combine(AppContext.BaseDirectory, "HSAssist.StandInHost.exe") };
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-ahead-" + Guid.NewGuid().ToString("N"));
+    private readonly PluginService _plugins = new() { HostExe = Path.Combine(AppContext.BaseDirectory, "AHS.StandInHost.exe") };
     private string Mapset => Path.Combine(_root, "Songs", "1 Made up");
 
     public RenderAheadTests()
@@ -425,7 +425,7 @@ public sealed class RenderAheadTests : IDisposable
     {
         var p = Open("two", Enumerable.Range(40, 24), plugins: ["synth", "other"]);
         var chains = ChainEndpoints.Load(p);
-        chains.Lanes[HSAssist.Server.Playback.MainTrack.Id] = new LaneChain([new("l1", HSAssist.Osu.Effects.NativeDevices.LimiterPath, "", "Limiter", "HSAssist", "{\"ceilingDb\":-40,\"releaseMs\":60,\"lookaheadMs\":1.5}")]);
+        chains.Lanes[AHS.Server.Playback.MainTrack.Id] = new LaneChain([new("l1", AHS.Osu.Effects.NativeDevices.LimiterPath, "", "Limiter", "AHS", "{\"ceilingDb\":-40,\"releaseMs\":60,\"lookaheadMs\":1.5}")]);
         chains.Save(ChainEndpoints.PathOf(p));
         var seen = new SeenProgress();
         var plan = DryRun(p, progress: seen.Progress);

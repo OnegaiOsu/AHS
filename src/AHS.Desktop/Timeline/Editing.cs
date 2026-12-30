@@ -1,7 +1,7 @@
-using HSAssist.Core.Beats;
-using HSAssist.Server;
+using AHS.Core.Beats;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>A time range in song seconds.</summary>
 public readonly record struct Span(double Start, double End)
@@ -49,7 +49,7 @@ public sealed class Editing(Studio studio, TimelineView view)
     private readonly HashSet<string> _picked = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The tracks and groups selected together (Ctrl or Shift+click on heads), the selected one among them; with none picked, that one.</summary>
-    public IReadOnlyCollection<string> SelectedTracks => _picked.Count > 0 ? _picked : _selectedLane is { } one && one != HSAssist.Server.Playback.MainTrack.Id ? [one] : [];
+    public IReadOnlyCollection<string> SelectedTracks => _picked.Count > 0 ? _picked : _selectedLane is { } one && one != AHS.Server.Playback.MainTrack.Id ? [one] : [];
 
     public bool IsSelected(string track) => _picked.Contains(track) || string.Equals(_selectedLane, track, StringComparison.OrdinalIgnoreCase);
 
@@ -358,7 +358,7 @@ public sealed class Editing(Studio studio, TimelineView view)
     {
         if (Selection is not { } s)
         {
-            if (SelectedLane is not { } lane || lane.StartsWith("group:", StringComparison.Ordinal) || lane == HSAssist.Server.Playback.MainTrack.Id) return "";
+            if (SelectedLane is not { } lane || lane.StartsWith("group:", StringComparison.Ordinal) || lane == AHS.Server.Playback.MainTrack.Id) return "";
             // A MIDI track or a lane: copied with everything it has (Live's Ctrl+D on a track).
             if (Midi.MidiStore.TrackOf(lane) is { } track)
             {
@@ -467,7 +467,7 @@ public sealed class Editing(Studio studio, TimelineView view)
     }
 
     /// <summary>What the export leaves out: what is switched off, not what a solo silences.</summary>
-    public HSAssist.Server.OsuEndpoints.ExportMutes Mutes() => new(TrackSwitches.On(Muted, AllTracks, Groups), TrackSwitches.On(Soloed, AllTracks, Groups).Count > 0);
+    public AHS.Server.OsuEndpoints.ExportMutes Mutes() => new(TrackSwitches.On(Muted, AllTracks, Groups), TrackSwitches.On(Soloed, AllTracks, Groups).Count > 0);
 
     /// <summary>What the engine leaves silent: muted lanes, and every lane not soloed when any is.</summary>
     public List<string> Silenced() => TrackSwitches.Silenced(AllTracks, Groups, Muted, Soloed);

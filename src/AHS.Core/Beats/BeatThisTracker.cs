@@ -1,9 +1,9 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Dsp;
-using HSAssist.Core.Inference;
-using HSAssist.Core.Models;
+using AHS.Core.Audio;
+using AHS.Core.Dsp;
+using AHS.Core.Inference;
+using AHS.Core.Models;
 
-namespace HSAssist.Core.Beats;
+namespace AHS.Core.Beats;
 
 /// <summary>Frame-wise beat and downbeat logits (sigmoid gives probabilities).</summary>
 public sealed record BeatActivations(double FramesPerSecond, float[] Beat, float[] Downbeat);

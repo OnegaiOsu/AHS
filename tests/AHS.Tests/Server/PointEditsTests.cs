@@ -1,8 +1,8 @@
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Server;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public sealed class PointEditsTests
 {

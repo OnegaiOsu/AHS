@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// The thread the plug-ins live on. What the app asks for, and what the host does there by itself, is done in order and one thing at a time.

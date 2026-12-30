@@ -1,19 +1,19 @@
 using System.Text.Json;
-using HSAssist.Core.Refinement;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>
 /// The version of a project's files. refine.json carries <c>formatVersion</c>; a project from before it
 /// existed reads as 0. Opening a project older than <see cref="Current"/> first copies its JSON files to a
 /// backups folder, then runs the migrations in order (each one in <see cref="ProjectSession"/>), and a
-/// project saved by a newer HSAssist is refused rather than half-read and overwritten. A project only has the version its
+/// project saved by a newer AHS is refused rather than half-read and overwritten. A project only has the version its
 /// contents have needed: one that never had what came with <see cref="Newest"/> still opens in the versions before.
 /// <list type="bullet">
 /// <item>1: every hit is a placed hit (the one-time upgrade of projects that still showed transcribed hits).</item>
 /// <item>2: a hit plays exactly where it is kept (before, it was pulled onto the grid as it played: <see cref="PlayedTimes"/>).</item>
 /// <item>3: the volume boxes say what osu! plays (before, playback and the export went by a curve osu! does not have: <see cref="PlayedVolumes"/>).</item>
-/// <item>4: a device chain has one of the built-in effects (<see cref="HSAssist.Core.Effects.BuiltInEffect"/>), which 0.2.2 and earlier do not know.</item>
+/// <item>4: a device chain has one of the built-in effects (<see cref="AHS.Core.Effects.BuiltInEffect"/>), which 0.2.2 and earlier do not know.</item>
 /// </list>
 /// </summary>
 public static class ProjectFormat
@@ -27,7 +27,7 @@ public static class ProjectFormat
 
     public const string BackupsFolder = "backups";
 
-    /// <summary>The project was saved by a newer HSAssist.</summary>
+    /// <summary>The project was saved by a newer AHS.</summary>
     public sealed class NewerFormatException(int found) : InvalidOperationException(
         "Saved by a newer AHS. Update AHS to open it.")
     {
@@ -81,9 +81,9 @@ public static class ProjectFormat
     /// <summary>A project's files besides refine.json: what each one holds, as a message says it, and its reader (which throws when it is damaged).</summary>
     private static readonly (string File, string Holds, Action<string> Read)[] Parts =
     [
-        (HSAssist.Plugins.ChainFile.DefaultName, "plug-ins", path => ChainSaves.Open(path)),
+        (AHS.Plugins.ChainFile.DefaultName, "plug-ins", path => ChainSaves.Open(path)),
         (MidiTracks.FileName, "MIDI tracks", path => MidiTracks.Parse(path)),
-        (HSAssist.Core.Automation.AutomationFile.DefaultName, "automation", path => HSAssist.Core.Automation.AutomationFile.Parse(path)),
+        (AHS.Core.Automation.AutomationFile.DefaultName, "automation", path => AHS.Core.Automation.AutomationFile.Parse(path)),
         (TrackGroups.FileName, "groups", path => TrackGroups.Parse(path)),
         (TrackOrder.FileName, "track order", path => TrackOrder.Parse(path)),
         (ClipEndpoints.FileName, "sample start, end and gain", path => ClipEndpoints.Parse(path)),
@@ -103,7 +103,7 @@ public static class ProjectFormat
         {
             string path = Path.Combine(projectFolder, name);
             try { read(path); }
-            catch (JsonException) { damaged.Add(new(name, holds, HSAssist.Core.IO.DamagedFile.Keep(path))); }
+            catch (JsonException) { damaged.Add(new(name, holds, AHS.Core.IO.DamagedFile.Keep(path))); }
         }
         return damaged;
     }
@@ -127,14 +127,14 @@ public static class ProjectFormat
     public static string? MissingSamples(string projectFolder, RefineFile refine)
     {
         var samples = refine.LaneSamples.Values.SelectMany(v => v).Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var missingSamples = samples.Where(s => !(HSAssist.Core.IO.PathRule.Allows(s, projectFolder) && File.Exists(s))).ToList();
+        var missingSamples = samples.Where(s => !(AHS.Core.IO.PathRule.Allows(s, projectFolder) && File.Exists(s))).ToList();
         return missingSamples.Count == 0 ? null
             : missingSamples.Count == 1 ? $"A sample is missing: {missingSamples[0]}. Its lane is silent until you pick another."
             : $"{missingSamples.Count} of {samples.Count} samples are missing (first: {missingSamples[0]}). Their lanes are silent until you pick others.";
     }
 
     /// <summary>The same for its plug-ins, whose devices are skipped.</summary>
-    public static string? MissingPlugins(IReadOnlyList<HSAssist.Plugins.ChainDevice> missing)
+    public static string? MissingPlugins(IReadOnlyList<AHS.Plugins.ChainDevice> missing)
     {
         var names = missing.Select(d => d.Name).Distinct().ToList();
         return names.Count == 0 ? null : $"Not installed: {string.Join(", ", names)}. {(names.Count == 1 ? "Its" : "Their")} devices are skipped.";

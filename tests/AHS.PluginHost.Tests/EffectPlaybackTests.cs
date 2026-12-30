@@ -1,14 +1,14 @@
-using HSAssist.Core.Effects;
-using HSAssist.PluginHost.Live;
-using HSAssist.Plugins;
+using AHS.Core.Effects;
+using AHS.PluginHost.Live;
+using AHS.Plugins;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>The built-in effects in live playback: an edit does not cut what rings in them, and they ring on after Stop.</summary>
 public sealed class EffectPlaybackTests : IDisposable
 {
     private const int Rate = 48000;
-    private readonly string _wav = Path.Combine(Path.GetTempPath(), $"hsassist-effect-{Guid.NewGuid():N}.wav");
+    private readonly string _wav = Path.Combine(Path.GetTempPath(), $"ahs-effect-{Guid.NewGuid():N}.wav");
     private readonly LiveEngine _engine = new(null);
 
     public EffectPlaybackTests()

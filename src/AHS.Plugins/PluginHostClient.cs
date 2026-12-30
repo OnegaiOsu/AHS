@@ -5,7 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>The host process stopped (crashed, was killed, or hung past the time limit).</summary>
 public sealed class PluginHostCrashedException(string message, Exception? inner = null) : Exception(message, inner)
@@ -18,7 +18,7 @@ public sealed class PluginHostCrashedException(string message, Exception? inner 
 public sealed class PluginHostException(string message) : Exception(message);
 
 /// <summary>
-/// Runs HSAssist.PluginHost in its own process and talks to it over a named pipe. Requests are
+/// Runs AHS.PluginHost in its own process and talks to it over a named pipe. Requests are
 /// written one at a time; a reader task matches answers to them by id and passes the host's own
 /// messages (an editor window closed, with the plug-in's state) to <see cref="HostEvent"/>.
 /// A plug-in that crashes takes only the host down: the calls waiting then throw
@@ -116,7 +116,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     /// <summary>Finds the host next to this app: a pluginhost folder (copied by the server's build), or beside it.</summary>
     public static string? FindHost(string baseDirectory)
     {
-        foreach (var candidate in new[] { Path.Combine(baseDirectory, "pluginhost", "HSAssist.PluginHost.exe"), Path.Combine(baseDirectory, "HSAssist.PluginHost.exe") })
+        foreach (var candidate in new[] { Path.Combine(baseDirectory, "pluginhost", "AHS.PluginHost.exe"), Path.Combine(baseDirectory, "AHS.PluginHost.exe") })
             if (File.Exists(candidate)) return candidate;
         return null;
     }
@@ -433,14 +433,16 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     }
 
     /// <summary>The name of a host's pipe and record: which app it belongs to, and one of its own.</summary>
-    private const string Named = "hsassist-plugins-";
+    private const string Named = "ahs-plugins-", OldNamed = "hsassist-plugins-";
 
     /// <summary>Clears away the records of hosts whose app went down before them (it would have read them).</summary>
     private void Tidy()
     {
-        foreach (string old in Directory.EnumerateFiles(records!, $"{Named}*{HostRecord.Extension}"))
+        // Those of 0.2.3 and earlier too.
+        foreach (string start in new[] { Named, OldNamed })
+        foreach (string old in Directory.EnumerateFiles(records!, $"{start}*{HostRecord.Extension}"))
         {
-            if (!int.TryParse(Path.GetFileName(old)[Named.Length..].Split('-')[0], out int app) || app == Environment.ProcessId) continue;
+            if (!int.TryParse(Path.GetFileName(old)[start.Length..].Split('-')[0], out int app) || app == Environment.ProcessId) continue;
             try { using var alive = Process.GetProcessById(app); }
             catch (ArgumentException) { Remove(old); }
         }

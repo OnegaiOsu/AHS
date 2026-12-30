@@ -1,6 +1,6 @@
-using HSAssist.PluginHost.Live;
+using AHS.PluginHost.Live;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>The built-in devices as live playback runs them.</summary>
 public sealed class NativeProcessorTests

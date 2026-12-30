@@ -1,7 +1,7 @@
 using System.Globalization;
-using HSAssist.Core.Beats;
+using AHS.Core.Beats;
 
-namespace HSAssist.Osu;
+namespace AHS.Osu;
 
 /// <summary>A difficulty whose timing can be lifted for a song.</summary>
 /// <param name="Path">The .osu file.</param>

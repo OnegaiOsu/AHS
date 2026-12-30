@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.PluginHost.Live;
+using AHS.Plugins;
+using AHS.PluginHost.Live;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>The live engine's mixer, read like an output device would, with no device and no plug-ins.</summary>
 public sealed class LiveMixerTests
@@ -200,7 +200,7 @@ public sealed class LiveMixerTests
             return [.. Enumerable.Range(1, 6).Select(i => output[200 * i])];
         }
         static void Same(float[] expected, float[] heard) => Assert.All(expected.Zip(heard), x => Assert.Equal(x.First, x.Second, 4));
-        float full = (float)HSAssist.Core.Audio.LineBoost.Line(2), half = (float)HSAssist.Core.Audio.LineBoost.Line(1);
+        float full = (float)AHS.Core.Audio.LineBoost.Line(2), half = (float)AHS.Core.Audio.LineBoost.Line(1);
         Same([0.4f * 0.5f * 0.8f, 0, 0.4f * 0.25f * 0.6f, 0, 0.4f * 0.5f * 0.1f, 0.4f * 0.5f * full], At(FillMix()));
         // The track's, the group's and Main's faders move it with the sounds.
         Same([0.4f * 0.5f * 0.1f, 0, 0.4f * 0.25f * 0.15f, 0, 0.4f * 0.5f * 0.025f, 0.4f * 0.5f * 0.25f], At(FillMix(pattern: 0.5, group: 0.5, snare: 0.5)));
@@ -242,7 +242,7 @@ public sealed class LiveMixerTests
         var output = Read(Start(skin, FillMix()), 960);
         Assert.Equal(0.4f * 0.5f * 0.5f, output[200], 5);
         Assert.Equal(0.2f * 0.5f * 0.08f, output[400], 5);
-        Assert.Equal(0.4f * 0.5f * (float)HSAssist.Core.Audio.LineBoost.Line(1.5), output[600], 5);
+        Assert.Equal(0.4f * 0.5f * (float)AHS.Core.Audio.LineBoost.Line(1.5), output[600], 5);
         Assert.Equal(0, output[800]);
     }
 

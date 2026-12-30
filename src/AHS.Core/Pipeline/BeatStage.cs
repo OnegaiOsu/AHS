@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
 
-namespace HSAssist.Core.Pipeline;
+namespace AHS.Core.Pipeline;
 
 public sealed record BeatAnalysis(BeatActivations Activations, DetectedBeats Detected, BeatGrid Grid);
 

@@ -1,6 +1,6 @@
 using System.Buffers.Binary;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
 /// Whether two saved states of a plug-in are the same settings. Serum 2 writes some numbers back with another last digit each

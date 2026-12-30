@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace HSAssist.PluginHost;
+namespace AHS.PluginHost;
 
 /// <summary>
 /// What is done in the plug-ins' windows, seen as the messages go by. Most plug-ins have their windows on this thread; for one that has

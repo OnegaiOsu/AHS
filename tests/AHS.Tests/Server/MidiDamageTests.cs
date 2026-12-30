@@ -1,19 +1,19 @@
 using System.Diagnostics;
-using HSAssist.Core.Audio;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Server;
+using AHS.Core.Audio;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>MIDI files that are damaged come in as far as they make sense, or say that they are damaged: never another error, and never nothing. No file takes long.</summary>
 [Collection("Alone")]
 public sealed class MidiDamageTests : IDisposable
 {
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"hsassist-midi-{Guid.NewGuid():N}");
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-midi-{Guid.NewGuid():N}");
     public MidiDamageTests() => Directory.CreateDirectory(_folder);
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
@@ -83,7 +83,7 @@ public sealed class MidiDamageTests : IDisposable
     [Fact]
     public void A_damaged_file_comes_in_or_says_that_it_is_damaged()
     {
-        int count = int.TryParse(Environment.GetEnvironmentVariable("HSASSIST_FUZZ"), out int n) ? n : 3000;
+        int count = int.TryParse(Environment.GetEnvironmentVariable("AHS_FUZZ"), out int n) ? n : 3000;
         var random = new Random(17);
         var whole = Whole();
         var p = Open();

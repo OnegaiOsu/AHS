@@ -1,24 +1,24 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Automation;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Effects;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Refinement;
-using HSAssist.Core.Separation;
-using HSAssist.Osu;
-using HSAssist.Osu.Effects;
-using HSAssist.Plugins;
-using HSAssist.Server;
-using HSAssist.Tests.Effects;
+using AHS.Core.Audio;
+using AHS.Core.Automation;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Effects;
+using AHS.Core.Pipeline;
+using AHS.Core.Refinement;
+using AHS.Core.Separation;
+using AHS.Osu;
+using AHS.Osu.Effects;
+using AHS.Plugins;
+using AHS.Server;
+using AHS.Tests.Effects;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>The built-in effects in the export: their tails, what comes after them, and which rendered sounds are used again.</summary>
 public sealed class EffectExportTests : IDisposable
 {
     private const string Reverb = "native:reverb", Eq = "native:eq", Saturator = "native:saturator";
-    private readonly string _folder = Path.Combine(Path.GetTempPath(), "hsassist-effects-" + Guid.NewGuid().ToString("N"));
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-effects-" + Guid.NewGuid().ToString("N"));
     private readonly string _snare;
 
     public EffectExportTests()
@@ -31,7 +31,7 @@ public sealed class EffectExportTests : IDisposable
     public void Dispose() => Directory.Delete(_folder, recursive: true);
 
     private static ChainDevice Device(string id, string path, params (string Key, double Value)[] set) =>
-        new(id, path, "", NativeDevices.NameOf(path), "HSAssist", BuiltInEffect.Of(path) is { } kind ? EffectSounds.State(kind, set) : NativeDevices.DefaultState(path));
+        new(id, path, "", NativeDevices.NameOf(path), "AHS", BuiltInEffect.Of(path) is { } kind ? EffectSounds.State(kind, set) : NativeDevices.DefaultState(path));
 
     private AudioBuffer Render(RenderRules rules, List<ApplyWarning> notes, IReadOnlyList<DeviceMotion>? automation, params ChainDevice[] devices) =>
         ChainEndpoints.Renderer(null, "Snare", new LaneChain([.. devices]), rules, _folder, notes, automation)(AudioFile.Read(_snare));
@@ -126,8 +126,8 @@ public sealed class EffectExportTests : IDisposable
         string?[] others = [Of(Device("r", Reverb, ("mix", 21))).Key(rules), Of(Device("r", Reverb)).Key(rules with { CapSeconds = 2 }), Of(Device("r", Reverb)).Key(rules with { Rate = 44100 }), Of(Device("e", Eq)).Key(rules)];
         Assert.Equal(4, others.Append(key).Distinct().Count() - 1);
         // What was rendered through Utility and Limiter before is still found.
-        ChainDevice utility = new("u", NativeDevices.UtilityPath, "", "Utility", "HSAssist", "{\"gainDb\":3,\"width\":1,\"mono\":false,\"invertLeft\":false,\"invertRight\":false}"),
-                    limiter = new("l", NativeDevices.LimiterPath, "", "Limiter", "HSAssist", "{\"ceilingDb\":-1,\"releaseMs\":60,\"lookaheadMs\":1.5}");
+        ChainDevice utility = new("u", NativeDevices.UtilityPath, "", "Utility", "AHS", "{\"gainDb\":3,\"width\":1,\"mono\":false,\"invertLeft\":false,\"invertRight\":false}"),
+                    limiter = new("l", NativeDevices.LimiterPath, "", "Limiter", "AHS", "{\"ceilingDb\":-1,\"releaseMs\":60,\"lookaheadMs\":1.5}");
         Assert.Equal("c5cab3950c2a", Of(utility, limiter).Key(rules));
     }
 

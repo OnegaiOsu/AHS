@@ -1,7 +1,7 @@
-using HSAssist.Core.Audio;
-using HSAssist.Osu;
+using AHS.Core.Audio;
+using AHS.Osu;
 
-namespace HSAssist.Tests.Osu;
+namespace AHS.Tests.Osu;
 
 /// <summary>Applying to a mapset made up in a temp folder: dry run, write, restore.</summary>
 public sealed class MapsetApplyTests : IDisposable
@@ -29,8 +29,8 @@ public sealed class MapsetApplyTests : IDisposable
         [Metadata]
         Title:Test
         TitleUnicode:Test
-        Artist:HSAssist
-        ArtistUnicode:HSAssist
+        Artist:AHS
+        ArtistUnicode:AHS
         Creator:tester
         Version:{version}
         Source:
@@ -67,7 +67,7 @@ public sealed class MapsetApplyTests : IDisposable
         """;
 
     // Circles at 1000 and 1500, a slider from 2000 (at 2x slider velocity), and a circle at 3000
-    // with its own whistle that no HSAssist hit lands on.
+    // with its own whistle that no AHS hit lands on.
     private const string Objects = """
         256,192,1000,1,0,0:0:0:0:
         256,192,1500,1,0,0:0:0:0:
@@ -75,17 +75,17 @@ public sealed class MapsetApplyTests : IDisposable
         256,192,3000,1,2,0:0:0:0:
         """;
 
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-apply-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-apply-" + Guid.NewGuid().ToString("N"));
     private readonly string _mapset;
     private readonly string _work;
     private readonly string _kick;
     private readonly string _clap;
-    private const string Normal = "HSAssist - Test (tester) [Normal].osu";
-    private const string Old = "HSAssist - Test (tester) [Old].osu";
+    private const string Normal = "AHS - Test (tester) [Normal].osu";
+    private const string Old = "AHS - Test (tester) [Old].osu";
 
     public MapsetApplyTests()
     {
-        _mapset = Path.Combine(_root, "Songs", "1 HSAssist - Test");
+        _mapset = Path.Combine(_root, "Songs", "1 AHS - Test");
         _work = Path.Combine(_root, "project", "osu");
         Directory.CreateDirectory(_mapset);
         File.WriteAllText(Path.Combine(_mapset, Normal), Map("Normal", "14", true, Objects).ReplaceLineEndings("\r\n"));
@@ -251,7 +251,7 @@ public sealed class MapsetApplyTests : IDisposable
         var first = OsuFiles.ListDifficulties(_mapset);
         Assert.True(first.Count > 1);
         Assert.All(first.Zip(OsuFiles.ListDifficulties(_mapset)), x => Assert.Same(x.First, x.Second));
-        string file = Path.Combine(_mapset, Normal), more = Path.Combine(_mapset, "HSAssist - Test (tester) [More].osu");
+        string file = Path.Combine(_mapset, Normal), more = Path.Combine(_mapset, "AHS - Test (tester) [More].osu");
         int objects = first.Single(d => d.FileName == Normal).Objects;
         File.AppendAllText(file, "256,192,4000,1,0,0:0:0:0:\r\n");
         File.Copy(file, more);
@@ -272,7 +272,7 @@ public sealed class MapsetApplyTests : IDisposable
     [Fact]
     public void A_map_that_was_changed_since_the_dry_run_is_not_written()
     {
-        string file = Path.Combine(_mapset, Normal), more = Path.Combine(_mapset, "HSAssist - Test (tester) [More].osu");
+        string file = Path.Combine(_mapset, Normal), more = Path.Combine(_mapset, "AHS - Test (tester) [More].osu");
         var plan = MapsetApply.Plan(Layers(), Options());
         // A sound that is added says nothing about the maps.
         File.WriteAllBytes(Path.Combine(_mapset, "own.wav"), [1]);
@@ -367,7 +367,7 @@ public sealed class MapsetApplyTests : IDisposable
     public void The_preview_difficulty_is_written_only_when_ticked()
     {
         var plan = MapsetApply.Plan(Layers(), Options() with { PreviewDifficulty = true });
-        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [hs-preview].osu", Action: "new", Kind: "preview" });
+        Assert.Contains(plan.Files, f => f is { Name: "AHS - Test (tester) [hs-preview].osu", Action: "new", Kind: "preview" });
         // A normal difficulty: no hsa- files of its own; it plays the export's files, sets, indices and green-line volumes.
         Assert.DoesNotContain(plan.Files, f => f.Action != "remove" && f.Name.StartsWith("hsa-"));
         var preview = File.ReadAllText(plan.Files.Single(f => f.Kind == "preview" && f.Action == "new").Source!);
@@ -426,14 +426,14 @@ public sealed class MapsetApplyTests : IDisposable
     [Fact]
     public void An_earlier_preview_and_its_hsa_files_are_removed_and_restore_brings_them_back()
     {
-        string previewMap = Path.Combine(_mapset, "HSAssist - Test (tester) [HSAssist preview].osu");
+        string previewMap = Path.Combine(_mapset, "AHS - Test (tester) [HSAssist preview].osu");
         File.WriteAllText(previewMap, "old preview");
         File.WriteAllBytes(Path.Combine(_mapset, "hsa-kick.wav"), [1, 2, 3]);
         File.WriteAllBytes(Path.Combine(_mapset, "hsa-notes.txt"), [4]);            // not a sample: left alone
         var original = Snapshot();
         var plan = MapsetApply.Plan(Layers(), Options());
         Assert.Contains(plan.Files, f => f is { Name: "hsa-kick.wav", Action: "remove" });
-        Assert.Contains(plan.Files, f => f is { Name: "HSAssist - Test (tester) [HSAssist preview].osu", Action: "remove" });
+        Assert.Contains(plan.Files, f => f is { Name: "AHS - Test (tester) [HSAssist preview].osu", Action: "remove" });
         MapsetApply.Write(plan);
         var written = Snapshot();
         Assert.DoesNotContain("hsa-kick.wav", written.Keys);
@@ -450,7 +450,7 @@ public sealed class MapsetApplyTests : IDisposable
     [Fact]
     public void A_preview_under_the_old_name_is_replaced_by_hs_preview_and_restore_brings_it_back()
     {
-        const string oldName = "HSAssist - Test (tester) [HSAssist preview].osu", newName = "HSAssist - Test (tester) [hs-preview].osu";
+        const string oldName = "AHS - Test (tester) [HSAssist preview].osu", newName = "AHS - Test (tester) [hs-preview].osu";
         File.WriteAllText(Path.Combine(_mapset, oldName), "old preview");
         var original = Snapshot();
         var on = Options() with { PreviewDifficulty = true };
@@ -472,7 +472,7 @@ public sealed class MapsetApplyTests : IDisposable
     [Fact]
     public void A_users_own_difficulty_called_hs_preview_is_never_replaced_or_removed()
     {
-        string own = Path.Combine(_mapset, "HSAssist - Test (tester) [hs-preview].osu");
+        string own = Path.Combine(_mapset, "AHS - Test (tester) [hs-preview].osu");
         File.WriteAllText(own, Map("hs-preview", "14", true, Objects));
         Assert.DoesNotContain(MapsetApply.Plan(Layers(), Options()).Files, f => f.Kind == "preview");
         var plan = MapsetApply.Plan(Layers(), Options() with { PreviewDifficulty = true });

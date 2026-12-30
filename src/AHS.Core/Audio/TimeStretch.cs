@@ -1,6 +1,6 @@
-using HSAssist.Core.Dsp;
+using AHS.Core.Dsp;
 
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// Slows a stereo sound down, to half its speed at most, and keeps its pitch. Sound goes in at its own speed (<see cref="Write"/>) and

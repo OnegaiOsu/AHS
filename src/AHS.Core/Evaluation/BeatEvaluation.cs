@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Evaluation;
+namespace AHS.Core.Evaluation;
 
 /// <summary>Beat-tracking scores in the usual MIR form (mir_eval's F-measure with a ±70 ms window).</summary>
 public sealed record BeatScore(

@@ -1,11 +1,11 @@
 using System.Text.Json;
 
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>One .vst3 module on disk and what the scan found in it.</summary>
 public sealed record ScannedModule(string Path, long Size, DateTime Modified, List<PluginClass> Classes, string? Error, DateTime Scanned);
 
-/// <summary>The scan cache, %LocalAppData%\HSAssist\plugins.json.</summary>
+/// <summary>The scan cache, %LocalAppData%\AHS\plugins.json.</summary>
 public sealed record PluginCache(int Version, List<string> Folders, List<ScannedModule> Modules);
 
 public sealed record ScanProgress(int Done, int Total, string? Current, int Reused, int Failed);
@@ -25,9 +25,8 @@ public static class PluginScanner
     internal const int PerHost = 25;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
 
-    /// <summary>In %LocalAppData%\HSAssist, or with the settings of a test instance (HSASSIST_SETTINGS_DIR).</summary>
-    public static string DefaultCachePath => System.IO.Path.Combine(Environment.GetEnvironmentVariable("HSASSIST_SETTINGS_DIR") is { Length: > 0 } own
-        ? own : System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HSAssist"), "plugins.json");
+    /// <summary>In %LocalAppData%\AHS, or with the settings of a test instance (AHS_SETTINGS_DIR).</summary>
+    public static string DefaultCachePath => System.IO.Path.Combine(AHS.Core.Platform.UserFolders.Settings, "plugins.json");
 
     public static PluginCache Load(string cachePath)
     {

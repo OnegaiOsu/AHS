@@ -1,4 +1,4 @@
-namespace HSAssist.Core.Audio;
+namespace AHS.Core.Audio;
 
 /// <summary>
 /// How loud osu! plays a hitsound: its file at the volume line in effect, in a straight line (50 % is half the amplitude), times a

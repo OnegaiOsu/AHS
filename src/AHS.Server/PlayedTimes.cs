@@ -1,9 +1,9 @@
 using System.Globalization;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
-using HSAssist.Core.Refinement;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
+using AHS.Core.Refinement;
 
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>What keeping an older project's hits where they played changed (times in milliseconds).</summary>
 /// <param name="Hits">Hits looked at.</param>

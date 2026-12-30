@@ -1,7 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
-namespace HSAssist.Core.Packs;
+namespace AHS.Core.Packs;
 
 /// <summary>
 /// One file of a pack: where it goes (relative to the pack kind's folder), how big, its SHA-256, and either mirrors

@@ -1,9 +1,9 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using HSAssist.Core.Beats;
-using HSAssist.Core.Drums;
+using AHS.Core.Beats;
+using AHS.Core.Drums;
 
-namespace HSAssist.Core.Refinement;
+namespace AHS.Core.Refinement;
 
 /// <summary>One section in refine.json: bars (1-based, inclusive) and a name.</summary>
 /// <summary>One autofill: the example window, which drum lanes it replaced outside it, and the hits it put there.</summary>
@@ -79,7 +79,7 @@ public sealed class RefineFile
 
     private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
 
-    /// <summary>The version of the project's files (0 before versions existed); see HSAssist.Server.ProjectFormat.</summary>
+    /// <summary>The version of the project's files (0 before versions existed); see AHS.Server.ProjectFormat.</summary>
     [JsonPropertyName("formatVersion")] public int FormatVersion { get; set; }
     [JsonPropertyName("sections")] public List<SectionEntry>? Sections { get; set; }
     [JsonPropertyName("corrections")] public SongCorrections Corrections { get; set; } = new();
@@ -113,14 +113,14 @@ public sealed class RefineFile
 
     public static RefineFile Load(string path)
     {
-        var file = JsonSerializer.Deserialize<RefineFile>(HSAssist.Core.IO.AtomicFile.ReadAllText(path), ReadOptions)
+        var file = JsonSerializer.Deserialize<RefineFile>(AHS.Core.IO.AtomicFile.ReadAllText(path), ReadOptions)
                    ?? throw new InvalidDataException($"{path} is empty.");
         if (file.Sections is { Count: > 0 })
             _ = new SongSections(file.Sections.Select(s => new Section(s.FirstBar, s.LastBar, s.Name)));   // validates
         return file;
     }
 
-    public void Save(string path) => HSAssist.Core.IO.AtomicFile.WriteAllText(path, ToJson());
+    public void Save(string path) => AHS.Core.IO.AtomicFile.WriteAllText(path, ToJson());
 
     public string ToJson() => JsonSerializer.Serialize(this, WriteOptions);
 

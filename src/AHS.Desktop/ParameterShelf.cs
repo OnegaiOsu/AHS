@@ -1,8 +1,8 @@
 using Avalonia.Threading;
-using HSAssist.Plugins;
-using HSAssist.Server;
+using AHS.Plugins;
+using AHS.Server;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// The plug-in parameters the app has read from the plug-in host, by lane and device: the unfolded device cards and the

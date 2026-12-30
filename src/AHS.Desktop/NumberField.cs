@@ -5,9 +5,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
-using HSAssist.Desktop.Timeline;
+using AHS.Desktop.Timeline;
 
-namespace HSAssist.Desktop;
+namespace AHS.Desktop;
 
 /// <summary>
 /// A number in a form box, with its unit: drag up or down to change it (Shift: finer), the wheel or the arrow keys

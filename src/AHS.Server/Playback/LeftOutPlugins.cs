@@ -1,6 +1,6 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>
 /// The plug-ins playback goes without, and why: they failed or took the plug-in process down as they were loaded, or the user did not

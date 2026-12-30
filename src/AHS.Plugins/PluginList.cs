@@ -1,4 +1,4 @@
-namespace HSAssist.Plugins;
+namespace AHS.Plugins;
 
 /// <summary>
 /// The plug-ins installed on this computer: what the scan found in the user's plug-in folders (<see cref="PluginScanner"/>). A plug-in a

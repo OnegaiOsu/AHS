@@ -1,6 +1,6 @@
 using System.Diagnostics;
 
-namespace HSAssist.Server.Playback;
+namespace AHS.Server.Playback;
 
 /// <summary>
 /// A render in the plug-in host that a cancel stops whenever it comes. A cancel sent once, to whatever renders at that

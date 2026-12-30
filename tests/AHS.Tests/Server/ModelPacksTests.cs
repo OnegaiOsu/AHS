@@ -1,14 +1,14 @@
-using HSAssist.Core.Inference;
-using HSAssist.Core.Packs;
-using HSAssist.Core.Pipeline;
-using HSAssist.Core.Platform;
-using HSAssist.Server;
+using AHS.Core.Inference;
+using AHS.Core.Packs;
+using AHS.Core.Pipeline;
+using AHS.Core.Platform;
+using AHS.Server;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 public sealed class ModelPacksTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "hsassist-models-" + Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "ahs-models-" + Guid.NewGuid().ToString("N"));
 
     public ModelPacksTests() => Directory.CreateDirectory(_root);
 
@@ -75,7 +75,7 @@ public sealed class ModelPacksTests : IDisposable
     {
         var state = State(new PackManifest(1, []));
         string song = Path.Combine(_root, "song.wav");
-        HSAssist.Core.Audio.AudioFile.WriteWav(song, new HSAssist.Core.Audio.AudioBuffer(8000, [new float[8000], new float[8000]]));
+        AHS.Core.Audio.AudioFile.WriteWav(song, new AHS.Core.Audio.AudioBuffer(8000, [new float[8000], new float[8000]]));
         var job = state.NewProject(song);
         for (int i = 0; i < 400 && !job.Finished; i++) Thread.Sleep(25);
         Assert.True(job.Finished);

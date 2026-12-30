@@ -1,9 +1,9 @@
-using HSAssist.Core.Audio;
-using HSAssist.Core.Effects;
-using HSAssist.Osu.Effects;
-using static HSAssist.Tests.Effects.EffectSounds;
+using AHS.Core.Audio;
+using AHS.Core.Effects;
+using AHS.Osu.Effects;
+using static AHS.Tests.Effects.EffectSounds;
 
-namespace HSAssist.Tests.Effects;
+namespace AHS.Tests.Effects;
 
 public sealed class ReverbTests
 {

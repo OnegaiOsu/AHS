@@ -1,6 +1,6 @@
 using System.Numerics;
 
-namespace HSAssist.Core.Effects;
+namespace AHS.Core.Effects;
 
 /// <summary>
 /// One channel at four times its rate and back, for what makes new tones above half the rate: they are filtered away instead of

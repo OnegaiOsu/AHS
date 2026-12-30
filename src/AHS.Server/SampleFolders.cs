@@ -1,4 +1,4 @@
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>A folder of the sample browser: its folders first, then its samples, as File Explorer has them.</summary>
 public sealed class SampleFolder(string path, string name)

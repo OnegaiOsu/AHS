@@ -1,11 +1,11 @@
-using HSAssist.Plugins;
+using AHS.Plugins;
 
-namespace HSAssist.Tests.Server;
+namespace AHS.Tests.Server;
 
 /// <summary>What the plug-in host keeps about itself for the case that it goes down: read here while it still writes, as after a crash.</summary>
 public sealed class HostRecordTests : IDisposable
 {
-    private readonly string _file = Path.Combine(Path.GetTempPath(), $"hsassist-record-{Guid.NewGuid():N}{HostRecord.Extension}");
+    private readonly string _file = Path.Combine(Path.GetTempPath(), $"ahs-record-{Guid.NewGuid():N}{HostRecord.Extension}");
     private readonly HostRecord _record;
 
     public HostRecordTests() => _record = HostRecord.Create(_file);
@@ -154,7 +154,7 @@ public sealed class HostRecordTests : IDisposable
     [Fact]
     public void What_is_no_record_is_none()
     {
-        string other = Path.Combine(Path.GetTempPath(), $"hsassist-record-{Guid.NewGuid():N}.txt");
+        string other = Path.Combine(Path.GetTempPath(), $"ahs-record-{Guid.NewGuid():N}.txt");
         Assert.Null(HostRecord.Read(other));
         File.WriteAllText(other, "not one");
         Assert.Null(HostRecord.Read(other));

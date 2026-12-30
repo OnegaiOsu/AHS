@@ -1,7 +1,7 @@
-using HSAssist.Plugins;
-using HSAssist.PluginHost.Live;
+using AHS.Plugins;
+using AHS.PluginHost.Live;
 
-namespace HSAssist.PluginHost.Tests;
+namespace AHS.PluginHost.Tests;
 
 /// <summary>
 /// Playback slowed down: the finished mix is made longer, so a hit has to stay where the song has it at every speed, and the playhead

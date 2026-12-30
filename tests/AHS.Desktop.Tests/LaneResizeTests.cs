@@ -3,12 +3,12 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.VisualTree;
-using HSAssist.Desktop.Timeline;
-using HSAssist.Osu.Effects;
-using HSAssist.Server.Playback;
-using HSAssist.Server;
+using AHS.Desktop.Timeline;
+using AHS.Osu.Effects;
+using AHS.Server.Playback;
+using AHS.Server;
 
-namespace HSAssist.Desktop.Tests;
+namespace AHS.Desktop.Tests;
 
 /// <summary>A track's height is changed at the bottom edge of its head and nowhere else: not from a list or a menu that hangs below it (issue 12).</summary>
 public sealed class LaneResizeTests
@@ -306,7 +306,7 @@ public sealed class LaneResizeTests
             Desk.Apart();
             d.Drag(On(400), On(600) - new Vector(0, 80), RawInputModifiers.Shift);
         }
-        Assert.True(AutomationEndpoints.Read(d.Project).Has(Kick, HSAssist.Core.Automation.AutomationParameter.Volume));
+        Assert.True(AutomationEndpoints.Read(d.Project).Has(Kick, AHS.Core.Automation.AutomationParameter.Volume));
         Assert.Equal(heights, Heights(d));
     });
 }

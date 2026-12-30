@@ -1,4 +1,4 @@
-namespace HSAssist.Server;
+namespace AHS.Server;
 
 /// <summary>Which of a song's stems each lane is heard in.</summary>
 public static class StemMap

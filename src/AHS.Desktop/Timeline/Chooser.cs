@@ -7,7 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
 
-namespace HSAssist.Desktop.Timeline;
+namespace AHS.Desktop.Timeline;
 
 /// <summary>Pieces the small drawn controls share: one line of text that ends in an ellipsis, and Live's automation dot.</summary>
 internal static class Drawn
@@ -186,7 +186,7 @@ public sealed class Chooser : Panel
     {
         var words = (_filter.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
         object? hot = keep && _rows.Hot >= 0 && _rows.Hot < _rows.Items.Count ? _rows.Items[_rows.Hot].Value : null;
-        _rows.Items = words.Length == 0 ? _all : [.. _every.Where(i => words.All(w => HSAssist.Server.AutomationMenu.Matches(i.Text, w)))];
+        _rows.Items = words.Length == 0 ? _all : [.. _every.Where(i => words.All(w => AHS.Server.AutomationMenu.Matches(i.Text, w)))];
         _last.Items = Last is { } last ? [new ChooserItem(last.Text(), null)] : [];
         _line.IsVisible = _last.IsVisible = _last.Items.Count > 0;
         string? note = words.Length > 0 ? _rows.Items.Count == 0 ? "Nothing matches" : null : Note();
