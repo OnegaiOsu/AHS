@@ -422,4 +422,22 @@ public sealed class KeptSamplesTests : IDisposable
         Assert.True(MidiTracks.Read(p).Tracks.Single().Frozen);
         Assert.Single(Directory.GetFiles(Path.Combine(Project, KeptSamples.Folder)));
     }
+
+    [Fact]
+    public void A_clean_up_never_fails_whatever_the_projects_files_hold()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        Export(p);
+        var wrong = new List<string>();
+        foreach (string file in new[] { "osu/settings.json", "osu/kept-samples.json", "chains.json", "midi.json", "automation.json", "clips.json", "groups.json", "refine.json", "timing.json" })
+            foreach (string text in new[] { "", "null", "[]", "{}", """{"lanes":null}""", """{"lanes":{"kick":null}}""", """{"tracks":[null]}""", "not json", "7" })
+            {
+                string path = Path.Combine(p.OutDir, file);
+                byte[]? was = File.Exists(path) ? File.ReadAllBytes(path) : null;
+                File.WriteAllText(path, text);
+                if (Record.Exception(() => OsuEndpoints.CleanUp(p, Mapset)) is { } e) wrong.Add($"{file} with {text}: {e.GetType().Name}");
+                if (was is null) File.Delete(path); else File.WriteAllBytes(path, was);
+            }
+        Assert.Empty(wrong);
+    }
 }

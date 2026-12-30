@@ -210,8 +210,9 @@ public static class OsuEndpoints
                 var (sounds, size) = RenderCache.RemoveUnused(Path.Combine(WorkFolder(p), SampleBouncer.Folder), SoundsOf(p), now);
                 return new(backups, sounds, bytes + size);
             }
-            // A file that cannot be read, or a sound that cannot be named: all of them stay.
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException or ArgumentException or FormatException) { return new(backups, 0, bytes); }
+            // A file that cannot be read, or a sound that cannot be named: all of them stay. Whatever it is (a damaged file can hold anything),
+            // the export went through, and what is not cleared away now is next time.
+            catch (Exception) { return new(backups, 0, bytes); }
         }
     }
 
