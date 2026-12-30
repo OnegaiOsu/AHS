@@ -67,6 +67,26 @@ public sealed class OtherWavTests : IDisposable
         Assert.InRange(AudioFile.Read(At("cut.wav")).Length, read.Length / 2, read.Length - 1);
     }
 
+    /// <summary>The header of a compressed one may give any number of bits for a sample: it is a byte.</summary>
+    [Theory]
+    [InlineData(6, 0)]
+    [InlineData(6, 16)]
+    [InlineData(7, 0)]
+    [InlineData(7, 16)]
+    public void A_law_and_mu_law_have_a_byte_for_a_sample(int tag, int bits)
+    {
+        byte[] data = [.. Enumerable.Range(0, 512).Select(i => (byte)i)];
+        foreach (int channels in new[] { 1, 2 })
+        {
+            File.WriteAllBytes(At("8.wav"), Wav(tag, channels, channels, 8, [], data));
+            File.WriteAllBytes(At("other.wav"), Wav(tag, channels, channels, bits, [], data));
+            Assert.True(SampleFiles.Readable(At("other.wav")));
+            var read = AudioFile.Read(At("other.wav"));
+            Assert.Equal((512 / channels, channels), (read.Length, read.ChannelCount));
+            Assert.Equal(AudioFile.Read(At("8.wav")).Channels, read.Channels);
+        }
+    }
+
     /// <summary>The sound of old mobile phones, which a few mapsets have hitsounds in.</summary>
     [Fact]
     public void A_gsm_one_is_read()

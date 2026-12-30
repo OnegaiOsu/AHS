@@ -108,7 +108,8 @@ internal static class WavReader
 
     private static AudioBuffer Samples(FileStream stream, Format format)
     {
-        int bytes = (format.Bits + 7) / 8, channels = format.Channels, frame = bytes * channels;
+        // A-law and mu-law have a byte for a sample, whatever number of bits the header gives (some give 16, what it decodes to).
+        int bytes = format.Tag is ALaw or MuLaw ? 1 : (format.Bits + 7) / 8, channels = format.Channels, frame = bytes * channels;
         Func<byte[], int, float> value = (format.Tag, bytes) switch
         {
             (Pcm, 1) => (b, at) => (b[at] - 128) / 128f,
