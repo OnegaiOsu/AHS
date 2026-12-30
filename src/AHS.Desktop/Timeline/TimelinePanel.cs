@@ -2027,8 +2027,10 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>Every display frame while playing (or while a meter still falls): the playhead, the page, the meters.</summary>
     private void Animate()
     {
+        // Not in the window: no frame comes. The first is asked for as it gets there (OnAttachedToVisualTree).
+        if (TopLevel.GetTopLevel(this) is not { } window) return;
         _animating = true;
-        TopLevel.GetTopLevel(this)?.RequestAnimationFrame(_ =>
+        window.RequestAnimationFrame(_ =>
         {
             _animating = false;
             if (TopLevel.GetTopLevel(this) is null) return;
@@ -2050,6 +2052,13 @@ public sealed class TimelinePanel : Grid, IDisposable
             if (_clock.Playing || falling) Animate();
             else _lastFrame = 0;
         });
+    }
+
+    /// <summary>It may have heard that the song plays before it was in the window.</summary>
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!_animating && (_clock.Playing || _meters.Values.Any(m => !m.Quiet))) Animate();
     }
 
     /// <summary>For the bench: animate as if playing from <paramref name="from"/> (no sound), for scroll and zoom numbers.</summary>
