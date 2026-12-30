@@ -88,7 +88,8 @@ public sealed class ExportStatusTests
     public void A_cancelled_dry_run_says_so_and_no_time() => Ui.Run(() =>
     {
         using var d = new Desk(midiTracks: 1);
-        Synth(d, 12, 300);
+        // Far more than it gets to: the time is there after three seconds at the earliest, and only while there is enough left to go by.
+        Synth(d, 40, 300);
         d.Studio.Plugins.Limits.Most = 1;
         var h = Open(d);
         var cancelling = new List<string?[]>();
