@@ -531,7 +531,7 @@ public static class MapsetApply
     {
         if (!Directory.Exists(mapset)) return null;
         var time = Directory.GetLastWriteTimeUtc(mapset);
-        if (_base is { } known && known.Time == time && known.Mapset == mapset) return known.Base;
+        if (_base is { } known && known.Time == time && known.Mapset == mapset && (known.Base is null || File.Exists(Path.Combine(mapset, known.Base)))) return known.Base;
         string? found = OsuFiles.ListDifficulties(mapset).Where(d => d.Error is null)
             .OrderBy(d => PreviewExport.IsOurs(Path.Combine(mapset, d.FileName))).ThenByDescending(d => d.Objects).FirstOrDefault()?.FileName;
         _base = (mapset, time, found);

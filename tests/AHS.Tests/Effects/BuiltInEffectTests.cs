@@ -129,27 +129,6 @@ public sealed class BuiltInEffectTests
 
     [Theory]
     [MemberData(nameof(Effects))]
-    public void Nothing_is_allocated_while_it_plays(string path)
-    {
-        var kind = BuiltInEffect.Of(path)!;
-        var effect = kind.Create(kind.DefaultState, 48000);
-        // The first time the runtime itself allocates, for code it had not run yet.
-        long before = 0;
-        for (int round = 0; round < 2; round++)
-        {
-            var sound = Snare(48000);
-            before = GC.GetAllocatedBytesForCurrentThread();
-            for (int at = 0, i = 0; at + 100 <= sound[0].Length; at += 100, i++)
-            {
-                effect.Set((uint)(i % kind.Parameters.Count), i % 17 / 16.0);
-                effect.Process(sound[0].AsSpan(at, 100), sound[1].AsSpan(at, 100));
-            }
-        }
-        Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
-    }
-
-    [Theory]
-    [MemberData(nameof(Effects))]
     public void New_settings_go_on_with_the_sound_and_leave_automated_controls_alone(string path)
     {
         var kind = BuiltInEffect.Of(path)!;
@@ -253,5 +232,38 @@ public sealed class BuiltInEffectTests
         Assert.Equal([0, 0, 1, 1, 2, 2], ((double[])[0, 0.24, 0.26, 0.74, 0.76, 1]).Select(x.Value));
         Assert.Equal([1.0, 2, null], ((string[])["band pass", "h", "x"]).Select(x.Parse));
         Assert.Equal([0, 0.5, 1], ((double[])[0, 1, 2]).Select(x.Normalized));
+    }
+}
+
+/// <summary>
+/// What the audio thread allocates. Alone: a garbage collection in the background, set off by another test, takes the
+/// rest of the thread's 8 KB block away, and the runtime counts that as allocated.
+/// </summary>
+[Collection("Alone")]
+public sealed class BuiltInEffectAllocationTests
+{
+    [Theory]
+    [MemberData(nameof(BuiltInEffectTests.Effects), MemberType = typeof(BuiltInEffectTests))]
+    public void Nothing_is_allocated_while_it_plays(string path)
+    {
+        var kind = BuiltInEffect.Of(path)!;
+        var effect = kind.Create(kind.DefaultState, 48000);
+        // The first time the runtime itself allocates, for code it had not run yet.
+        long before = 0, after = 0;
+        for (int round = 0; round < 2; round++)
+        {
+            var sound = Snare(48000);
+            // No collection from here on, also none that an earlier test's leftovers set off.
+            Assert.True(GC.TryStartNoGCRegion(16 << 20));
+            before = GC.GetAllocatedBytesForCurrentThread();
+            for (int at = 0, i = 0; at + 100 <= sound[0].Length; at += 100, i++)
+            {
+                effect.Set((uint)(i % kind.Parameters.Count), i % 17 / 16.0);
+                effect.Process(sound[0].AsSpan(at, 100), sound[1].AsSpan(at, 100));
+            }
+            after = GC.GetAllocatedBytesForCurrentThread();
+            GC.EndNoGCRegion();
+        }
+        Assert.Equal(0, after - before);
     }
 }

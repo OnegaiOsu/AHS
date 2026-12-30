@@ -79,7 +79,7 @@ public sealed class ExportRoomTests : IDisposable
         chains.Save(ChainEndpoints.PathOf(p));
     }
 
-    private List<string> Log() => File.Exists(Path.Combine(_folder, "standin.log")) ? [.. File.ReadAllLines(Path.Combine(_folder, "standin.log"))] : [];
+    private List<string> Log() => StandInLog.Read(_folder);
     private List<string> Loads() => [.. Log().Where(l => l.StartsWith("load", StringComparison.Ordinal))];
 
     private void Restored() => Assert.True(_engine.Restoring?.Wait(TimeSpan.FromSeconds(20)));

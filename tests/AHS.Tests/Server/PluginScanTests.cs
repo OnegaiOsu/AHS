@@ -2,7 +2,8 @@ using AHS.Plugins;
 
 namespace AHS.Tests.Server;
 
-/// <summary>The plug-in scan: every module is looked at, whatever some of them do to the process that looks.</summary>
+/// <summary>The plug-in scan: every module is looked at, whatever some of them do to the process that looks. Alone: a module has three seconds to answer.</summary>
+[Collection("Alone")]
 public sealed class PluginScanTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("ahs-scan-").FullName;

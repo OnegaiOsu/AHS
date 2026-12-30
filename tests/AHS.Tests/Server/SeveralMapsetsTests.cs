@@ -289,6 +289,21 @@ public sealed class SeveralMapsetsTests : IDisposable
         Assert.Empty(Files(Two));
     }
 
+    /// <summary>Windows gives changes that follow each other closely the same time: the folder's does not say that one more went.</summary>
+    [Fact]
+    public void A_difficulty_that_is_gone_is_not_the_one_to_go_by_whatever_the_folders_time_says()
+    {
+        Assert.Equal(Name("Extra"), MapsetApply.BaseOf(Two));
+        var time = Directory.GetLastWriteTimeUtc(Two);
+        File.Delete(Path.Combine(Two, Name("Extra")));
+        Directory.SetLastWriteTimeUtc(Two, time);
+        Assert.Equal(Name("Easy"), MapsetApply.BaseOf(Two));
+        time = Directory.GetLastWriteTimeUtc(Two);
+        File.Delete(Path.Combine(Two, Name("Easy")));
+        Directory.SetLastWriteTimeUtc(Two, time);
+        Assert.Null(MapsetApply.BaseOf(Two));
+    }
+
     [Fact]
     public void A_mapset_with_no_difficulty_at_all_says_so()
     {

@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Platform;
 using Avalonia.VisualTree;
 using AHS.Core.Automation;
 using AHS.Core.Effects;
@@ -52,6 +53,26 @@ public sealed class BuiltInEffectsTests
         d.Move(to, pressed: true);
         d.Up(to);
     });
+
+    /// <summary>Two presses at one place that count as a double-click, however long the computer takes from one to the other.</summary>
+    private static void DoubleClick(Desk d, DragBox box, int msBetween)
+    {
+        // As a hand has it: the mouse stays where it is, also when the box moves a little in between (the status bar gets
+        // higher once it has counted what the export needs, and the cards go up by that).
+        var at = Middle(d, box);
+        // The first press is measured as ever: it must not count as the second of an earlier one at this place.
+        d.Click(at);
+        Ui.Pump(msBetween);
+        var before = AvaloniaLocator.Current.GetService<IPlatformSettings>()!;
+        AvaloniaLocator.CurrentMutable.Bind<IPlatformSettings>().ToConstant(new Patient());
+        try { d.Click(at); }
+        finally { AvaloniaLocator.CurrentMutable.Bind<IPlatformSettings>().ToConstant(before); }
+    }
+
+    private sealed class Patient : DefaultPlatformSettings
+    {
+        public override TimeSpan GetDoubleTapTime(PointerType type) => TimeSpan.FromMinutes(10);
+    }
 
     [Fact]
     public void The_browser_lists_the_six_under_built_in_and_enter_adds_one() => Ui.Run(() =>
@@ -106,7 +127,8 @@ public sealed class BuiltInEffectsTests
         Assert.Equal(10, Saved(d)[PassFilter.Resonance]);
 
         var box = Box(d, "Cutoff (Hz)");
-        Change(d, () => { d.Click(Middle(d, box)); d.Click(Middle(d, box)); });
+        // Longer apart than a double-click may be (half a second), as a busy computer has them at times.
+        Change(d, () => DoubleClick(d, box, msBetween: 600));
         Assert.Equal(4000, Saved(d)[PassFilter.Cutoff]);
         Assert.Equal("4k", Box(d, "Cutoff (Hz)").Face.Text);
     });

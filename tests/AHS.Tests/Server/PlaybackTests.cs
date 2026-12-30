@@ -77,7 +77,7 @@ public sealed class PlaybackTests : IDisposable
         chains.Save(ChainEndpoints.PathOf(p));
     }
 
-    private List<string> Log() => File.Exists(Path.Combine(_folder, "standin.log")) ? [.. File.ReadAllLines(Path.Combine(_folder, "standin.log"))] : [];
+    private List<string> Log() => StandInLog.Read(_folder);
     private List<string> Loads() => [.. Log().Where(l => l.StartsWith("load", StringComparison.Ordinal))];
     /// <summary>What was changed is sent now, or was just being looked at by the engine's timer: that many loads then.</summary>
     private void Sync(int loads) { _engine.Sync(); Until(() => Loads().Count == loads, "the load"); }

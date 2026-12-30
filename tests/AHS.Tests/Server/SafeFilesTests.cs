@@ -70,46 +70,6 @@ public sealed class SafeFilesTests : IDisposable
         await Task.WhenAll(writers);
     }
 
-    /// <summary>Windows' rule, wherever the tests run: a file open for reading is not replaced. Someone reads it nearly all the time.</summary>
-    [Fact]
-    public async Task Saves_get_through_while_the_file_is_read_nearly_all_the_time()
-    {
-        string file = Path.Combine(_folder, "busy.json");
-        var open = new object();
-        using var stop = new CancellationTokenSource();
-        var reader = Task.Factory.StartNew(() =>
-        {
-            var clock = new System.Diagnostics.Stopwatch();
-            while (!stop.IsCancellationRequested)
-            {
-                clock.Restart();
-                lock (open) while (clock.Elapsed.TotalMilliseconds < 0.9) { }
-                while (clock.Elapsed.TotalMilliseconds < 1) { }
-            }
-        }, TaskCreationOptions.LongRunning);
-        int refused = 0;
-        var writers = Enumerable.Range(0, 3).Select(w => Task.Run(() =>
-        {
-            for (int i = 0; i < 20; i++)
-            {
-                string made = Path.Combine(_folder, $"{w}-{i}.tmp");
-                File.WriteAllText(made, "whole");
-                AtomicFile.Replace(made, file, (from, to) =>
-                {
-                    if (!Monitor.TryEnter(open)) { Interlocked.Increment(ref refused); throw new UnauthorizedAccessException(); }
-                    try { File.Move(from, to, overwrite: true); }
-                    finally { Monitor.Exit(open); }
-                });
-            }
-        })).ToArray();
-        await Task.WhenAll(writers);
-        await stop.CancelAsync();
-        await reader;
-        Assert.True(refused > 60, $"only {refused} refusals: the file was not busy");
-        Assert.Equal("whole", File.ReadAllText(file));
-        Assert.Single(Directory.GetFiles(_folder));
-    }
-
     [Fact]
     public async Task A_file_that_is_being_replaced_is_not_taken_for_a_missing_one()
     {
@@ -263,5 +223,55 @@ public sealed class SafeFilesTests : IDisposable
         var b = new MixState("pattern", null, false, 1, 0, 1, [], [], [], null);
         Assert.True(b.Stamp > a.Stamp);
         Assert.Equal(a.Stamp, (a with { Loop = [0, 1] }).Stamp);
+    }
+}
+
+/// <summary>A file that is read nearly all the time is so only while the reader gets to run: nothing else runs meanwhile.</summary>
+[Collection("Alone")]
+public sealed class BusyFileTests : IDisposable
+{
+    private readonly string _folder = Path.Combine(Path.GetTempPath(), "ahs-files-" + Guid.NewGuid().ToString("N"));
+
+    public BusyFileTests() => Directory.CreateDirectory(_folder);
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    /// <summary>Windows' rule, wherever the tests run: a file open for reading is not replaced. Someone reads it nearly all the time.</summary>
+    [Fact]
+    public async Task Saves_get_through_while_the_file_is_read_nearly_all_the_time()
+    {
+        string file = Path.Combine(_folder, "busy.json");
+        var open = new object();
+        using var stop = new CancellationTokenSource();
+        var reader = Task.Factory.StartNew(() =>
+        {
+            var clock = new System.Diagnostics.Stopwatch();
+            while (!stop.IsCancellationRequested)
+            {
+                clock.Restart();
+                lock (open) while (clock.Elapsed.TotalMilliseconds < 0.9) { }
+                while (clock.Elapsed.TotalMilliseconds < 1) { }
+            }
+        }, TaskCreationOptions.LongRunning);
+        int refused = 0;
+        var writers = Enumerable.Range(0, 3).Select(w => Task.Run(() =>
+        {
+            for (int i = 0; i < 20; i++)
+            {
+                string made = Path.Combine(_folder, $"{w}-{i}.tmp");
+                File.WriteAllText(made, "whole");
+                AtomicFile.Replace(made, file, (from, to) =>
+                {
+                    if (!Monitor.TryEnter(open)) { Interlocked.Increment(ref refused); throw new UnauthorizedAccessException(); }
+                    try { File.Move(from, to, overwrite: true); }
+                    finally { Monitor.Exit(open); }
+                });
+            }
+        })).ToArray();
+        await Task.WhenAll(writers);
+        await stop.CancelAsync();
+        await reader;
+        Assert.True(refused > 60, $"only {refused} refusals: the file was not busy");
+        Assert.Equal("whole", File.ReadAllText(file));
+        Assert.Single(Directory.GetFiles(_folder));
     }
 }

@@ -24,6 +24,8 @@ public sealed class ChainSavesTests : IDisposable
         ChainSaves.Failed -= Told;
         ChainSaves.Again = _again;
         ChainEndpoints.Written(_folder);
+        // A late save whose place a newer one took may still be on its way out, with its file open.
+        SpinWait.SpinUntil(() => Directory.GetFiles(_folder, "*.tmp").Length == 0, TimeSpan.FromSeconds(20));
         Directory.Delete(_folder, recursive: true);
     }
 

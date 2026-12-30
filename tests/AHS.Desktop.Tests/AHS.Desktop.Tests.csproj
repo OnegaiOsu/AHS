@@ -9,6 +9,9 @@
 
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- For the double-click in BuiltInEffectsTests, which must not depend on how fast the computer is; the warning only says that this is on. -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <NoWarn>$(NoWarn);AVA3001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

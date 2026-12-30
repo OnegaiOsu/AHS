@@ -180,10 +180,11 @@ public sealed class StandardExportTests : IDisposable
     }
 
     /// <summary>What sounds as the hitnormal at a moment: its file's peak at the volume of the line there.</summary>
-    private static double HitnormalAt(StandardExportResult export, int time)
+    private static double HitnormalAt(StandardExportResult export, int time) => HeardAt(export, time, 0);
+    private static double HeardAt(StandardExportResult export, int time, int sound)
     {
         var map = OsuFiles.Decode(File.ReadAllText(export.BeatmapPath)).Beatmap!;
-        string file = Path.Combine(Path.GetDirectoryName(export.BeatmapPath)!, Played(export)[time][0] + ".wav");
+        string file = Path.Combine(Path.GetDirectoryName(export.BeatmapPath)!, Played(export)[time][sound] + ".wav");
         return File.Exists(file) ? AudioFile.Read(file).Channels[0].Max(Math.Abs) * (map.BeatmapTiming.GetTimingPointAtTime(time + 5).Volume / 100) : 0;
     }
 
@@ -228,18 +229,21 @@ public sealed class StandardExportTests : IDisposable
     [Fact]
     public void The_default_hitnormal_is_no_louder_than_the_line_at_a_moment_over_100_percent()
     {
-        // A synth (peaking at 0.2) at +6 dB on a whistle, alone: its file is made louder, the default's is not.
+        // A synth (peaking at 0.2) turned up on a whistle, alone: its file is made louder, the default's (0.6, at half) is not.
+        // osu! plays a file at the line's percentage, 100 at most: the line, and what both are heard at, worked out by hand.
         string own = Path.Combine(_folder, "own.wav"), synth = Path.Combine(_folder, "synth.wav");
         AudioFile.WriteWav(own, Burst(44100, 1, 200, 0.6f));
         AudioFile.WriteWav(synth, Burst(44100, 1, 300, 0.2f));
-        foreach (double db in new[] { 0.0, 2, 3, 4, 6 })
+        foreach (var (db, line, hitnormal, whistle) in new[] { (0.0, 100, 0.300, 0.2000), (2, 89, 0.267, 0.2518), (3, 100, 0.300, 0.2825), (4, 79, 0.237, 0.3170), (6, 100, 0.300, 0.3991) })
         {
             double loudest = Math.Pow(10, db / 20);
             var layers = new[] { new OsuLayer("synth", OsuSampleSet.Drum, OsuHitsound.Whistle, synth, [1000]) { Volume = loudest, Synth = true } };
             var export = StandardExport.Run(layers, Options(Path.Combine(_folder, $"over{db}")) with { SchemaPath = null, DefaultHitnormal = new(own, 0.5) });
             Assert.Empty(export.Warnings);
-            Near(0.3 * LineBoost.Line(loudest), HitnormalAt(export, 1000));
-            Assert.InRange(LineBoost.Line(loudest), 0.7, 1);
+            var map = OsuFiles.Decode(File.ReadAllText(export.BeatmapPath)).Beatmap!;
+            Assert.Equal(line, map.BeatmapTiming.GetTimingPointAtTime(1005).Volume, 0.6);
+            Near(hitnormal, HitnormalAt(export, 1000), 0.1);
+            Near(whistle, HeardAt(export, 1000, 1), 0.1);
             Assert.Equal((export.Moments, export.CustomIndices, export.SampleFiles.Count), StandardExport.Estimate(layers, defaultHitnormal: new(own, 0.5)));
         }
     }
