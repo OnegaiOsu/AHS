@@ -63,9 +63,10 @@ jobs:
               $say += '  ```', "  $($test.Output.ErrorInfo.Message -replace '\r?\n', "`n  ")", '  ```'
             }
           }
-          foreach ($file in Get-ChildItem results -Recurse -Filter Sequence_*.xml -ErrorAction SilentlyContinue) {
-            foreach ($test in ([xml](Get-Content $file.FullName -Raw)).SelectNodes('//Test[@Completed="False"]')) { $say += "- never ended: ``$($test.Name)``" }
+          $open = foreach ($file in Get-ChildItem results -Recurse -Filter Sequence_*.xml -ErrorAction SilentlyContinue) {
+            ([xml](Get-Content $file.FullName -Raw)).SelectNodes('//Test[@Completed="False"]') | ForEach-Object Name
           }
+          foreach ($name in $open | Sort-Object -Unique) { $say += "- never ended: ``$name``" }
           if (!$say) { $say = @('**${{ matrix.name }}**: no results, the build or the run itself failed') }
           $say
           $say | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
