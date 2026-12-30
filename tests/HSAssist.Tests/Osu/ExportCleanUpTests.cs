@@ -580,4 +580,161 @@ public sealed class ExportCleanUpTests : IDisposable
         Export(1);
         Assert.Equal(File.ReadAllText(Schema), File.ReadAllText(MapsetApply.SchemaFor(Work, Mapset)!));
     }
+
+    // ---- Whose numbers count (the rule is written down at MapsetApply.SchemaFor) --------------------
+
+    /// <summary>The numbers a mapset has, as text ("none": it has none).</summary>
+    private string Numbers(string mapset) => MapsetApply.SchemaFor(Work, mapset) is { } file ? File.ReadAllText(file) : "none";
+    private string Another(string name, string line = "0,500,4,3,0,100,1,0")
+    {
+        string folder = Path.Combine(_root, "Songs", name);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, Normal), Map("Normal", line));
+        return folder;
+    }
+    private static void SetComplete(string backup, bool complete)
+    {
+        string list = Path.Combine(backup, "manifest.json");
+        var json = JsonNode.Parse(File.ReadAllText(list))!.AsObject();
+        json["complete"] = complete;
+        File.WriteAllText(list, json.ToJsonString(new() { WriteIndented = true }));
+    }
+
+    /// <summary>What can happen to a mapset, in the rule's words, and what numbers each one has to have then.</summary>
+    private sealed class Rule(ExportCleanUpTests t, params string[] mapsets)
+    {
+        private readonly Dictionary<string, string> _has = mapsets.ToDictionary(m => m, _ => "none");
+        private readonly Dictionary<string, List<(string Backup, string Before)>> _undo = mapsets.ToDictionary(m => m, _ => new List<(string, string)>());
+        private readonly List<string> _done = [];
+        private int _round;
+
+        /// <param name="what">export; cut: ended before the numbers were written; late: ended after that; undo: the last write that still can be; first: the first one.</param>
+        /// <returns>Whether there was anything to undo.</returns>
+        public bool Do(string what, int at)
+        {
+            string mapset = mapsets[at], shared = t.Schema, aside = PerMapset.PathOf(t.Work, mapset, "sample-schema.json");
+            _done.Add($"{what} {at + 1}");
+            string[] can = [_has[mapset]];
+            if (what is "undo" or "first")
+            {
+                if (_undo[mapset].Count == 0) return false;
+                var one = _undo[mapset][what == "undo" ? ^1 : 0];
+                _undo[mapset].Remove(one);
+                MapsetApply.Restore(one.Backup);
+                can = [one.Before];
+            }
+            else
+            {
+                string? Text(string file) => File.Exists(file) ? File.ReadAllText(file) : null;
+                void Put(string file, string? text) { if (text is null) { if (File.Exists(file)) File.Delete(file); } else { Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllText(file, text); } }
+                var plan = t.Plan(_round++, mapset);
+                string made = File.ReadAllText(Path.Combine(plan.StagingFolder, "sample-schema.json"));
+                // As they are while the mapset's files are written, before any numbers are.
+                string? sharedWas = null, asideWas = null;
+                var seen = new SeenProgress(_ => (sharedWas, asideWas) = (Text(shared), Text(aside)));
+                string backup = MapsetApply.Write(plan, seen.Progress).BackupFolder;
+                _undo[mapset].Add((backup, _has[mapset]));
+                if (what == "export") can = [made];
+                else
+                {
+                    // Back to where it was then: the list not finished, the mapset's own numbers still aside, and the new ones there or not.
+                    SetComplete(backup, false);
+                    Put(aside, asideWas);
+                    if (what == "cut") Put(shared, sharedWas); else can = [_has[mapset], made];
+                }
+            }
+            string now = t.Numbers(mapset);
+            Assert.True(can.Contains(now), $"{string.Join(", ", _done)}: mapset {at + 1} has other numbers: {Whose(now)}");
+            _has[mapset] = now;
+            foreach (string other in mapsets.Where(m => m != mapset))
+                Assert.True(_has[other] == t.Numbers(other), $"{string.Join(", ", _done)}: mapset {Array.IndexOf(mapsets, other) + 1} has other numbers: {Whose(t.Numbers(other))}");
+            return true;
+        }
+
+        private string Whose(string numbers) => numbers == "none" ? "none" : _has.FirstOrDefault(h => h.Value == numbers).Key is { } mapset ? $"those of {Path.GetFileName(mapset)}" : numbers;
+    }
+
+    private static readonly string[] Events = ["export", "cut", "late", "undo", "first"];
+
+    /// <summary>Every two things that can happen to one of two mapsets one after the other, and then an export to the one and to the other.</summary>
+    [Theory]
+    [InlineData("export")]
+    [InlineData("cut")]
+    [InlineData("late")]
+    public void Each_mapset_has_its_own_numbers_whatever_happens_to_the_other(string first)
+    {
+        string another = Another("2 Another"), project = Path.Combine(_root, "project");
+        foreach (string second in Events)
+            foreach (int at in new[] { 0, 1 })
+            {
+                var rule = new Rule(this, Mapset, another);
+                rule.Do(first, 0);
+                if (rule.Do(second, at)) { rule.Do("export", 1 - at); rule.Do("first", at); rule.Do("export", at); rule.Do("late", 1 - at); }
+                Directory.Delete(project, recursive: true);
+                foreach (string file in new[] { Mapset, another }.SelectMany(m => Directory.GetFiles(m, "*.wav"))) File.Delete(file);
+            }
+    }
+
+    /// <summary>Long ones with three mapsets, always the same ones.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    public void Each_mapset_has_its_own_numbers_after_a_long_time_too(int seed)
+    {
+        var random = new Random(seed);
+        var rule = new Rule(this, Mapset, Another("2 Another"), Another("3 Third"));
+        for (int i = 0; i < 40; i++) rule.Do(Events[random.Next(Events.Length)], random.Next(3));
+    }
+
+    /// <summary>The mapset's map plays number 2, a sound of the mapper's own: an export that starts afresh does not take that number, another mapset's list has it.</summary>
+    [Theory]
+    [InlineData("export mine, export other, undo mine")]
+    [InlineData("export mine, undo mine, export other")]
+    [InlineData("export mine, late other, undo mine")]
+    [InlineData("export other, export mine, undo mine")]
+    [InlineData("export other, late mine, undo mine")]
+    [InlineData("export mine, export mine, export other, first mine")]
+    [InlineData("late other")]
+    public void A_sound_of_the_mappers_own_is_not_written_over_by_anothers_numbers(string story)
+    {
+        string mine = Another("2 Mine", "0,500,4,3,2,100,1,0"), own = Path.Combine(mine, "drum-hitnormal2.wav");
+        File.WriteAllText(own, "the mapper's own");
+        ApplyPlan Of(string mapset) => mapset == mine ? Plan(0, mine, layers => layers[1..]) : Plan(0);
+        var fresh = Of(mine).Export.SampleFiles;
+        var backups = new List<string>();
+        foreach (string[] step in story.Split(", ").Select(s => s.Split(' ')))
+        {
+            string mapset = step[1] == "mine" ? mine : Mapset;
+            if (step[0] is "undo" or "first") { MapsetApply.Restore(step[0] == "undo" ? backups[^1] : backups[0]); continue; }
+            string backup = MapsetApply.Write(Of(mapset)).BackupFolder;
+            if (mapset == mine) backups.Add(backup);
+            if (step[0] == "late") SetComplete(backup, false);
+        }
+        var plan = Of(mine);
+        Assert.Equal(fresh, plan.Export.SampleFiles);
+        MapsetApply.Write(plan);
+        Assert.Equal("the mapper's own", File.ReadAllText(own));
+    }
+
+    /// <summary>Up to 0.2.2 one file had the numbers of all mapsets: the first one still has them after an export to the second.</summary>
+    [Fact]
+    public void Numbers_an_earlier_version_kept_for_all_mapsets_together_stay_the_ones_of_each()
+    {
+        string another = Another("2 Another");
+        foreach (string mapset in new[] { Mapset, another })
+        {
+            string list = Path.Combine(MapsetApply.Write(Plan(0, mapset)).BackupFolder, "manifest.json");
+            var json = JsonNode.Parse(File.ReadAllText(list))!.AsObject();
+            json.Remove("schema");
+            File.WriteAllText(list, json.ToJsonString());
+        }
+        Directory.Delete(Path.Combine(Work, "mapsets"), recursive: true);
+        string all = File.ReadAllText(Schema);
+        Assert.Equal((all, all), (Numbers(Mapset), Numbers(another)));
+        MapsetApply.Write(Plan(1, another));
+        Assert.NotEqual(all, Numbers(another));
+        Assert.Equal(all, Numbers(Mapset));
+    }
 }

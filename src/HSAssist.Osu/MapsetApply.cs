@@ -460,31 +460,65 @@ public static class MapsetApply
     /// <summary>The file with the numbers the sounds of an export have.</summary>
     internal const string SchemaName = "sample-schema.json";
 
-    /// <summary>The mapset the last write that went through was to (null: none is known).</summary>
-    private static string? LastWritten(string workFolder) => Backups(workFolder).FirstOrDefault(b => b.Manifest.Complete).Manifest?.MapsetFolder;
+    // Whose numbers count. Every mapset has numbers of its own, or none:
+    //   - before its first export it has none, and the export starts afresh, clear of the numbers its maps use already;
+    //   - after an export that went through it has those of that export, and the next one goes on from them;
+    //   - after a restore it has what it had before the write that was undone, also none. (Backups of 0.2.3 and earlier do not say
+    //     what that was: it keeps those it has.)
+    //   - after a write that was cut off it has what it had before, or those of that write if it came as far as writing them. After one
+    //     that failed and was taken back it has what it had before.
+    // Nothing that is done to one mapset changes which numbers another one has.
+    //
+    // Where they are. The file in the osu folder has those of one mapset, the last one written, for that is where every version looks.
+    // Every other one has its own aside (PerMapset); an empty list there says that it has none.
+    //   - Before a write has a list, each mapset but the one the file in the osu folder stays with has its own aside. So when a write to
+    //     another mapset was cut off, and nobody knows whose the file in the osu folder is, those aside are right.
+    //   - Those the written mapset had aside go only when its list says that the write is done.
+    //   - Up to 0.2.2 the file in the osu folder was the only one, for all mapsets together. One written by such a version, with none
+    //     aside, still goes by it. In a project without backups (a copy of one) nobody knows whose it is, and that is so for any.
 
-    /// <summary>
-    /// The numbers the sounds of this mapset have (null: none yet). The file in the osu folder is of the mapset written last,
-    /// whichever version wrote it. Up to 0.2.2 it was the only one, for all mapsets: one written there before goes on from it.
-    /// </summary>
+    /// <summary>The file with the numbers the sounds of this mapset have (null: it has none).</summary>
     internal static string? SchemaFor(string workFolder, string mapset)
     {
         string shared = Path.Combine(workFolder, SchemaName), own = PerMapset.PathOf(workFolder, mapset, SchemaName);
         bool isShared = HasShared(workFolder, mapset);
-        if (!isShared && File.Exists(own)) return own;
+        if (!isShared && new FileInfo(own) is { Exists: true } aside) return aside.Length <= None.Length ? null : own;
         return File.Exists(shared) && (isShared || Backups(workFolder).Any(b => b.Manifest.Complete && ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset, workFolder))) ? shared : null;
     }
 
-    /// <summary>
-    /// The file in the osu folder is this mapset's, not the one it has aside. When the app was ended in a write to another mapset after the
-    /// last one that went through, the file may be that one's already, and this mapset's is aside.
-    /// </summary>
+    /// <summary>What a mapset without numbers has aside.</summary>
+    private const string None = "{}";
+
+    /// <summary>The file in the osu folder is this mapset's, not the one it has aside.</summary>
     private static bool HasShared(string workFolder, string mapset)
     {
+        bool Mine(BackupManifest m) => ExportLedger.SameFolder(m.MapsetFolder, mapset, workFolder);
         bool aside = File.Exists(PerMapset.PathOf(workFolder, mapset, SchemaName));
-        if (LastWritten(workFolder) is not { } last) return !aside;
-        return ExportLedger.SameFolder(last, mapset, workFolder)
-               && !(aside && Backups(workFolder).TakeWhile(b => !b.Manifest.Complete).Any(b => !ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset, workFolder)));
+        var lists = Backups(workFolder).Select(b => b.Manifest).ToList();
+        int last = lists.FindIndex(m => m.Complete);
+        // No write went through yet: the one that was cut off may have come as far as the numbers.
+        if (last < 0) return !aside && (lists.Count == 0 || Mine(lists[0]));
+        return Mine(lists[last]) && !(aside && lists.Take(last).Any(m => !Mine(m)));
+    }
+
+    /// <summary>The file in the osu folder is about to become this mapset's: every other one gets what it has now aside, if it is not there yet.</summary>
+    private static void PutOthersAside(string workFolder, string mapset)
+    {
+        string shared = Path.Combine(workFolder, SchemaName);
+        foreach (string one in Backups(workFolder).Select(b => b.Manifest.MapsetFolder).Prepend(mapset).DistinctBy(m => PerMapset.FolderOf(m, workFolder), StringComparer.OrdinalIgnoreCase))
+        {
+            bool isShared = HasShared(workFolder, one);
+            // The one that is written may keep the file. When it is not its own, that it has none is said too.
+            if (isShared ? ExportLedger.SameFolder(one, mapset, workFolder) : File.Exists(PerMapset.PathOf(workFolder, one, SchemaName))) continue;
+            if (SchemaFor(workFolder, one) == shared) PerMapset.PutAside(workFolder, one, SchemaName); else PutNoneAside(workFolder, one);
+        }
+    }
+
+    private static void PutNoneAside(string workFolder, string mapset)
+    {
+        string aside = PerMapset.PathOf(workFolder, mapset, SchemaName);
+        Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
+        AtomicFile.WriteAllText(aside, None);
     }
 
     private static (string Mapset, DateTime Time, string? Base)? _base;
@@ -745,15 +779,13 @@ public static class MapsetApply
         var old = OldSamples(plan.Options, [.. plan.Files.Where(f => f.Kind != "old sample")], plan.Difficulties).ToHashSet(StringComparer.OrdinalIgnoreCase);
         plan = plan with { Files = [.. plan.Files.Where(f => f.Kind != "old sample" || old.Contains(f.Name))] };
 
-        string? before = LastWritten(workFolder);
         string shared = Path.Combine(workFolder, SchemaName), stagedSchema = Path.Combine(plan.StagingFolder, SchemaName);
         string backup = NewBackupFolder(workFolder);
         BackupManifest manifest;
         Dictionary<string, byte[]?> numbers;
         try
         {
-            // Before there is a list of this write: while one says that it did not finish, those aside are the ones that count.
-            if (File.Exists(stagedSchema) && before is not null && !ExportLedger.SameFolder(before, mapset, workFolder) && HasShared(workFolder, before)) PerMapset.PutAside(workFolder, before, SchemaName);
+            if (File.Exists(stagedSchema)) PutOthersAside(workFolder, mapset);
             numbers = new[] { shared, PerMapset.PathOf(workFolder, mapset, SchemaName) }.ToDictionary(f => f, Content);
             manifest = BackUp(plan, mapset, backup, ledger, progress);
         }
@@ -793,7 +825,7 @@ public static class MapsetApply
             throw;
         }
         try { if (File.Exists(stagedSchema)) PerMapset.TakenBack(workFolder, mapset, SchemaName); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the ones in the osu folder count now */ }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* those in the osu folder count now */ }
         return new WriteResult(backup, manifest.Created.Count, manifest.Replaced.Count, manifest.Removed.Count);
     }
 
@@ -962,18 +994,21 @@ public static class MapsetApply
         return restored;
     }
 
-    /// <summary>The numbers go where the mapset's are now: another one may have been written since, whose are in the osu folder.</summary>
+    /// <summary>The mapset has the numbers again that it had before the write, wherever its numbers are now.</summary>
     private static void RestoreNumbers(string backupFolder, BackupManifest manifest)
     {
         if (manifest.Schema is not { } had) return;
-        string workFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(backupFolder)))!, saved = Path.Combine(backupFolder, SchemaName);
-        string file = HasShared(workFolder, manifest.MapsetFolder) ? Path.Combine(workFolder, SchemaName) : PerMapset.PathOf(workFolder, manifest.MapsetFolder, SchemaName);
-        if (!had) { if (File.Exists(file)) Delete(file); }
-        else if (File.Exists(saved))
+        string mapset = manifest.MapsetFolder, workFolder = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(backupFolder)))!, saved = Path.Combine(backupFolder, SchemaName);
+        bool isShared = HasShared(workFolder, mapset);
+        string file = isShared ? Path.Combine(workFolder, SchemaName) : PerMapset.PathOf(workFolder, mapset, SchemaName);
+        if (had)
         {
+            if (!File.Exists(saved)) return;
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
             Put(saved, file);
         }
+        else if (!isShared) PutNoneAside(workFolder, mapset);
+        else if (File.Exists(file)) Delete(file);
     }
 
     /// <summary>The backups of a project, newest first (one whose list cannot be read is left out).</summary>
