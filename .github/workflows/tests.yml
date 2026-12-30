@@ -85,28 +85,6 @@ jobs:
           path: results
           retention-days: 14
 
-  repeat:
-    name: Repeat ${{ matrix.n }}
-    runs-on: windows-2025
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        n: [1, 2, 3, 4, 5, 6]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1             # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73         # v6.1.0
-        with:
-          dotnet-version: 10.0.x
-      - run: dotnet build AHS.sln -c Release
-      - shell: pwsh
-        run: |
-          $dll = Get-ChildItem tests/AHS.Desktop.Tests/bin -Recurse -Filter AHS.Desktop.Tests.dll | Where-Object FullName -match '\\Release\\'
-          foreach ($i in 1..20) { dotnet test $dll.FullName --filter FullyQualifiedName~.Settings_for_a_project_whose_folder_is_gone --logger "console;verbosity=normal" }
-          exit 0
-
   every-test:
     name: Every test ran once
     needs: tests
