@@ -237,8 +237,7 @@ public sealed class AppState
 
     /// <summary>Every folder holding a project (under projects\), or what is left of one: its backups.</summary>
     public IEnumerable<string> ProjectFolders() =>
-        new[] { ProjectsRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories)
-            .Where(d => File.Exists(Path.Combine(d, AHS.Core.Refinement.RefineFile.DefaultName)) || Directory.Exists(Path.Combine(d, ProjectFormat.BackupsFolder)));
+        new[] { ProjectsRoot }.Where(Directory.Exists).SelectMany(Directory.GetDirectories).Where(AppPaths.IsProject);
 
     /// <summary>
     /// A new project's name: "Artist - Title - Mapper" for a song from an osu! mapset, else the

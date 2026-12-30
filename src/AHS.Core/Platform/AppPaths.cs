@@ -3,8 +3,8 @@ namespace AHS.Core.Platform;
 /// <summary>
 /// Where the app finds its files. Installed, the program folder is read-only: models and the plug-in host
 /// ship in it, everything the app writes goes to %LocalAppData%\AHS (caches, settings, downloaded
-/// packs) and Documents\AHS\Projects (the user's projects), or to the folders an earlier version made
-/// under the app's old name (<see cref="UserFolders"/>). Run from the repository (an AHS.sln
+/// packs) and Documents\AHS\Projects (the user's projects), or to the folders under the app's old name
+/// where only an earlier version has data (<see cref="UserFolders"/>). Run from the repository (an AHS.sln
 /// above the executable) it keeps using the repository's models\ and out\app\, so a development build
 /// still sees the projects made so far.
 /// </summary>
@@ -71,9 +71,16 @@ public sealed record AppPaths
             ModelDirs = [Path.Combine(installDirectory, "models"), Path.Combine(data, "models")],
             GpuDirs = [Path.Combine(installDirectory, "gpu"), Path.Combine(data, "gpu")],
             CacheDir = Path.Combine(data, "cache"),
-            ProjectsDir = UserFolders.Projects(documents),
+            ProjectsDir = UserFolders.Projects(documents, IsProject),
         };
     }
+
+    /// <summary>The folder in a project's that has the backups of its files.</summary>
+    public const string BackupsFolder = "backups";
+
+    /// <summary>A folder holding a project, or what is left of one: its backups.</summary>
+    public static bool IsProject(string folder) =>
+        File.Exists(Path.Combine(folder, Refinement.RefineFile.DefaultName)) || Directory.Exists(Path.Combine(folder, BackupsFolder));
 
     /// <summary>The folder holding AHS.sln, searched upwards, or null when installed.</summary>
     public static string? FindRepository(string from)

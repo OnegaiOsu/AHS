@@ -25,7 +25,7 @@ public static class ProjectFormat
     /// <summary>The newest version this build reads.</summary>
     public const int Newest = WithEffects;
 
-    public const string BackupsFolder = "backups";
+    public const string BackupsFolder = AHS.Core.Platform.AppPaths.BackupsFolder;
 
     /// <summary>The project was saved by a newer AHS.</summary>
     public sealed class NewerFormatException(int found) : InvalidOperationException(
