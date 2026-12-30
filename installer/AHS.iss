@@ -1,4 +1,4 @@
-; HSAssist installer (Inno Setup 6). Built by installer\build.ps1, which publishes the app first and passes
+; AHS installer (Inno Setup 6). Built by installer\build.ps1, which publishes the app first and passes
 ; the folders in with /D (Publish = the published app, Models = the models that ship, Out = where Setup goes).
 ; With /DSmall=<the models' mark> and /DModelFiles=<path|size;...> it is the small update: without the models, only for
 ; a copy that is installed already and has exactly those.
@@ -24,7 +24,7 @@ AppName=AHS - Another Hitsound Software
 AppVersion={#Version}
 AppVerName=AHS - Another Hitsound Software {#Version}
 AppPublisher=AHS
-DefaultDirName={autopf}\HSAssist
+DefaultDirName={autopf}\AHS
 #ifdef Small
 ; It goes where AHS is.
 DisableDirPage=yes
@@ -32,10 +32,12 @@ DisableDirPage=yes
 ; When AHS is installed already, FoundPage below asks first and this page comes only when it is to move.
 DisableDirPage=no
 #endif
-DefaultGroupName=HSAssist
+DefaultGroupName=AHS
+; Up to 0.2.3 it was HSAssist, which an update would go on with.
+UsePreviousGroup=no
 DisableProgramGroupPage=yes
 UninstallDisplayName=AHS - Another Hitsound Software
-UninstallDisplayIcon={app}\HSAssist.exe
+UninstallDisplayIcon={app}\AHS.exe
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=admin
@@ -73,23 +75,42 @@ Source: "{#SourcePath}\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourcePath}\..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [InstallDelete]
-; alpha.1 shortcuts carried the old name
-Type: files; Name: "{group}\HSAssist.lnk"
-Type: files; Name: "{group}\Uninstall HSAssist.lnk"
+; Up to 0.2.3 the app was HSAssist: its programs and shortcuts go, so no second app stays beside AHS.exe. The folder it is in keeps its name.
+Type: files; Name: "{app}\HSAssist.exe"
+Type: files; Name: "{app}\HSAssist.dll"
+Type: files; Name: "{app}\HSAssist.deps.json"
+Type: files; Name: "{app}\HSAssist.runtimeconfig.json"
+Type: files; Name: "{app}\HSAssist.Core.dll"
+Type: files; Name: "{app}\HSAssist.Osu.dll"
+Type: files; Name: "{app}\HSAssist.Plugins.dll"
+Type: files; Name: "{app}\HSAssist.Server.dll"
+Type: files; Name: "{app}\HSAssist.PluginHost.exe"
+Type: files; Name: "{app}\HSAssist.PluginHost.deps.json"
+Type: files; Name: "{app}\HSAssist.PluginHost.runtimeconfig.json"
+Type: files; Name: "{app}\pluginhost\HSAssist.PluginHost.exe"
+Type: files; Name: "{app}\pluginhost\HSAssist.PluginHost.dll"
+Type: files; Name: "{app}\pluginhost\HSAssist.PluginHost.deps.json"
+Type: files; Name: "{app}\pluginhost\HSAssist.PluginHost.runtimeconfig.json"
+Type: files; Name: "{app}\pluginhost\HSAssist.Plugins.dll"
+Type: files; Name: "{autoprograms}\HSAssist\AHS.lnk"
+Type: files; Name: "{autoprograms}\HSAssist\Uninstall AHS.lnk"
+Type: files; Name: "{autoprograms}\HSAssist\HSAssist.lnk"
+Type: files; Name: "{autoprograms}\HSAssist\Uninstall HSAssist.lnk"
+Type: dirifempty; Name: "{autoprograms}\HSAssist"
 Type: files; Name: "{autodesktop}\HSAssist.lnk"
 
 [Icons]
-Name: "{group}\AHS"; Filename: "{app}\HSAssist.exe"
+Name: "{group}\AHS"; Filename: "{app}\AHS.exe"
 Name: "{group}\Uninstall AHS"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\AHS"; Filename: "{app}\HSAssist.exe"; Tasks: desktopicon
+Name: "{autodesktop}\AHS"; Filename: "{app}\AHS.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\HSAssist.exe"; Description: "Start AHS"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\AHS.exe"; Description: "Start AHS"; Flags: nowait postinstall skipifsilent
 ; Started by the app's updater: AHS opens again, as the user rather than as the administrator Setup runs as.
-Filename: "{app}\HSAssist.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: IsUpdate
+Filename: "{app}\AHS.exe"; Flags: nowait runasoriginaluser skipifnotsilent; Check: IsUpdate
 
-; Uninstall removes the program folder only. Projects (Documents\HSAssist\Projects), settings and caches
-; (%LocalAppData%\HSAssist) and downloaded packs are the user's and stay.
+; Uninstall removes the program folder only. Projects (Documents\AHS\Projects), settings and caches
+; (%LocalAppData%\AHS; both HSAssist where 0.2.3 or earlier made them) and downloaded packs are the user's and stay.
 
 [Code]
 // The updater (Updater.cs) starts Setup with /AHSUPDATE=1 /AHSPID=<its process> and closes AHS.
@@ -203,13 +224,23 @@ begin
   else Result := ComparePartsOf(A, B);
 end;
 
+// The program of the copy in a folder ('' when there is none): HSAssist.exe up to 0.2.3.
+function ProgramIn(Folder: String): String;
+begin
+  Result := AddBackslash(Folder) + 'AHS.exe';
+  if not FileExists(Result) then
+    Result := AddBackslash(Folder) + 'HSAssist.exe';
+  if not FileExists(Result) then
+    Result := '';
+end;
+
 procedure InitializeWizard;
 var
   Order: Integer;
   Update: String;
 begin
   FoundFolder := RemoveBackslashUnlessRoot(Installed('Inno Setup: App Path'));
-  if (FoundFolder = '') or not FileExists(AddBackslash(FoundFolder) + 'HSAssist.exe') then
+  if (FoundFolder = '') or (ProgramIn(FoundFolder) = '') then
   begin
     FoundFolder := '';
     Exit;
@@ -296,7 +327,7 @@ var
   Code: Integer;
 begin
   Result := '';
-  if IsRunning(AddBackslash(Folder) + 'HSAssist.exe') then
+  if IsRunning(ProgramIn(Folder)) then
   begin
     Result := 'AHS is running. Close it, then try again.';
     Exit;
@@ -304,6 +335,23 @@ begin
   Uninstaller := RemoveQuotes(Installed('UninstallString'));
   if not Exec(Uninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
     Result := 'The copy in ' + Folder + ' could not be removed. Uninstall it in Windows Settings, then run Setup again.';
+end;
+
+// HSAssist.exe is removed, not replaced, and one that runs would stay. Something else may hold it for a moment just after it closed.
+function OldStillRuns: Boolean;
+var
+  Exe: String;
+  Tries: Integer;
+begin
+  Exe := AddBackslash(WizardDirValue) + 'HSAssist.exe';
+  Result := FileExists(Exe) and IsRunning(Exe);
+  Tries := 0;
+  while Result and (Tries < 30) do
+  begin
+    Sleep(500);
+    Tries := Tries + 1;
+    Result := IsRunning(Exe);
+  end;
 end;
 
 // Before any file is touched: wait until the AHS that started the update has closed; then, when AHS moves, remove the old copy.
@@ -324,6 +372,8 @@ begin
       CloseHandle(Handle);
     end;
   end;
+  if (Result = '') and OldStillRuns then
+    Result := 'AHS is running. Close it, then try again.';
 #ifdef Small
   if (Result = '') and ModelMissing(WizardDirValue) then
     Result := NeedsWhole;

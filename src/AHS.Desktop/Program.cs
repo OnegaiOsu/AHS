@@ -86,6 +86,7 @@ public class App : Avalonia.Application
         // What a crash left on the disk.
         studio.Background(AHS.Plugins.StateStore.Tidy);
         studio.Background(() => AHS.Server.ProjectFileEndpoints.Tidy(studio.State.ProjectsRoot));
+        if (!studio.State.Paths.IsDevelopment) studio.Background(OldShortcuts.Lead);
         studio.Downloads.AtStart();
         studio.Start(studio.Updates.AtStart);
     }
