@@ -198,22 +198,8 @@ public sealed class MidiStore(Studio studio)
     }
 
     /// <summary>The track's clips with <paramref name="clip"/> placed: others under it are cut back.</summary>
-    public static List<MidiClip> Place(MidiTrack track, MidiClip clip, IEnumerable<MidiClip>? others = null)
-    {
-        var result = new List<MidiClip>();
-        int next = 1;
-        string Fresh()
-        {
-            string id;
-            do id = $"c{next++}"; while ((track.Clips ?? []).Any(c => c.Id == id) || result.Any(c => c.Id == id) || id == clip.Id);
-            return id;
-        }
-        foreach (var c in others ?? (track.Clips ?? []).Where(c => c.Id != clip.Id))
-            foreach (var part in MidiTracks.Carve(c, clip.Start, clip.Start + clip.Length))
-                result.Add(result.Any(r => r.Id == part.Id) || part.Id == clip.Id ? part with { Id = Fresh() } : part);
-        result.Add(clip);
-        return result;
-    }
+    public static List<MidiClip> Place(MidiTrack track, MidiClip clip, IEnumerable<MidiClip>? others = null) =>
+        MidiTracks.Place([.. others ?? (track.Clips ?? []).Where(c => c.Id != clip.Id)], clip);
 
     /// <summary>Splits a clip at song time <paramref name="at"/> into two that play as before.</summary>
     public static List<MidiClip> Split(MidiTrack track, MidiClip clip, double at)

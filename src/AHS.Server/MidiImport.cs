@@ -204,7 +204,7 @@ public static class MidiImport
                 while (clips.Any(c => c.Id == $"c{k}")) k++;
                 var clip = new MidiClip($"c{k}", at, Math.Max(0.01, end - at), placed, 0, name);
                 first ??= (target, clip.Id);
-                return t with { Clips = MidiTracks.Clean([.. clips.SelectMany(c => MidiTracks.Carve(c, clip.Start, clip.Start + clip.Length)), clip]) };
+                return t with { Clips = MidiTracks.Clean(MidiTracks.Place(clips, clip)) };
             }).ToList();
             made++;
             notes += placed.Count;

@@ -68,7 +68,28 @@ public static class MidiTracks
 
     public static MidiFileModel Load(ProjectSession p) => new([.. LoadFile(PathOf(p)).Tracks.Select(t => Upgrade(t, p.Grid))]);
 
-    private static MidiFileModel LoadFile(string path) => AHS.Core.IO.DamagedFile.Read(path, Parse) ?? new([]);
+    private static MidiFileModel LoadFile(string path) => AHS.Core.IO.DamagedFile.Read(path, Parse) is { } file ? new([.. file.Tracks.Select(OwnIds)]) : new([]);
+
+    /// <summary>
+    /// A track whose clips each have an id of their own: older versions could save two with the same one. The first of them keeps it, the
+    /// others (and a clip without one) get the next that is free; nothing else changes. The same file always gives the same ids.
+    /// </summary>
+    internal static MidiTrack OwnIds(MidiTrack track)
+    {
+        var clips = track.Clips ?? [];
+        var taken = clips.Select(c => c.Id).Where(id => !string.IsNullOrWhiteSpace(id)).ToHashSet();
+        if (taken.Count == clips.Count) return track;
+        var seen = new HashSet<string>();
+        return track with { Clips = [.. clips.Select(c => !string.IsNullOrWhiteSpace(c.Id) && seen.Add(c.Id) ? c : c with { Id = FreeId(taken) })] };
+    }
+
+    /// <summary>The first of c1, c2 and so on that is not taken; it is from then on.</summary>
+    private static string FreeId(HashSet<string> taken)
+    {
+        int n = 1;
+        while (!taken.Add($"c{n}")) n++;
+        return $"c{n}";
+    }
 
     /// <summary>The file's tracks as they are saved; a damaged file throws a <see cref="JsonException"/>.</summary>
     internal static MidiFileModel Parse(string path) => new(AHS.Core.IO.DamagedFile.Parse<MidiFileModel>(path, Json)?.Tracks ?? []);
@@ -175,7 +196,7 @@ public static class MidiTracks
                 int k = 1;
                 while (clips.Any(c => c.Id == $"c{k}")) k++;
                 var clip = new MidiClip($"c{k}", at, Math.Max(0.01, end - at), Clean(notes), 0, name);
-                return t with { Clips = Clean([.. clips.SelectMany(c => Carve(c, clip.Start, clip.Start + clip.Length)), clip]) };
+                return t with { Clips = Clean(Place(clips, clip)) };
             }).ToList());
             Save(p, model);
             return model;
@@ -193,7 +214,24 @@ public static class MidiTracks
     }
 
     /// <summary>
-    /// What is left of a clip with [from, to) taken out: itself, a shorter one, two parts, or none.
+    /// A track's clips with another one placed: those under it are cut back, as in Live. What is left of a clip is still that clip, with
+    /// its id; where two parts are left, the second gets one that no clip has.
+    /// </summary>
+    public static List<MidiClip> Place(IReadOnlyList<MidiClip> clips, MidiClip placed)
+    {
+        var taken = clips.Select(c => c.Id).Append(placed.Id).ToHashSet();
+        var result = new List<MidiClip>();
+        foreach (var clip in clips)
+        {
+            var parts = Carve(clip, placed.Start, placed.Start + placed.Length).ToList();
+            for (int i = 0; i < parts.Count; i++) result.Add(i == 0 ? parts[i] : parts[i] with { Id = FreeId(taken) });
+        }
+        result.Add(placed);
+        return result;
+    }
+
+    /// <summary>
+    /// What is left of a clip with [from, to) taken out: itself, a shorter one, two parts (both with its id: see <see cref="Place"/>), or none.
     /// A part that starts later plays on from where it was (its notes move back by the cut, a loop keeps its phase).
     /// </summary>
     public static IEnumerable<MidiClip> Carve(MidiClip c, double from, double to)
@@ -201,7 +239,7 @@ public static class MidiTracks
         double end = c.Start + c.Length;
         if (to <= c.Start + 1e-9 || from >= end - 1e-9) { yield return c; yield break; }
         if (from > c.Start + 1e-9) yield return c with { Length = from - c.Start };
-        if (to < end - 1e-9) yield return Shift(c with { Id = c.Id + "b" }, to - c.Start) with { Start = to, Length = end - to };
+        if (to < end - 1e-9) yield return Shift(c, to - c.Start) with { Start = to, Length = end - to };
     }
 
     /// <summary>The clip's content moved earlier by <paramref name="by"/> seconds (a later start, the notes staying where they sound).</summary>
