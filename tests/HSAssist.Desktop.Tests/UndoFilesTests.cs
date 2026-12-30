@@ -98,4 +98,34 @@ public sealed class UndoFilesTests
         history.Commit();
         Assert.False(history.CanUndo);
     });
+
+    /// <summary>It looks many times a second: one that went on after its window was closed would take the time of those opened later.</summary>
+    [Fact]
+    public void Once_AHS_is_closed_nothing_looks_at_the_files_any_more_and_the_last_changes_are_in_them() => Ui.Run(() =>
+    {
+        var desk = new Desk();
+        string path = Put(desk, "automation.json");
+        desk.AddEffect("snare", "Pro-Q 3", "UzA=");
+        desk.OpenWindow("snare");
+        var history = desk.Studio.History;
+        history.Reset();
+        AtomicFile.WriteAllText(path, "{\"lanes\":{}}");
+        Ui.Until(() => history.CanUndo, "the look at the files");
+        history.Reset();
+
+        desk.Project.SetLevels(new() { ["kick"] = 0.25 });
+        desk.Turn("snare", "UzE=", asked: "tell");
+        desk.Dispose();
+        Assert.Equal(0.25, RefineFile.Load(Path.Combine(desk.Folder, RefineFile.DefaultName)).Levels!["kick"]);
+        Assert.Equal("UzE=", desk.Saved("snare"));
+
+        using var next = new Desk();
+        next.Studio.History.Reset();
+        history.Reset();
+        AtomicFile.WriteAllText(path, "{}");
+        AtomicFile.WriteAllText(Path.Combine(next.Folder, "automation.json"), "{}");
+        Ui.Until(() => next.Studio.History.CanUndo, "the look at the files of the one that is open");
+        Ui.Pump(600);
+        Assert.False(history.CanUndo);
+    });
 }

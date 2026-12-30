@@ -115,11 +115,13 @@ public static class AtomicFile
     /// Whether the file is there. In the instant one is replaced Windows says it is not: whoever takes that for "nothing saved yet"
     /// goes on with nothing. So a file that seems to be missing is looked for again once no save of it is under way.
     /// </summary>
-    public static bool Exists(string path)
+    public static bool Exists(string path) => File.Exists(path) || IsBack(path);
+
+    /// <summary>Whether a file that was not there a moment ago is there after all: it was being replaced. For whoever has looked for it already.</summary>
+    public static bool IsBack(string path)
     {
-        if (File.Exists(path)) return true;
         string full = Path.GetFullPath(path);
-        // Never saved by this program, so not being replaced either.
+        // Never saved by this program, so not being replaced either: a save has its turn before it touches the file.
         if (!Turns.TryGetValue(full, out var turn)) return false;
         lock (turn) return File.Exists(full);
     }
@@ -215,13 +217,13 @@ public sealed class FileCache<T>(Func<string, T> read, int keep = 4, Func<string
 public readonly record struct FileStamp(long Ticks, long Length, long Writes)
 {
     /// <summary>No such file: the length is -1. One that is being replaced this very moment is there.</summary>
-    /// <param name="exists">Whether a file that seems to be missing is there, where another than <see cref="AtomicFile"/> saves it.</param>
-    public static FileStamp Of(string path, long writes, Func<string, bool>? exists = null)
+    /// <param name="isBack">What <see cref="AtomicFile.IsBack"/> says, where another than <see cref="AtomicFile"/> saves the file.</param>
+    public static FileStamp Of(string path, long writes, Func<string, bool>? isBack = null)
     {
         do
         {
             if (new FileInfo(path) is { Exists: true } info) return new(info.LastWriteTimeUtc.Ticks, info.Length, writes);
-        } while ((exists ?? AtomicFile.Exists)(path));
+        } while ((isBack ?? AtomicFile.IsBack)(path));
         return new(0, -1, writes);
     }
 }

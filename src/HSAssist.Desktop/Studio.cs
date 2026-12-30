@@ -949,6 +949,7 @@ public sealed class Studio : IDisposable
     public void Dispose()
     {
         _stop.Cancel();
+        History.Stop();
         App.Trace("settings");
         try { if (!Plugins.TryKeepSettings(TimeSpan.FromSeconds(3))) App.Trace("the settings of the plug-in windows were not all saved in 3 s"); }
         catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }

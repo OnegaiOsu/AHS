@@ -170,6 +170,9 @@ public sealed class ProjectHistory
         _timer.Start();
     }
 
+    /// <summary>AHS closes: the files are not looked at any more. What the plug-ins hand over last is still saved (<see cref="Keep"/>).</summary>
+    public void Stop() => _timer.Stop();
+
     /// <summary>A project opened (or closed): its history starts empty.</summary>
     public void Reset()
     {

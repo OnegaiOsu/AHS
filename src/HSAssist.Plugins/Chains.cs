@@ -113,10 +113,12 @@ public sealed record ChainFile(Dictionary<string, LaneChain> Lanes)
     public static ChainFile FromNamed(ReadOnlySpan<byte> text) => new(new Dictionary<string, LaneChain>(JsonSerializer.Deserialize<ChainFile>(text, Named)!.Lanes, StringComparer.OrdinalIgnoreCase));
 
     /// <summary>In the instant a file is replaced Windows says it is not there: one that seems to be missing is looked for again once no save is under way.</summary>
-    public static bool Exists(string path)
+    public static bool Exists(string path) => File.Exists(path) || IsBack(path);
+
+    /// <summary>Whether a file that was not there a moment ago is there after all. For whoever has looked for it already.</summary>
+    public static bool IsBack(string path)
     {
-        if (File.Exists(path)) return true;
-        // Never saved by this program, so not being replaced either.
+        // Never saved by this program, so not being replaced either: a save has its turn before it touches the file.
         if (!Turns.TryGetValue(Path.GetFullPath(path), out var turn)) return false;
         lock (turn) return File.Exists(path);
     }
