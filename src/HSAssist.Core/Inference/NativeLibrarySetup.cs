@@ -32,12 +32,16 @@ public static class NativeLibrarySetup
         if (cudnn is not null)
             folders.Add(cudnn);
 
-        if (folders.Count > 0)
-        {
-            string path = Environment.GetEnvironmentVariable("PATH") ?? "";
-            Environment.SetEnvironmentVariable("PATH", string.Join(';', folders) + ";" + path);
-        }
+        string path = Environment.GetEnvironmentVariable("PATH") ?? "", with = WithFirst(path, folders);
+        if (with != path) Environment.SetEnvironmentVariable("PATH", with);
         return folders;
+    }
+
+    /// <summary>A PATH with those folders first, in their order. One that begins with them stays as it is: there is only so much room in it, and with a full one Windows starts no program any more.</summary>
+    internal static string WithFirst(string path, IReadOnlyList<string> folders)
+    {
+        string first = string.Join(';', folders);
+        return first.Length == 0 || $"{path};".StartsWith($"{first};", StringComparison.OrdinalIgnoreCase) ? path : $"{first};{path}";
     }
 
     private static bool _resolverSet;
