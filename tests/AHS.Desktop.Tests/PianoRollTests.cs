@@ -45,8 +45,20 @@ public sealed class PianoRollTests
         return d.At(roll, roll.X(Start + time), (127 - pitch + 0.5) * roll.Bounds.Height / 128);
     }
 
-    private static void Drag(Desk d, Point from, Point to, RawInputModifiers keys = 0) { Desk.Apart(); d.Drag(from, to, keys); }
-    private static void Click(Desk d, Point at, MouseButton button = MouseButton.Left, RawInputModifiers keys = 0) { Desk.Apart(); d.Click(at, button, keys); }
+    /// <summary>
+    /// A drag between places that are looked up when the mouse gets there: the view can still move by a few pixels after it has opened,
+    /// and a place from before would then be another one.
+    /// </summary>
+    internal static void Drag(Desk d, Func<Point> from, Func<Point> to, RawInputModifiers keys = 0)
+    {
+        Desk.Apart();
+        var start = from();
+        d.Down(start, keys: keys);
+        for (int i = 1; i <= 10; i++) d.Move(start + (to() - start) * i / 10, pressed: true, keys);
+        d.Up(to(), keys: keys);
+    }
+
+    private static void Click(Desk d, Func<Point> at, MouseButton button = MouseButton.Left, RawInputModifiers keys = 0) { Desk.Apart(); d.Click(at(), button, keys); }
 
     private static void Same(IEnumerable<MidiNote> expected, IEnumerable<MidiNote> actual)
     {
@@ -78,8 +90,8 @@ public sealed class PianoRollTests
     {
         using var d = Open(Low);
         double velocity = Roll(d).Velocities().Low;
-        var at = At(d, 2.5 + Cell / 2, 61);
         Desk.Apart();
+        var at = At(d, 2.5 + Cell / 2, 61);
         d.Click(at);
         d.Click(at);
         Assert.Equal(1, Roll(d).SelectedCount);
@@ -92,7 +104,7 @@ public sealed class PianoRollTests
         using var d = Open(Low);
         d.Editing.DrawMode = true;
         double velocity = Roll(d).Velocities().Low;
-        Drag(d, At(d, 2 + Cell / 2, 59), At(d, 2.75, 59));
+        Drag(d, () => At(d, 2 + Cell / 2, 59), () => At(d, 2.75, 59));
         OneStep(d, [Low], Low, new(2, 0.75, 59, velocity));
     });
 
@@ -102,7 +114,7 @@ public sealed class PianoRollTests
     public void A_dragged_note_moves_in_time_and_pitch_on_the_grid() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Drag(d, At(d, 1.25, 60), At(d, 1.25 + 0.77, 59));
+        Drag(d, () => At(d, 1.25, 60), () => At(d, 1.25 + 0.77, 59));
         OneStep(d, [Low, High], Low with { Time = 1.75, Pitch = 59 }, High);
     });
 
@@ -110,7 +122,7 @@ public sealed class PianoRollTests
     public void With_Alt_it_leaves_the_grid() => Ui.Run(() =>
     {
         using var d = Open(Low);
-        Drag(d, At(d, 1.25, 60), At(d, 1.25 + 0.2, 60), Alt);
+        Drag(d, () => At(d, 1.25, 60), () => At(d, 1.25 + 0.2, 60), Alt);
         double time = Assert.Single(Notes(d)).Time;
         Assert.InRange(time, 1.18, 1.22);
         OneStep(d, [Low], Low with { Time = time });
@@ -121,7 +133,7 @@ public sealed class PianoRollTests
     {
         var off = Low with { Time = 1.03 };
         using var d = Open(off);
-        Drag(d, At(d, 1.25, 60), At(d, 1.25, 62));
+        Drag(d, () => At(d, 1.25, 60), () => At(d, 1.25, 62));
         OneStep(d, [off], off with { Pitch = 62 });
     });
 
@@ -130,9 +142,9 @@ public sealed class PianoRollTests
     {
         var other = new MidiNote(3.25, 0.25, 61, 0.9);
         using var d = Open(Low, High, other);
-        Drag(d, At(d, 0.7, 63), At(d, 2.8, 59));
+        Drag(d, () => At(d, 0.7, 63), () => At(d, 2.8, 59));
         Assert.Equal(2, Roll(d).SelectedCount);
-        Drag(d, At(d, 2.25, 62), At(d, 2, 61));
+        Drag(d, () => At(d, 2.25, 62), () => At(d, 2, 61));
         OneStep(d, [Low, High, other], Low with { Time = 0.75, Pitch = 59 }, High with { Time = 1.75, Pitch = 61 }, other);
     });
 
@@ -140,7 +152,7 @@ public sealed class PianoRollTests
     public void The_arrow_keys_move_the_selected_note() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Click(d, At(d, 1.25, 60));
+        Click(d, () => At(d, 1.25, 60));
         d.Press(Key.Up);
         d.Press(Key.Right);
         d.Press(Key.Down, Shift);
@@ -163,7 +175,7 @@ public sealed class PianoRollTests
     public void A_notes_end_dragged_changes_its_length(double to, double length) => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Drag(d, At(d, 1.5, 60) - new Vector(2, 0), At(d, to, 60));
+        Drag(d, () => At(d, 1.5, 60) - new Vector(2, 0), () => At(d, to, 60));
         OneStep(d, [Low, High], Low with { Length = length }, High);
     });
 
@@ -173,7 +185,7 @@ public sealed class PianoRollTests
     public void A_notes_start_dragged_leaves_its_end_where_it_is(double to, double length) => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Drag(d, At(d, 1, 60) + new Vector(2, 0), At(d, to, 60));
+        Drag(d, () => At(d, 1, 60) + new Vector(2, 0), () => At(d, to, 60));
         OneStep(d, [Low, High], Low with { Time = to, Length = length }, High);
     });
 
@@ -181,7 +193,7 @@ public sealed class PianoRollTests
     public void Shift_and_an_arrow_make_a_note_a_cell_longer() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Click(d, At(d, 1.25, 60));
+        Click(d, () => At(d, 1.25, 60));
         d.Press(Key.Right, Shift);
         OneStep(d, [Low, High], Low with { Length = 0.5 + Cell }, High);
     });
@@ -192,7 +204,7 @@ public sealed class PianoRollTests
     public void Ctrl_and_a_drag_leaves_the_note_and_moves_a_copy() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Drag(d, At(d, 1.25, 60), At(d, 2.25, 59), Ctrl);
+        Drag(d, () => At(d, 1.25, 60), () => At(d, 2.25, 59), Ctrl);
         Assert.Equal(1, Roll(d).SelectedCount);
         OneStep(d, [Low, High], Low, High, Low with { Time = 2, Pitch = 59 });
     });
@@ -201,9 +213,9 @@ public sealed class PianoRollTests
     public void Copied_notes_are_pasted_where_the_roll_was_clicked() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Drag(d, At(d, 0.7, 63), At(d, 2.8, 59));
+        Drag(d, () => At(d, 0.7, 63), () => At(d, 2.8, 59));
         d.Press(Key.C, Ctrl);
-        Click(d, At(d, 0.25, 64));
+        Click(d, () => At(d, 0.25, 64));
         Assert.Equal(0, Roll(d).SelectedCount);
         d.Press(Key.V, Ctrl);
         Assert.Equal(2, Roll(d).SelectedCount);
@@ -214,7 +226,7 @@ public sealed class PianoRollTests
     public void Ctrl_D_puts_the_selected_notes_once_more_right_after() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Click(d, At(d, 1.25, 60));
+        Click(d, () => At(d, 1.25, 60));
         d.Press(Key.D, Ctrl);
         OneStep(d, [Low, High], Low, High, Low with { Time = 1.5 });
     });
@@ -225,8 +237,8 @@ public sealed class PianoRollTests
     public void A_note_is_deleted_with_the_key_and_with_the_right_button(bool key) => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        if (key) { Click(d, At(d, 1.25, 60)); d.Press(Key.Delete); }
-        else Click(d, At(d, 1.25, 60), MouseButton.Right);
+        if (key) { Click(d, () => At(d, 1.25, 60)); d.Press(Key.Delete); }
+        else Click(d, () => At(d, 1.25, 60), MouseButton.Right);
         OneStep(d, [Low, High], High);
     });
 
@@ -243,7 +255,7 @@ public sealed class PianoRollTests
     public void A_stem_dragged_changes_its_notes_velocity() => Ui.Run(() =>
     {
         using var d = Open(Low, High);
-        Drag(d, Stem(d, 1, 0.5), Stem(d, 1, 0.8));
+        Drag(d, () => Stem(d, 1, 0.5), () => Stem(d, 1, 0.8));
         OneStep(d, [Low, High], Low with { Velocity = 0.8 }, High);
     });
 
@@ -252,8 +264,8 @@ public sealed class PianoRollTests
     {
         var other = new MidiNote(3.25, 0.25, 61, 0.9);
         using var d = Open(Low, High, other);
-        Drag(d, At(d, 0.7, 63), At(d, 2.8, 59));
-        Drag(d, Stem(d, 1, 0.5), Stem(d, 1, 0.7));
+        Drag(d, () => At(d, 0.7, 63), () => At(d, 2.8, 59));
+        Drag(d, () => Stem(d, 1, 0.5), () => Stem(d, 1, 0.7));
         OneStep(d, [Low, High, other], Low with { Velocity = 0.7 }, High with { Velocity = 0.95 }, other);
     });
 
@@ -262,7 +274,7 @@ public sealed class PianoRollTests
     {
         var last = new MidiNote(3, 0.5, 61, 0.5);
         using var d = Open(Low, High, last);
-        Drag(d, Stem(d, 0.5, 0.9), Stem(d, 2.5, 0.1));
+        Drag(d, () => Stem(d, 0.5, 0.9), () => Stem(d, 2.5, 0.1));
         var now = Notes(d);
         Assert.Equal(0.7, now[0].Velocity, 2);
         Assert.Equal(0.3, now[1].Velocity, 2);
@@ -277,11 +289,11 @@ public sealed class PianoRollTests
         using var d = Open(Low, High);
         var states = new List<List<MidiNote>> { Notes(d) };
         void Edit(Action edit) { edit(); states.Add(Notes(d)); }
-        Edit(() => Drag(d, At(d, 1.25, 60), At(d, 0.75, 61)));                                          // moved to 0.5
-        Edit(() => Drag(d, At(d, 1, 61) - new Vector(2, 0), At(d, 1.25, 61)));                          // longer: to 1.25
-        Edit(() => Drag(d, At(d, 0.75, 61), At(d, 0.75, 59), Ctrl));                                    // a copy below
-        Edit(() => { Click(d, At(d, 2.25, 62)); Drag(d, Stem(d, 2, 0.75), Stem(d, 2, 0.25)); });        // softer
-        Edit(() => { Click(d, At(d, 0.75, 61)); d.Press(Key.Delete); });
+        Edit(() => Drag(d, () => At(d, 1.25, 60), () => At(d, 0.75, 61)));                                          // moved to 0.5
+        Edit(() => Drag(d, () => At(d, 1, 61) - new Vector(2, 0), () => At(d, 1.25, 61)));                          // longer: to 1.25
+        Edit(() => Drag(d, () => At(d, 0.75, 61), () => At(d, 0.75, 59), Ctrl));                                    // a copy below
+        Edit(() => { Click(d, () => At(d, 2.25, 62)); Drag(d, () => Stem(d, 2, 0.75), () => Stem(d, 2, 0.25)); });        // softer
+        Edit(() => { Click(d, () => At(d, 0.75, 61)); d.Press(Key.Delete); });
         Same([Low with { Time = 0.5, Length = 0.75, Pitch = 59 }, High with { Velocity = 0.25 }], Notes(d));
         for (int i = states.Count - 2; i >= 0; i--) { d.Press(Key.Z, Ctrl); Same(states[i], Notes(d)); }
         Assert.False(d.Studio.History.CanUndo);

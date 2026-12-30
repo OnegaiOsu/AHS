@@ -36,7 +36,7 @@ public sealed class ClipEditingTests
 
     /// <summary>A time on the track, as a place in the window.</summary>
     private static Point At(Desk d, double time) => d.At(d.Row(MidiStore.LaneOf(d.Studio.Midi.Tracks[0].Id)).Track, d.Timeline.View.X(time), 30);
-    private static void Drag(Desk d, Point from, Point to, RawInputModifiers keys = 0) { Desk.Apart(); d.Drag(from, to, keys); }
+    private static void Drag(Desk d, Func<Point> from, Func<Point> to, RawInputModifiers keys = 0) => PianoRollTests.Drag(d, from, to, keys);
     private static void Click(Desk d, double time) { Desk.Apart(); d.Click(At(d, time)); }
 
     private static (double, double)[] Places(IEnumerable<MidiClip> clips) => [.. clips.Select(c => (Math.Round(c.Start, 5), Math.Round(c.Length, 5))).Order()];
@@ -73,8 +73,8 @@ public sealed class ClipEditingTests
     {
         var there = Clip("c1", 0, 2);
         using var d = Open(there);
-        var at = At(d, 5.3);
         Desk.Apart();
+        var at = At(d, 5.3);
         d.Click(at);
         d.Click(at);
         Assert.Equal(4, d.Studio.Midi.SelectedClip!.Start, 5);
@@ -87,7 +87,7 @@ public sealed class ClipEditingTests
     public void A_drag_over_empty_space_draws_a_clip(double from, double to) => Ui.Run(() =>
     {
         using var d = Open();
-        Drag(d, At(d, from), At(d, to));
+        Drag(d, () => At(d, from), () => At(d, to));
         OneStep(d, [], (4, 3.5));
     });
 
@@ -98,7 +98,7 @@ public sealed class ClipEditingTests
     {
         var clip = Clip("c1", 2, 4);
         using var d = Open(clip);
-        Drag(d, At(d, 3), At(d, 6.02));
+        Drag(d, () => At(d, 3), () => At(d, 6.02));
         Assert.Equal(Played([clip with { Start = 5 }]), Played(Clips(d)));
         OneStep(d, [clip], (5, 4));
     });
@@ -108,7 +108,7 @@ public sealed class ClipEditingTests
     {
         MidiClip under = Clip("c1", 4, 4), moved = Clip("c2", 10, 2, 80);
         using var d = Open(under, moved);
-        Drag(d, At(d, 11), At(d, 4));
+        Drag(d, () => At(d, 11), () => At(d, 4));
         Assert.Equal([.. Played([under]).Where(n => n.Item1 >= 5), .. Played([moved with { Start = 3 }])], Played(Clips(d)).OrderBy(n => n.Item3).ToArray());
         // Both are still the clips they were.
         Assert.Equal([("c2", 3), ("c1", 5)], Clips(d).Select(c => (c.Id, Math.Round(c.Start, 5))));
@@ -121,7 +121,7 @@ public sealed class ClipEditingTests
     {
         MidiClip under = Clip("c1", 0, 6), right = Clip("c1b", 6, 2, 60), moved = Clip("c2", 10, 2, 80);
         using var d = Open(under, right, moved);
-        Drag(d, At(d, 11), At(d, 3));
+        Drag(d, () => At(d, 11), () => At(d, 3));
         Assert.Equal(Played([under]).Where(n => n.Item1 is < 2 or >= 4), Played(Clips(d)).Where(n => n.Item3 < 60));
         Assert.Equal(6, Clips(d).Single(c => c.Id == "c1b").Start);
         OneStep(d, [under, right, moved], (0, 2), (2, 2), (4, 2), (6, 2));
@@ -139,10 +139,10 @@ public sealed class ClipEditingTests
     {
         var clip = Clip("c1", 2, 4);
         using var d = Open(clip);
-        Drag(d, At(d, 6) - new Vector(2, 0), At(d, 4));
+        Drag(d, () => At(d, 6) - new Vector(2, 0), () => At(d, 4));
         Assert.Equal(Played([clip]).Where(n => n.Item1 < 4), Played(Clips(d)));
         OneStep(d, [clip], (2, 2));
-        Drag(d, At(d, 4) - new Vector(2, 0), At(d, 6));
+        Drag(d, () => At(d, 4) - new Vector(2, 0), () => At(d, 6));
         Assert.Equal(Played([clip]), Played(Clips(d)));
     });
 
@@ -151,10 +151,10 @@ public sealed class ClipEditingTests
     {
         var clip = Clip("c1", 2, 4);
         using var d = Open(clip);
-        Drag(d, At(d, 2) + new Vector(2, 0), At(d, 3.5));
+        Drag(d, () => At(d, 2) + new Vector(2, 0), () => At(d, 3.5));
         Assert.Equal(Played([clip]).Where(n => n.Item1 >= 3.5), Played(Clips(d)));
         OneStep(d, [clip], (3.5, 2.5));
-        Drag(d, At(d, 3.5) + new Vector(2, 0), At(d, 2));
+        Drag(d, () => At(d, 3.5) + new Vector(2, 0), () => At(d, 2));
         Assert.Equal(Played([clip]), Played(Clips(d)));
     });
 
@@ -165,7 +165,7 @@ public sealed class ClipEditingTests
     {
         var clip = Clip("c1", 2, 2);
         using var d = Open(clip);
-        Drag(d, At(d, 3), At(d, 8), Ctrl);
+        Drag(d, () => At(d, 3), () => At(d, 8), Ctrl);
         Assert.Equal(Played([clip, clip with { Start = 7 }]), Played(Clips(d)));
         Assert.Equal(7, d.Studio.Midi.SelectedClip!.Start, 5);
         OneStep(d, [clip], (2, 2), (7, 2));
@@ -230,7 +230,7 @@ public sealed class ClipEditingTests
             Assert.Equal(clip.Notes, d.Studio.Midi.SelectedClip!.Notes);
         }
         // Moving one of them moves that one and leaves the others.
-        Drag(d, At(d, 5), At(d, 11));
+        Drag(d, () => At(d, 5), () => At(d, 11));
         Assert.Equal(Played([saved[0], saved[1], saved[2] with { Start = 10 }, saved[3]]), Played(Clips(d)));
     });
 }
