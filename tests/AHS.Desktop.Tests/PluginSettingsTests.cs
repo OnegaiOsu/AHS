@@ -319,6 +319,22 @@ public sealed class PluginSettingsTests
         Assert.Equal(["Plug-in settings not saved when AHS closed: Pro-Q 3 (Snare) in Song."], SaidAtTheNextStart());
     });
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]                          // the message about the crash was there to be read
+    public void Settings_that_went_with_the_plugin_process_are_named_at_the_next_start_unless_that_was_said(bool said) => Ui.Run(() =>
+    {
+        SaidAtTheNextStart();
+        var desk = Open();
+        desk.Turn("snare", S1, asked: "tell");
+        _ = desk.Studio.Plugins.Host.CallAsync(Ops.DebugCrash, null, TimeSpan.FromSeconds(10)).ContinueWith(t => t.Exception);
+        if (said) Ui.Until(() => desk.Said.Any(s => s.EndsWith("Settings restored: Pro-Q 3 (Snare) as it was opened.")), "the message about the crash");
+        else Assert.True(SpinWait.SpinUntil(() => !desk.Studio.Plugins.JustTouched(desk.Folder), TimeSpan.FromSeconds(10)));      // and nothing is shown meanwhile
+        desk.Dispose();
+        Assert.Equal(said ? [] : ["Plug-in settings not saved when AHS closed: Pro-Q 3 (Snare) in Song."], SaidAtTheNextStart());
+        Assert.Equal(S0, desk.Saved("snare"));
+    });
+
     [Fact]
     public void Another_project_opens_and_the_one_before_has_what_was_just_turned() => Ui.Run(() =>
     {

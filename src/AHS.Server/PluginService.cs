@@ -28,7 +28,7 @@ public sealed class PluginService : IDisposable
     private readonly ConcurrentDictionary<string, Window> _editors = new();
     /// <summary>The ones where something was done that is not told yet.</summary>
     private readonly ConcurrentDictionary<string, bool> _touched = new();
-    /// <summary>The ones where something was done that was not told before the host went down or the window closed.</summary>
+    /// <summary>The ones where something was done that was not told before the host went down (true) or the window closed (false).</summary>
     private readonly ConcurrentDictionary<string, bool> _untold = new();
     /// <summary>When a device's settings came from the host the last time.</summary>
     private readonly ConcurrentDictionary<string, DateTime> _came = new();
@@ -277,7 +277,7 @@ public sealed class PluginService : IDisposable
         else if (name == Ops.EditorClosed && message.Deserialize<EditorKey>(Protocol.Json) is { } closed)
         {
             _editors.TryRemove(closed.Key, out _);
-            if (_touched.TryRemove(closed.Key, out _)) _untold[closed.Key] = true;
+            if (_touched.TryRemove(closed.Key, out _)) _untold.TryAdd(closed.Key, false);
         }
     }
 
@@ -299,9 +299,13 @@ public sealed class PluginService : IDisposable
     /// <summary>The same as the app closes: from here on it counts what does not come any more (<see cref="Lost"/>).</summary>
     public bool KeepLast(TimeSpan wait)
     {
-        _untold.Clear();
+        // Of the windows that closed before, their plug-ins gave no settings, and that was said.
+        foreach (var (key, down) in _untold) if (!down) _untold.TryRemove(key, out _);
         return TryKeepSettings(wait);
     }
+
+    /// <summary>The user was told that the host went down with these windows: the end of closing does not name them for it.</summary>
+    public void SaidLost(IEnumerable<Window> windows) { foreach (var w in windows) _untold.TryRemove(w.Place.Key, out _); }
 
     /// <summary>At the end of closing: the devices whose last settings are not in their projects.</summary>
     /// <param name="notWritten">The projects whose file of the devices could not be written: their folders.</param>

@@ -154,7 +154,7 @@ public sealed class Studio : IDisposable
                 && crash.Stuck is not { Cancelled: true } && (crash.Stuck is { ByUser: true } stopped ? Engine.LeaveOut(open, loading.Lane, loading.Device, StoppedAfter(stopped.Seconds, step))
                     : Engine.LeaveOut(open, loading.Lane, loading.Device, "crashed while loading", crashed: crash.At)))
                 what += " Playing without it.";
-            void Tell(string then) => Dispatcher.UIThread.Post(() => Say(what + then, reveal: report));
+            void Tell(string then, List<PluginService.Window>? about = null) => Dispatcher.UIThread.Post(() => { Say(what + then, reveal: report); if (about is not null) Plugins.SaidLost(about); });
             if (crash.Stuck is null or { In: AHS.Plugins.StuckIn.Window } && crash.Record?.Ui is { Step: AHS.Plugins.HostStep.SettingsOut, Plugin: { } asked })
             {
                 Plugins.AskAtEnd(asked.Path);
@@ -168,7 +168,7 @@ public sealed class Studio : IDisposable
             if (playing && Engine.FellAgain) { Plugins.StillLost(windows); return; }          // the next one says how it goes on
             string then = !playing ? "" : goesOn ? " Playback goes on."
                 : Engine.GaveUpAfter > 0 ? $" It happened {Engine.GaveUpAfter} times in a row, so playback stopped. Turn a plug-in off, then press Play." : "";
-            Tell(then + (Engine.GaveUpAfter > 0 ? "" : Reopen(windows)));
+            Tell(then + (Engine.GaveUpAfter > 0 ? "" : Reopen(windows)), windows);
         }
     }
 
