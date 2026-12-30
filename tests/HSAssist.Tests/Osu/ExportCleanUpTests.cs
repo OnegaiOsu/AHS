@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using HSAssist.Core.Audio;
+using HSAssist.Core.IO;
 using HSAssist.Osu;
 
 namespace HSAssist.Tests.Osu;
@@ -48,7 +49,11 @@ public sealed class ExportCleanUpTests : IDisposable
         """.ReplaceLineEndings("\r\n");
 
     public ExportCleanUpTests() { Directory.CreateDirectory(Mapset); File.WriteAllText(In(Normal), Map("Normal")); }
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public void Dispose()
+    {
+        foreach (string file in Directory.GetFiles(_root, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(_root, recursive: true);
+    }
 
     /// <summary>A dry run whose two sounds are new ones, so it gets other numbers than the export before it.</summary>
     private ApplyPlan Plan(int round, string? mapset = null, Func<OsuLayer[], OsuLayer[]>? some = null)
@@ -275,10 +280,9 @@ public sealed class ExportCleanUpTests : IDisposable
         Assert.Equal("in use", File.ReadAllText(Folders().Select(f => Path.Combine(f, "files", blocked)).First(File.Exists)));
     }
 
-    /// <summary>Wherever it stops: at a difficulty, at the last old sample, or when all files are written and only the numbers are left.</summary>
+    /// <summary>Wherever it stops: at a difficulty, or when all files are written and only the numbers are left.</summary>
     [Theory]
     [InlineData("difficulty")]
-    [InlineData("old sample")]
     [InlineData("numbers")]
     public void A_write_that_meets_a_read_only_file_puts_everything_back(string at)
     {
@@ -304,16 +308,18 @@ public sealed class ExportCleanUpTests : IDisposable
         var before = All(Mapset);
         string numbers = File.ReadAllText(Schema);
         string stuck = In(plan.Files.First(f => f.Kind == "sample").Name), last = In(Old(plan)[^1]);
-        // Written already, and then it cannot be deleted again; and the last file cannot be either.
+        // Written already, and then it cannot be deleted again; and the last file is in use.
+        FileStream? held = null;
         var seen = new SeenProgress(now =>
         {
-            if (now is not { Stage: ExportStage.Writing, Left: 1 }) return;
+            if (now is not { Stage: ExportStage.Writing, Left: 1 } || held is not null) return;
             File.SetAttributes(stuck, FileAttributes.ReadOnly);
-            File.SetAttributes(last, FileAttributes.ReadOnly);
+            held = File.Open(last, FileMode.Open, FileAccess.Read, FileShare.Read);
         });
         var error = Assert.ThrowsAny<IOException>(() => MapsetApply.Write(plan, seen.Progress));
+        held!.Dispose();
         Assert.EndsWith("Restore the newest backup to undo it.", error.Message);
-        foreach (string file in new[] { stuck, last }) File.SetAttributes(file, FileAttributes.Normal);
+        File.SetAttributes(stuck, FileAttributes.Normal);
         var (folder, list) = MapsetApply.Backups(Work)[0];
         Assert.False(list.Complete);
         // Only the file that is stuck there is another than before.
@@ -444,5 +450,134 @@ public sealed class ExportCleanUpTests : IDisposable
         Assert.Equal((3, 4L), RenderCache.RemoveUnused(folder, asked, DateTime.UtcNow.AddMinutes(-1)));
         Assert.All(new[] { used, note, same, answer, temp, fresh, packed, other, half }, f => Assert.True(File.Exists(f), f));
         Assert.All(new[] { old, oldNote, oldSame, oldPacked, oldHalf }, f => Assert.False(File.Exists(f), f));
+    }
+
+    // ---- Read-only samples ------------------------------------------------------------------------
+
+    private static OsuLayer[] ReadOnly(OsuLayer[] layers) { foreach (var l in layers) File.SetAttributes(l.SamplePath, FileAttributes.ReadOnly); return layers; }
+    private static List<string> ReadOnlyIn(string folder) => [.. Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Where(f => new FileInfo(f).IsReadOnly)];
+
+    /// <summary>The user's sample files are read-only (from a CD, a synced folder): the copies of them are the app's, and are not.</summary>
+    [Fact]
+    public void Read_only_samples_are_exported_replaced_and_restored_like_others()
+    {
+        var before = All(Mapset);
+        var first = Plan(0, some: ReadOnly);
+        Assert.Empty(ReadOnlyIn(first.StagingFolder));
+        var written = MapsetApply.Write(first);
+        Assert.Empty(ReadOnlyIn(Mapset));
+        Assert.Equal(2, ReadOnlyIn(Path.Combine(_root, "samples")).Count);          // the user's own stay as they are
+        MapsetApply.CleanUp(Work, Mapset, []);
+        Assert.False(Directory.Exists(Path.Combine(Work, "staging")));
+        var second = Plan(1, some: ReadOnly);
+        Assert.Equal(first.Export.SampleFiles.Order(), Old(second));
+        MapsetApply.Restore(MapsetApply.Write(second).BackupFolder);
+        MapsetApply.Restore(written.BackupFolder);
+        Assert.Equal(before, All(Mapset));
+    }
+
+    [Fact]
+    public void A_write_of_read_only_samples_that_fails_puts_everything_back()
+    {
+        Export(0);
+        var before = All(Mapset);
+        var plan = Plan(1, some: ReadOnly);
+        using (File.Open(In(Old(plan)[^1]), FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.StartsWith(Old(plan)[^1], Assert.Throws<IOException>(() => MapsetApply.Write(plan)).Message);
+        Assert.Equal(before, All(Mapset));
+        // The file that is in use is one a sample replaces: no half copy of it stays either.
+        string name = plan.Files.First(f => f.Kind == "sample").Name;
+        File.WriteAllText(In(name), "in use");
+        before = All(Mapset);
+        using (File.Open(In(name), FileMode.Open, FileAccess.Read, FileShare.Read)) Assert.Throws<IOException>(() => MapsetApply.Write(plan));
+        Assert.Equal(before, All(Mapset));
+    }
+
+    /// <summary>Versions up to 0.2.3 left the read-only mark on their copies, in the mapset and in the staging folder.</summary>
+    [Fact]
+    public void Read_only_copies_an_earlier_version_left_are_no_obstacle()
+    {
+        var before = All(Mapset);
+        void Mark(ApplyPlan plan)
+        {
+            foreach (string name in plan.Export.SampleFiles) File.SetAttributes(In(name), FileAttributes.ReadOnly);
+            foreach (string file in Directory.GetFiles(plan.StagingFolder, "*.wav", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.ReadOnly);
+        }
+        var first = Export(0);
+        Mark(first);
+        var second = Export(1);
+        Assert.Equal([.. second.Export.SampleFiles], Samples());
+        Mark(second);
+        MapsetApply.CleanUp(Work, Mapset, []);
+        Assert.False(Directory.Exists(Path.Combine(Work, "staging")));
+        foreach (string folder in Folders().AsEnumerable().Reverse()) MapsetApply.Restore(folder);
+        Assert.Equal(before, All(Mapset));
+    }
+
+    [Fact]
+    public void A_read_only_sample_of_the_users_is_not_replaced()
+    {
+        var plan = Plan(0);
+        string own = In(plan.Export.SampleFiles[0]);
+        File.WriteAllText(own, "the user's");
+        File.SetAttributes(own, FileAttributes.ReadOnly);
+        var before = All(Mapset);
+        Assert.Throws<IOException>(() => MapsetApply.Write(plan));
+        Assert.Equal(before, All(Mapset));
+        Assert.Equal([own], ReadOnlyIn(Mapset));
+    }
+
+    // ---- Long names, and two mapsets --------------------------------------------------------------
+
+    /// <summary>A file's name has 255 characters at most, and the copy that becomes the file needs a name too.</summary>
+    [Theory]
+    [InlineData(218)]
+    [InlineData(219)]
+    [InlineData(255)]
+    public void A_difficulty_with_a_long_name_is_written_and_restored(int length)
+    {
+        string name = $"A - T (c) [{new string('x', length - 16)}].osu";
+        Assert.Equal(length, name.Length);
+        File.Move(In(Normal), In(name));
+        string wav = Path.Combine(_root, "s.wav");
+        AudioFile.WriteWav(wav, new AudioBuffer(44100, [new float[4410], new float[4410]]));
+        var before = All(Mapset);
+        ApplyPlan Plan() => MapsetApply.Plan([new("kick", OsuSampleSet.Soft, OsuHitsound.Clap, wav, [1000])], new ApplyOptions { MapsetFolder = Mapset, Difficulties = [name], WorkFolder = Work });
+        var written = MapsetApply.Write(Plan());
+        Assert.NotEqual(before[name], All(Mapset)[name]);
+        MapsetApply.Restore(written.BackupFolder);
+        Assert.Equal(before, All(Mapset));
+        // A half that a crash left of it goes with the next write.
+        string half = "";
+        AtomicFile.Write(In(name), temp => { half = temp; File.Copy(In(name), temp); });
+        File.WriteAllText(half, "x");
+        MapsetApply.Write(Plan());
+        Assert.False(File.Exists(half));
+    }
+
+    /// <summary>The app is ended in an export to another mapset, when its numbers are in the osu folder and its list is not finished yet.</summary>
+    [Fact]
+    public void An_export_to_another_mapset_that_is_cut_off_leaves_this_ones_numbers()
+    {
+        Export(0);
+        string mine = File.ReadAllText(Schema);
+        string[] others = [.. new[] { "2 Another", "3 Third" }.Select(n => Path.Combine(_root, "Songs", n))];
+        foreach (string folder in others) { Directory.CreateDirectory(folder); File.WriteAllText(Path.Combine(folder, Normal), Map("Normal")); }
+        void Cut(string folder) { string list = Path.Combine(folder, "manifest.json"); File.WriteAllText(list, File.ReadAllText(list).Replace("\"complete\": true", "\"complete\": false")); }
+
+        string cut = MapsetApply.Write(Plan(5, others[0])).BackupFolder;
+        Cut(cut);
+        Assert.NotEqual(mine, File.ReadAllText(Schema));
+        Assert.Equal(mine, File.ReadAllText(MapsetApply.SchemaFor(Work, Mapset)!));
+        // Nor does a third mapset's export after that, cut off or not, or a restore of the one that was cut off, change them.
+        string third = MapsetApply.Write(Plan(6, others[1])).BackupFolder;
+        Assert.Equal(mine, File.ReadAllText(MapsetApply.SchemaFor(Work, Mapset)!));
+        Cut(third);
+        Assert.Equal(mine, File.ReadAllText(MapsetApply.SchemaFor(Work, Mapset)!));
+        MapsetApply.Restore(cut);
+        Assert.Equal(mine, File.ReadAllText(MapsetApply.SchemaFor(Work, Mapset)!));
+        // The next export here goes on from them, and then they are in the osu folder again.
+        Export(1);
+        Assert.Equal(File.ReadAllText(Schema), File.ReadAllText(MapsetApply.SchemaFor(Work, Mapset)!));
     }
 }

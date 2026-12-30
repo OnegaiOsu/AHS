@@ -29,6 +29,30 @@ public sealed class SafeFilesTests : IDisposable
     }
 
     [Fact]
+    public void A_write_of_a_read_only_copy_that_fails_leaves_nothing_behind()
+    {
+        string file = Path.Combine(_folder, "a.json");
+        Assert.Throws<InvalidOperationException>(() => AtomicFile.Write(file, temp => { File.WriteAllText(temp, "ha"); File.SetAttributes(temp, FileAttributes.ReadOnly); throw new InvalidOperationException(); }));
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
+    [Theory]
+    [InlineData("x", ".osu", 255)]
+    [InlineData("x", "", 255)]
+    [InlineData("\U0001F941", ".osu", 254)]                 // two characters each: none is cut in half
+    [InlineData("\U0001F941", ".wav", 252)]
+    public void The_longest_names_can_be_written(string of, string ending, int length)
+    {
+        string name = string.Concat(Enumerable.Repeat(of, (length - ending.Length) / of.Length)) + ending, half = "";
+        Assert.Equal(length, name.Length);
+        AtomicFile.Write(Path.Combine(_folder, name), temp => { half = Path.GetFileName(temp); File.WriteAllText(temp, "text"); });
+        Assert.Equal([name], Directory.GetFiles(_folder).Select(Path.GetFileName));
+        Assert.InRange(half.Length, 37, 255);
+        Assert.Equal(ending, Path.GetExtension(half[..^37]));
+        Assert.False(char.IsHighSurrogate(half[..^(37 + ending.Length)][^1]));
+    }
+
+    [Fact]
     public async Task Readers_never_see_half_a_file_while_writers_race()
     {
         string file = Path.Combine(_folder, "b.json");

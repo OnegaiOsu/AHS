@@ -19,7 +19,7 @@ public static class AtomicFile
     /// <summary>Makes the file with <paramref name="write"/> (given the temporary path) and puts it in place.</summary>
     public static void Write(string path, Action<string> write)
     {
-        string full = Path.GetFullPath(path), temp = $"{full}.{Guid.NewGuid():N}.tmp";
+        string full = Path.GetFullPath(path), temp = TempFor(full);
         try
         {
             write(temp);
@@ -28,9 +28,57 @@ public static class AtomicFile
         }
         finally
         {
-            try { if (File.Exists(temp)) File.Delete(temp); }
+            try { if (File.Exists(temp)) { Unlock(temp); File.Delete(temp); } }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind, never read */ }
         }
+    }
+
+    /// <summary>What a temporary file's name has after the file's own: ".", 32 digits, ".tmp".</summary>
+    private const int Ending = 37;
+    /// <summary>The longest name Windows gives a file.</summary>
+    private const int LongestName = 255;
+
+    /// <summary>The file's name and an ending of its own. A name that is too long for that is cut, and keeps its kind (".osu").</summary>
+    private static string TempFor(string full)
+    {
+        string name = Path.GetFileName(full), kind = Path.GetExtension(name);
+        if (name.Length + Ending > LongestName)
+        {
+            if (kind.Length > 16) kind = "";
+            int keep = LongestName - Ending - kind.Length;
+            if (char.IsHighSurrogate(name[keep - 1])) keep--;
+            name = name[..keep] + kind;
+        }
+        return Path.Combine(Path.GetDirectoryName(full)!, $"{name}.{Guid.NewGuid():N}.tmp");
+    }
+
+    /// <summary>The file a temporary one of <see cref="Write"/> was to become, by its name (null: it is not one). A very long name is cut short in it.</summary>
+    public static string? NameOfTemp(string temp)
+    {
+        string name = Path.GetFileName(temp);
+        return name.Length > Ending && name[^Ending] == '.' && name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(name[^(Ending - 1)..^4], "N", out _) ? name[..^Ending] : null;
+    }
+
+    // ---- Read-only files ---------------------------------------------------------------------------
+
+    /// <summary>Copies a file. The copy can be changed and deleted, also when the file is marked read-only: Windows gives a copy that mark too.</summary>
+    public static void Copy(string from, string to, bool overwrite = false)
+    {
+        File.Copy(from, to, overwrite);
+        Unlock(to);
+    }
+
+    /// <summary>Takes the read-only mark off a file, if it has one.</summary>
+    public static void Unlock(string file)
+    {
+        if (new FileInfo(file) is { Exists: true, IsReadOnly: true } marked) marked.IsReadOnly = false;
+    }
+
+    /// <summary>Deletes a folder of the app's own with all that is in it, read-only files too.</summary>
+    public static void DeleteFolder(string folder)
+    {
+        foreach (string file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) Unlock(file);
+        Directory.Delete(folder, recursive: true);
     }
 
     /// <summary>

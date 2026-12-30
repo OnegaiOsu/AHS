@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using HSAssist.Core.IO;
 
 namespace HSAssist.Osu;
 
@@ -141,9 +142,7 @@ internal sealed class ExportLedger
     {
         try
         {
-            // A copy of a read-only file is read-only too, and would stay.
-            foreach (var file in new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).Where(f => f.IsReadOnly)) file.IsReadOnly = false;
-            Directory.Delete(folder, recursive: true);
+            AtomicFile.DeleteFolder(folder);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* after the next write */ }
     }

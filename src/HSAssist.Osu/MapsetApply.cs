@@ -196,7 +196,7 @@ public static class MapsetApply
         catch (OperationCanceledException)
         {
             string half = Path.Combine(options.WorkFolder, "staging");
-            try { if (Directory.Exists(half)) Directory.Delete(half, recursive: true); }
+            try { if (Directory.Exists(half)) AtomicFile.DeleteFolder(half); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next dry run clears it */ }
             throw;
         }
@@ -213,7 +213,7 @@ public static class MapsetApply
 
         var read = MapsOf(options.MapsetFolder);
         string staging = Path.Combine(options.WorkFolder, "staging");
-        if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
+        if (Directory.Exists(staging)) AtomicFile.DeleteFolder(staging);
         string hitsoundFolder = Path.Combine(staging, "hitsounds");
         string difficultyFolder = Path.Combine(staging, "difficulties");
         string tickFolder = Path.Combine(staging, "ticks");
@@ -224,7 +224,7 @@ public static class MapsetApply
 
         // The saved schema keeps index numbers stable; the staged copy is saved back only on write.
         string stagedSchema = Path.Combine(staging, SchemaName);
-        if (SchemaFor(options.WorkFolder, options.MapsetFolder) is { } savedSchema) File.Copy(savedSchema, stagedSchema);
+        if (SchemaFor(options.WorkFolder, options.MapsetFolder) is { } savedSchema) AtomicFile.Copy(savedSchema, stagedSchema);
 
         string baseName = options.BaseDifficulty ?? options.Difficulties.FirstOrDefault() ?? BaseOf(options.MapsetFolder)
             ?? throw new InvalidOperationException("The mapset has no difficulty to take the timing from.");
@@ -467,7 +467,7 @@ public static class MapsetApply
     /// The numbers the sounds of this mapset have (null: none yet). The file in the osu folder is of the mapset written last,
     /// whichever version wrote it. Up to 0.2.2 it was the only one, for all mapsets: one written there before goes on from it.
     /// </summary>
-    private static string? SchemaFor(string workFolder, string mapset)
+    internal static string? SchemaFor(string workFolder, string mapset)
     {
         string shared = Path.Combine(workFolder, SchemaName), own = PerMapset.PathOf(workFolder, mapset, SchemaName);
         bool isShared = HasShared(workFolder, mapset);
@@ -475,9 +475,17 @@ public static class MapsetApply
         return File.Exists(shared) && (isShared || Backups(workFolder).Any(b => b.Manifest.Complete && ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset, workFolder))) ? shared : null;
     }
 
-    /// <summary>The file in the osu folder is this mapset's, not the one it has aside.</summary>
-    private static bool HasShared(string workFolder, string mapset) =>
-        LastWritten(workFolder) is { } last ? ExportLedger.SameFolder(last, mapset, workFolder) : !File.Exists(PerMapset.PathOf(workFolder, mapset, SchemaName));
+    /// <summary>
+    /// The file in the osu folder is this mapset's, not the one it has aside. When the app was ended in a write to another mapset after the
+    /// last one that went through, the file may be that one's already, and this mapset's is aside.
+    /// </summary>
+    private static bool HasShared(string workFolder, string mapset)
+    {
+        bool aside = File.Exists(PerMapset.PathOf(workFolder, mapset, SchemaName));
+        if (LastWritten(workFolder) is not { } last) return !aside;
+        return ExportLedger.SameFolder(last, mapset, workFolder)
+               && !(aside && Backups(workFolder).TakeWhile(b => !b.Manifest.Complete).Any(b => !ExportLedger.SameFolder(b.Manifest.MapsetFolder, mapset, workFolder)));
+    }
 
     private static (string Mapset, DateTime Time, string? Base)? _base;
 
@@ -744,6 +752,8 @@ public static class MapsetApply
         Dictionary<string, byte[]?> numbers;
         try
         {
+            // Before there is a list of this write: while one says that it did not finish, those aside are the ones that count.
+            if (File.Exists(stagedSchema) && before is not null && !ExportLedger.SameFolder(before, mapset, workFolder) && HasShared(workFolder, before)) PerMapset.PutAside(workFolder, before, SchemaName);
             numbers = new[] { shared, PerMapset.PathOf(workFolder, mapset, SchemaName) }.ToDictionary(f => f, Content);
             manifest = BackUp(plan, mapset, backup, ledger, progress);
         }
@@ -762,18 +772,17 @@ public static class MapsetApply
             foreach (var file in plan.Files)
             {
                 string target = Path.Combine(mapset, file.Name);
-                try { if (file.Action == "remove") Delete(target); else Put(file.Source!, target); }
+                try
+                {
+                    if (manifest.Ours!.Contains(file.Name)) UnlockSample(target);
+                    if (file.Action == "remove") Delete(target); else Put(file.Source!, target);
+                }
                 // Windows does not always say which file it was.
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new IOException($"{file.Name} can't be changed. {e.Message}", e); }
                 written.Add(file.Name);
                 progress?.Step();
             }
-            if (File.Exists(stagedSchema))
-            {
-                if (before is not null && !ExportLedger.SameFolder(before, mapset, workFolder)) PerMapset.PutAside(workFolder, before, SchemaName);
-                Put(stagedSchema, shared);
-                PerMapset.TakenBack(workFolder, mapset, SchemaName);
-            }
+            if (File.Exists(stagedSchema)) Put(stagedSchema, shared);
             // Last of all: until then it is a write that did not finish.
             SaveManifest(backup, manifest with { Complete = true });
         }
@@ -783,6 +792,8 @@ public static class MapsetApply
             ExportLedger.Discard(backup);
             throw;
         }
+        try { if (File.Exists(stagedSchema)) PerMapset.TakenBack(workFolder, mapset, SchemaName); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the ones in the osu folder count now */ }
         return new WriteResult(backup, manifest.Created.Count, manifest.Replaced.Count, manifest.Removed.Count);
     }
 
@@ -815,7 +826,16 @@ public static class MapsetApply
     private static byte[]? Content(string file) => File.Exists(file) ? File.ReadAllBytes(file) : null;
 
     /// <summary>Copies a file to its place, whole or not at all. One that others hold for a moment (osu!, a virus scanner) is waited for.</summary>
-    private static void Put(string source, string target) => AtomicFile.Write(target, temp => File.Copy(source, temp));
+    private static void Put(string source, string target) => AtomicFile.Write(target, temp => AtomicFile.Copy(source, temp));
+
+    /// <summary>
+    /// A sample the app itself put into the mapset: up to 0.2.3 a copy of a read-only file was read-only too, and could be neither
+    /// replaced nor removed again. Any other file that is marked so stays as it is.
+    /// </summary>
+    private static void UnlockSample(string file)
+    {
+        if (OsuFiles.SampleFormats.Contains(Path.GetExtension(file).ToLowerInvariant())) AtomicFile.Unlock(file);
+    }
 
     /// <summary>Deletes a file, if it is there; one that is held for a moment is waited for as in <see cref="Put"/>.</summary>
     private static void Delete(string file)
@@ -834,12 +854,10 @@ public static class MapsetApply
     /// <summary>Copies the app was making in the mapset (<see cref="Put"/>) when it was ended or the computer went off.</summary>
     private static void DeleteHalves(string mapset)
     {
-        const int ending = 37;                      // ".", 32 digits, ".tmp"
         foreach (string file in Directory.GetFiles(mapset, "*.tmp"))
         {
-            string name = Path.GetFileName(file);
-            if (name.Length <= ending || !MapsetName.IsOurs(name[..^ending]) || name[^ending] != '.' || !Guid.TryParseExact(name[^(ending - 1)..^4], "N", out _)) continue;
-            try { File.Delete(file); }
+            if (!MapsetName.IsOurs(AtomicFile.NameOfTemp(file))) continue;
+            try { AtomicFile.Unlock(file); File.Delete(file); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next write */ }
         }
     }
@@ -896,7 +914,7 @@ public static class MapsetApply
             if (Directory.Exists(staging))
             {
                 bytes = new DirectoryInfo(staging).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
-                Directory.Delete(staging, recursive: true);
+                AtomicFile.DeleteFolder(staging);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { bytes = 0; /* the next dry run clears it */ }
@@ -925,6 +943,9 @@ public static class MapsetApply
             throw new FileNotFoundException($"The backup lacks {gone}. Nothing was restored.");
         progress?.Begin(ExportStage.Restoring, manifest.Created.Count + manifest.Replaced.Count + manifest.Removed.Count);
         DeleteHalves(manifest.MapsetFolder);
+        foreach (string name in manifest.Created.Concat(manifest.Replaced))
+            if (manifest.Known?.TryGetValue(name, out string? wrote) == true && Path.Combine(manifest.MapsetFolder, name) is var file && new FileInfo(file) is { Exists: true, IsReadOnly: true } && ExportLedger.HashOf(file) == wrote)
+                UnlockSample(file);
         foreach (string name in manifest.Created)
         {
             Delete(Path.Combine(manifest.MapsetFolder, name));
