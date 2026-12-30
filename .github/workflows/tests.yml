@@ -85,6 +85,34 @@ jobs:
           path: results
           retention-days: 14
 
+  repeat:
+    name: Repeat ${{ matrix.n }}, ${{ matrix.copy }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2, 3, 4]
+        n: [1, 2, 3]
+        include:
+          - { n: 1, filter: FullyQualifiedName~.PluginSettingsTests.|FullyQualifiedName~.LaneResizeTests. }
+          - { n: 2, filter: FullyQualifiedName~.CopyAutomationTests.|FullyQualifiedName~.LargeStepsTests.|FullyQualifiedName~.ExportDialogTests.|FullyQualifiedName~.ThemeTests. }
+          - { n: 3, filter: FullyQualifiedName!~.PluginSettingsTests.&FullyQualifiedName!~.LaneResizeTests.&FullyQualifiedName!~.CopyAutomationTests.&FullyQualifiedName!~.LargeStepsTests.&FullyQualifiedName!~.ExportDialogTests.&FullyQualifiedName!~.ThemeTests. }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1             # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73         # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet build AHS.sln -c Release
+      - shell: pwsh
+        run: |
+          $dll = Get-ChildItem tests/AHS.Desktop.Tests/bin -Recurse -Filter AHS.Desktop.Tests.dll | Where-Object FullName -match '\\Release\\'
+          $bad = 0
+          foreach ($i in 1..5) { dotnet test $dll.FullName --filter '${{ matrix.filter }}'; if ($LASTEXITCODE) { $bad++ } }
+          exit $bad
+
   every-test:
     name: Every test ran once
     needs: tests
