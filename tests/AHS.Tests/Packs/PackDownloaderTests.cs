@@ -425,6 +425,36 @@ public sealed class PackDownloaderTests : IDisposable
         Assert.Equal((_otherZip.Length, _otherZip.Length), (seen[^1].TotalBytes, seen[^1].PackSize));
     }
 
+    /// <summary>A downloader on a disk that holds this much: what is in the target folder takes its place there.</summary>
+    private PackDownloader OnADisk(long size) => new(options: new PackDownloadOptions { RetryDelay = TimeSpan.FromMilliseconds(10), FreeSpace = _ => size - Used() });
+    private long Used() => Directory.Exists(Target) ? new DirectoryInfo(Target).GetFiles("*", SearchOption.AllDirectories).Sum(f => f.Length) : 0;
+
+    [Fact]
+    public async Task A_source_with_a_larger_archive_is_not_begun_without_the_room_for_it()
+    {
+        // Room for what the first source has, and nearly for the second one's.
+        var disk = OnADisk(_dllA.Length + _dllB.Length + _otherZip.Length - 1);
+        var e = await Assert.ThrowsAsync<PackDownloadException>(() => disk.InstallAsync(TwoZips("halfpack.zip", "otherpack.zip"), Target));
+        Assert.Matches(@"its archive needs 0\.0 GB on [A-Z]:\\, which has 0\.0 GB left", e.Message);
+        lock (_log) Assert.DoesNotContain(_log, l => l.StartsWith("/otherpack.zip"));
+        // The first goes on later where it stopped.
+        lock (_log) _log.Clear();
+        await disk.InstallAsync(TwoZips("pack.zip", "otherpack.zip"), Target);
+        Assert.Equal(_dllA, await File.ReadAllBytesAsync(Path.Combine(Target, "a.dll")));
+        lock (_log) Assert.Matches(@"^/pack\.zip bytes=[1-9]\d*-$", Assert.Single(_log));
+    }
+
+    [Fact]
+    public async Task What_the_first_source_left_makes_room_for_a_larger_archive()
+    {
+        long size = _dllA.Length + _dllB.Length + _otherZip.Length, most = 0;
+        await OnADisk(size).InstallAsync(TwoZips("halfpack.zip", "otherpack.zip"), Target, new SyncProgress<PackProgress>(_ => most = Math.Max(most, Used())));
+        Assert.Equal(_dllB, await File.ReadAllBytesAsync(Path.Combine(Target, "sub", "b.dll")));
+        // The two files need the rest.
+        Assert.Equal(_otherZip.Length, most);
+        Assert.False(Directory.Exists(Path.Combine(Target, PackDownloader.ArchiveFolder)));
+    }
+
     [Fact]
     public async Task Each_source_goes_on_later_with_what_it_had_sent()
     {

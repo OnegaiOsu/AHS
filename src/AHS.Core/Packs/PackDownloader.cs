@@ -51,7 +51,8 @@ public sealed record PackDownloadOptions
 /// Downloads a pack: each file (or each zip archive, once, with its files unpacked from it) into <c>name.part</c>,
 /// resumed with a Range request after an interruption or a restart, checked against its size and SHA-256, then moved
 /// into place. A failure that may pass is retried with a growing wait; a source that is dead, refuses, or serves a
-/// wrong file is skipped for the next one, which never adds to what it left of another file. A resumed file that turns
+/// wrong file is skipped for the next one, which never adds to what it left of another file; one whose own archive is
+/// larger than the room there is is passed over. A resumed file that turns
 /// out wrong is fetched once more from its beginning. A file already there and right is not fetched again.
 /// </summary>
 public sealed class PackDownloader(HttpClient? client = null, PackDownloadOptions? options = null)
@@ -89,8 +90,8 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
             File.Move(part, dest, overwrite: true);
             tracker.Finish(file.Size);
         }
-        foreach (var (archive, files) in archives)
-            await InstallArchiveAsync(archive, files, targetRoot, tracker, cancel).ConfigureAwait(false);
+        for (int i = 0; i < archives.Count; i++)
+            await InstallArchiveAsync(archives[i].Archive, archives[i].Files, targetRoot, archives.Skip(i).Sum(a => a.Files.Sum(f => f.Size)), tracker, cancel).ConfigureAwait(false);
     }
 
     private static string Gigabytes(long bytes) => (bytes / (double)(1L << 30)).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
@@ -108,11 +109,12 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
 
     // ---- archives
 
-    private async Task InstallArchiveAsync(PackArchive archive, List<PackFile> files, string targetRoot, Tracker tracker, CancellationToken cancel)
+    /// <param name="beside">What the files that are still to come take.</param>
+    private async Task InstallArchiveAsync(PackArchive archive, List<PackFile> files, string targetRoot, long beside, Tracker tracker, CancellationToken cancel)
     {
         string folder = Path.Combine(targetRoot, ArchiveFolder);
         Directory.CreateDirectory(folder);
-        var (used, part) = await FetchAsync(archive.Id, PartOf(targetRoot, archive), archive.Sources.Select(s => new Candidate(s.Url, s.Size, s.Sha256)).ToList(), tracker, cancel).ConfigureAwait(false);
+        var (used, part) = await FetchAsync(archive.Id, PartOf(targetRoot, archive), archive.Sources.Select(s => new Candidate(s.Url, s.Size, s.Sha256)).ToList(), tracker, cancel, beside).ConfigureAwait(false);
         var source = archive.Sources.First(s => s.Url == used.Url);
 
         tracker.Note(archive.Id, "Unpacking");
@@ -162,17 +164,37 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
     private static string PartFor(string part, Candidate candidate, Candidate first) =>
         string.Equals(candidate.Sha256, first.Sha256, StringComparison.OrdinalIgnoreCase) ? part : Path.ChangeExtension(part, $".{candidate.Sha256[..Math.Min(8, candidate.Sha256.Length)].ToLowerInvariant()}.part");
 
+    /// <summary>
+    /// Whether another source's own archive has room (null: it has, or else what it says instead). What the other sources left goes when that
+    /// makes the room.
+    /// </summary>
+    private string? NoRoom(string part, IEnumerable<string> others, long size, long beside)
+    {
+        long need = size + beside, had = LengthOf(part);
+        if (_options.FreeSpace(Path.GetDirectoryName(part)!) is not { } free || free >= need - had) return null;
+        var left = others.Where(o => LengthOf(o) > 0).ToList();
+        if (free + left.Sum(LengthOf) < need - had) return $"its archive needs {Gigabytes(need)} GB on {Path.GetPathRoot(Path.GetFullPath(part))}, which has {Gigabytes(free)} GB left";
+        left.ForEach(File.Delete);
+        return null;
+    }
+
+    private static long LengthOf(string file) => new FileInfo(file) is { Exists: true } there ? there.Length : 0;
+
     /// <summary>Fetches the first candidate that arrives with the right size and SHA-256; returns it and the file it is in.</summary>
-    private async Task<(Candidate Used, string Part)> FetchAsync(string label, string firstPart, IReadOnlyList<Candidate> candidates, Tracker tracker, CancellationToken cancel)
+    /// <param name="beside">The room that is needed beside the file.</param>
+    private async Task<(Candidate Used, string Part)> FetchAsync(string label, string firstPart, IReadOnlyList<Candidate> candidates, Tracker tracker, CancellationToken cancel, long beside = 0)
     {
         if (candidates.Count == 0) throw new PackDownloadException($"{label} has no source to download from.");
         Directory.CreateDirectory(Path.GetDirectoryName(firstPart)!);
         var errors = new List<string>();
         bool mayPass = false;
+        var parts = candidates.Select(c => PartFor(firstPart, c, candidates[0])).Distinct().ToList();
         foreach (var candidate in candidates)
         {
             string host = Host(candidate.Url), part = PartFor(firstPart, candidate, candidates[0]);
             bool startedOver = false;
+            // For the first one's there is: that was looked for before anything was fetched.
+            if (part != firstPart && NoRoom(part, parts.Where(p => p != part), candidate.Size, beside) is { } why) { errors.Add($"{host}: {why}"); continue; }
             tracker.Other(candidate.Size - candidates[0].Size);
             for (int attempt = 1; attempt <= _options.Attempts; attempt++)
             {
@@ -193,7 +215,7 @@ public sealed class PackDownloader(HttpClient? client = null, PackDownloadOption
                         errors.Add($"{host}: the file's checksum does not match (a corrupt or different file)");
                         break;
                     }
-                    foreach (string other in candidates.Select(c => PartFor(firstPart, c, candidates[0])).Distinct()) if (other != part) File.Delete(other);
+                    foreach (string other in parts) if (other != part) File.Delete(other);
                     return (candidate, part);
                 }
                 catch (StartsOverException) when (!startedOver)
