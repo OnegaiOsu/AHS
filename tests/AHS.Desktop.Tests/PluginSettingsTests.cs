@@ -340,6 +340,48 @@ public sealed class PluginSettingsTests
         Assert.InRange(took, 0, 10);
     });
 
+    // For measuring only, until the cause is known.
+    public static IEnumerable<object[]> Tries() => Enumerable.Range(1, int.TryParse(Environment.GetEnvironmentVariable("AHS_TRIES"), out int n) ? n : 1).Select(i => new object[] { i });
+
+    [Theory, MemberData(nameof(Tries))]
+    public void Measured_folder(int number) => Ui.Run(() =>
+    {
+        var log = new List<string>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        void Log(string text) => log.Add($"{number,3} {clock.ElapsedMilliseconds,6} ms  {text}");
+        SaidAtTheNextStart();
+        using var desk = Open();
+        desk.Studio.ProjectChanged += () => Log("changed");
+        desk.OpenWindow("kick");
+        Turn(desk, "kick", S2);
+        desk.Turn("snare", S1, asked: "tell");
+        Log("turned");
+        void Held(string when)
+        {
+            foreach (string file in Directory.GetFiles(desk.Folder, "*", SearchOption.AllDirectories))
+                try { using var _ = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None); }
+                catch (IOException e) { Log($"{when}: in use {Path.GetRelativePath(desk.Folder, file)} (0x{e.HResult:X8})"); }
+        }
+        bool counted = false;
+        void Count() { if (!counted && desk.Seen<Avalonia.Controls.Button>().Any(b => b.Content is string s && s.Contains(" index"))) { counted = true; Log("the status bar has its count"); } }
+        try
+        {
+            if (number % 2 == 0)
+            {
+                // As the test does it, at some time after the last change.
+                for (int i = 0; i < number / 2 % 20; i++) { Ui.Pump(20); Count(); }
+                Log("move");
+                Directory.Move(desk.Folder, desk.Folder + " moved");
+                Log("moved");
+                Directory.Move(desk.Folder + " moved", desk.Folder);
+            }
+            else
+                while (clock.ElapsedMilliseconds < 2500) { Avalonia.Threading.Dispatcher.UIThread.RunJobs(); Held("look"); Count(); }
+        }
+        catch (IOException e) { Log($"NOT MOVED 0x{e.HResult:X8}"); for (int i = 0; i < 5; i++) Held($"after {i}"); throw; }
+        finally { if (Environment.GetEnvironmentVariable("AHS_MEASURED") is { Length: > 0 } file) File.AppendAllLines(file + ".folder.txt", log); }
+    });
+
     [Fact]
     public void Nothing_is_named_for_a_project_without_plugins_or_one_that_was_saved_as_another() => Ui.Run(() =>
     {

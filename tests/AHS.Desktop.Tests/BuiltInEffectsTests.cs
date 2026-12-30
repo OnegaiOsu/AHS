@@ -57,12 +57,15 @@ public sealed class BuiltInEffectsTests
     /// <summary>Two presses at one place that count as a double-click, however long the computer takes from one to the other.</summary>
     private static void DoubleClick(Desk d, DragBox box, int msBetween)
     {
+        // As a hand has it: the mouse stays where it is, also when the box moves a little in between (the status bar gets
+        // higher once it has counted what the export needs, and the cards go up by that).
+        var at = Middle(d, box);
         // The first press is measured as ever: it must not count as the second of an earlier one at this place.
-        d.Click(Middle(d, box));
+        d.Click(at);
         Ui.Pump(msBetween);
         var before = AvaloniaLocator.Current.GetService<IPlatformSettings>()!;
         AvaloniaLocator.CurrentMutable.Bind<IPlatformSettings>().ToConstant(new Patient());
-        try { d.Click(Middle(d, box)); }
+        try { d.Click(at); }
         finally { AvaloniaLocator.CurrentMutable.Bind<IPlatformSettings>().ToConstant(before); }
     }
 
