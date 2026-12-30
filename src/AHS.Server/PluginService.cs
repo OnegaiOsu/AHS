@@ -28,6 +28,10 @@ public sealed class PluginService : IDisposable
     private readonly ConcurrentDictionary<string, Window> _editors = new();
     /// <summary>The ones where something was done that is not told yet.</summary>
     private readonly ConcurrentDictionary<string, bool> _touched = new();
+    /// <summary>The ones where something was done that was not told before the host went down or the window closed.</summary>
+    private readonly ConcurrentDictionary<string, bool> _untold = new();
+    /// <summary>When a device's settings came from the host the last time.</summary>
+    private readonly ConcurrentDictionary<string, DateTime> _came = new();
     /// <summary>Those that were open as the host went down, and when that was.</summary>
     private readonly Dictionary<string, (Window Window, DateTime At)> _lost = [];
     /// <summary>Plug-ins asked for their settings only when it cannot be helped.</summary>
@@ -82,6 +86,7 @@ public sealed class PluginService : IDisposable
     {
         lock (_lost) foreach (var (key, window) in _editors) _lost[key] = (window, DateTime.UtcNow);
         _editors.Clear();
+        foreach (string key in _touched.Keys) _untold[key] = true;
         _touched.Clear();
         TakesLong(this, null);
     }
@@ -256,7 +261,9 @@ public sealed class PluginService : IDisposable
         }
         if (name == Ops.SettingsChanged)
         {
-            if (message.Deserialize<DeviceSettings>(Protocol.Json) is { } told) Settings.Take(told);
+            if (message.Deserialize<DeviceSettings>(Protocol.Json) is not { } told) return;
+            if (told.State is not null) { _came[told.Key] = DateTime.UtcNow; _untold.TryRemove(told.Key, out _); }
+            Settings.Take(told);
         }
         else if (name == Ops.EditorTouched)
         {
@@ -270,7 +277,7 @@ public sealed class PluginService : IDisposable
         else if (name == Ops.EditorClosed && message.Deserialize<EditorKey>(Protocol.Json) is { } closed)
         {
             _editors.TryRemove(closed.Key, out _);
-            _touched.TryRemove(closed.Key, out _);
+            if (_touched.TryRemove(closed.Key, out _)) _untold[closed.Key] = true;
         }
     }
 
@@ -288,6 +295,26 @@ public sealed class PluginService : IDisposable
     /// <summary>The same for as long as there is time. False: it was not enough, or the plug-ins do not answer.</summary>
     /// <param name="surely">Also from the plug-ins that went down as they handed their settings over.</param>
     public bool TryKeepSettings(TimeSpan wait, bool surely = true) => Tell(_editors.IsEmpty ? [] : [(Ops.KeepSettings, new KeepSettingsArgs(surely))], wait);
+
+    /// <summary>The same as the app closes: from here on it counts what does not come any more (<see cref="Lost"/>).</summary>
+    public bool KeepLast(TimeSpan wait)
+    {
+        _untold.Clear();
+        return TryKeepSettings(wait);
+    }
+
+    /// <summary>At the end of closing: the devices whose last settings are not in their projects.</summary>
+    /// <param name="notWritten">The projects whose file of the devices could not be written: their folders.</param>
+    public List<(string OutDir, string Lane, string Device)> Lost(IReadOnlyCollection<string> notWritten)
+    {
+        bool InNoFile(string key, DateTime came)
+        {
+            if (Settings.SavedAt(key) is not { } saved || saved < came) return true;
+            string folder = PartsOf(key).OutDir;
+            return notWritten.Contains(folder, StringComparer.OrdinalIgnoreCase) && saved > File.GetLastWriteTimeUtc(Path.Combine(folder, ChainFile.DefaultName));
+        }
+        return [.. _touched.Keys.Concat(_untold.Keys).Concat(_came.Where(c => InNoFile(c.Key, c.Value)).Select(c => c.Key)).Distinct().Select(PartsOf).Order()];
+    }
 
     /// <summary>Closes the windows of every project but this one, for as long as there is time: what was changed in them is in those projects then.</summary>
     public bool CloseOthers(string outDir, TimeSpan wait) => Tell([.. _editors.Where(e => e.Value.OutDir != outDir).Select(e => (Ops.CloseEditor, (object)new EditorKey(e.Key)))], wait);

@@ -51,6 +51,29 @@ public class App : Avalonia.Application
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
+    /// <summary>What was not saved as AHS closed. The windows are gone by then: the next start says it.</summary>
+    private static string LostFile => Path.Combine(AHS.Server.AppSettings.Folder, "not-saved.txt");
+
+    internal static void NoteLost(string text)
+    {
+        NoteCrash(text);
+        try { File.AppendAllText(LostFile, text + Environment.NewLine); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// <summary>Says once what the last run could not save.</summary>
+    internal static void SayLost(Studio studio)
+    {
+        try
+        {
+            if (!File.Exists(LostFile)) return;
+            string text = string.Join(' ', File.ReadAllLines(LostFile));
+            File.Delete(LostFile);
+            studio.Say(text);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next start */ }
+    }
+
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -83,6 +106,7 @@ public class App : Avalonia.Application
     protected virtual void Begin(Studio studio, MainWindow window, bool first)
     {
         if (first) window.Opened += (_, _) => studio.Start(() => FirstStart.Show(studio, window));
+        SayLost(studio);
         // What a crash left on the disk.
         studio.Background(AHS.Plugins.StateStore.Tidy);
         studio.Background(() => AHS.Server.ProjectFileEndpoints.Tidy(studio.State.ProjectsRoot));

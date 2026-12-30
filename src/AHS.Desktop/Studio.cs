@@ -78,7 +78,14 @@ public sealed class Studio : IDisposable
     internal static TimeSpan PackEvery { get; set; } = TimeSpan.FromSeconds(15);
 
     private void SayNotSaved(string? why) => Say(why is null ? "Plug-in settings saved." : $"Plug-in settings not saved yet: {why}", info: why is null);
-    private void DevicesNotSaved(string file, string? why) => SayNotSaved(why);
+    private void DevicesNotSaved(string file, string? why)
+    {
+        string folder = Path.GetDirectoryName(file)!;
+        if (why is null) _notWritten.TryRemove(folder, out _); else _notWritten[folder] = true;
+        SayNotSaved(why);
+    }
+    /// <summary>The projects (their folders) whose file of the devices can't be written now.</summary>
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _notWritten = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>What plug-ins are there, or which of them playback goes without, is other than before: the heads and cards show it (on the UI thread).</summary>
     public event Action? DevicesChanged;
@@ -944,18 +951,18 @@ public sealed class Studio : IDisposable
     /// <summary>
     /// Closing: what was changed in plug-in windows is saved, within 3 s; then stop and let the engine
     /// and the plug-in host go, within 3 s. A host that does not answer in time (a plug-in stuck, a
-    /// load in progress) is stopped outright, so the sound never outlives the window for long.
+    /// load in progress) is stopped outright, so the sound never outlives the window for long. What was
+    /// not saved by then is noted for the next start to say.
     /// </summary>
     public void Dispose()
     {
         _stop.Cancel();
         History.Stop();
         App.Trace("settings");
-        try { if (!Plugins.TryKeepSettings(TimeSpan.FromSeconds(3))) App.Trace("the settings of the plug-in windows were not all saved in 3 s"); }
+        try { if (!Plugins.KeepLast(TimeSpan.FromSeconds(3))) App.Trace("the settings of the plug-in windows were not all saved in 3 s"); }
         catch (Exception e) when (e is not OutOfMemoryException) { /* closing anyway */ }
         // With a synth's samples in them they take a moment to write; the window is closed already.
-        if (!ChainEndpoints.AllWritten(TimeSpan.FromSeconds(60))) App.NoteCrash("The last changes to the plug-ins could not be saved as AHS closed.");
-        ChainEndpoints.NotSaved -= DevicesNotSaved;
+        ChainEndpoints.AllWritten(TimeSpan.FromSeconds(60));
         App.Trace("stop");
         var closing = Task.Run(() =>
         {
@@ -970,9 +977,37 @@ public sealed class Studio : IDisposable
         }
         App.Trace("plugins dispose");
         try { Plugins.Dispose(); } catch (Exception e) when (e is not OutOfMemoryException) { /* gone */ }
+        try { NoteLost(); } catch (Exception e) when (e is not OutOfMemoryException) { App.NoteCrash($"{e}"); }
+        ChainEndpoints.NotSaved -= DevicesNotSaved;
         // It ends with the sound it is at.
         _packing.Join(TimeSpan.FromSeconds(1));
         App.Trace("done");
+    }
+
+    /// <summary>Notes which plug-ins' last settings are not in their projects, now that nothing more comes.</summary>
+    private void NoteLost()
+    {
+        // What came last may be on its way to the disk.
+        Plugins.Settings.Flush(TimeSpan.FromSeconds(1));
+        // Not tried and failed, but not through with it: that is the open project's.
+        string[] files = ChainEndpoints.AllWritten(TimeSpan.Zero) ? [] : !_notWritten.IsEmpty ? [.. _notWritten.Keys] : Project is { } open ? [open.OutDir] : [];
+        var lost = Plugins.Lost(files);
+        var projects = lost.GroupBy(d => d.OutDir, d => LostName(d.OutDir, d.Lane, d.Device), StringComparer.OrdinalIgnoreCase)
+            .Select(p => $"{string.Join(", ", p)} in {Path.GetFileName(p.Key)}")
+            // Its devices were changed in another way.
+            .Concat(files.Where(f => !lost.Any(d => string.Equals(d.OutDir, f, StringComparison.OrdinalIgnoreCase))).Select(f => $"the last changes in {Path.GetFileName(f)}"))
+            .ToList();
+        if (projects.Count > 0) App.NoteLost($"Plug-in settings not saved when AHS closed: {string.Join("; ", projects)}.");
+    }
+
+    private string LostName(string folder, string lane, string device)
+    {
+        try
+        {
+            if (Project is { } p && string.Equals(p.OutDir, folder, StringComparison.OrdinalIgnoreCase)) return DeviceName(p, lane, device);
+            return ChainEndpoints.Find(AHS.Plugins.ChainFile.Load(Path.Combine(folder, AHS.Plugins.ChainFile.DefaultName)).Of(lane), device)?.Name ?? "a plug-in";
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return "a plug-in"; }
     }
 
     /// <summary>

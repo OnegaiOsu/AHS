@@ -232,11 +232,13 @@ public sealed class PluginSettingsTests
     [Fact]
     public void Closing_AHS_saves_what_was_just_turned() => Ui.Run(() =>
     {
+        SaidAtTheNextStart();                   // of another test
         var desk = Open();
         desk.OpenWindow("kick");
         desk.Turn("snare", S1, asked: "tell");
         desk.Turn("kick", S2, asked: "tell");
         desk.Dispose();
+        Assert.Empty(SaidAtTheNextStart());
         Assert.Equal((S1, S2), (desk.Saved("snare"), desk.Saved("kick")));
         Assert.DoesNotContain(desk.Said, s => s.Contains("crashed") || s.Contains("stopped responding"));
     });
@@ -250,6 +252,54 @@ public sealed class PluginSettingsTests
         desk.Dispose();
         Assert.InRange(clock.Elapsed.TotalSeconds, 2, 10);
         Assert.Equal(S0, desk.Saved("snare"));
+    });
+
+    /// <summary>What the next start says of what this one could not save; once.</summary>
+    private static List<string> SaidAtTheNextStart()
+    {
+        using var next = new Desk();
+        App.SayLost(next.Studio);
+        App.SayLost(next.Studio);
+        Ui.Pump();
+        return [.. next.Said.Where(s => s.Contains("when AHS closed"))];
+    }
+
+    [Theory]
+    [InlineData("slow")]
+    [InlineData("crash")]
+    public void Settings_that_did_not_come_as_AHS_closed_are_named_at_the_next_start(string asked) => Ui.Run(() =>
+    {
+        SaidAtTheNextStart();
+        var desk = Open();
+        desk.OpenWindow("kick");                // nothing was done in that one
+        desk.Turn("snare", S1, asked: asked);
+        desk.Dispose();
+        Assert.Equal(["Plug-in settings not saved when AHS closed: Pro-Q 3 (Snare) in Song."], SaidAtTheNextStart());
+        Assert.Equal(S0, desk.Saved("snare"));
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]                          // their file is written on a thread of its own
+    public void Settings_that_could_not_be_written_as_AHS_closed_are_named_at_the_next_start(bool large) => Ui.Run(() =>
+    {
+        SaidAtTheNextStart();
+        var desk = Open();
+        desk.OpenWindow("kick");
+        byte[] all = new byte[StateStore.Large];
+        new Random(11).NextBytes(all);
+        var clock = new System.Diagnostics.Stopwatch();
+        // Another program has the file open.
+        using (new FileStream(Path.Combine(desk.Folder, ChainFile.DefaultName), FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            desk.Turn("snare", large ? StateStore.Keep(all) : S1, asked: "tell");
+            desk.Turn("kick", S2, asked: "tell");
+            clock.Start();
+            desk.Dispose();
+            clock.Stop();
+        }
+        Assert.Equal(["Plug-in settings not saved when AHS closed: Saturn 2 (Kick), Pro-Q 3 (Snare) in Song."], SaidAtTheNextStart());
+        Assert.InRange(clock.Elapsed.TotalSeconds, 0, 10);
     });
 
     [Fact]
