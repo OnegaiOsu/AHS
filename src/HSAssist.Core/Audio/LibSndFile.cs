@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace HSAssist.Core.Audio;
 
-/// <summary>libsndfile: writes our OGG files and packs rendered sounds (<see cref="PackedSound"/>), and reads the WAVs and FLACs nothing else here can.</summary>
+/// <summary>libsndfile: writes our OGG files and packs rendered sounds (<see cref="PackedSound"/>). It reads those, and the FLACs Windows can't.</summary>
 internal static class LibSndFile
 {
     private const string Library = "libsndfile_x64";
@@ -33,7 +33,24 @@ internal static class LibSndFile
     [DllImport(Library)] private static extern IntPtr sf_strerror(IntPtr file);
 
     /// <summary>Zero: it can't be opened.</summary>
-    public static IntPtr Open(string path, int mode, ref Info info) => sf_wchar_open(OperatingSystem.IsWindows() ? Whole(Path.GetFullPath(path)) : path, mode, ref info);
+    /// <exception cref="InvalidDataException">To read: it does not begin as a FLAC does.</exception>
+    public static IntPtr Open(string path, int mode, ref Info info)
+    {
+        // Only FLACs are read with it: the other kinds have their own readers (AudioFile).
+        if (mode == Reading && !IsFlac(path)) throw new InvalidDataException("No FLAC.");
+        return sf_wchar_open(OperatingSystem.IsWindows() ? Whole(Path.GetFullPath(path)) : path, mode, ref info);
+    }
+
+    private static bool IsFlac(string path)
+    {
+        try
+        {
+            using var file = File.OpenRead(path);
+            Span<byte> head = stackalloc byte[4];
+            return file.ReadAtLeast(head, 4, false) == 4 && head.SequenceEqual("fLaC"u8);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw new InvalidDataException(e.Message, e); }
+    }
 
     /// <summary>A full path as Windows takes it from any program, however long it is: past 259 characters it otherwise finds nothing there (.NET does this by itself).</summary>
     internal static string Whole(string path) =>
@@ -45,6 +62,7 @@ internal static class LibSndFile
     /// <summary>A text in the file (null: it has none of that kind).</summary>
     public static string? Text(IntPtr file, int which) => Marshal.PtrToStringUTF8(sf_get_string(file, which));
 
+    /// <summary>Reads a whole FLAC.</summary>
     public static AudioBuffer Read(string path)
     {
         var info = new Info();
@@ -55,9 +73,12 @@ internal static class LibSndFile
             var channels = new List<float>[info.Channels];
             for (int c = 0; c < channels.Length; c++) channels[c] = [];
             var block = new float[8192 * info.Channels];
-            for (long read; (read = sf_readf_float(file, block, 8192)) > 0;)
+            for (long read, all = 0; (read = sf_readf_float(file, block, 8192)) > 0;)
+            {
+                if ((all += read * info.Channels) > WavReader.MostSamples) throw new InvalidDataException("Too long for a sound.");
                 for (int c = 0; c < channels.Length; c++)
                     for (int i = 0; i < read; i++) channels[c].Add(block[i * info.Channels + c]);
+            }
             return new AudioBuffer(info.SampleRate, [.. channels.Select(c => c.ToArray())]);
         }
         finally { sf_close(file); }

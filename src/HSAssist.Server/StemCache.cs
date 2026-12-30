@@ -14,7 +14,8 @@ namespace HSAssist.Server;
 /// </summary>
 public sealed class StemCache(string root)
 {
-    private sealed record Manifest(Dictionary<string, double> Gains);
+    /// <param name="Whole">Written by <see cref="Save"/> when it was done (0.2.3 and earlier did not say).</param>
+    private sealed record Manifest(Dictionary<string, double> Gains, bool Whole = false);
 
     private readonly object _gate = new();
 
@@ -24,14 +25,39 @@ public sealed class StemCache(string root)
 
     private string ManifestPath(string hash) => Path.Combine(Folder(hash), "stems.json");
 
-    public bool Has(string hash) => File.Exists(ManifestPath(hash)) && File.Exists(Path.Combine(Folder(hash), "drums.flac"));
+    /// <summary>The song's stems are there, all that were made when it was separated, with their levels.</summary>
+    public bool Has(string hash) => StemsOf(hash, Load(hash)) is not null;
+
+    /// <summary>
+    /// The kit stems saved with the song's drums ("kit_snare"), or null when its stems are not all there. <see cref="Save"/> writes
+    /// the levels last and all at once, the drums' first.
+    /// </summary>
+    private List<string>? StemsOf(string hash, Manifest manifest)
+    {
+        string File(string name) => Path.Combine(Folder(hash), name);
+        var saved = manifest.Gains.Keys.TakeWhile(IsStem).ToList();
+        if (saved.FirstOrDefault() != "drums" || !saved.All(name => System.IO.File.Exists(File(name + ".flac")))) return null;
+        if (!manifest.Whole)
+        {
+            // Earlier versions also played the stems of a save that was cut off: each was then written again, and a level noted for it.
+            // The files' times tell them apart. A whole save made the stems, then the hits, then the list; after a cut-off one the
+            // hits are missing, older than a stem that was played, or were made at a later opening, after the list.
+            DateTime Time(string name) => System.IO.File.GetLastWriteTimeUtc(File(name));
+            var hits = Time(TranscribedHitsFile.Name);
+            if (hits > Time("stems.json") || saved.Any(name => Time(name + ".flac") > hits)) return null;
+        }
+        return saved[1..];
+    }
+
+    private static bool IsStem(string name) => name == "drums" || name.StartsWith("kit_", StringComparison.Ordinal);
 
     private Manifest Load(string hash)
     {
         try
         {
             return File.Exists(ManifestPath(hash))
-                ? JsonSerializer.Deserialize<Manifest>(HSAssist.Core.IO.AtomicFile.ReadAllText(ManifestPath(hash))) ?? new Manifest([])
+                && JsonSerializer.Deserialize<Manifest>(HSAssist.Core.IO.AtomicFile.ReadAllText(ManifestPath(hash))) is { Gains: not null } manifest
+                ? manifest
                 : new Manifest([]);
         }
         catch (JsonException) { return new Manifest([]); }
@@ -44,13 +70,15 @@ public sealed class StemCache(string root)
         HSAssist.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(manifest));
     }
 
-    /// <summary>A cached stem's file ("drums", "kit_snare") and the factor that restores its level, or null when it is not cached.</summary>
+    /// <summary>A cached stem's file ("drums", "kit_snare") and the factor that restores its level, or null when it is not cached (for a stem: not with all the others).</summary>
     public (string Path, double Gain)? FileOf(string hash, string name)
     {
         lock (_gate)
         {
             string path = Path.Combine(Folder(hash), name + ".flac");
-            return File.Exists(path) ? (path, Load(hash).Gains.GetValueOrDefault(name, 1)) : null;
+            var manifest = Load(hash);
+            if (IsStem(name) && (StemsOf(hash, manifest) is not { } kit || name != "drums" && !kit.Contains(name))) return null;
+            return File.Exists(path) && manifest.Gains.TryGetValue(name, out double gain) ? (path, gain) : null;
         }
     }
 
@@ -73,9 +101,8 @@ public sealed class StemCache(string root)
     {
         lock (_gate)
         {
-            if (!Has(hash)) return null;
+            if (StemsOf(hash, Load(hash)) is not { } names) return null;
             string dir = Folder(hash);
-            var names = Directory.GetFiles(dir, "kit_*.flac").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToList();
             string transcribed = Path.Combine(dir, TranscribedHitsFile.Name);
             var grid = LoadGrid(hash);
             if (!Complete(names.Count, needKit) || !File.Exists(transcribed) || grid is null) return null;
@@ -91,12 +118,10 @@ public sealed class StemCache(string root)
     {
         lock (_gate)
         {
-            if (!Has(hash)) return null;
-            var gains = Load(hash).Gains;
+            var manifest = Load(hash);
+            if (StemsOf(hash, manifest) is not { } names || !Complete(names.Count, needKit)) return null;
             string dir = Folder(hash);
-            AudioBuffer Read(string name) => FlacWriter.Read(Path.Combine(dir, name + ".flac"), gains.GetValueOrDefault(name, 1));
-            var names = Directory.GetFiles(dir, "kit_*.flac").Select(Path.GetFileNameWithoutExtension).OfType<string>().ToList();
-            if (!Complete(names.Count, needKit)) return null;
+            AudioBuffer Read(string name) => FlacWriter.Read(Path.Combine(dir, name + ".flac"), manifest.Gains[name]);
             // The FLAC files decode on all cores at once (7 files: about 7 times faster than one by one).
             var read = names.Append("drums").AsParallel().Select(name => (name, Read(name))).ToDictionary(x => x.name, x => x.Item2);
             var kit = names.ToDictionary(name => name["kit_".Length..], name => read[name]);
@@ -147,19 +172,20 @@ public sealed class StemCache(string root)
         }
     }
 
-    /// <summary>Stores a song's stems and transcription.</summary>
+    /// <summary>Stores a song's stems and transcription. They count (<see cref="Has"/>) once the levels are written, which is last.</summary>
     public void Save(string hash, AudioBuffer drums, StemSet kit, IEnumerable<HSAssist.Core.Drums.DrumHit> transcribed)
     {
         lock (_gate)
         {
             string dir = Folder(hash);
             Directory.CreateDirectory(dir);
+            // From here on what is there no longer belongs together.
             HSAssist.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest([])));
             var gains = new Dictionary<string, double> { ["drums"] = FlacWriter.Write(Path.Combine(dir, "drums.flac"), drums) };
             foreach (string stem in kit.Names)
                 gains[$"kit_{stem}"] = FlacWriter.Write(Path.Combine(dir, $"kit_{stem}.flac"), kit[stem]);
             TranscribedHitsFile.Write(Path.Combine(dir, TranscribedHitsFile.Name), transcribed);
-            HSAssist.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest(gains)));
+            HSAssist.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest(gains, Whole: true)));
         }
     }
 

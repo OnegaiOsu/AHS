@@ -170,6 +170,9 @@ public sealed class ProjectHistory
         _timer.Start();
     }
 
+    /// <summary>AHS closes: the files are not looked at any more. What the plug-ins hand over last is still saved (<see cref="Keep"/>).</summary>
+    public void Stop() => _timer.Stop();
+
     /// <summary>A project opened (or closed): its history starts empty.</summary>
     public void Reset()
     {
@@ -184,7 +187,8 @@ public sealed class ProjectHistory
         _pending = false;
         _folder = _studio.Project?.OutDir;
         _stamps = _folder is null ? [] : Stamps(_folder);
-        _settled = _folder is null ? null : Read(_folder, null, Files) ?? new State([]);
+        // Null when a file cannot be read now: the watch starts it then. No file counts as missing for that, or undo would take it away.
+        _settled = _folder is null ? null : Read(_folder, null, Files);
         _settledStamps = _stamps;
         Limit();
     }
@@ -218,8 +222,9 @@ public sealed class ProjectHistory
             {
                 if (!_pending && _folder is not null && _studio.Project?.OutDir == _folder)
                 {
-                    _settledStamps = _stamps = Stamps(_folder);
-                    _settled = Read(_folder, _settled, Files) ?? _settled;
+                    _stamps = Stamps(_folder);
+                    // One that cannot be read now counts as changed since: the next step has it.
+                    if (Read(_folder, _settled, Files) is { } now) (_settled, _settledStamps) = (now, _stamps);
                     Limit();
                 }
             }
@@ -357,6 +362,8 @@ public sealed class ProjectHistory
         string? folder = _studio.Project?.OutDir;
         if (folder != _folder) { ResetNow(); return; }
         if (folder is null) return;
+        // The files could not be read as it opened.
+        if (_settled is null) { ResetNow(); return; }
         var now = Stamps(folder);
         if (!Same(now, _stamps))
         {
@@ -422,6 +429,8 @@ public sealed class ProjectHistory
     /// <summary>The files' texts: those in <paramref name="changed"/> read now, the rest the earlier step's own. Null when one could not be read yet.</summary>
     private static State? Read(string folder, State? earlier, IReadOnlyCollection<string> changed)
     {
+        // The whole project is out of reach (a drive that went): its files are not deleted ones.
+        if (!Directory.Exists(folder)) return null;
         var texts = new Dictionary<string, FileText?>(earlier?.Texts ?? []);
         foreach (string name in changed)
         {
@@ -430,8 +439,9 @@ public sealed class ProjectHistory
             try
             {
                 // chains.json may be hundreds of megabytes and not written yet: then the project itself says what is in it.
-                var text = name == ChainFile.DefaultName && ChainEndpoints.NamedText(folder) is { } named ? FileText.Of(named.Text, old, named.States)
-                    : File.Exists(path) ? FileText.Of(File.ReadAllBytes(path), old) : null;
+                bool chains = name == ChainFile.DefaultName;
+                var text = chains && ChainEndpoints.NamedText(folder) is { } named ? FileText.Of(named.Text, old, named.States)
+                    : (chains ? ChainFile.ReadIfThere(path) : AtomicFile.ReadIfThere(path)) is { } there ? FileText.Of(there, old) : null;
                 texts[name] = text is not null && text.Same(old) ? old : text;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }

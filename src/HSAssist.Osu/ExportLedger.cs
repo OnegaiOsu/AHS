@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using HSAssist.Core.IO;
 
 namespace HSAssist.Osu;
 
@@ -21,7 +22,10 @@ internal sealed class ExportLedger
         var backups = MapsetApply.Backups(workFolder, out var unreadable);
         var ledger = new ExportLedger { Readable = unreadable.Count == 0 };
         if (!ledger.Readable) return ledger;
-        foreach (var (_, m) in backups.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset, workFolder)).OrderBy(b => b.Manifest.Time))
+        var mine = backups.Where(b => SameFolder(b.Manifest.MapsetFolder, mapset, workFolder)).Select(b => b.Manifest).OrderBy(m => m.Time).ToList();
+        // One that has the whole record makes those before it of no matter.
+        int from = mine.FindLastIndex(m => m is { Complete: true, Restored: false, Known: not null, Made: not null });
+        foreach (var m in mine.Skip(from))
         {
             if (m.Restored)
             {
@@ -29,6 +33,7 @@ internal sealed class ExportLedger
                 foreach (string name in m.Created) ledger.Made.Remove(name);
                 foreach (string name in m.Created.Concat(m.Replaced).Concat(m.Removed)) ledger.Known.Remove(name);
             }
+            else if (!m.Complete) ledger.AddUnfinished(m, mapset);
             else if (m is { Known: { } known, Made: { } made })
             {
                 ledger.Made.Clear(); ledger.Made.UnionWith(made);
@@ -41,6 +46,24 @@ internal sealed class ExportLedger
             }
         }
         return ledger;
+    }
+
+    /// <summary>
+    /// A write that stopped halfway: its list says what it meant to do, the mapset what it came to. Only what is there as it meant it
+    /// counts, and for the rest what was so before.
+    /// </summary>
+    private void AddUnfinished(BackupManifest m, string mapset)
+    {
+        foreach (string name in m.Removed.Where(n => !File.Exists(Path.Combine(mapset, n)))) { Made.Remove(name); Known.Remove(name); }
+        var created = m.Created.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (string name in m.Created.Concat(m.Replaced))
+        {
+            // From before hashes were kept: whose content it has is not known.
+            if (m.Known is null) { Known.Remove(name); continue; }
+            if (!m.Known.TryGetValue(name, out string? wrote) || HashOf(Path.Combine(mapset, name)) != wrote) continue;
+            Known[name] = wrote;
+            if (created.Contains(name)) Made.Add(name);
+        }
     }
 
     /// <summary>The app made this mapset file, and it still has what the app wrote.</summary>
@@ -86,19 +109,22 @@ internal sealed class ExportLedger
             var files = new DirectoryInfo(folder).EnumerateFiles("*", SearchOption.AllDirectories).ToList();
             bool goes = manifest.Complete
                         && !inUse.Any(f => Path.GetFullPath(f).StartsWith(inside, StringComparison.OrdinalIgnoreCase))
-                        && files.Where(f => f.Name != "manifest.json").All(f => ours.Contains(f.Name) || stays.Has(f));
-            // Out of the list first, whole: a folder with a file in use stays as it is.
-            string away = Path.Combine(workFolder, "backups", Leftover + Path.GetFileName(folder));
-            if (goes)
-            {
-                try { Directory.Move(folder, away); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { goes = false; }
-            }
-            if (!goes) { stays.Add(folder); continue; }
-            count++; bytes += files.Sum(f => f.Length);
-            Delete(away);
+                        && files.Where(f => f.Name is not ("manifest.json" or MapsetApply.SchemaName)).All(f => ours.Contains(f.Name) || stays.Has(f));
+            long size = files.Sum(f => f.Length);
+            if (!goes || !Discard(folder)) { stays.Add(folder); continue; }
+            count++; bytes += size;
         }
         return (count, bytes);
+    }
+
+    /// <summary>Deletes a backup. Out of the list first, whole: a folder with a file in use stays as it is (false).</summary>
+    public static bool Discard(string folder)
+    {
+        string away = Path.Combine(Path.GetDirectoryName(folder)!, Leftover + Path.GetFileName(folder));
+        try { Directory.Move(folder, away); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+        Delete(away);
+        return true;
     }
 
     private const string Leftover = "deleted-";
@@ -114,7 +140,10 @@ internal sealed class ExportLedger
 
     private static void Delete(string folder)
     {
-        try { Directory.Delete(folder, recursive: true); }
+        try
+        {
+            AtomicFile.DeleteFolder(folder);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* after the next write */ }
     }
 

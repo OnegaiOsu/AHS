@@ -1,4 +1,5 @@
 using HSAssist.Core.Audio;
+using HSAssist.Core.IO;
 using Mapping_Tools.Core.HitsoundStuff;
 using NAudio.Wave;
 
@@ -78,7 +79,7 @@ internal static class SampleWriter
         if (valid.Count == 1 && effects.Count == 0 && late is null && format.Untouched && valid[0].CanCopyPaste && AsItIs(valid[0].Path, renderFolder))
         {
             string name = key + valid[0].GetExtension().ToLowerInvariant();
-            File.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
+            AtomicFile.Copy(valid[0].Path, Path.Combine(folder, name), overwrite: true);
             return (name, warnings, 0);
         }
 

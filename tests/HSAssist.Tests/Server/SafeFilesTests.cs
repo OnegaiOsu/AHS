@@ -4,6 +4,7 @@ using HSAssist.Core.Drums;
 using HSAssist.Core.IO;
 using HSAssist.Core.Pipeline;
 using HSAssist.Core.Separation;
+using HSAssist.Plugins;
 using HSAssist.Server;
 using HSAssist.Server.Playback;
 
@@ -25,6 +26,30 @@ public sealed class SafeFilesTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => AtomicFile.Write(file, temp => { File.WriteAllText(temp, "ha"); throw new InvalidOperationException(); }));
         Assert.Equal("old", File.ReadAllText(file));
         Assert.Single(Directory.GetFiles(_folder));
+    }
+
+    [Fact]
+    public void A_write_of_a_read_only_copy_that_fails_leaves_nothing_behind()
+    {
+        string file = Path.Combine(_folder, "a.json");
+        Assert.Throws<InvalidOperationException>(() => AtomicFile.Write(file, temp => { File.WriteAllText(temp, "ha"); File.SetAttributes(temp, FileAttributes.ReadOnly); throw new InvalidOperationException(); }));
+        Assert.Empty(Directory.GetFiles(_folder));
+    }
+
+    [Theory]
+    [InlineData("x", ".osu", 255)]
+    [InlineData("x", "", 255)]
+    [InlineData("\U0001F941", ".osu", 254)]                 // two characters each: none is cut in half
+    [InlineData("\U0001F941", ".wav", 252)]
+    public void The_longest_names_can_be_written(string of, string ending, int length)
+    {
+        string name = string.Concat(Enumerable.Repeat(of, (length - ending.Length) / of.Length)) + ending, half = "";
+        Assert.Equal(length, name.Length);
+        AtomicFile.Write(Path.Combine(_folder, name), temp => { half = Path.GetFileName(temp); File.WriteAllText(temp, "text"); });
+        Assert.Equal([name], Directory.GetFiles(_folder).Select(Path.GetFileName));
+        Assert.InRange(half.Length, 37, 255);
+        Assert.Equal(ending, Path.GetExtension(half[..^37]));
+        Assert.False(char.IsHighSurrogate(half[..^(37 + ending.Length)][^1]));
     }
 
     [Fact]
@@ -106,6 +131,58 @@ public sealed class SafeFilesTests : IDisposable
     }
 
     [Fact]
+    public async Task Its_stamp_does_not_say_it_is_missing()
+    {
+        string file = Path.Combine(_folder, "a.json"), made = Path.Combine(_folder, "made");
+        File.WriteAllText(file, "old");
+        File.WriteAllText(made, "newer");
+        using var gone = new ManualResetEventSlim();
+        var save = Task.Run(() => AtomicFile.Replace(made, file, (from, to) => { File.Delete(to); gone.Set(); Thread.Sleep(150); File.Move(from, to); }));
+        gone.Wait();
+        Assert.Equal(5, FileStamp.Of(file, 0).Length);
+        await save;
+        Assert.Equal(new FileStamp(0, -1, 7), FileStamp.Of(Path.Combine(_folder, "never.json"), 7));
+        Assert.Null(AtomicFile.ReadIfThere(Path.Combine(_folder, "never.json")));
+    }
+
+    /// <summary>chains.json has saves of its own.</summary>
+    [Fact]
+    public async Task Nor_do_the_chains_look_missing_while_they_are_replaced()
+    {
+        string file = Path.Combine(_folder, ChainFile.DefaultName);
+        Assert.Null(ChainFile.ReadIfThere(file));
+        var chains = ChainFile.Empty();
+        chains.Save(file);
+        byte[] whole = File.ReadAllBytes(file);
+        foreach (Func<bool> there in new Func<bool>[] { () => ChainEndpoints.Stamp(file).Length == whole.Length, () => ChainFile.ReadIfThere(file)?.SequenceEqual(whole) == true })
+        {
+            using var gone = new ManualResetEventSlim();
+            var save = Task.Run(() => chains.SaveLate(file, wanted: () => { File.Delete(file); gone.Set(); Thread.Sleep(150); return true; }, done: () => { }));
+            gone.Wait();
+            Assert.False(File.Exists(file));
+            Assert.True(there());
+            await save;
+        }
+    }
+
+    /// <summary>A save may wait seconds for its file: whoever looks for others, as the undo watch does on the UI thread, does not wait with it.</summary>
+    [Fact]
+    public void A_save_that_takes_long_holds_up_nobody_who_looks_for_other_files()
+    {
+        string made = Path.Combine(_folder, "made");
+        File.WriteAllText(made, "new");
+        bool looked = false;
+        AtomicFile.Replace(made, Path.Combine(_folder, "a.json"), (from, to) =>
+        {
+            var others = new Thread(() => { for (int i = 0; i < 500; i++) AtomicFile.Exists(Path.Combine(_folder, $"none{i}.json")); }) { IsBackground = true };
+            others.Start();
+            looked = others.Join(TimeSpan.FromSeconds(5));
+            File.Move(from, to);
+        });
+        Assert.True(looked);
+    }
+
+    [Fact]
     public void A_read_only_file_is_refused_at_once()
     {
         string made = Path.Combine(_folder, "made.tmp"), file = Path.Combine(_folder, "fixed.json");
@@ -155,9 +232,9 @@ public sealed class SafeFilesTests : IDisposable
         var cache = new StemCache(_folder);
         string folder = cache.Folder("song");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "stems.json"), "{\"Gains\":{\"drums\":1}}");
         File.WriteAllText(Path.Combine(folder, "drums.flac"), "");
         TranscribedHitsFile.Write(Path.Combine(folder, TranscribedHitsFile.Name), []);
+        File.WriteAllText(Path.Combine(folder, "stems.json"), "{\"Gains\":{\"drums\":1}}");
         cache.SaveGrid("song", new BeatGrid([0, 0.5, 1], 4, [new TempoSegment(0, 2, 0.5, true, 0)], 1));
         Assert.NotNull(cache.TryLoadNames("song", needKit: false));
         Assert.Null(cache.TryLoadNames("song", needKit: true));

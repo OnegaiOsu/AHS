@@ -85,6 +85,7 @@ public class App : Avalonia.Application
         if (first) window.Opened += (_, _) => studio.Start(() => FirstStart.Show(studio, window));
         // What a crash left on the disk.
         studio.Background(HSAssist.Plugins.StateStore.Tidy);
+        studio.Background(() => HSAssist.Server.ProjectFileEndpoints.Tidy(studio.State.ProjectsRoot));
         studio.Downloads.AtStart();
         studio.Start(studio.Updates.AtStart);
     }

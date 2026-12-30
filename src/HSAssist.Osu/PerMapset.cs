@@ -29,7 +29,7 @@ public static class PerMapset
         string file = Path.Combine(workFolder, name), aside = PathOf(workFolder, mapset, name);
         if (!File.Exists(file)) return;
         Directory.CreateDirectory(Path.GetDirectoryName(aside)!);
-        AtomicFile.Write(aside, temp => File.Copy(file, temp, overwrite: true));
+        AtomicFile.Write(aside, temp => AtomicFile.Copy(file, temp));
     }
 
     /// <summary>The mapset's own file is the one in the osu folder now.</summary>

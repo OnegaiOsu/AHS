@@ -10,6 +10,11 @@ namespace HSAssist.Desktop.Midi;
 public sealed class MidiStore(Studio studio)
 {
     public List<MidiTrack> Tracks { get; private set; } = [];
+    /// <summary>
+    /// The project the tracks are of: they are saved there and nowhere else. The next one is open (<see cref="Studio.Project"/>) a moment
+    /// before its tracks are read.
+    /// </summary>
+    private ProjectSession? _project;
     /// <summary>The selected clip: its track and id.</summary>
     /// <summary>The clip open in the piano roll; another clip clicked opens that one.</summary>
     public (string Track, string Clip)? Selected
@@ -27,7 +32,8 @@ public sealed class MidiStore(Studio studio)
 
     public void Load()
     {
-        Tracks = studio.Project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
+        _project = studio.Project;
+        Tracks = _project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
         Selected = null;
         Bump();
     }
@@ -35,7 +41,8 @@ public sealed class MidiStore(Studio studio)
     /// <summary>The tracks read again from midi.json (the app's undo put an earlier state back); the selection stays if it still exists.</summary>
     public void Reload()
     {
-        Tracks = studio.Project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
+        _project = studio.Project;
+        Tracks = _project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
         if (Selected is { } s && Clip(s.Track, s.Clip) is null) Selected = null;
         Bump();
     }
@@ -44,7 +51,7 @@ public sealed class MidiStore(Studio studio)
 
     private void Write()
     {
-        if (studio.Project is { } p) MidiTracks.SaveAll(p, Tracks);
+        if (_project is { } p) MidiTracks.SaveAll(p, Tracks);
         Bump();
     }
 
@@ -67,7 +74,7 @@ public sealed class MidiStore(Studio studio)
 
     public MidiTrack Add()
     {
-        if (studio.Project is not { } p) throw new InvalidOperationException("No project is open.");
+        if (_project is not { } p) throw new InvalidOperationException("No project is open.");
         Checkpoint();
         var (tracks, added) = MidiTracks.AddTo(p, [.. Tracks]);
         Tracks = tracks;
@@ -81,7 +88,7 @@ public sealed class MidiStore(Studio studio)
     /// </summary>
     public MidiTrack? Duplicate(string id)
     {
-        if (Track(id) is not { } track || studio.Project is not { } p) return null;
+        if (Track(id) is not { } track || _project is not { } p) return null;
         Checkpoint();
         var copy = track with { Id = TrackLeftovers.NewMidiId(p, Tracks), Name = $"{track.Name} copy", Frozen = false };
         var list = Tracks.ToList();
@@ -100,7 +107,7 @@ public sealed class MidiStore(Studio studio)
     /// </summary>
     public int DuplicateClip(string track, string clip)
     {
-        if (studio.Project is not { } p || Track(track) is not { } on || Clip(track, clip) is not { } own) return 0;
+        if (_project is not { } p || Track(track) is not { } on || Clip(track, clip) is not { } own) return 0;
         var copy = own with { Id = NewId(on), Start = own.Start + own.Length };
         string lane = LaneOf(track);
         var chain = Chains.Read(p).Of(lane);
@@ -119,7 +126,25 @@ public sealed class MidiStore(Studio studio)
     public void Remove(string id) { Checkpoint(); Tracks = Tracks.Where(t => t.Id != id).ToList(); Write(); }
     public void Rename(string id, string name) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Name = name } : t).ToList(); Write(); }
     /// <summary>Frozen (its rendered audio plays) or not; the audio stays on disk either way.</summary>
-    public void SetFrozen(string id, bool frozen) { Tracks = Tracks.Select(t => t.Id == id ? t with { Frozen = frozen } : t).ToList(); Write(); }
+    public void SetFrozen(string id, bool frozen) { Tracks = Frozen(Tracks, id, frozen); Write(); }
+
+    /// <summary>The same for a track of a project that may not be the open one any more. False: that has no such track now.</summary>
+    public bool SetFrozen(ProjectSession p, string id, bool frozen)
+    {
+        // Opened again meanwhile it is another session of the same folder.
+        if (_project is { } here && Path.GetFullPath(here.OutDir).Equals(Path.GetFullPath(p.OutDir), StringComparison.OrdinalIgnoreCase))
+        {
+            if (Track(id) is null) return false;
+            SetFrozen(id, frozen);
+            return true;
+        }
+        var tracks = MidiTracks.Load(p).Tracks;
+        if (tracks.All(t => t.Id != id)) return false;
+        MidiTracks.SaveAll(p, Frozen(tracks, id, frozen));
+        return true;
+    }
+
+    private static List<MidiTrack> Frozen(List<MidiTrack> tracks, string id, bool frozen) => [.. tracks.Select(t => t.Id == id ? t with { Frozen = frozen } : t)];
 
     /// <summary>The track's colour (#RRGGBB; null: the MIDI colour), one undo step.</summary>
     public void SetColour(string id, string? hex) { Checkpoint(); Tracks = Tracks.Select(t => t.Id == id ? t with { Colour = hex } : t).ToList(); Write(); }
@@ -142,7 +167,7 @@ public sealed class MidiStore(Studio studio)
     /// </summary>
     public (MidiImportResult Result, string? Track) Import(string? track, string path, double at, MidiImportOptions options)
     {
-        if (studio.Project is not { } p) throw new InvalidOperationException("No project is open.");
+        if (_project is not { } p) throw new InvalidOperationException("No project is open.");
         Checkpoint();
         var (tracks, result, first) = MidiImport.Import(p, [.. Tracks], track, path, at, options);
         Tracks = tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList();
@@ -155,7 +180,7 @@ public sealed class MidiStore(Studio studio)
     /// <summary>A .mid as a new clip at <paramref name="at"/> (an undo step).</summary>
     public void Import(string track, string path, double at)
     {
-        if (studio.Project is not { } p) return;
+        if (_project is not { } p) return;
         Checkpoint();
         Tracks = MidiTracks.Import(p, track, path, at).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList();
         var added = Track(track)?.Clips?.FirstOrDefault(c => Math.Abs(c.Start - Math.Max(0, at)) < 0.001);

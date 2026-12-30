@@ -16,13 +16,13 @@ public enum SoundKind
 /// <summary>What a sound file says about itself: read from its first and last bytes, with nothing decoded, whatever its size.</summary>
 /// <param name="Kind">What is in it. An OGG or MP3 inside a WAV counts as what it is.</param>
 /// <param name="Seconds">Its length (0: it does not say).</param>
-/// <param name="At">Where in the file it begins, for an OGG inside a WAV.</param>
+/// <param name="At">Where in the file it begins, for an OGG inside a WAV and a FLAC behind a tag.</param>
 public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int Channels, long At = 0)
 {
     /// <summary>The largest an OGG page can be: the last one begins within so many bytes of the end.</summary>
     private const int OggPage = 27 + 255 + 255 * 255;
 
-    /// <summary>Null: no WAV, OGG Vorbis, MP3 or FLAC, or it cannot be read. A rendered sound of a project may be packed (<see cref="PackedSound"/>).</summary>
+    /// <summary>Null: no WAV (of a kind AHS knows), OGG Vorbis, MP3 or FLAC, or it cannot be read. A rendered sound of a project may be packed (<see cref="PackedSound"/>).</summary>
     public static SoundHeader? Of(string path)
     {
         try
@@ -53,41 +53,14 @@ public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int C
 
     private static SoundHeader? Wav(FileStream stream)
     {
-        const int Pcm = 1, Float = 3, Mp3InWav = 0x55;
-        int tag = 0, channels = 0, rate = 0;
-        long perSecond = 0, samples = 0;
-        Span<byte> chunk = stackalloc byte[8], format = stackalloc byte[16];
-        for (int i = 0; i < 64; i++)
-        {
-            if (stream.ReadAtLeast(chunk, 8, false) < 8) return null;
-            long size = BinaryPrimitives.ReadUInt32LittleEndian(chunk[4..]), next = stream.Position + size + (size & 1);
-            if (Is(chunk, "fmt "))
-            {
-                if (size < 16 || stream.ReadAtLeast(format, 16, false) < 16) return null;
-                (tag, channels) = (BinaryPrimitives.ReadUInt16LittleEndian(format), BinaryPrimitives.ReadUInt16LittleEndian(format[2..]));
-                (rate, perSecond) = (BinaryPrimitives.ReadInt32LittleEndian(format[4..]), BinaryPrimitives.ReadUInt32LittleEndian(format[8..]));
-            }
-            else if (Is(chunk, "fact"))
-            {
-                if (stream.ReadAtLeast(format[..4], 4, false) < 4) return null;
-                samples = BinaryPrimitives.ReadUInt32LittleEndian(format);
-            }
-            else if (Is(chunk, "data"))
-            {
-                if (perSecond == 0 || channels == 0 || rate <= 0) return null;
-                long at = stream.Position;
-                int first = stream.ReadAtLeast(format[..4], 4, false);
-                if (Is(format[..first], "OggS")) return Ogg(stream, at);
-                // A size the file does not have (still being written, or over 4 GB): what is there counts.
-                double seconds = Math.Min(size, stream.Length - at) / (double)perSecond;
-                if (tag is Pcm or Float) return new(SoundKind.Wav, seconds, rate, channels);
-                if (tag != 0xFFFE && samples > 0) seconds = samples / (double)rate;
-                return new(tag == Mp3InWav ? SoundKind.Mp3 : SoundKind.OtherWav, seconds, rate, channels);
-            }
-            if (next >= stream.Length) return null;
-            stream.Position = next;
-        }
-        return null;
+        if (WavReader.FormatOf(stream) is not { } wav) return null;
+        Span<byte> first = stackalloc byte[4];
+        stream.Position = wav.At;
+        if (Is(first[..stream.ReadAtLeast(first, 4, false)], "OggS")) return Ogg(stream, wav.At);
+        double seconds = wav.Bytes / (double)wav.PerSecond;
+        if (wav.Plain) return new(SoundKind.Wav, seconds, wav.Rate, wav.Channels);
+        if (!wav.Long && wav.Counted > 0) seconds = wav.Counted / (double)wav.Rate;
+        return wav.IsMp3 ? new(SoundKind.Mp3, seconds, wav.Rate, wav.Channels) : wav.Known ? new(SoundKind.OtherWav, seconds, wav.Rate, wav.Channels) : null;
     }
 
     private static SoundHeader? Ogg(FileStream stream, long at)
@@ -116,7 +89,7 @@ public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int C
         if (stream.ReadAtLeast(info, 18, false) < 18) return null;
         int rate = info[10] << 12 | info[11] << 4 | info[12] >> 4, channels = (info[12] >> 1 & 7) + 1;
         long samples = (long)(info[13] & 15) << 32 | BinaryPrimitives.ReadUInt32BigEndian(info[14..]);
-        return rate == 0 ? null : new(SoundKind.Flac, samples / (double)rate, rate, channels);
+        return rate == 0 ? null : new(SoundKind.Flac, samples / (double)rate, rate, channels, at);
     }
 
     /// <summary>How long a tag at the start of a file is (0: there is none).</summary>
