@@ -23,7 +23,7 @@ public static class ProjectFileEndpoints
         string name = (requested ?? "").Trim();
         if (ProjectFolders.Problem(s.ProjectsRoot, name, own: null) is { } problem) throw new ArgumentException(problem);
         if (s.Job is { Finished: false }) throw new InvalidOperationException("A song is already being processed.");
-        string target = Path.Combine(s.ProjectsRoot, name), made = Path.Combine(s.ProjectsRoot, $"{Guid.NewGuid():N}.tmp");
+        string target = Path.Combine(s.ProjectsRoot, name), made = Path.Combine(s.ProjectsRoot, UnfinishedName());
         p.Flush();
         ChainEndpoints.Written(p.OutDir);
         string source = Path.GetFullPath(p.OutDir).TrimEnd('\\', '/');
@@ -33,6 +33,8 @@ public static class ProjectFileEndpoints
         if (Path.GetFullPath(song).StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             song = Path.Combine(target, Path.GetRelativePath(source, song));
         refine.SongPath = song;
+        // Until this is over no window of the app takes it for one that a crash left (Tidy).
+        using var underWay = new ProjectHold(made);
         try
         {
             Directory.CreateDirectory(made);
@@ -58,6 +60,34 @@ public static class ProjectFileEndpoints
         }
     }
 
+    /// <summary>What a copy is called until it is whole: a name nobody else gives a folder.</summary>
+    internal static string UnfinishedName() => $"AHS copy {Guid.NewGuid():N}.tmp";
+    private static readonly System.Text.RegularExpressions.Regex Unfinished = new(@"\AAHS copy [0-9a-f]{32}\.tmp\z");
+
+    /// <summary>
+    /// Copies that a crash or a power cut ended in the middle go: each may be as large as its project. Done as the app starts, beside
+    /// everything else. One under way in any window of the app is held (<see cref="ProjectHold"/>) from before its folder is there until
+    /// that has another name or is gone, so one that is not held never will be again. A copy that lacked only its name is whole: it is
+    /// listed as a project, and stays.
+    /// </summary>
+    public static void Tidy(string projects)
+    {
+        try
+        {
+            if (!Directory.Exists(projects)) return;
+            foreach (string folder in Directory.GetDirectories(projects).Where(f => Unfinished.IsMatch(Path.GetFileName(f))))
+                try
+                {
+                    // Another computer may work in the same folder, and what is held there is not seen here: no copy takes a day.
+                    if (DateTime.UtcNow - Directory.GetCreationTimeUtc(folder) < TimeSpan.FromDays(1) || ProjectHold.IsHeld(folder)) continue;
+                    // With either of these it is a project (AppState.ProjectFolders); a copy gets the first last, and never the second.
+                    if (!File.Exists(Path.Combine(folder, RefineFile.DefaultName)) && !Directory.Exists(Path.Combine(folder, ProjectFormat.BackupsFolder))) Drop(folder);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* another time */ }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* another time */ }
+    }
+
     /// <summary>Whoever looks at a file just written (a virus scanner) holds its folder too, for a moment: it is waited for.</summary>
     /// <param name="worth">Whether waiting can help.</param>
     private static void Patiently(Action change, Func<bool> worth)
@@ -77,11 +107,11 @@ public static class ProjectFileEndpoints
         {
             if (!Directory.Exists(made)) return;
             // A copy of a read-only file is one too, and would not be deleted.
-            foreach (string file in Directory.EnumerateFiles(made, "*", SearchOption.AllDirectories)) File.SetAttributes(file, FileAttributes.Normal);
+            foreach (string file in Directory.EnumerateFiles(made, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })) File.SetAttributes(file, FileAttributes.Normal);
             // First: what may stay without it is not listed as a project.
             File.Delete(Path.Combine(made, RefineFile.DefaultName));
             Patiently(() => { if (Directory.Exists(made)) Directory.Delete(made, recursive: true); }, () => true);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind */ }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind: Tidy tries again */ }
     }
 }

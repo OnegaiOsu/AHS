@@ -232,9 +232,9 @@ public sealed class SafeFilesTests : IDisposable
         var cache = new StemCache(_folder);
         string folder = cache.Folder("song");
         Directory.CreateDirectory(folder);
-        File.WriteAllText(Path.Combine(folder, "stems.json"), "{\"Gains\":{\"drums\":1}}");
         File.WriteAllText(Path.Combine(folder, "drums.flac"), "");
         TranscribedHitsFile.Write(Path.Combine(folder, TranscribedHitsFile.Name), []);
+        File.WriteAllText(Path.Combine(folder, "stems.json"), "{\"Gains\":{\"drums\":1}}");
         cache.SaveGrid("song", new BeatGrid([0, 0.5, 1], 4, [new TempoSegment(0, 2, 0.5, true, 0)], 1));
         Assert.NotNull(cache.TryLoadNames("song", needKit: false));
         Assert.Null(cache.TryLoadNames("song", needKit: true));

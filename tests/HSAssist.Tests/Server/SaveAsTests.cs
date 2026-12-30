@@ -94,6 +94,86 @@ public sealed class SaveAsTests : IDisposable
         Assert.Equal(["Song"], Folders());
     }
 
+    // ---- What a crash leaves ------------------------------------------------------------------------
+
+    /// <summary>A copy that ended in the middle, days ago.</summary>
+    private string Unfinished(string? name = null, int days = 2)
+    {
+        string folder = Path.Combine(_projects, name ?? ProjectFileEndpoints.UnfinishedName());
+        Directory.CreateDirectory(Path.Combine(folder, "samples"));
+        File.WriteAllText(Path.Combine(folder, "samples", "kick.wav"), "kick");
+        File.SetAttributes(Path.Combine(folder, "samples", "kick.wav"), FileAttributes.ReadOnly);
+        Directory.SetCreationTimeUtc(folder, DateTime.UtcNow.AddDays(-days));
+        return folder;
+    }
+
+    [Fact]
+    public void A_copy_that_a_crash_cut_off_goes()
+    {
+        Unfinished();
+        Unfinished();
+        ProjectFileEndpoints.Tidy(_projects);
+        Assert.Equal(["Song"], Folders());
+        Assert.True(File.Exists(Path.Combine(_folder, "a", "first.txt")));
+        ProjectFileEndpoints.Tidy(Path.Combine(_root, "no such folder"));
+    }
+
+    [Fact]
+    public void One_still_being_made_in_another_window_stays()
+    {
+        string folder = Unfinished();
+        using (new ProjectHold(folder)) ProjectFileEndpoints.Tidy(_projects);
+        Assert.True(File.Exists(Path.Combine(folder, "samples", "kick.wav")));
+        ProjectFileEndpoints.Tidy(_projects);
+        Assert.False(Directory.Exists(folder));
+    }
+
+    /// <summary>Another computer may work in the same folder: its copies can't be asked about, but none takes a day.</summary>
+    [Fact]
+    public void So_do_a_new_one_a_whole_one_and_folders_that_only_look_alike()
+    {
+        string whole = Unfinished(), worked = Unfinished();
+        Directory.CreateDirectory(Path.Combine(worked, ProjectFormat.BackupsFolder));
+        File.Copy(Path.Combine(_folder, RefineFile.DefaultName), Path.Combine(whole, RefineFile.DefaultName));
+        string id = Guid.NewGuid().ToString("N");
+        string[] stay = [whole, worked, Unfinished(days: 0), Unfinished(days: -3), Unfinished($"{id}.tmp"), Unfinished($"AHS copy {id}"), Unfinished($"AHS copy {id}.tmp (2)"), Unfinished($"My AHS copy {id}.tmp"), Unfinished("AHS copy of Song.tmp"), Unfinished("Half a project")];
+        ProjectFileEndpoints.Tidy(_projects);
+        Assert.All(stay, folder => Assert.True(File.Exists(Path.Combine(folder, "samples", "kick.wav")), folder));
+    }
+
+    /// <summary>From before its folder is there until that has the project's name, a copy is known to be under way.</summary>
+    [Fact]
+    public void A_copy_under_way_is_never_taken_for_a_left_one()
+    {
+        for (int i = 0; i < 400; i++) File.WriteAllText(Path.Combine(_folder, "a", $"{i}.txt"), $"{i}");
+        int seen = 0, loose = 0;
+        bool over = false;
+        var watch = new Thread(() =>
+        {
+            while (!Volatile.Read(ref over))
+            {
+                foreach (string folder in Directory.GetDirectories(_projects, "AHS copy *"))
+                {
+                    // Old enough to go, were it not for that.
+                    try { Directory.SetCreationTimeUtc(folder, DateTime.UtcNow.AddDays(-2)); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+                    seen++;
+                    if (!ProjectHold.IsHeld(folder) && Directory.Exists(folder)) loose++;
+                }
+                ProjectFileEndpoints.Tidy(_projects);
+            }
+        });
+        watch.Start();
+        OpenJob job;
+        try { job = ProjectFileEndpoints.SaveAs(_state, "Copy"); }
+        finally { Volatile.Write(ref over, true); watch.Join(); }
+        Assert.True(seen > 0, "it was never looked at in time");
+        Assert.Equal(0, loose);
+        Assert.Equal(401, Directory.GetFiles(Path.Combine(_projects, "Copy", "a")).Length);
+        Assert.Equal(["Copy", "Song"], Folders());
+        Assert.True(SpinWait.SpinUntil(() => job.Finished, TimeSpan.FromSeconds(60)));
+    }
+
     [Fact]
     public void While_another_song_opens_nothing_is_copied()
     {
