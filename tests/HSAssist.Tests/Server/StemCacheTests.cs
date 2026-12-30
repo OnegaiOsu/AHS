@@ -87,6 +87,48 @@ public sealed class StemCacheTests : IDisposable
         Assert.Null(_cache.TryLoad("song"));
     }
 
+    /// <summary>
+    /// 0.2.3 opened a song with the stems of a cut-off save and could play them, the drums first: each was then written again and a
+    /// level noted. At the next opening it wrote the hits.
+    /// </summary>
+    [Theory]
+    [InlineData(4, false, false)]
+    [InlineData(4, false, true)]
+    [InlineData(4, true, false)]
+    [InlineData(0, false, false)]
+    [InlineData(0, false, true)]
+    [InlineData(0, true, false)]
+    public void Stems_played_from_a_cut_off_save_are_not_whole(int written, bool savedBefore, bool openedAgain)
+    {
+        SaveGrid();
+        if (savedBefore) Save(0);
+        Later();
+        Save(written, cut: true);
+        foreach (string name in Kit.Take(written).Select(n => "kit_" + n).Prepend("drums")) _cache.Playback("song", name, () => _cache.ReadStem("song", name));
+        Later();
+        if (openedAgain) TranscribedHitsFile.Write(Path.Combine(_cache.Folder("song"), TranscribedHitsFile.Name), []);
+        AssertNotThere();
+
+        Save(6);
+        Assert.Equal(1.5, _cache.TryLoad("song")!.Drums.Channels[0].Max(), 0.001);
+        Assert.NotNull(_cache.FileOf("song", "kit_hh"));
+    }
+
+    /// <summary>Longer than the steps a file's time goes in.</summary>
+    private static void Later() => Thread.Sleep(50);
+
+    /// <summary>A copy to another drive may give every file a new time.</summary>
+    [Fact]
+    public void Whole_stems_stay_whole_with_other_file_times()
+    {
+        Save(6);
+        SaveGrid();
+        _cache.Playback("song", "song", () => Stem(1.1f));
+        File.SetLastWriteTimeUtc(Path.Combine(_cache.Folder("song"), "drums.flac"), DateTime.UtcNow.AddHours(1));
+        Assert.Equal(1.5, _cache.TryLoad("song")!.Drums.Channels[0].Max(), 0.001);
+        Assert.NotNull(_cache.TryLoadNames("song"));
+    }
+
     [Fact]
     public void Stems_saved_by_an_earlier_version_stay_there()
     {
