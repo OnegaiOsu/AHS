@@ -325,7 +325,8 @@ public sealed class Studio : IDisposable
 
     /// <summary>
     /// Freezes a MIDI track (a job with progress and Cancel): its instrument and devices rendered to
-    /// audio, which then plays instead (the instrument is not loaded). Returns whether it froze.
+    /// audio, which then plays instead (the instrument is not loaded). Returns whether it froze. It is frozen in the project it
+    /// was asked for in, also when another one is open by then.
     /// </summary>
     public async Task<bool> FreezeMidi(string trackId)
     {
@@ -338,8 +339,9 @@ public sealed class Studio : IDisposable
             finally { Engine.RenderProgress -= Report; }
         });
         if (done != true) return false;
-        Midi.SetFrozen(trackId, true);
-        Changed();
+        try { if (!Midi.SetFrozen(p, trackId, true)) return false; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Say($"The track could not be frozen: {e.Message}"); return false; }
+        if (State.IsOpen(p.OutDir)) Changed();
         return true;
     }
 
