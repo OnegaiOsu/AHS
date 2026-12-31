@@ -51,6 +51,26 @@ public sealed class StemCacheTests : IDisposable
         Assert.Equal(1.5, _cache.TryLoad("song", needKit: before > 0)!.Drums.Channels[0].Max(), 0.001);
     }
 
+    /// <summary>New stems lie beside old ones when a save ends while they take their places: neither count until all of it is there.</summary>
+    [Theory]
+    [InlineData("drums.flac")]
+    [InlineData("kit_hh.flac")]
+    [InlineData(TranscribedHitsFile.Name)]
+    public void A_save_that_ends_between_the_files_leaves_stems_that_do_not_count(string last)
+    {
+        Save(6);
+        SaveGrid();
+        // It can't be replaced: the save gets that far and no further.
+        string blocked = Path.Combine(_cache.Folder("song"), last);
+        File.SetAttributes(blocked, FileAttributes.ReadOnly);
+        try { Assert.ThrowsAny<Exception>(() => Save(6, drums: 0.5f)); }
+        finally { File.SetAttributes(blocked, FileAttributes.Normal); }
+        AssertNotThere();
+
+        Save(6, drums: 0.5f);
+        Assert.Equal(0.5, _cache.TryLoad("song")!.Drums.Channels[0].Max(), 0.001);
+    }
+
     [Fact]
     public void A_failed_first_save_leaves_nothing()
     {
