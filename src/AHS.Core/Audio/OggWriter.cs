@@ -54,7 +54,7 @@ public static class OggWriter
                 int n = Math.Min(Block, audio.Length - at);
                 for (int i = 0; i < n; i++)
                     for (int c = 0; c < channels; c++)
-                        interleaved[i * channels + c] = Math.Clamp(audio.Channels[c][at + i], -1f, 1f);
+                        interleaved[i * channels + c] = audio.Channels[c][at + i] is var x && float.IsNaN(x) ? 0 : Math.Clamp(x, -1f, 1f);
                 if (sf_writef_float(file, interleaved, n) != n)
                     throw new IOException($"Could not write {Path.GetFileName(path)}: {Error(file)}");
             }

@@ -172,8 +172,18 @@ public static class NativeDevices
     /// </summary>
     /// <param name="tail">How long it may ring on (null: as <see cref="Tail"/> has it).</param>
     /// <param name="cut">Told when it still rang as that was up.</param>
+    /// <param name="broken">Told when it gave broken sound (<see cref="BrokenSound"/>): that is silent.</param>
     public static AudioBuffer Process(string path, string state, IReadOnlyDictionary<uint, double> start,
-                                      IReadOnlyList<(double Seconds, uint Id, double Value)> moves, AudioBuffer audio, Tail? tail = null, Action? cut = null)
+                                      IReadOnlyList<(double Seconds, uint Id, double Value)> moves, AudioBuffer audio, Tail? tail = null, Action? cut = null, Action? broken = null)
+    {
+        var output = Processed(path, state, start, moves, audio, tail, cut);
+        if (BrokenSound.Silenced(output.Channels) is not { } silenced) return output;
+        broken?.Invoke();
+        return new AudioBuffer(output.SampleRate, silenced);
+    }
+
+    private static AudioBuffer Processed(string path, string state, IReadOnlyDictionary<uint, double> start,
+                                         IReadOnlyList<(double Seconds, uint Id, double Value)> moves, AudioBuffer audio, Tail? tail, Action? cut)
     {
         if (BuiltInEffect.Of(path) is { } kind)
         {

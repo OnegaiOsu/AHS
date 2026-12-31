@@ -1,4 +1,5 @@
 using AHS.Core.Audio;
+using AHS.Core.Effects;
 using AHS.Core.IO;
 using Mapping_Tools.Core.HitsoundStuff;
 using NAudio.Wave;
@@ -84,7 +85,7 @@ internal static class SampleWriter
         }
 
         double limitedDb = 0;
-        var mix = Mix(valid, sounds);
+        var mix = Mix(valid, sounds, file => warnings.Add($"{Path.GetFileName(file)} is broken in places. Those are silent."));
         foreach (var effect in effects)
             mix = effect.Process(mix);
         // Fixed quietly: the tick box asked for it.
@@ -137,12 +138,20 @@ internal static class SampleWriter
     }
 
     /// <summary>Sums the sources at the highest sample rate among them, stereo if any is stereo.</summary>
-    internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources, DecodedSounds sounds)
+    /// <param name="broken">Told which files have something in them that is no sound (<see cref="BrokenSound"/>): it is silent.</param>
+    internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources, DecodedSounds sounds, Action<string>? broken = null)
     {
         if (sources.Any(s => Math.Abs(s.Panning) > 1e-12 || Math.Abs(s.PitchShift) > 1e-12 || s.UsesSoundFont))
             throw new NotSupportedException("Pan, pitch and SoundFonts are baked into AHS's own renders, not applied at export.");
 
-        var clips = sources.Select(s => (Audio: sounds.Read(s.Path), Gain: (float)s.Volume)).ToList();
+        AudioBuffer Whole(string path)
+        {
+            var audio = sounds.Read(path);
+            if (BrokenSound.Silenced(audio.Channels) is not { } silenced) return audio;
+            broken?.Invoke(path);
+            return new AudioBuffer(audio.SampleRate, silenced);
+        }
+        var clips = sources.Select(s => (Audio: Whole(s.Path), Gain: (float)s.Volume)).ToList();
         int rate = clips.Max(c => c.Audio.SampleRate);
         int channels = Math.Min(2, clips.Max(c => c.Audio.ChannelCount));
         var prepared = clips.Select(c =>
@@ -183,6 +192,7 @@ internal static class SampleWriter
             for (int c = 0; c < audio.ChannelCount; c++)
             {
                 float value = audio.Channels[c][i];
+                if (float.IsNaN(value)) value = 0;
                 if (value is > 1f or < -1f)
                 {
                     clipped++;

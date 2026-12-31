@@ -150,7 +150,9 @@ public sealed record RenderDevice(string Path, string ClassId, string State, Dic
 /// <param name="BeatsPerBar">The song's time signature, in quarters.</param>
 public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512, double Bpm = 120, string? Name = null, int BeatsPerBar = 4) : INamedRender;
 
-public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds);
+/// <param name="Broken">Which of its plug-ins (their places in the request; 0: a note's instrument) gave broken sound, which was silenced there. Null: none.</param>
+public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds,
+                                  List<int>? Broken = null);
 
 /// <summary>
 /// Opens (or brings to the front) the editor of a chain device: a live instance with this state, in

@@ -672,6 +672,7 @@ internal sealed class LiveMixer : ISampleProvider
     {
         Array.Clear(_directL, 0, n); Array.Clear(_directR, 0, n);
         for (int k = 0; k < _voiceTop; k++) if (_voices[k] is { Active: true, Lane: Tap } v) Render(v, null, n);
+        BrokenSound.Silence(_directL.AsSpan(0, n), _directR.AsSpan(0, n));
         float master = _now.Gains.Master;
         for (int i = 0; i < n; i++)
             _slowMaster.Next(0, 0, (output[2 * i] + _directL[i]) * master, (output[2 * i + 1] + _directR[i]) * master, 1, true, out output[2 * i], out output[2 * i + 1]);
@@ -902,6 +903,7 @@ internal sealed class LiveMixer : ISampleProvider
         for (int l = 0; l < p.Lanes.Length; l++)
         {
             var lane = p.Lanes[l];
+            BrokenSound.Silence(lane.L.AsSpan(0, n), lane.R.AsSpan(0, n));             // a sample's file may be
             foreach (var device in lane.Devices) RunDevice(device, lane.L, lane.R, n, instrumentOnly: false);
             // A lane in a group: into the group's bus when it has devices (its level follows the bus's
             // devices); else its group's level is over its own. All of it then goes to Main's sum.
@@ -980,6 +982,9 @@ internal sealed class LiveMixer : ISampleProvider
 
     private void Finish(Span<float> output, int n, Gains g)
     {
+        // The song's own file may be broken, and what is previewed: the limiter would not get over it.
+        BrokenSound.Silence(_busL.AsSpan(0, n), _busR.AsSpan(0, n));
+        BrokenSound.Silence(_directL.AsSpan(0, n), _directR.AsSpan(0, n));
         // Slowed down it comes last, and is heard at once.
         float master = _slowly ? 1 : g.Master;
         if (Offline && !g.Limit)
@@ -1215,6 +1220,7 @@ internal sealed class LiveMixer : ISampleProvider
             d.Clock += n;
             if (!busy) d.Rest.Ran(laneL.AsSpan(0, n), laneR.AsSpan(0, n));
         }
+        BrokenSound.Silence(laneL.AsSpan(0, n), laneR.AsSpan(0, n));
         Interlocked.Add(ref d.Ticks, Stopwatch.GetTimestamp() - started);
     }
 

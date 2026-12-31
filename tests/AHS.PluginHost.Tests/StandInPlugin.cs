@@ -22,6 +22,8 @@ internal static class StandIn
     public static Action<StandInComponent>? OnCreate, OnAttach, OnRemove;
     /// <summary>What it does in each block of sound.</summary>
     public static Action<StandInComponent>? OnProcess;
+    /// <summary>What it makes of the sound that comes in (each side's), written over it. Null: it leaves the output as the host gave it.</summary>
+    public static Action<StandInComponent, float[][]>? OnSound;
     public static bool HasWindow;
     private static int _number;
 
@@ -29,7 +31,7 @@ internal static class StandIn
     public static IDisposable Install()
     {
         (Log, All) = (new(), new());
-        (OnCreate, OnAttach, OnRemove, OnProcess, HasWindow) = (null, null, null, null, true);
+        (OnCreate, OnAttach, OnRemove, OnProcess, OnSound, HasWindow) = (null, null, null, null, null, true);
         _number = 0;
         var before = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FactoryNative, Vst3Module.SharedLibrary.ExitNative);
         Vst3Module.SharedLibrary.LoadNative = path => { Log.Enqueue($"file {Path.GetFileNameWithoutExtension(path)}"); return (1, true); };
@@ -198,6 +200,14 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
         }
         while (_turned.TryDequeue(out var part)) if (part.Gone) Say("went to a part that is GONE");
         StandIn.OnProcess?.Invoke(this);
+        if (StandIn.OnSound is { } made && data is { Inputs: not 0, Outputs: not 0 })
+        {
+            int n = data.NumSamples;
+            float** from = (float**)((AudioBusBuffers*)data.Inputs)->ChannelBuffers, to = (float**)((AudioBusBuffers*)data.Outputs)->ChannelBuffers;
+            float[][] sound = [new Span<float>(from[0], n).ToArray(), new Span<float>(from[1], n).ToArray()];
+            made(this, sound);
+            for (int c = 0; c < 2; c++) sound[c].CopyTo(new Span<float>(to[c], n));
+        }
         return 0;
     }
     public uint GetTailSamples() => 0;
