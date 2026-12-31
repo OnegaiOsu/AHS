@@ -202,7 +202,10 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         {
             var clips = store.CopyClips();
             if (clips.Count > 0 && Math.Abs(d.Draft.Start - d.Original.Start) > 1e-9)
-                store.PutClips(clips, d.Draft.Start - (d.Original.Start - clips[0].Clip.Start), move: !ctrl);
+            {
+                int curves = store.PutClips(clips, d.Draft.Start - (d.Original.Start - clips[0].Clip.Start), move: !ctrl).Curves;
+                if (curves > 0) studio.Say($"{Said(clips.Count, ctrl ? "copied" : "moved")}{Editing.AutomationNote(curves, " with")}.", info: true);
+            }
             return;
         }
         store.Checkpoint();
@@ -268,7 +271,12 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         switch (e.Key)
         {
             case Avalonia.Input.Key.C when ctrl && clip is not null: return $"{Said(Copy(), "copied")}.";
-            case Avalonia.Input.Key.X when ctrl && clip is not null: { int cut = Copy(); store.DeleteClips(); return $"{Said(cut, "cut")}."; }
+            case Avalonia.Input.Key.X when ctrl && clip is not null:
+            {
+                (_clipboard, int curves) = store.CutClips();
+                CopiedLast.PutOther();
+                return $"{Said(_clipboard.Count, "cut")}{Editing.AutomationNote(curves, " with")}.";
+            }
             case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back when clip is not null: store.DeleteClips(); return "";
             case Avalonia.Input.Key.D when ctrl && clip is not null: return Duplicate(store);
             case Avalonia.Input.Key.V when ctrl && _clipboard is not null:
@@ -277,9 +285,9 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 bool one = _clipboard.Select(c => c.Track).Distinct().Count() == 1;
                 var clips = _clipboard.Select(c => one ? c with { Track = trackId } : c).Where(c => store.Track(c.Track) is not null).ToList();
                 if (clips.Count == 0) return "Nothing pasted. The tracks of these clips are not in this project.";
-                store.PutClips([.. clips.Select(c => c with { Automation = null })], Math.Max(0, editing.SnapTime(startPoint)));
+                var done = store.PutClips(clips, Math.Max(0, editing.SnapTime(startPoint)));
                 int left = _clipboard.Count - clips.Count;
-                return $"{Said(clips.Count, "pasted")}.{(left > 0 ? $" Left out, as the track is not there: {left}." : "")}";
+                return $"{Said(clips.Count, "pasted")}{Editing.AutomationNote(done.Curves, " with")}.{done.Note(one ? track.Name : "the track")}{(left > 0 ? $" Left out, as the track is not there: {left}." : "")}";
             }
             // Lining a clip up with the song: Alt+Left/Right 5 ms (Shift: 1 ms), Ctrl+Alt a grid step.
             case Avalonia.Input.Key.Left or Avalonia.Input.Key.Right when clip is not null && e.KeyModifiers.HasFlag(KeyModifiers.Alt):

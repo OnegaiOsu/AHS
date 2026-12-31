@@ -3,7 +3,7 @@ using AHS.Server;
 namespace AHS.Desktop.Midi;
 
 /// <summary>A clip that was copied: the track it is from (or is to go to), and the automation under it.</summary>
-public sealed record CopiedClip(string Track, MidiClip Clip, AutomationCopy? Automation);
+public sealed record CopiedClip(string Track, MidiClip Clip, AutomationCopy Automation);
 
 /// <summary>
 /// The project's MIDI tracks (midi.json) as the app edits them: kept in memory, written after each
@@ -167,9 +167,10 @@ public sealed class MidiStore(Studio studio)
 
     /// <summary>
     /// Copied clips (see <see cref="CopyClips"/>) onto their tracks, the first of them at <paramref name="at"/>, and selected there. Their
-    /// automation takes the place of what the tracks have under them. One undo step. Returns how many curves went along.
+    /// automation takes the place of what the tracks have under them; before and after, the tracks' curves stay as they are. One undo
+    /// step. Returns how many curves went along.
     /// </summary>
-    /// <param name="move">They are the clips that are there, somewhere else.</param>
+    /// <param name="move">They are the clips that are there, somewhere else: they and their automation leave the old place.</param>
     public PasteResult PutClips(IReadOnlyList<CopiedClip> copied, double at, bool move = false)
     {
         if (_project is not { } p || copied.Count == 0) return PasteResult.Nothing;
@@ -184,7 +185,7 @@ public sealed class MidiStore(Studio studio)
             Tracks = [.. Tracks.Select(t => put.Where(c => c.Track == t.Id).Select(c => c.Clip).ToList() is { Count: > 0 } on
                 ? t with { Clips = [.. MidiTracks.Place([.. (t.Clips ?? []).Where(c => on.All(x => x.Id != c.Id))], on).OrderBy(c => c.Start)] } : t)];
             Write();
-            if (!move) AutomationEndpoints.Change(p, file => (done = Paste(p, file, put)).Curves > 0);
+            AutomationEndpoints.Change(p, file => (move ? TakeOut(file, copied, put) : 0) + (done = Paste(p, file, put)).Curves > 0);
         });
         var picks = put.Select(c => (c.Track, c.Clip.Id)).ToList();
         Pick(picks, picks[Math.Max(0, open)]);
@@ -199,21 +200,42 @@ public sealed class MidiStore(Studio studio)
         var all = PasteResult.Nothing;
         foreach (var on in clips.GroupBy(c => LaneOf(c.Track)))
         {
-            var each = on.Where(c => c.Automation is not null)
-                .Select(c => c.Automation!.PasteAt(file, p.OutDir, on.Key, chains.Of(on.Key), c.Clip.Start, key => studio.StandsAt(on.Key, key))).ToList();
-            if (each.Count > 0) all = all.And(new PasteResult(each.Max(r => r.Curves), [.. each.SelectMany(r => r.LeftOut).Distinct()]));
+            var each = on.Select(c => c.Automation.PasteAt(file, p.OutDir, on.Key, chains.Of(on.Key), c.Clip.Start, key => studio.StandsAt(on.Key, key))).ToList();
+            all = all.And(new PasteResult(each.Max(r => r.Curves), [.. each.SelectMany(r => r.LeftOut).Distinct()]));
         }
         return all;
+    }
+
+    /// <summary>The automation of clips taken out where they were; how many curves that changed.</summary>
+    private static int TakeOut(AHS.Core.Automation.AutomationFile file, IEnumerable<CopiedClip> clips, IReadOnlyList<CopiedClip> moved)
+    {
+        static (double, double) Times(CopiedClip c) => (c.Clip.Start, c.Clip.Start + c.Clip.Length);
+        return clips.GroupBy(c => c.Track).Sum(on => AutomationCopy.TakeOut(file, LaneOf(on.Key), on.Select(Times), [.. moved.Where(c => c.Track == on.Key).Select(Times)]));
     }
 
     /// <summary>The selected clips once more, right after themselves: the first copy begins where the last clip ends.</summary>
     public PasteResult DuplicateClips() =>
         CopyClips() is { Count: > 0 } clips ? PutClips(clips, clips.Max(c => c.Clip.Start + c.Clip.Length)) : PasteResult.Nothing;
 
-    /// <summary>The selected clips deleted, as one undo step.</summary>
-    public void DeleteClips()
+    /// <summary>The selected clips deleted, as one undo step; their automation stays.</summary>
+    public void DeleteClips() => Remove(SelectedClips);
+
+    /// <summary>The selected clips and the automation under them taken out, as one undo step: how many curves that changed.</summary>
+    public (List<CopiedClip> Clips, int Curves) CutClips()
     {
-        var gone = SelectedClips.ToHashSet();
+        var cut = CopyClips();
+        int curves = 0;
+        if (_project is { } p && cut.Count > 0) studio.History.Join(() =>
+        {
+            Remove(SelectedClips);
+            AutomationEndpoints.Change(p, file => (curves = TakeOut(file, cut, [])) > 0);
+        });
+        if (curves > 0) studio.Changed();
+        return (cut, curves);
+    }
+
+    private void Remove(IReadOnlyCollection<(string Track, string Clip)> gone)
+    {
         if (gone.Count == 0) return;
         Checkpoint();
         Tracks = [.. Tracks.Select(t => t with { Clips = [.. (t.Clips ?? []).Where(c => !gone.Contains((t.Id, c.Id)))] })];

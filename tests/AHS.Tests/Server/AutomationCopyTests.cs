@@ -133,6 +133,89 @@ public sealed class AutomationCopyTests
         Assert.Empty(AutomationCopy.Range(Song, file, Chain(), "hat", 0, 2).Curves);
     }
 
+    // ---- Moved and cut ------------------------------------------------------------------------------
+
+    /// <summary>What is at some times of a track goes elsewhere on it, all by as much, as clips that are moved do.</summary>
+    private static List<AutomationPoint> Moved(IReadOnlyList<AutomationPoint> points, double by, params (double Start, double End)[] times)
+    {
+        var file = new AutomationFile();
+        file.Set("kick", AutomationParameter.Volume, new AutomationCurve(points, 0));
+        var pieces = times.Select(t => (t.Start, Copy: AutomationCopy.Range(Song, file, Chain(), "kick", t.Start, t.End))).ToList();
+        AutomationCopy.TakeOut(file, "kick", times, [.. times.Select(t => (t.Start + by, t.End + by))]);
+        foreach (var (start, copy) in pieces) copy.PasteAt(file, Song, "kick", Chain(), start + by);
+        return [.. file.Lanes["kick"][AutomationParameter.Volume].Points];
+    }
+
+    private static double At(IReadOnlyList<AutomationPoint> curve, double time) => new AutomationCurve(curve, 0).At(time, 100);
+
+    [Fact]
+    public void Any_curve_moves_with_its_times_and_stays_as_it_was_everywhere_else()
+    {
+        var random = new Random(7);
+        for (int i = 0; i < 4000; i++)
+        {
+            var points = Enumerable.Range(0, random.Next(1, 10)).Select(_ => new AutomationPoint(random.Next(3) == 0 ? Math.Round(random.NextDouble() * 20, 3) : random.Next(0, 21), random.Next(5, 101), random.Next(3) == 0))
+                .DistinctBy(x => x.Time).OrderBy(x => x.Time).ToList();
+            double a = random.Next(0, 8), b = a + random.Next(1, 4), c = b + random.Next(0, 3), e = c + random.Next(1, 4);
+            (double Start, double End)[] times = random.Next(2) == 0 ? [(a, b)] : [(a, b), (c, e)];
+            double by = random.Next(3) == 0 ? (random.Next(2) == 0 ? 0.005 : -0.005) : random.Next(-8, 9);
+            by = Math.Max(by, -a);
+            var got = Moved(points, by, times);
+            string all = $"{string.Join(" ", times)} by {by}\nfrom {string.Join(" ", points)}\ngot {string.Join(" ", got)}";
+            Assert.True(got.OrderBy(x => x.Time).SequenceEqual(got), all);
+            double[] edges = [.. times.SelectMany(t => new[] { t.Start, t.End, t.Start + by, t.End + by })];
+            for (double t = 0.013; t < 24; t += 0.037)
+            {
+                if (edges.Any(x => Math.Abs(x - t) < 0.0011)) continue;
+                if (times.Any(x => t >= x.Start + by && t < x.End + by)) Assert.True(Math.Abs(At(got, t) - At(points, t - by)) < 1e-6, $"moved, at {t}: {all}");
+                else if (!times.Any(x => t >= x.Start && t < x.End)) Assert.True(Math.Abs(At(got, t) - At(points, t)) < 1e-6, $"outside, at {t}: {all}");
+            }
+        }
+    }
+
+    [Fact]
+    public void Where_it_was_the_curve_goes_from_the_value_before_to_the_one_after()
+    {
+        AutomationPoint[] curve = [new(0, 100), new(4, 100), new(5, 30), new(6, 60), new(20, 60)];
+        var got = Moved(curve, 6, (4, 6));
+        Assert.Equal([100, 80, 60, 60, 100, 30, 60], new[] { 4, 5, 6, 9.9, 10, 11, 13 }.Select(t => Math.Round(At(got, t))));
+        // A held value is held on, and a line without a point there stays the line it is.
+        got = Moved([new(0, 100, true), new(4, 20, true), new(8, 50)], 10, (3, 6));
+        Assert.Equal([100, 100, 20, 20, 50], new[] { 3, 5.9, 6.1, 7.9, 9 }.Select(t => At(got, t)));
+        got = Moved([new(0, 100), new(20, 60)], 10, (4, 6));
+        Assert.Equal([92, 90, 88], new double[] { 4, 5, 6 }.Select(t => Math.Round(At(got, t), 6)));
+    }
+
+    [Theory]
+    [InlineData(0.005)]
+    [InlineData(-0.005)]
+    public void Nudged_again_and_again_it_leaves_no_trail_of_points(double by)
+    {
+        foreach (bool hold in new[] { false, true })
+        {
+            List<AutomationPoint> start = [new(0, 100, hold), new(4, 90, hold), new(5, 30, hold), new(5.5, 45, hold), new(9, 70, hold)], now = start;
+            double at = 4;
+            for (int i = 0; i < 100; i++, at += by) now = Moved(now, by, (at, at + 2));
+            Assert.InRange(now.Count, 1, start.Count + 6);
+            Assert.Equal([.. new[] { 0.1, 0.9, 1.4, 1.6 }.Select(t => Math.Round(At(start, 4 + t), 4))], new[] { 0.1, 0.9, 1.4, 1.6 }.Select(t => Math.Round(At(now, at + t), 4)));
+        }
+    }
+
+    [Fact]
+    public void Cut_out_only_the_curves_with_points_there_change()
+    {
+        var file = Kick(("a:7", "EQ: Gain"));
+        file.Set("kick", AutomationParameter.Pan, new AutomationCurve([new(0, -1), new(9, 1)], 0.5));
+        file.Set("snare", AutomationParameter.Volume, new AutomationCurve(Dip, 1));
+        Assert.Equal(2, AutomationCopy.TakeOut(file, "kick", [(1, 2.5), (2.5, 4)], []));
+        Assert.Equal([100, 100, 100], new double[] { 0, 2, 5 }.Select(t => file.Lanes["kick"][AutomationParameter.Volume].At(t, 0)));
+        Assert.Equal(5, file.Lanes["kick"][AutomationParameter.Volume].Step);
+        Assert.Equal([new(0, -1), new(9, 1)], file.Lanes["kick"][AutomationParameter.Pan].Points);
+        var gain = file.Devices["kick"]["a:7"];
+        Assert.Equal((0.2, 0.9, "EQ: Gain", 0.3), (gain.Curve.At(0.5, 0), gain.Curve.At(5, 0), gain.Label, gain.Default));
+        Assert.Equal(Dip, file.Lanes["snare"][AutomationParameter.Volume].Points);
+    }
+
     [Fact]
     public void Between_controls_the_shape_is_carried_over_to_the_other_range()
     {
