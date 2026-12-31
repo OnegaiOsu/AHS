@@ -23,7 +23,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         /// <summary>Curves turn some of its knobs: its settings change with nothing done in the window.</summary>
         bool Automated { get; }
         /// <summary>How many values it has reported by itself and got shown in its window; it may keep them in its settings.</summary>
-        int Shown { get; }
+        int ReportsShown { get; }
         /// <summary>Whether what was changed has reached its processor, and so its settings. Asked again until it has, or with <paramref name="wait"/> once.</summary>
         bool Settled(bool wait);
         /// <summary>Its settings now. Throws when it does not hand them over.</summary>
@@ -224,7 +224,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private void Compare()
     {
         var (last, at, moved) = _comparing!.Value;
-        if (plugin.Shown == _shown)
+        if (plugin.ReportsShown == _shown)
         {
             if (plugin.Now - at >= Reports) End(last);
             return;
@@ -234,7 +234,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         if (_comparing is null) return;
         if (now is null) { Again(); return; }
         bool enough = moved is not null;
-        var places = PluginState.Places(last, now) ?? [];
+        HashSet<string> places = [.. PluginState.Places(last, now) ?? new HashSet<string>()];
         if (moved is not null) places.IntersectWith(moved);
         bool itself = PluginState.Places(_known!, now) is { } others && others.All(p => places.Contains(p) || _moving.Contains(p));
         if (!itself) End(now);
@@ -281,7 +281,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         string now = "", why = "";
         long began = plugin.Now;
-        _shown = plugin.Shown;
+        _shown = plugin.ReportsShown;
         _asking = true;
         try { now = plugin.Read(); }
         catch (Exception e) when (e is not OutOfMemoryException) { why = e.Message; }

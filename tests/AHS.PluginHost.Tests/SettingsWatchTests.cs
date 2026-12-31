@@ -30,7 +30,7 @@ public sealed class SettingsWatchTests
         public bool Automated { get; set; }
         /// <summary>It reports values all the time, whether they are in its settings or not.</summary>
         public bool Reports;
-        public int Shown { get; set; }
+        public int ReportsShown { get; set; }
         public bool Settled(bool wait) => wait || SettlesIn-- <= 0;
         public string Read()
         {
@@ -56,7 +56,7 @@ public sealed class SettingsWatchTests
     /// <summary>Time goes by, a look every 100 ms.</summary>
     private void Wait(int ms)
     {
-        for (int i = 0; i < ms / 100; i++) { _plugin.Now += 100; if (_plugin.Reports) _plugin.Shown++; _watch.Tick(); }
+        for (int i = 0; i < ms / 100; i++) { _plugin.Now += 100; if (_plugin.Reports) _plugin.ReportsShown++; _watch.Tick(); }
     }
 
     private void Click(Action? does = null) { _watch.Done(before: true); does?.Invoke(); }
@@ -479,7 +479,7 @@ public sealed class SettingsWatchTests
     {
         // The last value moves by itself, and what the click did is there only as it is looked at.
         _plugin.Reports = true;
-        void Moves(int ms) { for (int i = 0; i < ms / 50; i++) { _plugin.Now += 50; _plugin.Values[3]++; _plugin.Shown++; _watch.Tick(); } }
+        void Moves(int ms) { for (int i = 0; i < ms / 50; i++) { _plugin.Now += 50; _plugin.Values[3]++; _plugin.ReportsShown++; _watch.Tick(); } }
         Moves(1000);
         Click();
         Moves(after);
@@ -526,7 +526,7 @@ public sealed class SettingsWatchTests
             (int, double) saved = (preset, knob);
             int told = 0;
             void Heard() { if (plugin.Told.Count > told) (told, saved) = (plugin.Told.Count, (preset, knob)); }
-            void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { own = random.NextDouble(); plugin.Now += 100; plugin.Shown++; watch.Tick(); Heard(); } }
+            void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { own = random.NextDouble(); plugin.Now += 100; plugin.ReportsShown++; watch.Tick(); Heard(); } }
             void Same(string when)
             {
                 bool same = saved.Item1 == preset && (text ? saved.Item2 == knob : (byte)(saved.Item2 * 255) == (byte)(knob * 255));
