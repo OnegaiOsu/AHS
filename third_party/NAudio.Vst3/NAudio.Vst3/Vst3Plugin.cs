@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
@@ -180,6 +181,33 @@ public sealed class Vst3Plugin : IDisposable
 
 	private readonly ConcurrentQueue<(uint Id, double Value)> _immediateParamChanges = new ConcurrentQueue<(uint, double)>();
 
+	/// <summary>
+	/// AHS: what the plug-in reported by itself in its blocks (a meter, a knob it moves), for its window. The places are made once, so
+	/// the audio thread only writes a number and a mark; the UI thread shows them (<see cref="ShowReported" />).
+	/// </summary>
+	private Dictionary<uint, Reported> _reported = new Dictionary<uint, Reported>();
+
+	private int _anyReported;
+
+	/// <summary>AHS: the thread that is telling the controller what was reported (0: none). What the plug-in says to that is no edit.</summary>
+	private int _showingOn;
+
+	/// <summary>AHS: a value just set by hand or by the app is not shown over for this long, ms.</summary>
+	private const int HandHolds = 500;
+
+	private sealed class Reported
+	{
+		public double Value;
+		/// <summary>1: a value the window was not told yet.</summary>
+		public int New;
+		/// <summary>A curve plays it, until a hand or the app sets it: its window follows the curve.</summary>
+		public bool Curve;
+		/// <summary>The mouse has it.</summary>
+		public bool Held;
+		/// <summary>Up to here it stays as it was set (<see cref="Environment.TickCount64" />).</summary>
+		public long HoldsUntil;
+	}
+
 	private readonly List<nint> _sysexBuffersThisBlock = new List<nint>();
 
 	private Vst3MusicalContext? _musicalContext;
@@ -216,7 +244,16 @@ public sealed class Vst3Plugin : IDisposable
 
 	private bool _hasSeparateController;
 
-	private bool _connected;
+	/// <summary>AHS: the halves that were connected to the other one, each by itself.</summary>
+	private bool _componentConnected;
+
+	private bool _controllerConnected;
+
+	/// <summary>AHS: its owner let go of it.</summary>
+	private bool _closed;
+
+	/// <summary>AHS: plug-ins that were let go of inside a block they never ended: all of theirs stays until the process ends.</summary>
+	private static readonly List<Vst3Plugin> LeftRunning = new List<Vst3Plugin>();
 
 	private bool _active;
 
@@ -495,10 +532,26 @@ public sealed class Vst3Plugin : IDisposable
 		}
 		Vst3ComponentHandler instance = new Vst3ComponentHandler((uint id, double value) =>
 		{
+			if (IsShowing)
+			{
+				return;
+			}
 			double item = ((value < 0.0) ? 0.0 : ((value > 1.0) ? 1.0 : value));
+			SetByHand(id);
 			_liveParamChanges.Enqueue((ComputeTargetSample(Stopwatch.GetTimestamp()), id, item));
 			ControlMoved?.Invoke(id, item);
-		}, OnRestartComponent, (uint id, bool held) => ControlHeld?.Invoke(id, held));
+		}, OnRestartComponent, (uint id, bool held) =>
+		{
+			if (IsShowing)
+			{
+				return;
+			}
+			if (_reported.TryGetValue(id, out Reported? of))
+			{
+				Volatile.Write(ref of.Held, held);
+			}
+			ControlHeld?.Invoke(id, held);
+		});
 		nint orCreateComInterfaceForObject = Vst3ComWrappers.Instance.GetOrCreateComInterfaceForObject(instance, CreateComInterfaceFlags.None);
 		try
 		{
@@ -586,6 +639,7 @@ public sealed class Vst3Plugin : IDisposable
 		_latencySamples = (int)_processor.GetLatencySamples();
 		TailSamples = _processor.GetTailSamples();
 		Parameters = BuildParameterCollection();
+		_reported = Parameters.Select(p => p.Id).Distinct().ToDictionary(id => id, _ => new Reported());
 		BuildMidiControllerMap();
 		CacheProgramChangeParameter();
 		BuildUnitModel();
@@ -865,12 +919,8 @@ public sealed class Vst3Plugin : IDisposable
 			nint* controllerCpPtr = *(nint**)_controllerCpPtr;
 			delegate* unmanaged[Stdcall]<nint, nint, int> obj = (delegate* unmanaged[Stdcall]<nint, nint, int>)(*(IntPtr*)(componentCpPtr + (nint)3 * (nint)sizeof(nint)));
 			delegate* unmanaged[Stdcall]<nint, nint, int> obj2 = (delegate* unmanaged[Stdcall]<nint, nint, int>)controllerCpPtr[3];
-			int num = obj(_componentCpPtr, _controllerCpPtr);
-			int num2 = obj2(_controllerCpPtr, _componentCpPtr);
-			if (num == 0 && num2 == 0)
-			{
-				_connected = true;
-			}
+			_componentConnected = obj(_componentCpPtr, _controllerCpPtr) == 0;
+			_controllerConnected = obj2(_controllerCpPtr, _componentCpPtr) == 0;
 		}
 	}
 
@@ -928,6 +978,7 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			value = 1.0;
 		}
+		SetByHand(id);
 		_immediateParamChanges.Enqueue((id, value));
 		editController.SetParamNormalized(id, value);
 	}
@@ -1117,6 +1168,11 @@ public sealed class Vst3Plugin : IDisposable
 			(uint, double) result;
 			while (_immediateParamChanges.TryDequeue(out result))
 			{
+			}
+			// AHS: what it reported was said of the settings before.
+			foreach (Reported of in _reported.Values)
+			{
+				Volatile.Write(ref of.New, 0);
 			}
 		}
 		finally
@@ -1333,7 +1389,6 @@ public sealed class Vst3Plugin : IDisposable
 			{
 				int channels = AuxChannels(_inputArrangements, b);
 				_inputBus[b].NumChannels = channels;
-				_inputBus[b].SilenceFlags = channels >= 64 ? ulong.MaxValue : (1uL << channels) - 1;
 				_inputBus[b].ChannelBuffers = (nint)_auxInputPtrs;
 			}
 		}
@@ -1348,7 +1403,6 @@ public sealed class Vst3Plugin : IDisposable
 			for (int b = 1; b < _outputBusCount; b++)
 			{
 				_outputBus[b].NumChannels = AuxChannels(_outputArrangements, b);
-				_outputBus[b].SilenceFlags = 0uL;
 				_outputBus[b].ChannelBuffers = (nint)_auxOutputPtrs;
 			}
 		}
@@ -1467,7 +1521,7 @@ public sealed class Vst3Plugin : IDisposable
 	/// <exception cref="T:System.InvalidOperationException"><c>IAudioProcessor::process</c> returned a failure HRESULT.</exception>
 	public void Process(ReadOnlySpan<float> interleavedInput, Span<float> interleavedOutput, int numSamples)
 	{
-		if (_processor == null)
+		if (_processor == null || Volatile.Read(ref _closed))
 		{
 			throw new ObjectDisposedException("Vst3Plugin");
 		}
@@ -1490,13 +1544,13 @@ public sealed class Vst3Plugin : IDisposable
 
 	/// <summary>
 	/// AHS: one block of a stereo path, in place, straight between the caller's buffers and the plug-in's own (no
-	/// interleaved copy on the way in or out). The first two input channels get left and right (none when
-	/// <paramref name="silentInput" />); the first two output channels come back (a mono output on both sides). Returns
+	/// interleaved copy on the way in or out). The first two input channels get left and right, a single one the middle of both
+	/// (none when <paramref name="silentInput" />); the first two output channels come back (a mono output on both sides). Returns
 	/// the plug-in's HRESULT instead of throwing: when it is not 0, or a state call held the processor, the block is silent.
 	/// </summary>
 	public unsafe int ProcessStereo(Span<float> left, Span<float> right, int numSamples, bool silentInput)
 	{
-		if (_processor == null)
+		if (_processor == null || Volatile.Read(ref _closed))
 		{
 			throw new ObjectDisposedException("Vst3Plugin");
 		}
@@ -1520,6 +1574,13 @@ public sealed class Vst3Plugin : IDisposable
 				{
 					input.Clear();
 				}
+				else if (_inputChannels == 1)
+				{
+					for (int j = 0; j < numSamples; j++)
+					{
+						input[j] = Middle(left[j], right[j]);
+					}
+				}
 				else
 				{
 					(i == 0 ? left : right).CopyTo(input);
@@ -1541,6 +1602,9 @@ public sealed class Vst3Plugin : IDisposable
 			Volatile.Write(ref _gate, 0);
 		}
 	}
+
+	/// <summary>AHS: what a plug-in with one input gets of two sides. The same on both of them stays exactly as it is.</summary>
+	public static float Middle(float left, float right) => (left + right) * 0.5f;
 
 	/// <summary>AHS: a block that came while a state call held the processor: the clock moves on as if it ran (the caller's output is silence).</summary>
 	private void SkipHeldBlock(int numSamples)
@@ -1658,6 +1722,7 @@ public sealed class Vst3Plugin : IDisposable
 			while (_immediateParamChanges.TryDequeue(out result))
 			{
 				_inputChanges.AcquireQueue(result.Item1).Append(0, result.Item2);
+				ForgetReported(result.Item1);
 			}
 			DispatchPendingParamChanges(num, numSamples);
 			inputParameterChanges = _inputChangesPtr;
@@ -1713,6 +1778,7 @@ public sealed class Vst3Plugin : IDisposable
 		BlockObserver?.Invoke(_samplePosition, numSamples, _observed, _observedCount);
 		_observedCount = 0;
 		int num3 = CallProcessor(numSamples, inputParameterChanges, inputEvents);
+		TakeReported();
 		if (_sysexBuffersThisBlock.Count > 0)
 		{
 			FreeSysExBuffers();
@@ -1739,6 +1805,34 @@ public sealed class Vst3Plugin : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// AHS: which channels are silent, said anew before every block (a plug-in writes into these too): the inputs as they are, the
+	/// side-chains always, and no output until the plug-in says so. 3.3.0 set them once, as the memory was made.
+	/// </summary>
+	private unsafe void SetSilenceFlags(int numSamples)
+	{
+		ulong silent = 0uL;
+		for (int i = 0; i < _inputChannels; i++)
+		{
+			if (!new ReadOnlySpan<float>(_inputBuffers[i], numSamples).ContainsAnyExcept(0f))
+			{
+				silent |= 1uL << i;
+			}
+		}
+		if (_inputBusCount > 0)
+		{
+			_inputBus->SilenceFlags = silent;
+		}
+		for (int b = 1; b < _inputBusCount; b++)
+		{
+			_inputBus[b].SilenceFlags = (1uL << _inputBus[b].NumChannels) - 1;
+		}
+		for (int b = 0; b < _outputBusCount; b++)
+		{
+			_outputBus[b].SilenceFlags = 0uL;
+		}
+	}
+
 	/// <summary>AHS: the call into the plug-in, at the clock's place.</summary>
 	private unsafe int CallProcessor(int numSamples, nint inputParameterChanges, nint inputEvents)
 	{
@@ -1747,6 +1841,7 @@ public sealed class Vst3Plugin : IDisposable
 		{
 			processContext = BuildProcessContext(_samplePosition);
 		}
+		SetSilenceFlags(numSamples);
 		_outputEvents?.Clear();
 		_outputChanges?.BeginBlock();
 		ProcessData data = new ProcessData
@@ -1796,6 +1891,10 @@ public sealed class Vst3Plugin : IDisposable
 	/// </summary>
 	public void QueueProcessorParameter(uint id, double value)
 	{
+		if (_reported.TryGetValue(id, out Reported? of))
+		{
+			Volatile.Write(ref of.Curve, true);
+		}
 		_immediateParamChanges.Enqueue((id, value));
 	}
 
@@ -2254,8 +2353,100 @@ public sealed class Vst3Plugin : IDisposable
 	/// </summary>
 	public void ShowParameter(uint id, double value) => _controller?.SetParamNormalized(id, Math.Clamp(value, 0, 1));
 
+	private bool IsShowing => Volatile.Read(ref _showingOn) == Environment.CurrentManagedThreadId;
+
+	/// <summary>AHS: a hand or the app set it: that is newer than what the plug-in reported of it.</summary>
+	private void SetByHand(uint id)
+	{
+		if (_reported.TryGetValue(id, out Reported? of))
+		{
+			Volatile.Write(ref of.HoldsUntil, Environment.TickCount64 + HandHolds);
+			Volatile.Write(ref of.Curve, false);
+			Volatile.Write(ref of.New, 0);
+		}
+	}
+
+	/// <summary>AHS: a value goes into the processor now: what it reported before that is old. On the audio thread.</summary>
+	private void ForgetReported(uint id)
+	{
+		if (_reported.TryGetValue(id, out Reported? of))
+		{
+			Volatile.Write(ref of.New, 0);
+		}
+	}
+
+	/// <summary>AHS: the last value of each parameter the plug-in reported in the block that just ran. On the audio thread: it neither allocates nor waits.</summary>
+	private void TakeReported()
+	{
+		int count = _outputChanges?.GetParameterCount() ?? 0;
+		for (int i = 0; i < count; i++)
+		{
+			if (_outputChanges!.TryGetLast(i, out uint id, out double value) && double.IsFinite(value) && _reported.TryGetValue(id, out Reported? of))
+			{
+				Volatile.Write(ref of.Value, value);
+				Volatile.Write(ref of.New, 1);
+				Volatile.Write(ref _anyReported, 1);
+			}
+		}
+	}
+
+	/// <summary>
+	/// AHS: the window gets what the plug-in reported since the last time (IEditController::setParamNormalized, as VST 3 asks of the host).
+	/// Nobody turned those: the processor is not told, and whatever the plug-in says back is no edit. A knob that a curve plays is
+	/// left to it, and one just set stays for a moment. On the UI thread.
+	/// </summary>
+	public void ShowReported()
+	{
+		if (Volatile.Read(ref _anyReported) == 0 || _controller is not { } controller || _closed || _showingOn != 0 || HasQueuedValues)
+		{
+			return;
+		}
+		Volatile.Write(ref _anyReported, 0);
+		bool later = false;
+		Volatile.Write(ref _showingOn, Environment.CurrentManagedThreadId);
+		try
+		{
+			foreach (var (id, of) in _reported)
+			{
+				if (Volatile.Read(ref of.New) == 0)
+				{
+					continue;
+				}
+				if (Volatile.Read(ref of.Held) || Environment.TickCount64 < Volatile.Read(ref of.HoldsUntil))
+				{
+					later = true;
+					continue;
+				}
+				// The mark first: a value that comes from here on marks it again.
+				Interlocked.Exchange(ref of.New, 0);
+				double value = Math.Clamp(Volatile.Read(ref of.Value), 0, 1);
+				if (!Volatile.Read(ref of.Curve) && controller.GetParamNormalized(id) != value)
+				{
+					controller.SetParamNormalized(id, value);
+				}
+			}
+		}
+		finally
+		{
+			Volatile.Write(ref _showingOn, 0);
+			if (later)
+			{
+				Volatile.Write(ref _anyReported, 1);
+			}
+		}
+	}
+
 	private void OnRestartComponent(int flags)
 	{
+		if (IsShowing)
+		{
+			// Its values are others, it says: those it was just told.
+			flags &= ~4;
+			if (flags == 0)
+			{
+				return;
+			}
+		}
 		RestartRequested?.Invoke(this, flags);
 		if ((flags & 8) != 0 && _processor != null)
 		{
@@ -2403,6 +2594,7 @@ public sealed class Vst3Plugin : IDisposable
 			}
 			int sampleOffset = (int)Math.Clamp(tuple.Item1 - _samplePosition, 0L, numSamples - 1);
 			_inputChanges.AcquireQueue(tuple.Item2).Append(sampleOffset, tuple.Item3);
+			ForgetReported(tuple.Item2);
 			num++;
 		}
 		if (num > 0)
@@ -2679,18 +2871,37 @@ public sealed class Vst3Plugin : IDisposable
 		};
 	}
 
+	/// <summary>
+	/// AHS: it was disposed while it was in a block that did not end. Nothing of it was freed, and its file has to stay loaded.
+	/// </summary>
+	public bool StillRunning { get; private set; }
+
 	/// <inheritdoc />
 	public void Dispose()
 	{
+		if (_closed)
+		{
+			return;
+		}
+		Volatile.Write(ref _closed, true);
+		LatencyChanged = null;
+		RestartRequested = null;
+		ControlMoved = null;
+		ControlHeld = null;
 		// AHS: a block in flight ends first, and none starts while the plug-in is torn down.
-		bool held = false;
 		try
 		{
 			EnterHold();
-			held = true;
 		}
 		catch (TimeoutException)
 		{
+			// It is still in there, with this instance's memory in hand: nothing is taken from it.
+			lock (LeftRunning)
+			{
+				LeftRunning.Add(this);
+			}
+			StillRunning = true;
+			return;
 		}
 		try
 		{
@@ -2698,10 +2909,19 @@ public sealed class Vst3Plugin : IDisposable
 		}
 		finally
 		{
-			if (held)
-			{
-				ExitHold();
-			}
+			ExitHold();
+		}
+	}
+
+	/// <summary>AHS: IConnectionPoint::disconnect, with the half it was connected to.</summary>
+	private static unsafe void Disconnect(nint from, nint other)
+	{
+		try
+		{
+			((delegate* unmanaged[Stdcall]<nint, nint, int>)(*(nint**)from)[4])(from, other);
+		}
+		catch
+		{
 		}
 	}
 
@@ -2719,31 +2939,27 @@ public sealed class Vst3Plugin : IDisposable
 			_component.SetActive(0);
 			_active = false;
 		}
-		if (_connected)
+		// AHS: nobody listens to it any more, and its halves let go of each other, before either of them ends. 3.3.0 left the
+		// handler where it was and disconnected both from a null pointer, which a plug-in that compares it with its peer refuses.
+		if (_componentHandlerUnknown != IntPtr.Zero && _controller != null)
 		{
-			if (_componentCpPtr != IntPtr.Zero)
+			try
 			{
-				delegate* unmanaged[Stdcall]<nint, nint, int> obj = (delegate* unmanaged[Stdcall]<nint, nint, int>)(*(IntPtr*)((nint)(*(IntPtr*)_componentCpPtr) + (nint)4 * (nint)sizeof(nint)));
-				try
-				{
-					obj(_componentCpPtr, IntPtr.Zero);
-				}
-				catch
-				{
-				}
+				_controller.SetComponentHandler(IntPtr.Zero);
 			}
-			if (_controllerCpPtr != IntPtr.Zero)
+			catch
 			{
-				delegate* unmanaged[Stdcall]<nint, nint, int> obj3 = (delegate* unmanaged[Stdcall]<nint, nint, int>)(*(IntPtr*)((nint)(*(IntPtr*)_controllerCpPtr) + (nint)4 * (nint)sizeof(nint)));
-				try
-				{
-					obj3(_controllerCpPtr, IntPtr.Zero);
-				}
-				catch
-				{
-				}
 			}
-			_connected = false;
+		}
+		if (_componentConnected)
+		{
+			Disconnect(_componentCpPtr, _controllerCpPtr);
+			_componentConnected = false;
+		}
+		if (_controllerConnected)
+		{
+			Disconnect(_controllerCpPtr, _componentCpPtr);
+			_controllerConnected = false;
 		}
 		if (_componentCpPtr != IntPtr.Zero)
 		{

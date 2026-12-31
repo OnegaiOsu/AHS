@@ -231,16 +231,21 @@ internal sealed class EditorKnobs : WindowKnobs.IWindow, IDisposable
         Plugin.ControlMoved += _knobs.Moved;
         _timer.Tick += Tick;
         _timer.Start();
+        // What it reported while it had no window.
+        Tick(() => Plugin.ShowReported());
     }
 
-    private void Tick(object? sender, EventArgs e)
+    private void Tick(object? sender, EventArgs e) => Tick(() =>
+    {
+        _engine.Settle(Plugin);
+        _knobs.Tick();
+        Plugin.ShowReported();
+    });
+
+    private void Tick(Action follow)
     {
         using var following = Trail.Record.In(HostStep.Knobs, _loaded.Number);
-        try
-        {
-            _engine.Settle(Plugin);
-            _knobs.Tick();
-        }
+        try { follow(); }
         catch (Exception x) when (x is not OutOfMemoryException) { HostLog.Line($"following the knobs of {_lane}/{_device} failed: {x.Message}"); }
     }
 
