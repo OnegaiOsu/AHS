@@ -70,7 +70,7 @@ public static class SampleBouncer
         string key = string.Join('|', Version, ContentOf(source, cacheFolder),
             pan.ToString("R", CultureInfo.InvariantCulture), pitch.ToString("R", CultureInfo.InvariantCulture),
             trim.StartMs.ToString("R", CultureInfo.InvariantCulture), trim.EndMs.ToString("R", CultureInfo.InvariantCulture),
-            trim.GainDb.ToString("R", CultureInfo.InvariantCulture)) + (Math.Abs(pan) < 1e-9 ? "" : "|power") + (chainKey is null ? "" : "|" + chainKey);
+            trim.GainDb.ToString("R", CultureInfo.InvariantCulture)) + (trim.StartMs > 0 ? "|in" : "") + (Math.Abs(pan) < 1e-9 ? "" : "|power") + (chainKey is null ? "" : "|" + chainKey);
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         string label = string.Concat(Path.GetFileNameWithoutExtension(source).Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(24));
         return RenderCache.Ask(Path.Combine(cacheFolder, $"{label}-p{pan.ToString("0.##", CultureInfo.InvariantCulture)}-t{pitch.ToString("0.##", CultureInfo.InvariantCulture)}{(chainKey is null ? "" : "-fx")}-{hash}.wav"));
@@ -110,7 +110,7 @@ public static class SampleBouncer
         if (!PackedSound.Write(path, audio)) AtomicFile.Write(path, temp => AudioFile.WriteWav(temp, audio));
     }
 
-    /// <summary>The sample box: cut to start and end (a 2 ms fade where the end cuts the sound) and the gain applied.</summary>
+    /// <summary>The sample box: cut to start and end (a short fade where the start cuts the sound, <see cref="CutFade"/>, and one of 2 ms where the end does) and the gain applied.</summary>
     public static AudioBuffer Trim(AudioBuffer audio, SampleTrim trim)
     {
         if (trim.Neutral) return audio;
@@ -118,10 +118,12 @@ public static class SampleBouncer
         int to = trim.EndMs > 0 ? Math.Clamp((int)Math.Round(trim.EndMs / 1000 * audio.SampleRate), from + 1, audio.Length) : audio.Length;
         float gain = (float)Math.Pow(10, trim.GainDb / 20);
         int fade = trim.EndMs > 0 ? Math.Min(to - from, audio.SampleRate / 500) : 0;
+        int fadeIn = from > 0 ? CutFade.In([.. audio.Channels], from, to, audio.SampleRate) : 0;
         var channels = audio.Channels.Select(c =>
         {
             var part = new float[to - from];
             for (int i = 0; i < part.Length; i++) part[i] = c[from + i] * gain;
+            for (int i = 0; i < fadeIn; i++) part[i] *= (float)i / fadeIn;
             for (int i = 0; i < fade; i++) part[part.Length - 1 - i] *= (float)i / fade;
             return part;
         }).ToArray();

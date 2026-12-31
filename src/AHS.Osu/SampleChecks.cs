@@ -83,9 +83,12 @@ public static class SampleChecks
     }
 
     /// <summary>How many samples the export cuts from a sound's start: all but 1 ms before its first peak when that is later than <see cref="MaxPeakDelayMs"/>, else none.</summary>
-    public static int LateCut(AudioBuffer audio) => FirstPeakMs(audio) is { } ms && ms > MaxPeakDelayMs ? CutBefore(ms, audio.SampleRate) : 0;
+    public static int LateCut(AudioBuffer audio) => FirstPeakMs(audio) is { } ms ? LateCut(ms, audio.SampleRate) : 0;
 
-    private static int CutBefore(double peakMs, int rate) => Math.Max(0, (int)((peakMs - 1) / 1000 * rate));
+    /// <summary>The same for a sound whose first peak comes at <paramref name="firstPeakMs"/>.</summary>
+    public static int LateCut(double firstPeakMs, double rate) => firstPeakMs > MaxPeakDelayMs ? CutBefore(firstPeakMs, rate) : 0;
+
+    private static int CutBefore(double peakMs, double rate) => Math.Max(0, (int)((peakMs - 1) / 1000 * rate));
 
     /// <summary>The sound with what comes before its first peak cut to 1 ms (a 0.5 ms fade in, no click).</summary>
     public static AudioBuffer TrimToPeak(AudioBuffer audio)

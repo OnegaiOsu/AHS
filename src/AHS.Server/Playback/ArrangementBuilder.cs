@@ -9,7 +9,7 @@ namespace AHS.Server.Playback;
 
 /// <summary>
 /// Turns the project into the arrangement the plug-in host plays. What a hit sounds like follows the osu! export,
-/// which is the reference: its sample cut to its box (2 ms fade at a cut end), pitched, through the lane's devices,
+/// which is the reference: its sample cut to its box (short fades at a cut start and a cut end), pitched, through the lane's devices,
 /// then its pan and its volume (the automation in a straight line, as osu! plays its volume lines; a drum hit has no velocity). The
 /// lane's group and Main follow on the sum, as in a DAW (the export runs their devices on each sound by itself), and the level osu!
 /// plays the lane's slot at (<see cref="OsuVolume"/>). The devices' automated parameters go along as curves: they move all the
@@ -225,10 +225,10 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
                 if (!Exists(file)) continue;
                 try
                 {
-                    var (sample, start, end, step, fadeOut) = Sample(file, box, values.Pitch);
+                    var (sample, start, end, step, fadeIn, fadeOut) = Sample(file, box, values.Pitch);
                     // A sound that peaks late is cut to its peak by the export (its setting): here the hit starts there too.
-                    int cut = settings.TrimLatePeaks && step == 1 ? LiveAudioCache.LateCut(sample, start, end) : 0;
-                    Add(sample, start + cut, end, step, box is null ? 1 : (float)Math.Pow(10, box.GainDb / 20), cut > 0 ? Math.Max(1, rate / 2000) : 0, fadeOut);
+                    int cut = settings.TrimLatePeaks ? LiveAudioCache.LateCut(sample, start, end, step) : 0;
+                    Add(sample, start + cut, end, step, box is null ? 1 : (float)Math.Pow(10, box.GainDb / 20), cut > 0 ? Math.Max(1, (int)(rate / 2000 * step)) : fadeIn, fadeOut);
                 }
                 catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or FormatException
                                            or System.Runtime.InteropServices.COMException) { /* an unreadable sample: the others play */ }
@@ -236,16 +236,16 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         }
     }
 
-    /// <summary>A sample as it plays: its file, the part of it (frames), its speed, and the fade at a cut end.</summary>
-    private (string File, int Start, int End, double Step, int FadeOut) Sample(string file, SampleTrim? box, double pitch)
+    /// <summary>A sample as it plays: its file, the part of it (frames), its speed, and the fades at a cut start and a cut end.</summary>
+    private (string File, int Start, int End, double Step, int FadeIn, int FadeOut) Sample(string file, SampleTrim? box, double pitch)
     {
         bool cut = box is { EndMs: > 0 };
         if (Math.Abs(pitch) > 1e-9 && !Dragging && Worth(file, pitch))
-            return (Pitched(file, box, pitch), 0, 0, 1, 0);
+            return (Pitched(file, box, pitch), 0, 0, 1, 0, 0);
         string decoded = Decoded(file, 1);
         int start = box is null ? 0 : (int)Math.Round(Math.Max(0, box.StartMs) / 1000 * rate);
         int end = cut ? Math.Max(start + 1, (int)Math.Round(box!.EndMs / 1000 * rate)) : 0;
-        return (decoded, start, end, Math.Pow(2, pitch / 12), cut ? Math.Min(end - start, rate / 500) : 0);
+        return (decoded, start, end, Math.Pow(2, pitch / 12), LiveAudioCache.FadeIn(decoded, start, end), cut ? Math.Min(end - start, rate / 500) : 0);
     }
 
     private bool Worth(string file, double pitch)

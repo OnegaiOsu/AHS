@@ -324,6 +324,8 @@ internal sealed class LiveMixer : ISampleProvider
 {
     public const int Chunk = 256;
     private const int MaxVoices = 512;
+    /// <summary>As many more places in which voices that gave way fade out.</summary>
+    private const int Places = 2 * MaxVoices;
 
     private sealed class Voice
     {
@@ -341,6 +343,18 @@ internal sealed class LiveMixer : ISampleProvider
         }
 
         public void CopyFrom(Voice v) => Set(v.Data, v.Start, v.End, v.Left, v.Right, v.Step, v.Lane, v.Delay, v.Direct, v.FadeIn, v.FadeOut);
+
+        /// <summary>It ends <paramref name="after"/> frames from now, faded out over the last <paramref name="fade"/>.</summary>
+        public void FadeAway(int after, int fade)
+        {
+            // Not begun yet.
+            if (Delay > 0) { Active = false; return; }
+            int end = Math.Min(End, Data[0].Length), over = Math.Max(1, (int)(fade * Step));
+            double from = Start + Position + after * Step;
+            // It ends by itself as soon, or fades out already.
+            if (from + over + 1 >= end - FadeOut) return;
+            (End, FadeOut) = ((int)Math.Ceiling(from) + over + 1, over);
+        }
     }
 
     private sealed record Gains(float Master, float Song, float Pattern, float[] Stems, float[] Lanes, bool[] Muted, long[]? Loop, bool Metronome)
@@ -364,7 +378,7 @@ internal sealed class LiveMixer : ISampleProvider
     /// </summary>
     private sealed record Playing(LivePrepared? Prepared, Gains Gains);
 
-    private readonly Voice[] _voices = Enumerable.Range(0, MaxVoices).Select(_ => new Voice()).ToArray();
+    private readonly Voice[] _voices = Enumerable.Range(0, Places).Select(_ => new Voice()).ToArray();
     private readonly float[] _patL = new float[Chunk], _patR = new float[Chunk], _busL = new float[Chunk], _busR = new float[Chunk], _directL = new float[Chunk], _directR = new float[Chunk];
     private readonly float[][] _clickHigh, _clickLow;
     private volatile Playing _now;
@@ -671,7 +685,12 @@ internal sealed class LiveMixer : ISampleProvider
     public void Preview(float[][] data, int start, int end, float gain, bool over = false)
     {
         if (!over) Stop();
-        var voice = new Voice { Data = data, Start = start, End = end, Left = gain, Right = gain, Step = 1, Lane = over ? Tap : -2, Direct = true, Active = true };
+        int length = data[0].Length, stop = Math.Min(end, length);
+        var voice = new Voice
+        {
+            Data = data, Start = start, End = end, Left = gain, Right = gain, Step = 1, Lane = over ? Tap : -2, Direct = true, Active = true,
+            FadeIn = start > 0 && start < stop ? AHS.Core.Audio.CutFade.In(data, start, stop, Rate) : 0, FadeOut = stop < length ? Math.Clamp(stop - start, 0, Rate / 500) : 0,
+        };
         // A preview that stops playback replaces whatever was waiting; a tap over playback joins it.
         if (over) Append(ref _pendingPreview, voice);
         else Interlocked.Exchange(ref _pendingPreview, [voice]);
@@ -954,7 +973,7 @@ internal sealed class LiveMixer : ISampleProvider
                 {
                     var c = clicks[_clickCursor++];
                     if (g.Metronome && c.Frame >= heard - Rate / 20)
-                        Take().Set(c.Downbeat ? _clickHigh : _clickLow, 0, _clickHigh[0].Length, 0.35f, 0.35f, 1, -1, i, direct: true);
+                        Take(i).Set(c.Downbeat ? _clickHigh : _clickLow, 0, _clickHigh[0].Length, 0.35f, 0.35f, 1, -1, i, direct: true);
                 }
                 if (p.Fill is { } fill)
                     while (sounds && _fillCursor < fill.Frames.Length && fill.Frames[_fillCursor] <= heard)
@@ -962,7 +981,7 @@ internal sealed class LiveMixer : ISampleProvider
                         int at = _fillCursor++;
                         var sound = fill.Sounds[fill.Which[at]];
                         if (fill.Frames[at] >= heard - Rate / 20 && sound.Start < sound.Data[0].Length && FillLevel(p, g, fill, at) is > 0 and var level)
-                            Take().Set(sound.Data, sound.Start, sound.Data[0].Length, level, level, 1, Filled, i, direct: false, sound.FadeIn);
+                            Take(i).Set(sound.Data, sound.Start, sound.Data[0].Length, level, level, 1, Filled, i, direct: false, sound.FadeIn);
                     }
                 if (sounds)
                 {
@@ -1237,7 +1256,7 @@ internal sealed class LiveMixer : ISampleProvider
         if (h.Data is not null)
         {
             // On an instrument's lane as late as the instrument's own notes.
-            Take().Set(h.Data, h.Start, h.End, h.Left, h.Right, h.Step, h.Lane, offset + (lane.Instrument?.Latency ?? 0), direct: false, h.FadeIn, h.FadeOut);
+            Take(offset).Set(h.Data, h.Start, h.End, h.Left, h.Right, h.Step, h.Lane, offset + (lane.Instrument?.Latency ?? 0), direct: false, h.FadeIn, h.FadeOut);
             return;
         }
         if (lane.Instrument is { Bypass: false } instrument)
@@ -1335,21 +1354,28 @@ internal sealed class LiveMixer : ISampleProvider
             double at = v.Start + v.Position;
             int index = (int)at;
             if (index >= end) { v.Active = false; break; }
-            float frac = (float)(at - index), fade = Fade(v, index, end);
-            float nextL = index + 1 < end ? l[index + 1] : 0, nextR = index + 1 < end ? r[index + 1] : 0;
-            targetL[i] += (l[index] + (nextL - l[index]) * frac) * v.Left * fade;
-            targetR[i] += (r[index] + (nextR - r[index]) * frac) * v.Right * fade;
+            float frac = (float)(at - index), fade = Fade(v, at, end);
+            targetL[i] += Between(l, index, frac, v.Start, end) * v.Left * fade;
+            targetR[i] += Between(r, index, frac, v.Start, end) * v.Right * fade;
             v.Position += v.Step;
         }
     }
 
     /// <summary>The short fades at a cut start and a cut end, as the export makes them.</summary>
-    private static float Fade(Voice v, int index, int end)
+    private static float Fade(Voice v, double at, int end)
     {
         float fade = 1;
-        if (index - v.Start < v.FadeIn) fade = (float)(index - v.Start) / v.FadeIn;
-        if (end - 1 - index < v.FadeOut) fade *= (float)(end - 1 - index) / v.FadeOut;
+        if (at - v.Start < v.FadeIn) fade = (float)(at - v.Start) / v.FadeIn;
+        if (end - 1 - at < v.FadeOut) fade *= Math.Max(0, (float)(end - 1 - at) / v.FadeOut);
         return fade;
+    }
+
+    /// <summary>A sample's value between two of its frames, on a smooth curve through the four around it (nothing before its start and after its end).</summary>
+    private static float Between(float[] data, int index, float frac, int start, int end)
+    {
+        float before = index > start ? data[index - 1] : 0, from = data[index], to = index + 1 < end ? data[index + 1] : 0, after = index + 2 < end ? data[index + 2] : 0;
+        float a = 1.5f * (from - to) + 0.5f * (after - before), b = before - 2.5f * from + 2 * to - 0.5f * after, c = 0.5f * (to - before);
+        return ((a * frac + b) * frac + c) * frac + from;
     }
 
     /// <summary>An offline engine's: it is run on the UI thread, while playback may go on.</summary>
@@ -1397,19 +1423,35 @@ internal sealed class LiveMixer : ISampleProvider
         Interlocked.Add(ref d.Ticks, Stopwatch.GetTimestamp() - started);
     }
 
-    /// <summary>A free voice; with all in use, the one that has played longest gives way (its tail is the least missed).</summary>
-    private Voice Take()
+    /// <summary>
+    /// A free voice; with all in use, the hit that has played longest gives way (its tail is the least missed) and fades out over 2 ms.
+    /// Clicks, previews, taps and added hitnormals stay.
+    /// </summary>
+    /// <param name="offset">Where in the chunk the new sound starts.</param>
+    private Voice Take(int offset = 0)
     {
-        for (int i = 0; i < _voices.Length; i++)
+        for (int i = 0; i < MaxVoices; i++)
             if (!_voices[i].Active)
             {
                 if (i >= _voiceTop) _voiceTop = i + 1;
                 return _voices[i];
             }
-        var oldest = _voices[0];
-        foreach (var v in _voices) if (v.Position > oldest.Position) oldest = v;
+        int oldest = -1;
+        double longest = -1;
+        for (int i = 0; i < MaxVoices; i++)
+            if (_voices[i] is { Lane: >= 0 } v && v.Position / v.Step is var played && played > longest) (oldest, longest) = (i, played);
+        // No hit among them.
+        if (oldest < 0) oldest = 0;
         Stolen++;
-        return oldest;
+        for (int i = MaxVoices; i < Places; i++)
+            if (!_voices[i].Active)
+            {
+                (_voices[oldest], _voices[i]) = (_voices[i], _voices[oldest]);
+                _voices[i].FadeAway(offset, _glide);
+                if (i >= _voiceTop) _voiceTop = i + 1;
+                break;
+            }
+        return _voices[oldest];
     }
 
     /// <summary>A lane's place in an arrangement by its id (usually where it was), or -1.</summary>
