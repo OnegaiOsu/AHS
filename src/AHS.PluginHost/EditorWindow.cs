@@ -269,6 +269,14 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     private (Size Size, int Times) _tooBig;
     /// <summary>A plug-in that wants a size so often, although it was given one that fits, gets it, with scroll bars.</summary>
     private const int Insists = 3;
+    /// <summary>How often it was made smaller within <see cref="Soon"/>, since when, and how often in a row it was too big again afterwards.</summary>
+    private int _cuts, _again;
+    private long _cutsFrom;
+    /// <summary>One that is made smaller so often in so short a time (ms) keeps its size from then on, whatever that is.</summary>
+    private const int MostCuts = 10, Soon = 1000;
+
+    /// <summary>A hand or another screen gave it a size: what it wanted before no longer counts.</summary>
+    private void Afresh() => (_tooBig, _cuts, _again) = (default, 0, 0);
 
     /// <summary>The part of the screen it is on that is free for windows.</summary>
     internal static Func<EditorWindow, Rectangle> WorkAreaOf = window => Screen.FromControl(window).WorkingArea;
@@ -324,13 +332,14 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
             if (_view!.CanResize())
             {
                 _tooBig = (wanted, _tooBig.Size == wanted ? _tooBig.Times + 1 : 1);
-                if (_tooBig.Times < Insists && Allowed(Least(most, wanted)) is { } smaller && smaller != wanted && Within(smaller, wanted))
+                if (_cuts < MostCuts && Now - _cutsFrom > Soon) (_cuts, _cutsFrom) = (0, Now);
+                if (_tooBig.Times < Insists && _cuts < MostCuts && Allowed(Least(most, wanted)) is { } smaller && smaller != wanted && Within(smaller, wanted))
                 {
                     // Too big one way only: the scroll bar for that takes some of the other.
                     if (!Within(smaller, most) && Allowed(Least(most - Bars(smaller.Width > most.Width, smaller.Height > most.Height), wanted)) is { } less && Within(less, smaller)) smaller = less;
                     wanted = smaller;
-                    // Some say they can, and stay as they are.
-                    BeginInvoke(() => { if (!IsDisposed && _view?.GetSize() is { } now && !Within(new(now.Width, now.Height), _has)) FitToView(); });
+                    _cuts++;
+                    BeginInvoke(Content);
                 }
             }
         }
@@ -338,6 +347,16 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         Show(wanted, most);
         KeepOnScreen(area);
         return wanted;
+    }
+
+    /// <summary>A moment after it was made smaller: some say they can be, and stay as they are or take yet another size.</summary>
+    private void Content()
+    {
+        if (IsDisposed || _view is null) return;
+        var now = _view.GetSize();
+        if (Within(new(now.Width, now.Height), _has)) { _again = 0; return; }
+        if (++_again >= Insists) _cuts = MostCuts;
+        FitToView();
     }
 
     private static Size Least(Size a, Size b) => new(Math.Min(a.Width, b.Width), Math.Min(a.Height, b.Height));
@@ -364,7 +383,9 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
             }
             var bars = Bars(across, down);
             var room = new Size(Math.Clamp(plugin.Width, Math.Min(120, most.Width - bars.Width), most.Width - bars.Width), Math.Clamp(plugin.Height, Math.Min(60, most.Height - bars.Height), most.Height - bars.Height));
-            if (_whole.IsEmpty) { if (ClientSize != room) ClientSize = room; }
+            // Maximised it is as big as it gets. WinForms would keep a size set now for when it no longer is.
+            if (WindowState == FormWindowState.Maximized) { }
+            else if (_whole.IsEmpty) { if (ClientSize != room) ClientSize = room; }
             else if (WindowState == FormWindowState.Normal) Size = SizeFromClientSize(room + bars);
             Arrange();
         }
@@ -455,7 +476,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         // The user resized the window: the plug-in may round it to a size it can show.
         var room = Room;
         var size = Allowed(room) ?? room;
-        _tooBig = default;
+        Afresh();
         if (size != room || !_whole.IsEmpty) size = Fit(size);
         _has = size;
         _view.SetSize(size.Width, size.Height);
@@ -474,7 +495,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     {
         if (IsDisposed || _view is null || WindowState != FormWindowState.Normal) return;
         if (_whole.IsEmpty && Within(Size, WorkAreaOf(this).Size)) return;
-        _tooBig = default;
+        Afresh();
         FitToView();
     }
 
@@ -493,7 +514,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     public void ApplyDpi(int dpi)
     {
         if (_view is null) return;
-        _tooBig = default;
+        Afresh();
         _view.SetContentScaleFactor(dpi / 96f);
         // WinForms has scaled the window; the plug-in's own size at the new scale decides.
         FitToView();

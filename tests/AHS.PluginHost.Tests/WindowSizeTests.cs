@@ -232,6 +232,36 @@ public sealed class WindowSizeTests : IDisposable
         Assert.Equal(new Size(320, 200), Now().Room);
     }
 
+    /// <summary>One that takes another size, too big each time, whenever it is told one, or asks for another a moment later.</summary>
+    [Theory]
+    [InlineData("alternates")]
+    [InlineData("grows")]
+    [InlineData("asks")]
+    public void One_that_is_never_content_is_left_with_its_size_after_a_few_tries(string how)
+    {
+        var view = Window(new(300, 200), resizes: true);
+        int told = 0;
+        StandIn.OnSized = (v, _) =>
+        {
+            int n = Interlocked.Increment(ref told);
+            if (how == "alternates") v.Size = new(n % 2 == 0 ? 1500 : 1600, 1100);
+            else if (how == "grows") v.Size = new(1500 + n, 1100);
+            else if (n < 200) _rig.Thread.Post(() => v.Ask(1500 + n % 7, 1100));
+        };
+        On(() => view.Ask(1500, 1100));
+        if (how == "asks") Rig.Until(() => Volatile.Read(ref told) >= 200, "all it asks for");
+        else Thread.Sleep(300);
+        Settle();
+        if (how != "asks") Assert.InRange(Volatile.Read(ref told), 1, 10);
+        else Assert.InRange(view.Sized.Count(s => s.Told.Width < 1500), 1, 20);
+        Assert.True(Now() is { Bars: true } look && Small.Contains(look.Window), $"{Now()}");
+        StandIn.OnSized = null;
+        // It is not held against it: made smaller by hand, it is as big as that again.
+        On(() => { Form.Size = new(400, 300); return 0; });
+        Settle();
+        Assert.True(Now() is { Bars: false, Whole: true }, $"{Now()}");
+    }
+
     // ---- From another thread -----------------------------------------------------------------------
 
     [Fact]
@@ -299,6 +329,31 @@ public sealed class WindowSizeTests : IDisposable
         Assert.All(view.Sized, s => Assert.Equal(s.Room, s.Told));
         Assert.True(look.Whole || look.Bars, $"{look}");
         Reaches(view.Size, Small);
+    }
+
+    /// <summary>On the screen there is. One of a fixed ratio does not fill it.</summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Maximised_and_back_it_is_as_it_was(bool ratio, bool asks)
+    {
+        var view = Window(new(300, 200), resizes: true, allows: ratio ? s => { int unit = Math.Max(1, Math.Min(s.Width / 3, s.Height / 2)); return new(unit * 3, unit * 2); } : null);
+        EditorWindow.WorkAreaOf = _screens;
+        On(() => { Form.Location = new(40, 30); return 0; });
+        Settle();
+        var before = Now();
+        for (int round = 0; round < 2; round++)
+        {
+            On(() => { Form.WindowState = FormWindowState.Maximized; return 0; });
+            Settle();
+            Assert.True(view.Size.Width > 300 && Now().Plugin.Size == view.Size && Now() is { Whole: true, Bars: false }, $"{Now()}");
+            if (asks) { On(() => view.Ask(4000, 3000)); Settle(); }
+            On(() => { Form.WindowState = FormWindowState.Normal; return 0; });
+            Settle();
+            Assert.Equal((before, new Size(300, 200)), (Now(), view.Size));
+        }
     }
 
     [Fact]
