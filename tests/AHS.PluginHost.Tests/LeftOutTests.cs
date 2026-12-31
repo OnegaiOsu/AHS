@@ -66,6 +66,54 @@ public sealed class LeftOutTests : IDisposable
         Assert.False(File.Exists(file));
     }
 
+    /// <summary>What ends a load in the middle.</summary>
+    public enum End { Stopped, ABrokenPlugIn, RefusedSettings, ABrokenSound }
+
+    [Theory]
+    [InlineData(End.Stopped)]
+    [InlineData(End.ABrokenPlugIn)]
+    [InlineData(End.RefusedSettings)]
+    [InlineData(End.ABrokenSound)]
+    public void A_load_that_fails_or_is_stopped_changes_nothing(End by)
+    {
+        const string gain = "{\"gainDb\":0}";
+        LiveDevice Other(string id) => _rig.Device(id) with { Path = _rig.File("other") };
+        LiveDevice Utility(string state) => new("u", "native:utility", "", state, false);
+        LiveArrangement With(LiveDevice[] one, LiveDevice[] two, params LiveHit[] hits) => new(null, [], [new LiveLane("one", [.. one]), new LiveLane("two", [.. two])], [.. hits], [], 4, 1);
+        var plays = With([_rig.Device("a", StandIn.Settings(0.1)), Utility(gain)], [_rig.Device("b", StandIn.Settings(0.2)), _rig.Device("c")]);
+        Assert.Empty(Of(_rig.Get(Ops.LiveLoad, plays)));
+        var live = _rig.Plugins.Live;
+        LoadedPlugin?[] Now() => [live.InstanceOf("one", "a"), live.InstanceOf("two", "b"), live.InstanceOf("two", "c"), live.InstanceOf("two", "d")];
+        var (before, arranged) = (Now(), live.MixerForProbe.Prepared);
+
+        // Another plug-in in c's place, a new one, and other settings for those that go on.
+        string sound = _rig.File("sound");
+        var next = With([_rig.Device("a", StandIn.Settings(0.5)), Utility("{\"gainDb\":-6}"), Other("new")],
+            [_rig.Device("b", by == End.RefusedSettings ? NoSettings : StandIn.Settings(0.6)), Other("c"), by == End.ABrokenPlugIn ? _rig.Device("broken") : Other("d")],
+            by == End.ABrokenSound ? [new LiveHit(0, 0, sound, 0, 0, 1, 1, 1, 1)] : []);
+        string file = Path.Combine(Path.GetTempPath(), "failed-load.wav");
+        if (by == End.Stopped) live.Stopped = () => Loaded == 4;
+        // A render on playback's own plug-ins ends at the first that fails; playback itself goes without it.
+        bool render = by is End.ABrokenPlugIn or End.RefusedSettings;
+        Assert.ThrowsAny<Exception>(() => _rig.Get(render ? Ops.LiveRender : Ops.LiveLoad, render ? new LiveRenderArgs(next, new LiveMix(1, 1, 1, [], [], [], null, false), 0, 1, file, OnLive: true) : next));
+        live.Stopped = null;
+
+        Assert.Equal(before, Now());
+        Assert.Same(arranged, live.MixerForProbe.Prepared);
+        Assert.Equal([0.1, 0.2], [StandIn.All[1].Value, StandIn.All[2].Value]);
+        Rig.Until(() => Enumerable.Range(4, Loaded - 3).All(n => StandIn.Log.Contains($"{n} gone")), "what was made for it goes");
+        Assert.DoesNotContain(StandIn.Log, l => l is "1 gone" or "2 gone" or "3 gone");
+        // The same arrangement again: there is nothing to make or to give.
+        int made = Loaded, given = StandIn.Log.Count(l => l.Contains(" has "));
+        Assert.Empty(Of(_rig.Get(Ops.LiveLoad, plays)));
+        Assert.Equal((made, given), (Loaded, StandIn.Log.Count(l => l.Contains(" has "))));
+        Assert.Equal(before, Now());
+        // And one that comes through has all of it.
+        Assert.Empty(Of(_rig.Get(Ops.LiveLoad, With([_rig.Device("a", StandIn.Settings(0.5))], [_rig.Device("b", StandIn.Settings(0.6)), Other("c")]))));
+        Assert.Equal([0.5, 0.6], [StandIn.All[1].Value, StandIn.All[2].Value]);
+        Rig.Until(() => StandIn.Log.Contains("3 gone"), "the one in whose place another came");
+    }
+
     [Fact]
     public void One_that_does_not_take_other_settings_goes_and_comes_back_with_ones_it_takes()
     {
