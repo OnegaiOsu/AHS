@@ -196,6 +196,58 @@ public sealed class PluginWindowTests : IDisposable
         Assert.Equal(1, StandIn.Log.Count(l => l.Contains("asked for a window")));
     }
 
+    /// <summary>A plug-in that asks something as it is made, in the middle of an arrangement. It is answered as this is disposed.</summary>
+    private ManualResetEventSlim Asks(int number)
+    {
+        var answered = new ManualResetEventSlim();
+        StandIn.OnCreate = plugin => { if (plugin.Number == number) { StandIn.Loop(() => answered.IsSet); plugin.Say("answered"); } };
+        return answered;
+    }
+
+    [Fact]
+    public void A_dialog_while_an_arrangement_loads_lets_no_other_one_begin()
+    {
+        Live(_rig.Device("a"));
+        Window("a");
+        using var answered = Asks(2);
+        var first = _rig.Load(_rig.Device("a"), _rig.Device("b"));
+        Rig.Until(() => Said("2 created"), "the dialog");
+        var second = _rig.Load(_rig.Device("c"));
+        var window = _rig.Open("c");
+        // What does not touch playback's plug-ins does not wait for the answer: its settings are kept, a window closes, the state is there.
+        _rig.Get(Ops.KeepSettings, new KeepSettingsArgs());
+        _rig.Get(Ops.CloseEditor, new EditorKey("key/a"));
+        _rig.Get(Ops.Hello);
+        Thread.Sleep(1500);
+        Assert.False(first.IsCompleted || second.IsCompleted || window.IsCompleted);
+        Assert.False(Said("3 created"));
+        answered.Set();
+        Rig.Done(first, "the first");
+        Rig.Done(second, "the second");
+        Rig.Done(window, "the window");
+        Assert.Equal((null, null), (_rig.Plugins.Live.InstanceOf("lane", "a"), _rig.Plugins.Live.InstanceOf("lane", "b")));
+        Assert.NotNull(_rig.Plugins.Live.InstanceOf("lane", "c"));
+        Assert.True(Said("3 window opened"));
+        Rig.Until(() => Said("1 gone") && Said("2 gone"), "the others go");
+        Assert.DoesNotContain("BEFORE", Log);
+    }
+
+    [Fact]
+    public void The_app_can_end_with_a_dialog_open_while_an_arrangement_loads()
+    {
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        using var answered = Asks(1);
+        var load = _rig.Load(_rig.Device("a"));
+        Rig.Until(() => Said("1 created"), "the dialog");
+        _rig.Get(Ops.LiveClose);
+        Assert.False(load.IsCompleted);
+        Assert.True(_rig.Plugins.Live.State().Open);             // it closes after the load, not under it
+        answered.Set();
+        Rig.Done(load, "the arrangement");
+        Rig.Until(() => Said("1 gone"), "it closes");
+        Assert.False(_rig.Plugins.Live.State().Open);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -294,6 +346,110 @@ public sealed class PluginWindowTests : IDisposable
         Rig.Until(() => _rig.Told(Ops.EditorClosed) == 1 && Said("1 gone"), "it closes");
         Thread.Sleep(200);
         Assert.False(Said("2 asked for a window"));
+    }
+
+    /// <summary>What is done to an automated knob before its curve is deleted.</summary>
+    public enum Before { Nothing, AHand, TheApp, AFailedLoad }
+
+    [Theory]
+    [InlineData(Before.Nothing, 0.3)]
+    [InlineData(Before.AHand, 0.25)]
+    [InlineData(Before.TheApp, 0.6)]
+    [InlineData(Before.AFailedLoad, 0.3)]
+    public void Deleting_a_curve_puts_the_knob_back_with_its_window_open(Before what, double value)
+    {
+        var device = _rig.Device("a", StandIn.Settings(0.3));
+        void Load(params LiveCurve[] curves) => _rig.Get(Ops.LiveLoad, new LiveArrangement(null, [], [new LiveLane("lane", [device], Curves: [.. curves])], [], [], 4, 10));
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        var curve = new LiveCurve("a", 1, [0], [0.8], [], 0);
+        Load(curve);
+        Window("a");
+        Rig.Until(() => One(1).Value == 0.8, "the window follows the curve");
+        if (what == Before.AHand)
+        {
+            One(1).View!.Clicked = () => One(1).Turn(0.25);
+            Rig.Message(One(1).View!.Handle, StandInView.Click, 1);
+            Rig.Until(() => _rig.Told(Ops.KnobMoved) > 0, "the hand");
+        }
+        else if (what == Before.TheApp)
+            _rig.Get(Ops.SetDeviceParameters, new DeviceParametersArgs(device.Path, device.ClassId, device.State, "key/a", new() { [1] = 0.6 }, "lane", "a"));
+        else if (what == Before.AFailedLoad)
+        {
+            int asked = 0;
+            _rig.Plugins.Live.Stopped = () => ++asked == 2;         // once its plug-ins are there
+            Assert.ThrowsAny<Exception>(() => Load());
+            _rig.Plugins.Live.Stopped = null;
+            Assert.Equal(0.8, One(1).Value);
+        }
+        int given = StandIn.Log.Count(l => l.Contains(" has "));
+        Load();
+        Assert.Equal(value, One(1).Value);
+        Thread.Sleep(150);                                          // its window looks at the curves a few times
+        Assert.Equal(value, One(1).Value);
+        // Only that knob: its settings as a whole would take back what else was turned in the window.
+        Assert.Equal(given, StandIn.Log.Count(l => l.Contains(" has ")));
+        if (what == Before.AHand) return;                           // told to the app any moment now, with whatever the knob has then
+        // Drawn again and deleted again.
+        Load(curve);
+        Rig.Until(() => One(1).Value == 0.8, "the window follows the curve");
+        Load();
+        Assert.Equal(value, One(1).Value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_curve_deleted_together_with_other_settings_says_nothing_after_them(bool window)
+    {
+        LiveArrangement With(string a, string b, params LiveCurve[] curves) =>
+            new(null, [], [new LiveLane("lane", [_rig.Device("a", a), _rig.Device("b", b)], Curves: [.. curves])], [], [], 4, 1000);
+        var curve = new LiveCurve("a", 1, [0, 1000], [0, 1], [], 0);        // another value in every block
+        var live = _rig.Plugins.Live;
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        _rig.Get(Ops.LiveLoad, With(StandIn.Settings(0.3), StandIn.Settings(0.1), curve));
+        if (window) Window("a");
+        _rig.Get(Ops.LivePlay, new LivePlayArgs(1));
+        bool over = false;
+        var audio = new Thread(() =>
+        {
+            var block = new float[512];
+            while (!Volatile.Read(ref over)) { live.MixerForProbe.Read(block); Thread.Sleep(1); }
+        }) { IsBackground = true };
+        audio.Start();
+        try
+        {
+            // The second takes its time, while the arrangement that has the curve goes on playing.
+            StandIn.OnSettings = p => { if (p.Number == 2) Thread.Sleep(20); };
+            bool Follows() => Volatile.Read(ref One(1).Sound) is > 0 and < 0.1;
+            for (int round = 1; round <= 10; round++)
+            {
+                Rig.Until(Follows, "the sound follows the curve");
+                if (round % 2 == 0)
+                {
+                    // One that fails at the second has the first back at its old settings, and its curve goes on.
+                    Exception? failed = null;
+                    using var tried = new ManualResetEventSlim();
+                    _rig.Thread.Post(() =>
+                    {
+                        try { live.Load(With(StandIn.Settings(0.6), LeftOutTests.NoSettings), strict: true); }
+                        catch (Exception e) { failed = e; }
+                        tried.Set();
+                    }, Touches.Changes);
+                    Assert.True(tried.Wait(10_000));
+                    Assert.NotNull(failed);
+                    Rig.Until(Follows, "the curve goes on after a load that failed");
+                    double then = Volatile.Read(ref One(1).Sound);
+                    Rig.Until(() => Volatile.Read(ref One(1).Sound) > then, "the curve moves on");
+                }
+                _rig.Get(Ops.LiveLoad, With(StandIn.Settings(0.6), StandIn.Settings(0.1 + round * 0.01)));
+                int blocks = One(1).Blocks;
+                Rig.Until(() => One(1).Blocks > blocks + 3, "some more blocks");
+                if (window) Thread.Sleep(80);                               // it looks at the curves a few times
+                Assert.Equal((0.6, 0.6), (Volatile.Read(ref One(1).Sound), One(1).Value));
+                _rig.Get(Ops.LiveLoad, With(StandIn.Settings(0.3), StandIn.Settings(0.1), curve));
+            }
+        }
+        finally { Volatile.Write(ref over, true); audio.Join(); }
     }
 
     [Fact]

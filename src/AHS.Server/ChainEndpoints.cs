@@ -519,16 +519,15 @@ public static class Chains
             Change(p, lane, list => { list.Insert(Math.Clamp(index ?? list.Count, 0, list.Count), native); return list; });
             return;
         }
-        var host = plugins.Host;
-        var loaded = await host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(path, classId, 44100, 512), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
-        try
+        var there = await plugins.Host.LoadAsync(new LoadArgs(path, classId, 44100, 512), TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        await using (there.ConfigureAwait(false))
         {
+            var loaded = there.Plugin;
             if (loaded.IsInstrument) throw new InvalidOperationException($"{loaded.Name} is an instrument. Put it on a MIDI track.");
-            var state = await host.CallAsync<StateBlob>(Ops.GetState, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            var device = new ChainDevice(Guid.NewGuid().ToString("N")[..8], path, classId, loaded.Name, loaded.Vendor, state.State);
+            string state = await there.StateAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            var device = new ChainDevice(Guid.NewGuid().ToString("N")[..8], path, classId, loaded.Name, loaded.Vendor, state);
             Change(p, lane, list => { list.Insert(Math.Clamp(index ?? list.Count, 0, list.Count), device); return list; });
         }
-        finally { await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
     }
 
     /// <summary>Bypass, position, or (a built-in device's) settings JSON.</summary>
@@ -568,13 +567,13 @@ public static class Chains
     /// <summary>The lane's instrument: a plug-in instrument plays the lane's note instead of its sample.</summary>
     public static async Task SetInstrument(ProjectSession p, PluginService plugins, string lane, string path, string classId)
     {
-        var host = plugins.Host;
-        var loaded = await host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(path, classId, 44100, 512), TimeSpan.FromSeconds(60)).ConfigureAwait(false);
-        try
+        var there = await plugins.Host.LoadAsync(new LoadArgs(path, classId, 44100, 512), TimeSpan.FromSeconds(60)).ConfigureAwait(false);
+        await using (there.ConfigureAwait(false))
         {
+            var loaded = there.Plugin;
             if (!loaded.IsInstrument) throw new InvalidOperationException($"{loaded.Name} is an effect, not an instrument.");
-            var state = await host.CallAsync<StateBlob>(Ops.GetState, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-            var device = new ChainDevice("instrument", path, classId, loaded.Name, loaded.Vendor, state.State);
+            string state = await there.StateAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false);
+            var device = new ChainDevice("instrument", path, classId, loaded.Name, loaded.Vendor, state);
             lock (Gate)
             {
                 var chains = Load(p);
@@ -583,7 +582,6 @@ public static class Chains
                 ChainEndpoints.Save(p, chains);
             }
         }
-        finally { await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
     }
 
     public static void InstrumentSettings(ProjectSession p, string lane, ChainEndpoints.InstrumentSettings request)

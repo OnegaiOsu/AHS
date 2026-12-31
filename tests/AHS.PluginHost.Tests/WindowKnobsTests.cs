@@ -98,6 +98,31 @@ public sealed class WindowKnobsTests
     }
 
     [Fact]
+    public void A_knob_whose_curve_is_deleted_goes_back_unless_a_hand_turned_it_last()
+    {
+        var curve = Curve(7);
+        curve.Now = 0.2;
+        _window.Playing = [curve];
+        Tick();
+        Assert.True(_knobs.Returns(7, 0.5));
+        _knobs.Held(7, true);
+        Assert.False(_knobs.Returns(7, 0.5));       // in the hand
+        _knobs.Moved(7, 0.3);
+        curve.Now = double.NaN;                     // the song stands still: the curve says nothing
+        _knobs.Held(7, false);
+        Tick(); Tick(WindowKnobs.Grace);
+        Assert.False(_knobs.Returns(7, 0.5));       // where the hand left it
+        curve.Now = 0.2;
+        Tick();
+        Assert.True(_knobs.Returns(7, 0.5));        // the curve has it again
+        // A move that does not say where it began began there.
+        _window.Playing = [];
+        _knobs.Moved(7, 0.9);
+        Tick();
+        Assert.Equal(0.5, _window.Sent[^1].From);
+    }
+
+    [Fact]
     public void A_curve_nobody_answers_for_goes_on_after_a_moment()
     {
         var curve = Curve(7);

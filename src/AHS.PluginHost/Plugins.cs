@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using AHS.Plugins;
 using NAudio.Vst3;
 
@@ -19,6 +17,7 @@ internal sealed class Plugins : IDisposable
         _thread = thread;
         Live = new(thread) { Releasing = CloseWindowsOf };
         Live.Given = (plugin, state) => { foreach (var editor in _editors.Values) if (ReferenceEquals(editor.Plugin, plugin)) editor.Settings?.Loaded(state); };
+        Live.Returns = (plugin, id, value) => _editors.Values.FirstOrDefault(e => ReferenceEquals(e.Plugin, plugin))?.Knobs is not Live.EditorKnobs knobs || knobs.Returns(id, value);
     }
 
     /// <summary>The plug-in shown in a window of ours (its number in the record), or null: it is no plug-in's.</summary>
@@ -93,6 +92,7 @@ internal sealed class Plugins : IDisposable
     }
     private Action<string> _send = _ => { };
 
+    private sealed record BusyArgs(int? Ms);
     private static object? Busy(int ms) { Thread.Sleep(Math.Clamp(ms, 0, 60_000)); return null; }
     private static object? Crash() { FillMemory(unchecked((nint)0x7777_0000_0000), 16, 1); return null; }
 
@@ -100,7 +100,7 @@ internal sealed class Plugins : IDisposable
     private static extern void FillMemory(nint to, nint length, byte with);
 
     /// <summary>The live engine's state, or Stop, from the pipe thread (<see cref="Ops.AtOnce"/>): both only read or set flags.</summary>
-    public object? HandleFast(string op, JsonNode? args = null)
+    public object? HandleFast(string op, JsonText args = default)
     {
         if (op == Ops.LiveState) return Live.State();
         // Transport and audition only hand the audio thread a command (a flag, a gain set, a voice or note to start), never call a
@@ -115,8 +115,18 @@ internal sealed class Plugins : IDisposable
     }
 
 
+    /// <summary>
+    /// What a request has to do with playback's plug-ins. A window closes, and hands over its settings, whatever goes on: the app waits for
+    /// that as it ends.
+    /// </summary>
+    internal static Touches With(string op) => op switch
+    {
+        Ops.LiveOpen or Ops.LiveRelease or Ops.LiveLoad or Ops.LiveBounce or Ops.LiveRender or Ops.AsioInfo => Touches.Changes,
+        Ops.OpenEditor or Ops.DeviceParameters or Ops.SetDeviceParameters or Ops.AsioPanel => Touches.Needs,
+        _ => Touches.Nothing,
+    };
 
-    public object? Handle(string op, JsonNode? args) => op switch
+    public object? Handle(string op, JsonText args) => op switch
     {
         Ops.Hello => new HelloResult(Protocol.Version, Environment.ProcessId, "NAudio.Vst3 3.3.0"),
         Ops.Scan => Scan(Parse<ScanArgs>(args).Path),
@@ -131,7 +141,7 @@ internal sealed class Plugins : IDisposable
         Ops.Benchmark => ChainRenderer.Benchmark(Parse<BenchmarkArgs>(args)),
         Ops.LiveOpen => Live.Open(Parse<LiveOutput>(args)),
         Ops.AsioInfo => Live.AsioInfo(Parse<AsioArgs>(args).Driver),
-        Ops.DebugBusy => Busy((int?)args?["ms"] ?? 1000),
+        Ops.DebugBusy => Busy(args.As<BusyArgs>()?.Ms ?? 1000),
         Ops.DebugCrash => Crash(),
         Ops.AsioPanel => Live.AsioPanel(Parse<AsioArgs>(args).Driver),
         Ops.LiveClose => CloseLive(),
@@ -156,8 +166,8 @@ internal sealed class Plugins : IDisposable
         _ => throw new InvalidOperationException($"Unknown operation \"{op}\"."),
     };
 
-    private static T Parse<T>(JsonNode? args) =>
-        args.Deserialize<T>(Protocol.Json) ?? throw new InvalidOperationException($"Missing arguments ({typeof(T).Name}).");
+    private static T Parse<T>(JsonText args) =>
+        args.As<T>() ?? throw new InvalidOperationException($"Missing arguments ({typeof(T).Name}).");
 
     private LoadedPlugin Get(int instance) =>
         _loaded.TryGetValue(instance, out var loaded) ? loaded : throw new InvalidOperationException($"No plug-in instance {instance} (the host may have restarted).");
@@ -427,12 +437,13 @@ internal sealed class Plugins : IDisposable
         finally { _stopped.TryRemove(name, out _); }
     }
 
-    private object? CloseLive() { Live.Close(); return null; }
+    /// <summary>Answered at once: a load may stand still at a plug-in's dialog, and the app ends without waiting for that. It closes after the load then.</summary>
+    private object? CloseLive() { _thread.Post(Live.Close, Touches.Changes); return null; }
 
     /// <summary>An arrangement through a throwaway offline engine, so playback on the real output carries on.</summary>
     private object? LiveRender(LiveRenderArgs args, Func<bool>? stopped)
     {
-        global::AHS.PluginHost.Live.LiveEngine.Progress = f => Send(Protocol.Event(Ops.Progress, new { op = Ops.LiveRender, fraction = Math.Round(f, 3) }));
+        global::AHS.PluginHost.Live.LiveEngine.Progress = f => Send(Protocol.Event(Ops.Progress, new RenderedSoFar(Ops.LiveRender, Math.Round(f, 3))));
         try { return Render(args, stopped); }
         finally { global::AHS.PluginHost.Live.LiveEngine.Progress = null; }
     }

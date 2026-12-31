@@ -67,7 +67,7 @@ public sealed class SongRenderTests : IDisposable
             during |= mixer.Rendering;
             if (once) return;
             once = true;
-            if (stopped) _rig.Plugins.HandleFast(Ops.CancelRender, System.Text.Json.JsonSerializer.SerializeToNode(new CancelRenderArgs("song"), Protocol.Json));
+            if (stopped) _rig.Plugins.HandleFast(Ops.CancelRender, Rig.Sent(new CancelRenderArgs("song")));
         };
         if (!stopped) Directory.CreateDirectory(_wav);          // it can't be written
         Assert.ThrowsAny<Exception>(() => Render("song"));

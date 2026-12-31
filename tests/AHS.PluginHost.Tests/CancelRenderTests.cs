@@ -1,5 +1,3 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
 using AHS.PluginHost.Live;
 using AHS.Plugins;
 
@@ -17,14 +15,9 @@ public sealed class CancelRenderTests : IDisposable
     private static readonly LiveArrangement Silence = new(null, [], [], [], [], 4, 2);
     private static readonly LiveMix Mix = new(1, 1, 1, [], [], [], null, false);
 
-    private JsonNode Render(string name)
-    {
-        var args = JsonSerializer.SerializeToNode(new LiveRenderArgs(Silence, Mix, 0, 1, _wav), Protocol.Json)!;
-        args["name"] = name;
-        return args;
-    }
+    private JsonText Render(string name) => Rig.Sent(new LiveRenderArgs(Silence, Mix, 0, 1, _wav) with { Name = name });
 
-    private static JsonNode Cancel(string name) => new JsonObject { ["name"] = name };
+    private static JsonText Cancel(string name) => Rig.Sent(new CancelRenderArgs(name));
 
     [Fact]
     public void A_cancel_that_arrives_before_its_render_begins_stops_it()
@@ -78,7 +71,7 @@ public sealed class CancelSoundTests : IDisposable
     public void Dispose() => _rig.Dispose();
 
     private RenderArgs Sound(string? name) => new([new(_rig.File("fx"), StandIn.ClassId, "")], _in, _out, new RenderRules(), Name: name);
-    private void Cancel(string name) => _rig.Plugins.HandleFast(Ops.CancelRender, new JsonObject { ["name"] = name });
+    private void Cancel(string name) => _rig.Plugins.HandleFast(Ops.CancelRender, Rig.Sent(new CancelRenderArgs(name)));
 
     [Fact]
     public void A_sound_ends_at_the_block_the_cancel_comes_in_and_writes_no_file()

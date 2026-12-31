@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -24,14 +25,61 @@ public static class Protocol
 
     public static string Event(string name, object payload)
     {
-        var node = JsonSerializer.SerializeToNode(payload, Json)!.AsObject();
-        node["event"] = name;
-        return node.ToJsonString();
+        // Its name is put in at the end of what is written once.
+        byte[] body = JsonSerializer.SerializeToUtf8Bytes(payload, payload.GetType(), Json);
+        if (body is not [(byte)'{', .., (byte)'}']) throw new ArgumentException("An event is an object.", nameof(payload));
+        string end = $"{(body.Length > 2 ? "," : "")}\"event\":{JsonSerializer.Serialize(name, Json)}}}";
+        var most = body.AsMemory(0, body.Length - 1);
+        return string.Create(Encoding.UTF8.GetCharCount(most.Span) + end.Length, (most, end), static (to, from) =>
+            from.end.CopyTo(to[Encoding.UTF8.GetChars(from.most.Span, to)..]));
     }
 
     public static string Failure(int id, string error) =>
         new JsonObject { ["id"] = id, ["ok"] = false, ["error"] = error }.ToJsonString();
 }
+
+/// <summary>A piece of a message as it came. The one who knows what it is reads it as that, straight from the text.</summary>
+public readonly struct JsonText(ReadOnlyMemory<byte> utf8)
+{
+    /// <summary>Null when there is nothing, or a null.</summary>
+    public T? As<T>() => utf8.IsEmpty ? default : JsonSerializer.Deserialize<T>(utf8.Span, Protocol.Json);
+}
+
+/// <summary>A line of the pipe, read just far enough to know whose it is.</summary>
+/// <param name="Event">The name of an event; null for a request or an answer.</param>
+/// <param name="Body">A request's args, an answer's result, or an event's whole line.</param>
+public readonly record struct PipeMessage(int Id, string? Op, bool Ok, string? Error, string? Event, JsonText Body)
+{
+    /// <exception cref="JsonException">The line is no JSON object.</exception>
+    public static PipeMessage Read(string line)
+    {
+        byte[] utf8 = Encoding.UTF8.GetBytes(line);
+        var json = new Utf8JsonReader(utf8);
+        if (!json.Read() || json.TokenType != JsonTokenType.StartObject) throw new JsonException("The line is no message.");
+        var message = new PipeMessage();
+        while (json.Read() && json.TokenType == JsonTokenType.PropertyName)
+        {
+            bool id = json.ValueTextEquals("id"u8), op = json.ValueTextEquals("op"u8), ok = json.ValueTextEquals("ok"u8), error = json.ValueTextEquals("error"u8),
+                 name = json.ValueTextEquals("event"u8), body = json.ValueTextEquals("args"u8) || json.ValueTextEquals("result"u8);
+            json.Read();
+            int start = (int)json.TokenStartIndex;
+            string? text = (op || error || name) && json.TokenType == JsonTokenType.String ? json.GetString() : null;
+            if (id && json.TokenType == JsonTokenType.Number && json.TryGetInt32(out int number)) message = message with { Id = number };
+            else if (op) message = message with { Op = text };
+            else if (ok) message = message with { Ok = json.TokenType == JsonTokenType.True };
+            else if (error) message = message with { Error = text };
+            else if (name && json.TokenType != JsonTokenType.Null) message = message with { Event = text ?? "" };
+            json.Skip();
+            if (body) message = message with { Body = new(utf8.AsMemory(start, (int)json.BytesConsumed - start)) };
+        }
+        json.Read();            // nothing may follow
+        return message.Event is null ? message : message with { Body = new(utf8) };
+    }
+}
+
+/// <summary>How far a render is (<see cref="Ops.Progress"/>).</summary>
+/// <param name="Op">What is rendered.</param>
+public sealed record RenderedSoFar(string Op, double Fraction);
 
 /// <summary>Operation names.</summary>
 public static class Ops
@@ -68,7 +116,7 @@ public static class Ops
     public const string LiveNotes = "liveNotes";
     /// <summary>Event: the rate or buffer was changed in the ASIO driver's own panel and the output follows it (a <see cref="LiveOutput"/>).</summary>
     public const string OutputChanged = "outputChanged";
-    /// <summary>Event: how far a bounce or render is (fraction 0..1).</summary>
+    /// <summary>Event: how far a bounce or render is, 0 to 1 (a <see cref="RenderedSoFar"/>).</summary>
     public const string Progress = "progress";
     /// <summary>Stops a render by its name (<see cref="CancelRenderArgs"/>), whether it runs, waits or is still to come (answered at once, on the pipe thread).</summary>
     public const string CancelRender = "cancelRender";

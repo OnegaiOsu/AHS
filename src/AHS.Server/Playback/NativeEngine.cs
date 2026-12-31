@@ -94,8 +94,8 @@ public sealed class NativeEngine : IDisposable
         _plugins = plugins;
         _plugins.Host.HostEvent += (name, message) =>
         {
-            if (name == Ops.Progress && (double?)message["fraction"] is { } fraction) RenderProgress?.Invoke(fraction);
-            else if (name == Ops.OutputChanged) KeepOutput((string?)message["driver"], (string?)message["device"], (int?)message["bufferFrames"] ?? 0, (int?)message["sampleRate"] ?? 0);
+            if (name == Ops.Progress && message.As<RenderedSoFar>() is { } so) RenderProgress?.Invoke(so.Fraction);
+            else if (name == Ops.OutputChanged && message.As<LiveOutput>() is { } now) KeepOutput(now.Driver, now.Device, now.BufferFrames, now.SampleRate);
         };
         _watch = new Timer(_ => Watch(), null, 250, 250);
     }

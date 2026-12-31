@@ -57,6 +57,8 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
     private readonly Dictionary<uint, (LiveCurveState Curve, long At)> _letGo = [];
     /// <summary>The value each knob was left at, for a move that comes without saying where it started.</summary>
     private readonly Dictionary<uint, double> _left = [];
+    /// <summary>The knobs a hand turned, until a curve moves them again.</summary>
+    private readonly HashSet<uint> _turned = [];
     private readonly int _thread = Environment.CurrentManagedThreadId;
     private bool _showing;
     private bool OnUi => Environment.CurrentManagedThreadId == _thread;
@@ -86,7 +88,11 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
         {
             if (!_hands.TryGetValue(id, out var hand)) _hands[id] = hand = new() { From = CurveNow(id) };
             hand.Last = window.Now;
-            if (hand is { ByHand: true, Ignored: false }) foreach (var c in window.Curves) if (c.Id == id) c.Held = true;      // at once, or the two pull at the knob
+            if (hand is { ByHand: true, Ignored: false })
+            {
+                _turned.Add(id);
+                foreach (var c in window.Curves) if (c.Id == id) c.Held = true;      // at once, or the two pull at the knob
+            }
             // The mouse moves faster than the song's time does: the last value of each moment.
             if (hand.Points.Count > 0 && hand.Points[^1].Time == point.Time) hand.Points[^1] = point; else hand.Points.Add(point);
         }
@@ -177,9 +183,21 @@ internal sealed class WindowKnobs(string lane, string device, WindowKnobs.IWindo
             try { window.Show(curve.Id, value); }
             finally { _showing = false; }
             curve.Shown = value;
+            lock (_lock) _turned.Remove(curve.Id);
         }
         foreach (var move in moves) window.Send(move);
         if (together is not null) window.Send(together);
+    }
+
+    /// <summary>A knob's curve is deleted, and it goes back to this value. False: a hand turned it since the curve moved it last, or has it now, and it stays.</summary>
+    public bool Returns(uint id, double value)
+    {
+        lock (_lock)
+        {
+            if (_turned.Contains(id) || _hands.TryGetValue(id, out var hand) && hand is { ByHand: true, Ignored: false }) return false;
+            _left[id] = value;
+            return true;
+        }
     }
 
     /// <summary>The window closes: whatever is held is let go.</summary>
@@ -234,6 +252,8 @@ internal sealed class EditorKnobs : WindowKnobs.IWindow, IDisposable
     public long Now => Environment.TickCount64;
     public void Send(KnobMove move) => _send(move);
     public void Send(KnobsSet set) => _sendSet?.Invoke(set);
+
+    public bool Returns(uint id, double value) => _knobs.Returns(id, value);
 
     /// <summary>Before the plug-in's view goes.</summary>
     public void Dispose()
