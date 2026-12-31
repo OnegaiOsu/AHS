@@ -139,6 +139,46 @@ public sealed class SectionTests
         Assert.Equal([(4, 2), (10, 2), (14, 1)], Times(d));
     });
 
+    /// <summary>A clip was copied, and after it a section: Ctrl+V on a MIDI track is for the section.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_section_copied_last_is_pasted_also_with_an_empty_MIDI_track_or_after_opening_the_project_again(bool reopened) => Ui.Run(() =>
+    {
+        using var d = Open([Clip("c1", 4, 2), Clip("c2", 12, 1, 70)]);
+        void Copy(double from, string said)
+        {
+            Desk.Apart();
+            d.Click(d.At(d.Row(Lane(d, 0)).Track, d.Timeline.View.X(12.5), 30));
+            Assert.Equal("Clip copied.", Press(d, Key.C, Ctrl));
+            d.Editing.Select(new Span(from, from + 2), ["kick", Lane(d, 0)]);
+            Assert.Equal(said, Press(d, Key.C, Ctrl));
+            d.Editing.Select(null, null);
+        }
+        if (reopened) Copy(4, "Copied 2 hits from 1 lane and 1 clip."); else Copy(8, "Copied 2 hits from 1 lane.");
+        if (reopened) { d.Reopen(); d.Timeline.View.Set(0, 60); d.Timeline.Rebuild(); Ui.Pump(50); }
+        d.StartAt(12);
+        d.Timeline.SelectTrack(Lane(d, 0));
+        Assert.Equal(reopened ? "Pasted 2 hits and 1 clip." : "Pasted 2 hits.", Press(d, Key.V, Ctrl));
+        Assert.Equal(reopened ? [(4, 2), (12, 2)] : [(4, 2)], Times(d));
+    });
+
+    [Fact]
+    public void A_section_of_another_project_is_not_pasted() => Ui.Run(() =>
+    {
+        using (var d = Open([Clip("c1", 4, 2)]))
+        {
+            d.Editing.Select(new Span(4, 6), null);
+            Press(d, Key.C, Ctrl);
+        }
+        using var other = Open([Clip("c1", 8, 2, 70)]);
+        other.StartAt(8);
+        other.Timeline.SelectTrack(Lane(other, 0));
+        Assert.Equal("Nothing pasted. What was copied is from another project.", Press(other, Key.V, Ctrl));
+        Assert.Equal([(8, 2)], Times(other));
+        Assert.False(other.Studio.History.CanUndo);
+    });
+
     [Fact]
     public void Only_hits_are_copied_as_before() => Ui.Run(() =>
     {
@@ -217,6 +257,47 @@ public sealed class SectionTests
         OneStep(d, () => Assert.Equal("Duplicated 2 hits and 1 clip.", Press(d, Key.D, Ctrl)));
         Assert.Equal([(4 + by, 2), (6 + by, 2)], Times(d));
         Assert.Equal(melody, Notes(d, 0, 6 + by, 8 + by));
+    });
+
+    /// <summary>
+    /// At 174 BPM, sixteenths in a clip that was moved, with the edges of the selection on notes: every edit keeps the notes that are not
+    /// in it, brings those that are, and the points of a curve on the edges with them.
+    /// </summary>
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("cut")]
+    [InlineData("move")]
+    [InlineData("copy")]
+    [InlineData("split")]
+    public void No_note_or_point_on_an_edge_is_lost_at_174_BPM(string edit) => Ui.Run(() =>
+    {
+        const double step = 60 / 174.0 / 4;
+        double T(int at) => 0.317 + at * step;
+        using var d = Open([]);
+        string track = d.Studio.Midi.Tracks[0].Id;
+        for (int k = 0; k < 24; k++)
+        {
+            int to = 40 + k, a = to + 1 + k % 5, b = a + 3 + k % 4;
+            // On the grid at one place, and from there to another, as a drag puts it.
+            var clip = new MidiClip("c1", T(to), T(k + 16) - T(k), [.. Enumerable.Range(0, 16).Select(i => new MidiNote(T(k + i) - T(k), 0.05, 40 + i, 0.8))]);
+            d.Studio.Midi.SetClips(track, [clip]);
+            d.PutCurve(Lane(d, 0), "Volume", [new Dot(0, 100), .. Enumerable.Range(0, 17).Select(i => new Dot(T(to + i), 20 + i * 4, true))]);
+            var range = new Span(T(a), T(b));
+            var was = Notes(d, 0, 0, 64);
+            bool In((double, double, int) n) => n.Item3 >= 40 + a - to && n.Item3 < 40 + b - to;
+            d.Editing.Select(range, ["kick", Lane(d, 0)]);
+            double by = T(b + 40) - T(b);
+            if (edit == "delete") d.Editing.Delete();
+            else if (edit == "cut") d.Editing.Cut();
+            else if (edit == "split") d.Studio.Midi.SetClips(track, MidiStore.Split(d.Studio.Midi.Tracks[0], clip, T(a)));
+            else d.Editing.Drop(by, copy: edit == "copy");
+            var now = Notes(d, 0, 0, 64);
+            Assert.Equal(was.Where(n => edit is "copy" or "split" || !In(n)).Select(n => (n.Item1, n.Item3)), now.Where(n => n.Item1 < T(to + 16)).Select(n => (n.Item1, n.Item3)));
+            if (edit is not ("move" or "copy")) { Assert.All(now, n => Assert.True(n.Item1 < T(to + 16))); continue; }
+            Assert.Equal(was.Where(In).Select(n => n.Item3), now.Where(n => n.Item1 >= T(to + 16)).Select(n => n.Item3));
+            for (int i = a; i < b; i++) Assert.Equal(20 + (i - to) * 4, Value(d, Lane(d, 0), "Volume", T(i) + by + 0.001), 3);
+            Assert.Equal(20 + (b - to) * 4, Value(d, Lane(d, 0), "Volume", T(b) + 0.001), 3);
+        }
     });
 
     // ---- Moving, cutting and deleting ---------------------------------------------------------------------

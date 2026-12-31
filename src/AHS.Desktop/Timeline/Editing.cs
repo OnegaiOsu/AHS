@@ -139,10 +139,8 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     /// <summary>What a time range holds: the hits of its lanes, its MIDI tracks and their clips, and the automation of them all. Times are from its start.</summary>
     private sealed record Section(double Length, Dictionary<string, List<double>> Hits, List<string> Tracks, List<(string Track, MidiClip Clip)> Clips, List<AutomationCopy> Automation);
-    private Section? _clipboard;
-
-    /// <summary>A time range with MIDI clips is what was copied last: Ctrl+V is for it, whatever track is selected.</summary>
-    public bool PastesSection => CopiedLast.IsSection && _clipboard is { Clips.Count: > 0 };
+    /// <summary>What was copied, and the folder of the project it is from: it is for that one, also after it was opened again.</summary>
+    private static (string Project, Section Section)? _clipboard;
 
     private Section SectionIn(Span s) => new(s.Length, HitsIn(HitLanes, s),
         MidiIds, [.. studio.Midi.ClipsIn(MidiIds, s).Select(c => (c.Track, c.Clip with { Start = c.Clip.Start - s.Start }))], AutomationIn(Lanes, s));
@@ -340,9 +338,10 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     public string Copy()
     {
-        if (Selection is not { } s) return "Select a time range first.";
-        var copied = _clipboard = SectionIn(s);
-        CopiedLast.PutOther(section: copied.Clips.Count > 0);
+        if (Selection is not { } s || Project is not { } p) return "Select a time range first.";
+        var copied = SectionIn(s);
+        _clipboard = (p.OutDir, copied);
+        CopiedLast.PutOther(section: copied.Tracks.Count > 0);
         return $"Copied {What($"{Hits(Count(copied.Hits))} from {copied.Hits.Count} lane{(copied.Hits.Count == 1 ? "" : "s")}", copied.Clips.Count, copied.Automation.Sum(copy => copy.Curves.Count))}.";
     }
 
@@ -376,7 +375,9 @@ public sealed class Editing(Studio studio, TimelineView view)
     /// <summary>At the selection's start, else at <paramref name="playhead"/>; one lane copied goes into the selected lane, several (and MIDI tracks) into the same ones.</summary>
     public string Paste(double playhead)
     {
-        if (_clipboard is not { } clip) return "Nothing copied.";
+        if (_clipboard is not { } last || Project is not { } p) return "Nothing copied.";
+        if (!last.Project.Equals(p.OutDir, StringComparison.OrdinalIgnoreCase)) return "Nothing pasted. What was copied is from another project.";
+        var clip = last.Section;
         double at = Selection?.Start ?? SnapTime(playhead);
         List<string> copied = [.. clip.Hits.Keys, .. clip.Tracks.Select(Midi.MidiStore.LaneOf)], there = AllTracks;
         bool one = copied.Count == 1 && clip.Hits.Count == 1 && SelectedLane is { } lane && LaneIds.Contains(lane, StringComparer.OrdinalIgnoreCase);

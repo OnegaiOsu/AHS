@@ -19,10 +19,10 @@ internal static class CopiedLast
     public static bool IsAutomation { get; private set; }
 
     public static void Put(CopyOf what, AutomationCopy copy, string name) => (Curves, IsAutomation) = (new(what, copy, name), true);
-    /// <summary>A time range with MIDI clips in it was copied last: Ctrl+V takes that, also on a MIDI track.</summary>
+    /// <summary>A time range over a MIDI track was copied last: Ctrl+V takes that, also on a MIDI track.</summary>
     public static bool IsSection { get; private set; }
 
     /// <summary>Hits or MIDI clips were copied.</summary>
-    /// <param name="section">Clips of a time range.</param>
+    /// <param name="section">A time range over a MIDI track, also one that has no clips there.</param>
     public static void PutOther(bool section = false) => (IsAutomation, IsSection) = (false, section);
 }

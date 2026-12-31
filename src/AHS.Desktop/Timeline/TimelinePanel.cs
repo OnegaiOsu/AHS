@@ -1892,7 +1892,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         // The last thing copied was automation: that is what is pasted.
         if (ctrl && e.Key == Avalonia.Input.Key.V && CopiedLast.IsAutomation) { Say(PasteAutomation(Editing.SelectedLane)); return true; }
         // A MIDI track selected: its selected clips take the editing keys.
-        if (Editing.Selection is null && !(ctrl && e.Key == Avalonia.Input.Key.V && Editing.PastesSection) && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
+        if (Editing.Selection is null && !(ctrl && e.Key == Avalonia.Input.Key.V && CopiedLast.IsSection) && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
         if (_braceFocus && e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right or Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
         {
             int dir = e.Key is Avalonia.Input.Key.Right or Avalonia.Input.Key.Up ? 1 : -1;
