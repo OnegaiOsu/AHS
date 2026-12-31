@@ -253,13 +253,16 @@ public static class MidiTracks
         if (to < end - 1e-9) yield return Shift(c, to - c.Start) with { Start = to, Length = end - to };
     }
 
+    /// <summary>A note's time in its clip: 0 for one that only a rounding puts before the clip's start, where it would not play.</summary>
+    public static double OnStart(double time) => time is < 0 and >= -1e-6 ? 0 : time;
+
     /// <summary>
     /// The clip's content moved earlier by <paramref name="by"/> seconds (a later start, the notes staying where they sound). A note right
     /// on the new start is at 0: left a rounding before it, it would not play, nor in the part that ends there (see <see cref="Played"/>).
     /// </summary>
     public static MidiClip Shift(MidiClip c, double by)
     {
-        if (c.Loop <= 0) return c with { Notes = c.Notes.Select(n => n with { Time = n.Time - by is var t && t is < 0 and >= -1e-6 ? 0 : t }).ToList() };
+        if (c.Loop <= 0) return c with { Notes = c.Notes.Select(n => n with { Time = OnStart(n.Time - by) }).ToList() };
         // Wrapped into [0, Loop); a value a hair under the loop's end is its start (no float drift).
         double Wrap(double t) { double w = ((t % c.Loop) + c.Loop) % c.Loop; return w > c.Loop - 1e-6 ? 0 : w; }
         double phase = Wrap(by);

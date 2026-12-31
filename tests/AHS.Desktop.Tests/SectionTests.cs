@@ -300,6 +300,29 @@ public sealed class SectionTests
         }
     });
 
+    /// <summary>In the piano roll, with the arrow key and a triplet grid: from any place on the grid back to the start of the clip.</summary>
+    [Fact]
+    public void A_note_moved_to_the_start_of_its_clip_plays() => Ui.Run(() =>
+    {
+        using var d = Open([]);
+        d.Editing.SetGrid(4, triplets: true, snap: true);
+        string track = d.Studio.Midi.Tracks[0].Id;
+        for (int bar = 1; bar < 13; bar++)
+            for (int k = 1; k < 5; k++)
+            {
+                double at = d.Project.Grid.TimeAt(bar / 3.0);
+                d.Studio.Midi.SetClips(track, [new MidiClip("c1", at, 4, [new MidiNote(d.Project.Grid.TimeAt((bar + k) / 3.0) - at, 0.1, 60, 0.8)])]);
+                d.Studio.Midi.Selected = (track, "c1");
+                d.Timeline.SelectTrack(Lane(d, 0));
+                d.Editing.AskDetail(false);
+                Ui.Pump(5);
+                d.Seen<PianoRoll>().First().Focus();
+                d.Press(Key.A, Ctrl);
+                for (int i = 0; i < 8 && d.Studio.Midi.SelectedClip!.Notes[0].Time > 0.01; i++) d.Press(Key.Left);
+                Assert.Equal(at, Assert.Single(MidiTracks.Played(d.Studio.Midi.Tracks[0])).Time, 6);
+            }
+    });
+
     // ---- Moving, cutting and deleting ---------------------------------------------------------------------
 
     [Fact]

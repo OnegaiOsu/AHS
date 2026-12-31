@@ -122,8 +122,12 @@ public sealed class MidiStore(Studio studio)
         if (save) Write(); else Bump();
     }
 
-    public void SetClip(string track, MidiClip clip, bool save = true) =>
+    public void SetClip(string track, MidiClip clip, bool save = true)
+    {
+        // Notes moved or pasted in the piano roll, to the clip's start too.
+        if (clip.Notes.Any(n => MidiTracks.OnStart(n.Time) != n.Time)) clip = clip with { Notes = [.. clip.Notes.Select(n => n with { Time = MidiTracks.OnStart(n.Time) })] };
         SetClips(track, [.. (Track(track)?.Clips ?? []).Select(c => c.Id == clip.Id ? clip : c)], save);
+    }
 
     public MidiTrack Add()
     {
