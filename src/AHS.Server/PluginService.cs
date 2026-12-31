@@ -469,6 +469,82 @@ public sealed class PluginService : IDisposable
         while (LookFor(p) is { } scan) scan.Wait(cancel);
     }
 
+    /// <summary>What a plug-in may take to load when it is asked for its inputs, and playback's host to say it of one it has.</summary>
+    internal TimeSpan InputsLimit { get; init; } = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan LiveLimit = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// Before sounds are rendered through the project's effects: how many inputs those have that were never asked (<see cref="PluginInputs"/>).
+    /// One that playback has says it there. The others are loaded one after the other, in a host of their own, so playback goes on whatever
+    /// they do. One that does not say it stays unknown, and is asked the next time.
+    /// </summary>
+    public void LearnInputs(ProjectSession p, CancellationToken cancel = default)
+    {
+        if (HostExe is not { } exe) return;
+        var unknown = ChainEndpoints.Read(p).Lanes.SelectMany(l => l.Value.Active.Select(d => (Lane: l.Key, Device: d)))
+            .Where(x => !LaneChain.IsNative(x.Device) && PluginInputs.Of(x.Device.Path, x.Device.ClassId) is null)
+            .GroupBy(x => (x.Device.File.ToLowerInvariant(), x.Device.ClassId)).Select(g => g.ToList()).ToList();
+        if (unknown.Count == 0) return;
+        LearnInputsAsync(unknown, exe, cancel).GetAwaiter().GetResult();
+    }
+
+    private async Task LearnInputsAsync(List<List<(string Lane, ChainDevice Device)>> unknown, string exe, CancellationToken cancel)
+    {
+        PluginHostClient? host = null;
+        bool answers = true;           // playback's host does at once, and is not in the middle of something
+        try
+        {
+            foreach (var uses in unknown)
+            {
+                var device = uses[0].Device;
+                var asked = System.Diagnostics.Stopwatch.StartNew();
+                int? inputs = answers ? await LiveInputs(uses, cancel).ConfigureAwait(false) : null;
+                answers &= asked.Elapsed < LiveLimit;
+                if (inputs is null)
+                {
+                    host ??= new PluginHostClient(exe);
+                    inputs = await LoadedInputs(host, device, cancel).ConfigureAwait(false);
+                }
+                if (inputs is { } count) PluginInputs.Note(device.Path, device.ClassId, count);
+            }
+        }
+        finally { host?.Dispose(); }
+    }
+
+    /// <summary>Asked of playback's own instance. No file is named, so none is loaded for it when there is no instance.</summary>
+    private async Task<int?> LiveInputs(List<(string Lane, ChainDevice Device)> uses, CancellationToken cancel)
+    {
+        foreach (var (lane, device) in uses)
+        {
+            if (!Host.Running) return null;
+            if (await Answer(limit => Host.CallAsync<DeviceParametersResult>(Ops.DeviceParameters, new DeviceParametersArgs("", device.ClassId, "", "", Lane: lane, Device: device.Id), Timeout.InfiniteTimeSpan, limit),
+                             LiveLimit, cancel).ConfigureAwait(false) is { Live: true } live) return live.Inputs;
+        }
+        return null;
+    }
+
+    private async Task<int?> LoadedInputs(PluginHostClient host, ChainDevice device, CancellationToken cancel)
+    {
+        var loaded = await Answer(limit => host.CallAsync<LoadResult>(Ops.Load, new LoadArgs(device.File, device.ClassId, 44100, 512), Timeout.InfiniteTimeSpan, limit), InputsLimit, cancel).ConfigureAwait(false);
+        bool gone = loaded is not null && await Answer(async limit =>
+        {
+            await host.CallAsync(Ops.Unload, new InstanceArgs(loaded.Instance), Timeout.InfiniteTimeSpan, limit).ConfigureAwait(false);
+            return loaded;
+        }, TimeSpan.FromSeconds(10), cancel).ConfigureAwait(false) is not null;
+        // The next one gets another host.
+        if (!gone) host.Terminate();
+        return loaded?.Inputs;
+    }
+
+    /// <summary>What was asked, or null: it failed or took too long. A cancel goes through.</summary>
+    private static async Task<T?> Answer<T>(Func<CancellationToken, Task<T>> ask, TimeSpan within, CancellationToken cancel) where T : class
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(within);
+        try { return await ask(limit.Token).ConfigureAwait(false); }
+        catch (Exception e) when (!cancel.IsCancellationRequested && e is OperationCanceledException or PluginHostException or PluginHostCrashedException or ObjectDisposedException) { return null; }
+    }
+
     public void Dispose()
     {
         _closing.Cancel();

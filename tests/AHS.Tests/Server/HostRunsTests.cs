@@ -139,4 +139,94 @@ public sealed class HostRunsTests : IDisposable
             File.ReadAllLines(Path.Combine(_folder, "standin.log")));
         Assert.Equal((true, 1), (plugins.Host.Running, plugins.Host.Generation));
     }
+
+    // ---- How many inputs the effects have ----
+
+    private string Log => string.Join("; ", File.Exists(Path.Combine(_folder, "standin.log")) ? File.ReadAllLines(Path.Combine(_folder, "standin.log")) : []);
+    private static string Name(ProjectSession p, string lane) => Chains.Read(p).Of(lane).Key(new RenderRules())!;
+
+    /// <summary>A project with an effect on two tracks and one with a single input on a third, and no log of how they got there.</summary>
+    private async Task<(ProjectSession Project, string Echo, string Mono)> WithEffects()
+    {
+        var p = Open();
+        string echo = Plugin("Echo"), mono = Plugin("Mono");
+        using var plugins = new PluginService { HostExe = StandIn };
+        await Chains.AddDevice(p, plugins, "kick", echo, "c1", null);
+        await Chains.AddDevice(p, plugins, "snare", echo, "c1", null);
+        await Chains.AddDevice(p, plugins, "hat", mono, "c2", null);
+        plugins.Host.Dispose();
+        File.Delete(Path.Combine(_folder, "standin.log"));
+        return (p, echo, mono);
+    }
+
+    [Fact]
+    public async Task Only_what_went_through_a_plugin_with_one_input_is_rendered_again()
+    {
+        var (p, _, mono) = await WithEffects();
+        using var plugins = new PluginService { HostExe = StandIn };
+        var before = (Name(p, "kick"), Name(p, "snare"), Name(p, "hat"));
+        plugins.LearnInputs(p);
+        Assert.Equal("loaded Echo; unloaded Echo; loaded Mono; unloaded Mono", Log);
+        Assert.Equal((before.Item1, before.Item2), (Name(p, "kick"), Name(p, "snare")));
+        Assert.NotEqual(before.Item3, Name(p, "hat"));
+        Assert.False(plugins.Host.Running);                       // playback's host has nothing to do with it
+        string known = Name(p, "hat");
+        plugins.LearnInputs(p);                                   // each is asked once
+        Assert.Equal("loaded Echo; unloaded Echo; loaded Mono; unloaded Mono", Log);
+        File.SetLastWriteTimeUtc(mono, DateTime.UtcNow.AddMinutes(1));        // and once more after an update of its own
+        Assert.Equal(before.Item3, Name(p, "hat"));
+        plugins.LearnInputs(p);
+        Assert.EndsWith("unloaded Mono; loaded Mono; unloaded Mono", Log);
+        Assert.Equal(known, Name(p, "hat"));
+    }
+
+    [Theory]
+    [InlineData(".falls")]
+    [InlineData(".hangs")]
+    public async Task A_plugin_that_does_not_say_its_inputs_keeps_the_names_and_is_asked_again(string does)
+    {
+        var (p, echo, _) = await WithEffects();
+        using var plugins = new PluginService { HostExe = StandIn, InputsLimit = TimeSpan.FromSeconds(4) };
+        await plugins.Host.CallAsync(Ops.LiveState, null, Soon);
+        string before = Name(p, "kick"), hat = Name(p, "hat");
+        File.WriteAllText(echo + does, "");
+        plugins.LearnInputs(p);
+        Assert.Equal("loaded Mono; unloaded Mono", Log);          // the others are asked all the same
+        Assert.Equal(before, Name(p, "kick"));
+        Assert.Null(PluginInputs.Of(echo, "c1"));
+        Assert.NotEqual(hat, Name(p, "hat"));
+        Assert.Equal((true, 1), (plugins.Host.Running, plugins.Host.Generation));
+        File.Delete(echo + does);
+        plugins.LearnInputs(p);
+        Assert.Equal("loaded Mono; unloaded Mono; loaded Echo; unloaded Echo", Log);
+        Assert.Equal(2, PluginInputs.Of(echo, "c1"));
+    }
+
+    [Fact]
+    public async Task One_that_playback_has_is_not_loaded_again_for_it()
+    {
+        var (p, _, mono) = await WithEffects();
+        using var plugins = new PluginService { HostExe = StandIn };
+        var device = Chains.Read(p).Of("hat").Devices[0];
+        await plugins.Host.CallAsync(Ops.LiveLoad, new LiveArrangement(null, [], [new LiveLane("hat", [new LiveDevice(device.Id, mono, "c2", "", false)])], [], [], 4, 10), Soon);
+        string before = Name(p, "hat");
+        plugins.LearnInputs(p);
+        Assert.Contains("asked Mono", Log);
+        Assert.DoesNotContain("loaded Mono", Log);
+        Assert.Contains("loaded Echo; unloaded Echo", Log);
+        Assert.NotEqual(before, Name(p, "hat"));
+    }
+
+    [Fact]
+    public async Task A_cancel_ends_the_asking()
+    {
+        var (p, echo, _) = await WithEffects();
+        using var plugins = new PluginService { HostExe = StandIn };
+        File.WriteAllText(echo + ".hangs", "");
+        using var cancel = new CancellationTokenSource(500);
+        var took = Stopwatch.StartNew();
+        Assert.ThrowsAny<OperationCanceledException>(() => plugins.LearnInputs(p, cancel.Token));
+        Assert.True(took.Elapsed < TimeSpan.FromSeconds(10));
+        Assert.Null(PluginInputs.Of(echo, "c1"));
+    }
 }

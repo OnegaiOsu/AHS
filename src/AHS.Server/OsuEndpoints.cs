@@ -117,6 +117,7 @@ public static class OsuEndpoints
         if (!Directory.Exists(settings.MapsetFolder)) throw new InvalidOperationException($"The mapset is missing: {settings.MapsetFolder}");
         if (settings.Difficulties.Count == 0 && !settings.PreviewDifficulty) throw new InvalidOperationException("Tick a difficulty first.");
         plugins.AwaitList(p, cancel);
+        plugins.LearnInputs(p, cancel);
         plugins.KeepSettings(cancel);     // what open plug-in windows show now
         cancel.ThrowIfCancellationRequested();
         using var stops = PluginService.StopsWith(cancel);
