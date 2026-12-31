@@ -195,7 +195,6 @@ public sealed class PluginStateTests : IDisposable
     [InlineData("on=0.25", "on=NaN")]
     [InlineData("steps=0101", "steps=01011")]
     [InlineData("steps=1111111111111111111111111111", "steps=11111111111111111111111111112")]
-    [InlineData("one\0 5", "one\0 55")]
     public void What_cannot_be_told_by_a_number_has_no_place(string from, string to)
     {
         Assert.Null(PluginState.Places(Written(from), Written(to)));
@@ -210,6 +209,8 @@ public sealed class PluginStateTests : IDisposable
         Assert.NotEqual(Place("1 2 X 4", "0.5", "0.75"), Place("1,2 X 4", "0.5", "0.75"));
         Assert.NotEqual(Place("a=1 b=X", "0.5", "0.75"), Place("a=1 c=X", "0.5", "0.75"));
         Assert.NotEqual(Place("1 X", "0.5", "0.75"), Place("1 X 2", "0.5", "0.75"));
+        // In what is no text there are none.
+        Assert.Null(PluginState.Places(Written("one\0 5"), Written("one\0 55")));
     }
 
     [Fact]

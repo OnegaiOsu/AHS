@@ -81,7 +81,8 @@ public static class PluginState
             if (before != BeforeNumber(two) || !one[..before].SequenceEqual(two[..before])) return false;
             around.AddBytes(one[..before]);
             around.Add(before);
-            (one, two) = (one[before..], two[before..]);
+            one = one[before..];
+            two = two[before..];
             if (one.IsEmpty || two.IsEmpty)
             {
                 if (one.Length != two.Length) return false;
@@ -93,7 +94,8 @@ public static class PluginState
                 if (!IsNumber(one[..first]) || !IsNumber(two[..second]) || differ.Count == MostPlaces) return false;
                 differ.Add(number);
             }
-            (one, two) = (one[first..], two[second..]);
+            one = one[first..];
+            two = two[second..];
         }
         string text = $"{half} {around.ToHashCode():x8} number";
         foreach (int number in differ) places.Add($"{text} {number}");
