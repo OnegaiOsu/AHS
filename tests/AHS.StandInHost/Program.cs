@@ -16,6 +16,8 @@ using AHS.Plugins;
 // for playback, but never for a render. A note of one called Patient… ends only when the render is stopped by its name.
 // A plug-in called ill… gives broken sound while no file with .mended after its name is there.
 // While a file with .held after a plug-in's name is there, what loads or renders that plug-in waits, and the rest is answered meanwhile.
+// A copy of this program called …-silent-… does not answer hello (it says "asked" then), one called …-refuses-… answers it with an error.
+// A plug-in loaded for a moment is an instrument when it is called Synth…. One called Fleeting… takes the process down as it is asked for its settings.
 // The request "rate" is an output that runs at another rate by itself.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -43,6 +45,7 @@ var nothing = new object();         // no answer
 bool hangs = false;
 var patient = new Dictionary<string, int>();
 int looked = 0;
+var loaded = new List<string>();    // for a moment, to be put on a track
 var one = new object();             // one request at a time, also those that waited
 
 void Answer(string line)
@@ -132,6 +135,8 @@ object? Do(string op, JsonNode? sent, int id)
     T Of<T>() => sent.Deserialize<T>(Protocol.Json)!;
     switch (op)
     {
+        case Ops.Hello when Environment.ProcessPath!.Contains("-silent-", StringComparison.Ordinal): writer.WriteLine(Protocol.Event("asked", new { })); return nothing;
+        case Ops.Hello when Environment.ProcessPath!.Contains("-refuses-", StringComparison.Ordinal): throw new InvalidOperationException("not now");
         case Ops.Hello: return new HelloResult(Protocol.Version, Environment.ProcessId, "stand-in");
         case Ops.LiveOpen: return new LiveOpenResult(rate, 0, "stand-in");
         case "rate": rate = (int)sent!["to"]!; return null;
@@ -277,6 +282,16 @@ object? Do(string op, JsonNode? sent, int id)
             looked++;
             if (called is "fails") throw new InvalidOperationException("not a plug-in");
             return new List<PluginClass> { new("00", called, "", "", "Audio Module Class", "Fx", false, true) };
+        case Ops.Load:
+            var asks = Of<LoadArgs>();
+            string title = Path.GetFileNameWithoutExtension(asks.Path);
+            loaded.Add(title);
+            Log($"loaded {title}", asks.Path);
+            return new LoadResult(loaded.Count, title, "", title.StartsWith("Synth", StringComparison.Ordinal), 0, 0, 2, 2, 0, false);
+        case Ops.GetState:
+            if (loaded[Of<InstanceArgs>().Instance - 1].Contains("Fleeting", StringComparison.Ordinal)) Environment.Exit(3);
+            return new StateBlob(Of<InstanceArgs>().Instance, "Sw==");
+        case Ops.Unload: Log($"unloaded {loaded[Of<InstanceArgs>().Instance - 1]}"); return null;
         case Ops.DebugCrash: Environment.Exit(3); return null;
         // A plug-in in use hangs, in its sound or in what is asked of it, and what asked for this waits for it.
         case "hang":
