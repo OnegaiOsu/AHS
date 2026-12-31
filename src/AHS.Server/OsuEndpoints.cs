@@ -544,7 +544,7 @@ public static class OsuEndpoints
             var values = Playback.MainTrack.Combine(sounds.Automation.At(track.Lane, n.Time), sounds.Automation.At(Playback.MainTrack.Id, n.Time));
             int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
             var (own, ramps) = ChainEndpoints.InstrumentAutomation(sounds.Automation, track.Lane, instrument, n.Time, n.Length + tail);
-            string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes, own, n.Time, ramps);
+            string file = ChainEndpoints.MidiNoteFile(p, plugins, chain, instrument, pitch, n.Velocity, n.Length, render, notes, own, n.Time, ramps, track.Name);
             if (cuts is not null && order.Skip(i + 1).FirstOrDefault(x => x.Time - n.Time > NoteCut.Together) is { } next) file = cuts.Cut(file, next.Time - n.Time, render);
             var flat = values with { Pitch = 0 };                       // the pitch is the note's
             yield return new(render ? sounds.Render(track.Lane, file, flat, null, n.Time, n.Length + tail) : sounds.Resolve(track.Lane, file, flat, null, n.Time, n.Length + tail).Path, n.Time);
@@ -696,6 +696,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         string path = SampleBouncer.PathFor(file, v.Pan, v.Pitch, _bounces, trim, key);
         bool there = path == file || PackedSound.Exists(path);
         if (!there && RenderAhead.Looking) RenderAhead.Want(Counted(lane), Through(lane));
+        if (there && path != file) BrokenMark.Tell(path, notes, () => TrackNames.Of(p, lane));
         Func<string>? render = there ? null : key is null
             ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
             : () =>
@@ -703,9 +704,14 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
                 var (bpm, _, beatsPerBar) = ChainEndpoints.MusicalAt(p, time);
                 Func<AudioBuffer, AudioBuffer> Renderer(LaneChain chain) =>
                     ChainEndpoints.Renderer(plugins, TrackNames.Of(p, lane), chain, _rules, Path.Combine(_bounces, "tmp"), notes, automation, bpm, beatsPerBar);
-                return PansFirst(lane, v.Pan) && Of(lane) is { Bus: { } bus } sounds
+                // Rendered meanwhile, for another hit.
+                if (PackedSound.Exists(path)) { BrokenMark.Tell(path, notes, () => TrackNames.Of(p, lane)); return path; }
+                int said = notes.Count;
+                string done = PansFirst(lane, v.Pan) && Of(lane) is { Bus: { } bus } sounds
                     ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, Renderer(sounds.Own), Renderer(bus))
                     : SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, Renderer(Of(lane).Chain));
+                BrokenMark.Set(path, notes.Skip(said), TrackNames.Of(p, lane));
+                return done;
             };
         return _sounds[id] = (path, render);
     }

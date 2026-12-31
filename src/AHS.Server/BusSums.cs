@@ -120,10 +120,12 @@ internal sealed class BusSums
         string apart = (parts.Any(x => _sounds.PansFirstAt(x.Sound.Lane, x.Sound.Time)) ? RenderCache.Ask(path[..^".wav".Length] + "-pan.wav") : path) + ".apart";
         if (File.Exists(apart)) return null;
         bool there = PackedSound.Exists(path);
+        if (there) BrokenMark.Tell(path, _notes);
         if (!there && RenderAhead.Looking && _looked.Add(path)) RenderAhead.Want(bus);
         if (!there && _render)
         {
             using var making = ExportProgress.Current?.Making(bus);
+            int said = _notes.Count;
             var (together, separate) = Render(parts, time);
             if (Difference(together, separate) < Same)
             {
@@ -133,6 +135,7 @@ internal sealed class BusSums
             }
             Directory.CreateDirectory(_sounds.Folder);
             SampleBouncer.Save(path, together);
+            BrokenMark.Set(path, _notes.Skip(said));
         }
         // One sound now: it plays where the moment's hitnormal did, or else its loudest sound, at the volume that one had.
         var lead = parts.OrderBy(x => x.Sound.Slot.Sound == OsuHitsound.Normal ? 0 : 1).ThenByDescending(x => Math.Round(x.Level, 6)).ThenBy(x => x.Sound.Priority).First().Sound;
