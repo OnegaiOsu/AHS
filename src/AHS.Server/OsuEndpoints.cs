@@ -725,13 +725,29 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     internal bool Automates(string lane) => Of(lane) is { Key: not null, Automated.Count: > 0 };
 
     private readonly Dictionary<string, double> _lengths = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The user's samples that were read for their length: again only when one changed.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Bytes, long Ticks, double Seconds)> Read = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The whole length of a sound, seconds (0: it is not there). A rendered one's file says it exactly; others may be a little off (MP3), so they are read.</summary>
+    private double WholeLength(string file)
+    {
+        static double Decoded(string file) { var audio = AudioFile.Read(file); return audio.Length / (double)audio.SampleRate; }
+        if (!PackedSound.Exists(file)) return 0;
+        if (file.StartsWith(_bounces, StringComparison.OrdinalIgnoreCase)) return SoundHeader.Of(file) is { Seconds: > 0 } header ? header.Seconds : Decoded(file);
+        var info = new FileInfo(PackedSound.FileOf(file) ?? file);
+        var (bytes, ticks) = info.Exists ? (info.Length, info.LastWriteTimeUtc.Ticks) : (-1, 0);
+        if (Read.TryGetValue(file, out var known) && known.Bytes == bytes && known.Ticks == ticks) return known.Seconds;
+        double seconds = Decoded(file);
+        Read[file] = (bytes, ticks, seconds);
+        return seconds;
+    }
 
     /// <summary>How long a sample sounds with its box and pitch, seconds (0: it is not there).</summary>
     internal double Length(string file, SampleTrim? trim = null, double pitch = 0)
     {
         if (!_lengths.TryGetValue(file, out double whole))
         {
-            try { whole = PackedSound.Exists(file) ? AudioFile.Read(file) is var audio ? audio.Length / (double)audio.SampleRate : 0 : 0; }
+            try { whole = WholeLength(file); }
             // A rendered one that is damaged is made again.
             catch (InvalidDataException) when (file.StartsWith(_bounces, StringComparison.OrdinalIgnoreCase)) { throw; }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or FormatException) { whole = 0; }

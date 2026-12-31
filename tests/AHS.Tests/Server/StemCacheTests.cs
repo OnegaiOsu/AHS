@@ -21,14 +21,87 @@ public sealed class StemCacheTests : IDisposable
         return new AudioBuffer(rate, [x, [.. x]]);
     }
 
-    /// <summary>Saves the song's stems, the drums over full scale. With <paramref name="kit"/> less than all, the next one can't be written.</summary>
+    /// <summary>Saves the song's stems, the drums over full scale. Cut off: AHS was ended after so many kit stems, with an empty list and no hits.</summary>
     private void Save(int kit, bool cut = false, float drums = 1.5f)
     {
         var stems = Kit.Take(kit).ToDictionary(name => name, _ => Stem(1.2f));
-        // No FLAC has this rate, so the save ends here with an error, as with a full disk.
-        if (cut) stems[Kit[kit]] = Stem(1, rate: 12345);
-        void Now() => _cache.Save("song", Stem(drums), new StemSet(stems), []);
-        if (cut) Assert.ThrowsAny<Exception>(Now); else Now();
+        if (!cut) { _cache.Save("song", Stem(drums), new StemSet(stems), []); return; }
+        string dir = Directory.CreateDirectory(_cache.Folder("song")).FullName;
+        File.WriteAllText(Path.Combine(dir, "stems.json"), """{"Gains":{},"Whole":false}""");
+        FlacWriter.Write(Path.Combine(dir, "drums.flac"), Stem(drums));
+        foreach (var (name, stem) in stems) FlacWriter.Write(Path.Combine(dir, $"kit_{name}.flac"), stem);
+    }
+
+    /// <summary>The song's files and what is in them.</summary>
+    private Dictionary<string, string> Files() => Directory.GetFiles(_cache.Folder("song")).ToDictionary(f => Path.GetFileName(f), f => Convert.ToHexString(File.ReadAllBytes(f)));
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(6)]
+    public void A_save_that_fails_leaves_the_stems_that_were_there(int before)
+    {
+        Save(before);
+        SaveGrid();
+        var files = Files();
+        // No FLAC has this rate, so that one can't be written, as with a full disk.
+        var stems = Kit.ToDictionary(name => name, name => Stem(0.5f, rate: name == "hh" ? 12345 : 44100));
+        Assert.Throws<NotSupportedException>(() => _cache.Save("song", Stem(0.5f), new StemSet(stems), []));
+        Assert.Equal(files, Files());
+        Assert.NotNull(_cache.TryLoadNames("song", needKit: before > 0));
+        Assert.Equal(1.5, _cache.TryLoad("song", needKit: before > 0)!.Drums.Channels[0].Max(), 0.001);
+    }
+
+    [Fact]
+    public void A_failed_first_save_leaves_nothing()
+    {
+        Assert.Throws<NotSupportedException>(() => _cache.Save("song", Stem(1, rate: 12345), new StemSet(Kit.ToDictionary(name => name, _ => Stem(1))), []));
+        Assert.Empty(Files());
+        AssertNotThere();
+    }
+
+    /// <summary>The stems packed side by side are the same files, with the same levels, as one after the other.</summary>
+    [Fact]
+    public void Stems_packed_side_by_side_are_the_ones_packed_one_by_one()
+    {
+        var stems = Kit.Select((name, i) => (Name: name, Audio: Stem(0.4f + 0.2f * i))).ToDictionary(x => x.Name, x => x.Audio);
+        _cache.Save("song", Stem(1.5f), new StemSet(stems), []);
+        string alone = Path.Combine(_folder, "alone.flac");
+        foreach (var (name, audio) in stems.Select(s => ("kit_" + s.Key, s.Value)).Prepend(("drums", Stem(1.5f))))
+        {
+            var (path, gain) = _cache.FileOf("song", name)!.Value;
+            Assert.Equal(FlacWriter.Write(alone, audio), gain);
+            AudioBuffer a = AudioFile.Read(alone), b = AudioFile.Read(path);
+            Assert.Equal(a.Channels[0], b.Channels[0]);
+            Assert.Equal(a.Channels[1], b.Channels[1]);
+        }
+        Assert.Equal(["drums.flac", .. Kit.Order().Select(k => $"kit_{k}.flac"), "stems.json", TranscribedHitsFile.Name], Files().Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Stems_are_packed_at_once_and_playback_does_not_wait_for_them()
+    {
+        using var all = new CountdownEvent(Kit.Length + 1);
+        using var played = new ManualResetEventSlim();
+        var limit = TimeSpan.FromSeconds(60);
+        var cache = new StemCache(_folder)
+        {
+            Pack = (path, audio) =>
+            {
+                all.Signal();
+                Assert.True(all.Wait(limit), "one stem waits for another");
+                Assert.True(played.Wait(limit), "playback waits for the stems");
+                return FlacWriter.Write(path, audio);
+            },
+        };
+        var save = Task.Run(() => cache.Save("song", Stem(1.5f), new StemSet(Kit.ToDictionary(name => name, _ => Stem(1.2f))), []));
+        Assert.True(all.Wait(limit));
+        Assert.Equal(1.1, cache.Playback("song", "song", () => Stem(1.1f)).Gain, 0.01);
+        // Who opens the same song waits, and then has them: they are not made twice.
+        var open = Task.Run(() => cache.TryLoad("song"));
+        Assert.NotSame(open, await Task.WhenAny(open, Task.Delay(100)));
+        played.Set();
+        await save.WaitAsync(limit);
+        Assert.Equal(1.5, (await open.WaitAsync(limit))!.Drums.Channels[0].Max(), 0.001);
     }
 
     private void SaveGrid() => _cache.SaveGrid("song", new BeatGrid([0, 0.5, 1], 4, [new TempoSegment(0, 2, 0.5, true, 0)], 1));

@@ -54,6 +54,8 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     private readonly Dictionary<string, bool> _exists = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(string Path, double Gain), string> _decoded = [];
     private readonly Dictionary<string, HashSet<double>> _pitches = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, bool> _long = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string File, SampleTrim? Box, double Pitch), string> _pitched = [];
 
     /// <summary>A lane's chain and group, looked up once for its thousands of hits.</summary>
     private sealed record Lane(int Index, LaneChain Chain, bool Instrument, bool OwnChain, string? Bus, SampleTrim? Box);
@@ -102,7 +104,13 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             var there = moments[^1].Lanes;
             there[lane] = Math.Max(level, there.GetValueOrDefault(lane));
         }
-        moments.RemoveAll(m => _taken.Any(t => t >= m.Time - 1e-9 && t - m.Time <= together + 1e-9));
+        _taken.Sort();
+        int taken = 0;
+        moments.RemoveAll(m =>
+        {
+            while (taken < _taken.Count && _taken[taken] < m.Time - 1e-9) taken++;
+            return taken < _taken.Count && _taken[taken] - m.Time <= together + 1e-9;
+        });
         var sounds = new List<LiveFillSound>();
         var known = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         int SoundAt(double time)
@@ -233,7 +241,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     {
         bool cut = box is { EndMs: > 0 };
         if (Math.Abs(pitch) > 1e-9 && !Dragging && Worth(file, pitch))
-            return (LiveAudioCache.Pitched(file, box, pitch, rate), 0, 0, 1, 0);
+            return (Pitched(file, box, pitch), 0, 0, 1, 0);
         string decoded = Decoded(file, 1);
         int start = box is null ? 0 : (int)Math.Round(Math.Max(0, box.StartMs) / 1000 * rate);
         int end = cut ? Math.Max(start + 1, (int)Math.Round(box!.EndMs / 1000 * rate)) : 0;
@@ -243,11 +251,19 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     private bool Worth(string file, double pitch)
     {
         if (!_pitches.TryGetValue(file, out var set)) _pitches[file] = set = [];
-        if (!set.Contains(pitch) && set.Count >= MostPitches) return false;
+        if (set.Contains(pitch)) return true;
+        if (set.Count >= MostPitches) return false;
         // Its decoded file is stereo float: 8 bytes a frame.
-        if (new FileInfo(Decoded(file, 1)).Length > LongestPitched * rate * 8) return false;
+        if (!_long.TryGetValue(file, out bool tooLong)) _long[file] = tooLong = new FileInfo(Decoded(file, 1)).Length > LongestPitched * rate * 8;
+        if (tooLong) return false;
         set.Add(pitch);
         return true;
+    }
+
+    private string Pitched(string file, SampleTrim? box, double pitch)
+    {
+        Cancel.ThrowIfCancellationRequested();
+        return _pitched.TryGetValue((file, box, pitch), out var known) ? known : _pitched[(file, box, pitch)] = LiveAudioCache.Pitched(file, box, pitch, rate);
     }
 
     private readonly Dictionary<string, string?> _notes = new(StringComparer.OrdinalIgnoreCase);

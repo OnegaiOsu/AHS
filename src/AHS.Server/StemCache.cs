@@ -18,6 +18,10 @@ public sealed class StemCache(string root)
     private sealed record Manifest(Dictionary<string, double> Gains, bool Whole = false);
 
     private readonly object _gate = new();
+    /// <summary>Held while a song's stems are packed. Whoever opens a song waits for it; playback only waits for <see cref="_gate"/>. Taken before that one.</summary>
+    private readonly object _packing = new();
+    /// <summary>Packs a stem into a file and says what restores its level (another way in tests).</summary>
+    internal Func<string, AudioBuffer, double> Pack { get; init; } = FlacWriter.Write;
 
     public string Root { get; } = root;
 
@@ -99,6 +103,7 @@ public sealed class StemCache(string root)
     /// <param name="needKit">The kit split's model is installed: a song separated without it is not complete (separated again, now with it).</param>
     public PrecomputedStems? TryLoadNames(string hash, bool needKit = true)
     {
+        lock (_packing)
         lock (_gate)
         {
             if (StemsOf(hash, Load(hash)) is not { } names) return null;
@@ -116,6 +121,7 @@ public sealed class StemCache(string root)
     /// <inheritdoc cref="TryLoadNames"/>
     public PrecomputedStems? TryLoad(string hash, bool needKit = true)
     {
+        lock (_packing)
         lock (_gate)
         {
             var manifest = Load(hash);
@@ -172,20 +178,44 @@ public sealed class StemCache(string root)
         }
     }
 
-    /// <summary>Stores a song's stems and transcription. They count (<see cref="Has"/>) once the levels are written, which is last.</summary>
+    /// <summary>
+    /// Stores a song's stems and transcription. They are packed side by side, beside the ones there. Once all are, they take their
+    /// places, and they count (<see cref="Has"/>) once the levels are written, which is last.
+    /// </summary>
     public void Save(string hash, AudioBuffer drums, StemSet kit, IEnumerable<AHS.Core.Drums.DrumHit> transcribed)
     {
-        lock (_gate)
+        lock (_packing)
         {
             string dir = Folder(hash);
             Directory.CreateDirectory(dir);
-            // From here on what is there no longer belongs together.
-            AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest([])));
-            var gains = new Dictionary<string, double> { ["drums"] = FlacWriter.Write(Path.Combine(dir, "drums.flac"), drums) };
-            foreach (string stem in kit.Names)
-                gains[$"kit_{stem}"] = FlacWriter.Write(Path.Combine(dir, $"kit_{stem}.flac"), kit[stem]);
-            TranscribedHitsFile.Write(Path.Combine(dir, TranscribedHitsFile.Name), transcribed);
-            AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest(gains, Whole: true)));
+            var stems = kit.Names.Select(name => (Name: "kit_" + name, Audio: kit[name])).Prepend((Name: "drums", Audio: drums)).ToList();
+            string Packed(string name) => Path.Combine(dir, name + ".new.flac");
+            var gains = new double[stems.Count];
+            try
+            {
+                Task.WaitAll([.. stems.Select((stem, i) => Task.Run(() => gains[i] = Pack(Packed(stem.Name), stem.Audio)))]);
+                lock (_gate)
+                {
+                    // From here on what is there no longer belongs together.
+                    AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest([])));
+                    foreach (var (name, _) in stems) AHS.Core.IO.AtomicFile.Replace(Packed(name), Path.Combine(dir, name + ".flac"));
+                    TranscribedHitsFile.Write(Path.Combine(dir, TranscribedHitsFile.Name), transcribed);
+                    var levels = new Dictionary<string, double>();
+                    for (int i = 0; i < stems.Count; i++) levels[stems[i].Name] = gains[i];
+                    AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(new Manifest(levels, Whole: true)));
+                }
+            }
+            catch (AggregateException e) when (e.InnerException is not null)
+            {
+                // What went wrong with the stem, not "one or more errors".
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(e.InnerException).Throw();
+            }
+            finally
+            {
+                foreach (var (name, _) in stems)
+                    try { File.Delete(Packed(name)); }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next save writes over it */ }
+            }
         }
     }
 

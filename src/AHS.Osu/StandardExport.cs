@@ -397,11 +397,13 @@ public static class StandardExport
     private static int Borrowed(List<SamplePackage> packages, HitsoundStudioStandardResult standard, SampleGeneratingArgsComparer comparer)
     {
         var indices = standard.Schema.GetCustomIndices(comparer).ToDictionary(ci => ci.Index);
+        // Both are at whole milliseconds.
+        var at = new Dictionary<double, SamplePackage>(packages.Count);
+        foreach (var package in packages) at.TryAdd(Math.Round(package.Time), package);
         int borrowed = 0;
         foreach (var e in standard.Events)
         {
-            var package = packages.FirstOrDefault(p => Math.Abs(p.Time - e.Time) < 0.5);
-            if (package is null || package.Samples.Any(s => s.Hitsound == MtHitsound.Normal && !string.IsNullOrEmpty(s.SampleArgs.Path) && s.SampleArgs.Path != SkinHitnormal)) continue;
+            if (!at.TryGetValue(Math.Round(e.Time), out var package) || package.Samples.Any(s => s.Hitsound == MtHitsound.Normal && !string.IsNullOrEmpty(s.SampleArgs.Path) && s.SampleArgs.Path != SkinHitnormal)) continue;
             // A set of None follows the green line's set: any of the index's hitnormal files may play.
             string[] sets = e.SampleSet switch { MtSampleSet.Drum => ["drum"], MtSampleSet.Soft => ["soft"], MtSampleSet.Normal => ["normal"], _ => ["normal", "soft", "drum"] };
             if (indices.TryGetValue(e.CustomIndex, out var ci)
