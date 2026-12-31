@@ -6,8 +6,9 @@ namespace AHS.PluginHost.Tests;
 /// <summary>
 /// The host's pipe end. Regression: on a synchronous pipe a line sent from another thread (a plug-in
 /// window's closed event, from the UI thread) waited behind the reader's pending read until the app's
-/// next request, so the window froze on close and Windows ended the host.
+/// next request, so the window froze on close and Windows ended the host. Alone: it measures time.
 /// </summary>
+[Collection("Alone")]
 public sealed class PipeTests
 {
     [Fact]
