@@ -942,7 +942,7 @@ internal sealed class LiveMixer : ISampleProvider
                     var h = hits[_hitCursor++];
                     if (!Plays(p, g, h, position)) continue;
                     // A note as long as the loop has left, when that ends in this chunk; in a later one it is ended there.
-                    Trigger(p, h, i, g.Loop is [_, var last] && i + last - position < n ? last - position : long.MaxValue);
+                    Trigger(p, h, i, g.Loop is [_, var to] && i + to - position < n ? to - position : long.MaxValue);
                 }
                 // Song, stems, click and added hitnormals are delayed by the slowest chain's latency, to meet the lanes.
                 var clicks = p.Clicks;
