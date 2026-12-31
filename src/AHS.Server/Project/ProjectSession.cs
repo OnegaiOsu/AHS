@@ -109,8 +109,6 @@ public sealed partial class ProjectSession
         bool existed = File.Exists(refinePath);
         var refine = existed ? RefineFile.Load(refinePath) : new RefineFile { FormatVersion = ProjectFormat.Current };
         if (existed) ProjectFormat.Prepare(outDir, refine);
-        if (existed) KeptSamples.Mend(outDir, refine);        // before looking for what is missing
-        string? missing = existed ? ProjectFormat.MissingSamples(outDir, refine) : null;
         refine.AudioHash ??= HashOf(audioPath);
         string hash = refine.AudioHash;
         progress.Report(new PipelineProgress("Read the stems", 0));
@@ -127,10 +125,24 @@ public sealed partial class ProjectSession
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
         progress.Report(new PipelineProgress("Project", 0));
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
+        if (existed) session.KeepSamples();
+        string? missing = existed ? ProjectFormat.MissingSamples(outDir, session.Refine) : null;
         session.OpenNotes = [.. new[] { missing, session.Carried?.Note, session.CarriedVolumes?.Note }.OfType<string>()];
         session.SaveFiles();
         progress.Report(new PipelineProgress("Project", 1));
         return session;
+    }
+
+    /// <summary>The project's copies of its samples: those it lacks are made, and replaced ones go. It opens whatever comes of that.</summary>
+    internal void KeepSamples()
+    {
+        try
+        {
+            KeptSamples.KeepAll(this);
+            // Open in another window of the app: undo may need them there.
+            if (!ProjectHold.IsHeld(OutDir)) KeptSamples.DropReplaced(this);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { /* the next time it opens */ }
     }
 
     /// <summary>A session over a result already worked out, with no models run (tests).</summary>

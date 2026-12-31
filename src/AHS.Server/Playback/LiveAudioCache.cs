@@ -46,8 +46,13 @@ internal static class LiveAudioCache
 
     private static AudioBuffer AtRate(AudioBuffer audio, int rate) => audio.SampleRate == rate ? audio : Resampler.Resample(audio, rate);
 
+    /// <summary>
+    /// A project's copy of a sample is named by what is in it: its name is free again once it went, and the next sample there can have
+    /// the same size and time. Songs, stems and rendered sounds, which are large or many, are not read for this.
+    /// </summary>
     private static string SourceKey(string path)
     {
+        if (string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), KeptSamples.Folder, StringComparison.OrdinalIgnoreCase)) return "sample|" + SampleBouncer.ContentOf(path);
         var info = new FileInfo(PackedSound.FileOf(path) ?? path);
         return $"{Path.GetFullPath(path).ToLowerInvariant()}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
     }

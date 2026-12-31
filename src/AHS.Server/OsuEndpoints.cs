@@ -128,14 +128,15 @@ public static class OsuEndpoints
             cancel.ThrowIfCancellationRequested();
             progress.Hit();
         }
-        // Lane samples that sit in the mapset are read from the project's copies: this export may write over them.
+        // Lane samples that still play from the mapset are read from the project's copies: this export may write over them.
         var kept = settings.MapsetFolder is { } target && Directory.Exists(target) ? KeptSamples.Keep(p, target) : null;
         // Gone through once without rendering: what there is to make.
         List<OsuLayer> layers = [];
         int hits = 0, moments = 0;
         var wants = RenderAhead.Wanted(() => layers = Layers(p, settings, render: false, step: () => { cancel.ThrowIfCancellationRequested(); hits++; }, mutes: mutes, moreSteps: more => moments = more, kept: kept));
+        var buses = new SoundNamer(p, plugins, []);
         void Begins(IReadOnlyList<ExportProgress.Work> notes) => progress.Render(hits, layers.Select(l => l.SamplePath).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-            wants.Sounds.ToDictionary(s => s.Key, s => new ExportProgress.Work(s.Value.Through, s.Value.Count, after: s.Key == RenderAhead.Cuts || BusSums.IsBus(s.Key)), StringComparer.OrdinalIgnoreCase), notes);
+            wants.Sounds.ToDictionary(s => s.Key, s => new ExportProgress.Work(BusSums.IsBus(s.Key) ? buses.Through(s.Key) : s.Value.Through, s.Value.Count, after: s.Key == RenderAhead.Cuts || BusSums.IsBus(s.Key)), StringComparer.OrdinalIgnoreCase), notes);
         // The synths' notes take nearly all the time: they are rendered several at once, beside this.
         using (var ahead = plugins.Ahead(wants.Notes, Path.Combine(WorkFolder(p), SampleBouncer.Folder, "ahead"), cancel, progress, Begins))
         {
@@ -374,7 +375,7 @@ public static class OsuEndpoints
     /// <summary>The project's own hitnormal is this copy from now on, when it is the file one was made of (<see cref="KeptSamples.Around"/>).</summary>
     internal static void UseSamples(ProjectSession p, IReadOnlyDictionary<string, string> copies)
     {
-        var settings = Load(p);
+        var settings = Kept(p);          // nothing else changes: ticks of difficulties that are gone are told of later
         if (HitnormalFile(p, settings) is { } file && copies.TryGetValue(file, out string? copy)) Save(p, WithHitnormal(p, settings, copy));
     }
 
@@ -651,7 +652,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     public ChainFile Chains => _chains;
     /// <summary>Only the lanes' own devices: what goes into a group's or Main's sum.</summary>
     public bool OwnOnly { get; init; }
-    /// <summary>The project's copies of lane samples that sit in the mapset, read in place of them (<see cref="KeptSamples"/>).</summary>
+    /// <summary>The project's copies of lane samples that still play from the mapset, read in place of them (<see cref="KeptSamples"/>).</summary>
     public IReadOnlyDictionary<string, string>? Kept { get; init; }
     /// <summary>Where the rendered sounds are kept.</summary>
     internal string Folder => _bounces;
@@ -692,7 +693,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         if (_sounds.TryGetValue(id, out var known)) return known;
         string path = SampleBouncer.PathFor(file, v.Pan, v.Pitch, _bounces, trim, key);
         bool there = path == file || PackedSound.Exists(path);
-        if (!there && RenderAhead.Looking) RenderAhead.Want(lane, Through(lane));
+        if (!there && RenderAhead.Looking) RenderAhead.Want(Counted(lane), Through(lane));
         Func<string>? render = there ? null : key is null
             ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
             : () =>
@@ -709,25 +710,44 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         var (path, render) = Resolve(lane, file, v, trim, time, seconds);
         if (render is null) return path;
         string done;
-        using (ExportProgress.Current?.Making(lane)) done = render();
+        using (ExportProgress.Current?.Making(Counted(lane))) done = render();
         _sounds[(file, v.Pan, v.Pitch, trim, ChainKeyAt(lane, time, seconds ?? (Automates(lane) ? Length(file, trim, v.Pitch) : 0)).Key)] = (done, null);
         return done;
     }
 
+    /// <summary>What the export's progress counts a lane's sounds under.</summary>
+    private string Counted(string lane) => OwnOnly ? ExportProgress.OwnKey(lane) : lane;
+
     /// <summary>The plug-ins a lane's sounds go through, by their files.</summary>
-    private string Through(string lane) => string.Join('|', Of(lane).Chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Path));
+    internal string Through(string lane) => string.Join('|', Of(lane).Chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Path));
 
     /// <summary>Whether the devices a lane's sounds go through have automated parameters.</summary>
     internal bool Automates(string lane) => Of(lane) is { Key: not null, Automated.Count: > 0 };
 
     private readonly Dictionary<string, double> _lengths = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The user's samples that were read for their length: again only when one changed.</summary>
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (AHS.Core.IO.FileStamp File, double Seconds)> Read = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The whole length of a sound, seconds (0: it is not there). A rendered one's file says it exactly; others may be a little off (MP3), so they are read.</summary>
+    private double WholeLength(string file)
+    {
+        static double Decoded(string file) { var audio = AudioFile.Read(file); return audio.Length / (double)audio.SampleRate; }
+        if (!PackedSound.Exists(file)) return 0;
+        if (file.StartsWith(_bounces, StringComparison.OrdinalIgnoreCase)) return SoundHeader.Of(file) is { Seconds: > 0 } header ? header.Seconds : Decoded(file);
+        string at = PackedSound.FileOf(file) ?? file;
+        var now = AHS.Core.IO.FileStamp.Of(at, AHS.Core.IO.AtomicFile.Version(at));
+        if (Read.TryGetValue(file, out var known) && known.File == now) return known.Seconds;
+        double seconds = Decoded(file);
+        Read[file] = (now, seconds);
+        return seconds;
+    }
 
     /// <summary>How long a sample sounds with its box and pitch, seconds (0: it is not there).</summary>
     internal double Length(string file, SampleTrim? trim = null, double pitch = 0)
     {
         if (!_lengths.TryGetValue(file, out double whole))
         {
-            try { whole = PackedSound.Exists(file) ? AudioFile.Read(file) is var audio ? audio.Length / (double)audio.SampleRate : 0 : 0; }
+            try { whole = WholeLength(file); }
             // A rendered one that is damaged is made again.
             catch (InvalidDataException) when (file.StartsWith(_bounces, StringComparison.OrdinalIgnoreCase)) { throw; }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or FormatException) { whole = 0; }

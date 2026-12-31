@@ -28,13 +28,14 @@ public sealed partial class ProjectSession
         Refine.Sections = sections.Select(s => new SectionEntry { Name = s.Name, FirstBar = s.FirstBar, LastBar = s.LastBar }).ToList();
     });
 
-    /// <summary>The samples a lane plays for the whole song (none: back to the pick it had before, if any).</summary>
+    /// <summary>The samples a lane plays for the whole song, as copies in the project (none: back to the pick it had before, if any).</summary>
     public void SetLaneSamples(string lane, IReadOnlyList<string> files)
     {
         _ = Entry(lane);     // validates the lane
+        List<string> own = [.. files.Select(f => KeptSamples.Picked(OutDir, f)).Distinct(StringComparer.OrdinalIgnoreCase)];
         Edit(files.Count == 0 ? $"Clear {lane} sample" : $"Pick {lane} sample", () =>
         {
-            if (files.Count > 0) Refine.LaneSamples[lane] = [.. files.Select(f => KeptSamples.Picked(OutDir, f))];
+            if (files.Count > 0) Refine.LaneSamples[lane] = own;
             else Refine.LaneSamples.Remove(lane);
         });
     }

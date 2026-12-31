@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using AHS.Core.Audio;
@@ -71,15 +70,14 @@ internal static class LengthLimit
     }
 
     /// <summary>
-    /// The cut file, always among the project's rendered sounds. Those are named by what is in them; a file of the user's by
-    /// its place, size and time, as another one may take its name.
+    /// The cut file, always among the project's rendered sounds. Those are named by what is in them, and so is one cut
+    /// from a sample.
     /// </summary>
     private static string PathOf(string folder, string file, int ms)
     {
         string full = Path.GetFullPath(file), name = Path.GetFileNameWithoutExtension(file);
         if (full.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return Path.Combine(folder, $"{name}-max{ms}.wav");
-        var info = new FileInfo(full);
-        string key = string.Create(CultureInfo.InvariantCulture, $"max1|{full.ToLowerInvariant()}|{(info.Exists ? info.Length : -1)}|{(info.Exists ? info.LastWriteTimeUtc.Ticks : 0)}");
+        string key = $"max2|{SampleBouncer.ContentOf(full, folder)}";
         string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16].ToLowerInvariant();
         return Path.Combine(folder, $"{string.Concat(name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(24))}-{hash}-max{ms}.wav");
     }

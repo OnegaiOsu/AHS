@@ -210,9 +210,9 @@ public sealed class SmallerProjectsTests : IDisposable
         SampleBouncer.Save(note, SoundFiles.Hit());
         Assert.Equal(before, Name());
         Assert.Equal(before, SampleBouncer.Bounce(note, 0.5, 0, cache));
-        // A note of an earlier version counts by its file, so the sounds that version made from it are found.
+        // Also when it is a WAV, as an earlier version left it.
         File.Delete(PackedSound.FileOf(note)!);
         AudioFile.WriteWav(note, SoundFiles.Hit());
-        Assert.NotEqual(before, Name());
+        Assert.Equal(before, Name());
     }
 }

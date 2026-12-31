@@ -145,13 +145,10 @@ internal sealed class BusSums
     /// <summary>The cache file of a moment: named by its sounds, their levels and places, and the devices they meet as they are set there.</summary>
     private string PathOf(string bus, List<Part> parts, double time)
     {
-        var text = new StringBuilder($"sum1|{_sounds.Rules}|{_settings.TrimLatePeaks}");
+        var text = new StringBuilder($"sum2|{_sounds.Rules}|{_settings.TrimLatePeaks}");
         foreach (var x in parts)
         {
-            var file = new FileInfo(x.Sound.OwnFile!);
-            // A file outside the cache is the user's: another one may take its name. The cache's are named by what is in them.
-            string stamp = file.FullName.StartsWith(Path.GetFullPath(_sounds.Folder), StringComparison.OrdinalIgnoreCase) || !file.Exists ? "" : $"{file.Length}|{file.LastWriteTimeUtc.Ticks}";
-            text.Append(CultureInfo.InvariantCulture, $"|{file.FullName.ToLowerInvariant()}|{stamp}|{x.Group}|{x.Db:0.##}|{x.GroupGain:0.####}|{x.OffsetMs}");
+            text.Append(CultureInfo.InvariantCulture, $"|{SampleBouncer.ContentOf(x.Sound.OwnFile!, _sounds.Folder)}|{x.Group}|{x.Db:0.##}|{x.GroupGain:0.####}|{x.OffsetMs}");
         }
         // Main also hears what rings on in the groups.
         double Longest(bool main) => parts.Max(x => x.OffsetMs / 1000 + _own.Length(x.Sound.OwnFile!) + (main && x.Group is { } g ? _own.Rings(g) : 0));

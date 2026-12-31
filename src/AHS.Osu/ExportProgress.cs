@@ -36,7 +36,7 @@ public sealed class ExportProgress(TimeProvider? time = null)
     public sealed record Reading(ExportStage Stage, string? Track, int? Left, double? SecondsLeft, double Fraction);
 
     // What a piece is taken to need until one was measured, in seconds. Only the bar goes by these: the time left waits.
-    private const double NoteGuess = 2, SoundGuess = 0.3, HitGuess = 1e-4, TakeGuess = 0.01, FileGuess = 0.012, CheckGuess = 0.005;
+    private const double NoteGuess = 2, SoundGuess = 0.3, PlainGuess = 0.02, HitGuess = 1e-4, TakeGuess = 0.01, FileGuess = 0.012, CheckGuess = 0.005;
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
     private readonly long _start = (time ?? TimeProvider.System).GetTimestamp();
@@ -104,7 +104,7 @@ public sealed class ExportProgress(TimeProvider? time = null)
     // ---- Rendering ---------------------------------------------------------------------------------
 
     /// <summary>Sounds that take about as long as each other to make, and what one of them took so far.</summary>
-    /// <param name="family">Others that are much like it: the same plug-ins with other settings.</param>
+    /// <param name="family">Others that are much like it: the same plug-ins with other settings (empty: no plug-in).</param>
     /// <param name="left">How many there are to make.</param>
     /// <param name="after">They are made when all others are there.</param>
     public sealed class Work(string family, int left, bool after = false)
@@ -113,6 +113,13 @@ public sealed class ExportProgress(TimeProvider? time = null)
         private double _mean, _coldMean;
 
         public string Family => family;
+        /// <summary>How many there were to make, as far as was known before.</summary>
+        public int Planned { get; } = left;
+        /// <summary>The export is through with them.</summary>
+        internal bool Over;
+        /// <summary>How many hits the export had gone through when it came to them (-1: not yet).</summary>
+        internal int From { get => Volatile.Read(ref _from); set => Volatile.Write(ref _from, value); }
+        private int _from = -1;
         public bool After => after;
         public int Left => Math.Max(0, Volatile.Read(ref _left));
         public int Done => Volatile.Read(ref _done) + Volatile.Read(ref _cold);
@@ -125,11 +132,21 @@ public sealed class ExportProgress(TimeProvider? time = null)
         /// <summary>What one takes, in seconds, the latest ones counting most (0: none is done). The first one of a plug-in in a process counts only until there is another: loading takes longer.</summary>
         public double Seconds => Volatile.Read(ref _done) > 0 ? Volatile.Read(ref _mean) : Volatile.Read(ref _coldMean);
 
+        /// <summary>What one took in all, in seconds: for sounds that differ in length, where the latest ones say little about the next.</summary>
+        internal double Average => Done == 0 ? 0 : Volatile.Read(ref _all) / Done;
+        private double _all;
+
         /// <summary>One more is made.</summary>
         /// <param name="cold">The plug-in was not loaded in this process before.</param>
         public void Made(double seconds, bool cold = false)
         {
             Interlocked.Decrement(ref _left);
+            for (double all = Volatile.Read(ref _all); ;)
+            {
+                double was = Interlocked.CompareExchange(ref _all, all + seconds, all);
+                if (was == all) break;
+                all = was;
+            }
             if (cold) Mean(ref _coldMean, seconds, Interlocked.Increment(ref _cold)); else Mean(ref _mean, seconds, Interlocked.Increment(ref _done));
         }
 
@@ -178,6 +195,10 @@ public sealed class ExportProgress(TimeProvider? time = null)
         public readonly Work More = new("", 0);
         /// <summary>What the export's own thread has spent on what is timed (<see cref="Time"/>), and when that which it is at began (0: none).</summary>
         public long Timed, At;
+        /// <summary>What of it was spent waiting for notes, and when the wait it is in began (0: none).</summary>
+        public long Waited, WaitAt;
+        /// <summary>Of the tracks it is through with: the sounds expected, and those that had to be made. Different notes can come out as one sound.</summary>
+        public int Expected, Needed;
     }
 
     private volatile Renders? _renders;
@@ -225,18 +246,41 @@ public sealed class ExportProgress(TimeProvider? time = null)
     private volatile string? _track;
     private string? _key;
 
+    /// <summary>The key of a track's sounds with only its own devices, which are made after its whole ones and take a different time.</summary>
+    public static string OwnKey(string track) => track + "|own";
+
+    /// <summary>The export is through with these sounds: what was expected and not needed is not left.</summary>
+    private static void Close(Renders r, string key)
+    {
+        if (r.Sounds.GetValueOrDefault(key) is not { Over: false } work) return;
+        work.Over = true;
+        work.AtMost(0);
+        if (work.After) return;
+        Volatile.Write(ref r.Needed, r.Needed + work.Done);
+        Volatile.Write(ref r.Expected, r.Expected + work.Planned);
+    }
+
     /// <summary>The export comes to a track; what was expected of the one before and was not needed is not left.</summary>
     /// <param name="key">As in <see cref="Render"/> (null: it is through with all of them).</param>
     public void Track(string? key, string? name)
     {
-        if (_key is { } before && _renders?.Sounds.GetValueOrDefault(before) is { } work) work.AtMost(0);
-        if (key is null && _renders is { } renders) foreach (var note in renders.Notes) note.AtMost(0);
+        if (_renders is { } r)
+        {
+            if (_key is { } before) { Close(r, before); Close(r, OwnKey(before)); }
+            if (key is null) foreach (var note in r.Notes) note.AtMost(0);
+            else if (r.Sounds.GetValueOrDefault(key) is { } work) work.From = r.Passed;
+        }
         (_key, _track) = (key, name);
         Moved?.Invoke();
     }
 
     /// <summary>Times one of the sounds the export makes itself for a track.</summary>
-    public IDisposable? Making(string key) => _renders is { } r ? new Timed(this, r, r.Sounds.GetValueOrDefault(key) ?? r.More) : null;
+    public IDisposable? Making(string key)
+    {
+        if (_renders is not { } r) return null;
+        if (_key is { } track && key.Equals(OwnKey(track), StringComparison.OrdinalIgnoreCase)) Close(r, track);
+        return new Timed(this, r, r.Sounds.GetValueOrDefault(key) ?? r.More);
+    }
     /// <summary>One of them is made, from any thread and not timed.</summary>
     public void Made(string key)
     {
@@ -266,6 +310,7 @@ public sealed class ExportProgress(TimeProvider? time = null)
         {
             (_progress, _renders, _work, _began) = (progress, renders, work, progress._time.GetTimestamp());
             if (_around is null) Volatile.Write(ref renders.At, _began);
+            if (work is null) Volatile.Write(ref renders.WaitAt, _began);
             _outer = this;
         }
 
@@ -278,6 +323,11 @@ public sealed class ExportProgress(TimeProvider? time = null)
             {
                 Volatile.Write(ref _renders.Timed, _renders.Timed + (long)(all * TimeSpan.TicksPerSecond));
                 Volatile.Write(ref _renders.At, 0);
+            }
+            if (_work is null)
+            {
+                Volatile.Write(ref _renders.Waited, _renders.Waited + (long)(all * TimeSpan.TicksPerSecond));
+                Volatile.Write(ref _renders.WaitAt, 0);
             }
             _work?.Made(all - _inside);
             _progress.Moved?.Invoke();
@@ -295,7 +345,7 @@ public sealed class ExportProgress(TimeProvider? time = null)
     private long _looked;
     private int? _left;
     private string? _named, _next;
-    private double _fraction, _atOnce;
+    private double _fraction, _atOnce, _ran, _ranOver;
     private double? _seconds;
 
     /// <summary>Where it is now. For one that asks again and again: what is shown follows from what was before.</summary>
@@ -370,14 +420,49 @@ public sealed class ExportProgress(TimeProvider? time = null)
         return (done.Count > 0 ? done.Average(w => w.Seconds) : guess, false);
     }
 
+    /// <summary>
+    /// What one of the sounds the export makes itself takes. Each track's differ, so its first ones count together with those of the
+    /// other tracks through the same plug-ins.
+    /// </summary>
+    private static (double Seconds, bool Known) OfSounds(Work work, IReadOnlyCollection<Work> all)
+    {
+        var others = all.Where(w => w != work && w.Done > 0 && w.Family == work.Family).ToList();
+        // A bus's plug-ins are the last ones of the sounds that go through it.
+        if (others.Count == 0 && work.Family.Length > 0) others = [.. all.Where(w => w != work && w.Done > 0 && w.Family.EndsWith("|" + work.Family, StringComparison.OrdinalIgnoreCase))];
+        int made = others.Sum(w => w.Done);
+        // A track's very first sound can take many times as long as those after it: among few, a quick one counts.
+        double like = made == 0 ? 0 : made >= Few ? others.Sum(w => w.Average * w.Done) / made : Quick([.. others.Select(w => w.Average).Order()]);
+        if (made > 0) return ((work.Average * work.Done + like * Few) / (work.Done + Few), true);
+        if (work.Done > 0) return (work.Average, true);
+        // Without a plug-in it takes next to nothing: those with one say nothing about it, nor it about them.
+        if (work.Family.Length == 0) return (PlainGuess, false);
+        var done = all.Where(w => w.Done > 0 && w.Family.Length > 0).Select(w => w.Average).Order().ToList();
+        return (done.Count > 0 ? Quick(done) : SoundGuess, false);
+    }
+
+    /// <summary>So many sounds say what the others take.</summary>
+    private const int Few = 20;
+
+    /// <summary>A quarter of them take less.</summary>
+    private static double Quick(IReadOnlyList<double> sorted)
+    {
+        double at = (sorted.Count - 1) / 4.0;
+        int i = (int)at;
+        return sorted[i] + (sorted[Math.Min(i + 1, sorted.Count - 1)] - sorted[i]) * (at - i);
+    }
+
     /// <summary>The seconds from here to the end of a dry run while its sounds are made: what goes by measured pieces, and what is a guess.</summary>
     private (double Known, double Unknown, bool Measured) Rest(Renders r, double passed)
     {
         var running = _running.Keys.Select(x => (x.Work, Ran: Since(x.Began))).ToList();
         _atOnce = _atOnce == 0 ? running.Count : _atOnce + (running.Count - _atOnce) * (1 - Math.Exp(-passed / SmoothRunning));
 
-        // The notes rendered beside the export, several at once; the ones it renders itself.
-        double beside = 0, besideGuessed = 0, longest = 0, own = 0, ownGuessed = 0, last = 0, lastGuessed = 0;
+        if (running.Count > 0) (_ranOver, _ran) = (_ranOver + passed, _ran + passed * running.Count);
+
+        // The notes rendered beside the export, several at once; the ones it renders itself. Some sounds need so much memory that few
+        // of their notes run at once: that says nothing about those that come after them, which go by how many ran on average.
+        double usual = Math.Max(_atOnce, _ranOver > 0 ? _ran / _ranOver : 0);
+        double beside = 0, later = 0, besideGuessed = 0, longest = 0, own = 0, ownGuessed = 0, last = 0, lastGuessed = 0;
         var notes = r.Notes;
         foreach (var work in notes)
         {
@@ -394,27 +479,40 @@ public sealed class ExportProgress(TimeProvider? time = null)
                 longest = Math.Max(longest, more);
             }
             if (work.ByExport) { own += all; if (!sure) ownGuessed += all; }
-            else { beside += all; if (!sure) besideGuessed += all; }
+            else
+            {
+                if (mine.Count > 0) beside += all; else later += all;
+                if (!sure) besideGuessed += all;
+            }
         }
-        if (beside > 0)
+        if (beside + later > 0)
         {
-            double share = besideGuessed / beside;
-            beside = Math.Max(beside / Math.Max(1, _atOnce), longest);
+            double share = besideGuessed / (beside + later);
+            beside = Math.Max(beside / Math.Max(1, _atOnce) + later / Math.Max(1, usual), longest);
             besideGuessed = beside * share;
         }
 
         // The export's own thread, one sound after the other.
         var sounds = r.Sounds.Values.ToList();
+        int gone = Volatile.Read(ref r.Passed);
+        // Some of the sounds expected are not needed: as many as in the tracks before, as far as there were any.
+        double needed = Math.Min(1, (1 + (Volatile.Read(ref r.Needed) + 0.7 * Few) / (Volatile.Read(ref r.Expected) + Few)) / 2);
         foreach (var work in sounds)
         {
             if (work.Left == 0) continue;
-            var (seconds, sure) = Of(work, sounds, SoundGuess);
-            double all = work.Left * seconds;
+            var (seconds, sure) = OfSounds(work, sounds);
+            double all = work.Left * seconds * needed;
+            // A bus goes through its moments one by one: the further it is, the more those say how many it has yet to make.
+            if (work.After && work.From >= 0 && gone > work.From)
+            {
+                double steps = Math.Max(0, r.Hits - gone), through = Math.Sqrt((gone - work.From) / (gone - work.From + steps));
+                double expected = Math.Clamp(work.Planned * needed - work.Done, 0, work.Left), going = Math.Min(work.Left, (double)work.Done / (gone - work.From) * steps);
+                all = seconds * (expected * (1 - through) + going * through);
+            }
             if (work.After) { last += all; if (!sure) lastGuessed += all; }
             else { own += all; if (!sure) ownGuessed += all; }
         }
         own += notes.Sum(w => w.Left) * (r.Taken.Done > 0 ? r.Taken.Seconds : TakeGuess);
-        int gone = Volatile.Read(ref r.Passed);
         long at = Volatile.Read(ref r.At);
         double busy = Since(r.Began) - Volatile.Read(ref r.Timed) / (double)TimeSpan.TicksPerSecond - (at == 0 ? 0 : Since(at));
         double hits = Math.Max(0, r.Hits - gone) * (gone >= 50 ? Math.Max(0, busy) / gone : HitGuess);
@@ -422,9 +520,12 @@ public sealed class ExportProgress(TimeProvider? time = null)
         if (gone < 50) ownGuessed += hits;
 
         double files = r.Files * (FileGuess + CheckGuess);
-        bool waits = beside >= own;                 // the slower of the two is what it takes
-        double all2 = Math.Max(beside, own) + last, guessed = (waits ? besideGuessed : ownGuessed) + lastGuessed;
-        bool measured = Since(r.Began) >= 3 && (notes.Sum(w => w.Done) + sounds.Sum(w => w.Done) >= 3 || notes.All(w => w.Left == 0) && sounds.All(w => w.Left == 0) && gone >= 50);
-        return (all2 - guessed, guessed + files, measured);
+        // Beside the notes it gets on with its own as far as it did until now: not while it waits for them. What is left of its own then comes after them.
+        long waitAt = Volatile.Read(ref r.WaitAt);
+        double since = Since(r.Began), waited = since <= 0 ? 0 : Math.Clamp((Volatile.Read(ref r.Waited) / (double)TimeSpan.TicksPerSecond + (waitAt == 0 ? 0 : Since(waitAt))) / since, 0, 1);
+        double then = Math.Max(0, own - beside * (1 - waited));
+        double total = beside + then + last, guessed = besideGuessed + (own > 0 ? ownGuessed * then / own : 0) + lastGuessed;
+        bool measured = since >= 3 && (notes.Sum(w => w.Done) + sounds.Sum(w => w.Done) >= 3 || notes.All(w => w.Left == 0) && sounds.All(w => w.Left == 0) && gone >= 50);
+        return (total - guessed, guessed + files, measured);
     }
 }

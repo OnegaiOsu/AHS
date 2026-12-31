@@ -27,6 +27,8 @@ public sealed class SamplesTests
     }
 
     private static string? Plays(Desk d, string lane) => d.Project.LaneSamples(lane).Files.SingleOrDefault();
+    /// <summary>The project's copy of a picked sample.</summary>
+    private static string Copy(Desk d, string name) => Path.Combine(d.Folder, KeptSamples.Folder, name);
     private static void Select(Desk d, string lane) { d.Editing.SelectedLane = lane; Ui.Pump(50); }
 
     [Fact]
@@ -54,7 +56,7 @@ public sealed class SamplesTests
             var row = Row(AHS.Core.Sounds.SampleFiles.NameOf(name));
             d.Click(row, 30, 8);
             d.Click(row, 30, 8);
-            Assert.Equal(Path.Combine(mapset, name), Plays(d, "snare"));
+            Assert.Equal(Copy(d, name), Plays(d, "snare"));
             Ui.Pump(100);
             Assert.DoesNotContain(d.Said, s => s.Contains("cannot", StringComparison.Ordinal) || s.StartsWith("Preview", StringComparison.Ordinal));
         }
@@ -67,7 +69,7 @@ public sealed class SamplesTests
         d.Said.Clear();
         d.Press(Key.Enter);
         Assert.Contains("broken.ogg can't be read.", d.Said);
-        Assert.Equal(Path.Combine(mapset, "ride.wav"), Plays(d, "snare"));
+        Assert.Equal(Copy(d, "ride.wav"), Plays(d, "snare"));
     });
 
     [Fact]
@@ -106,21 +108,21 @@ public sealed class SamplesTests
         foreach (var (name, _) in All)
         {
             d.Drop(d.At(d.Row("hat").Head, 60, 10), Path.Combine(mapset, name));
-            Assert.Equal(Path.Combine(mapset, name), Plays(d, "hat"));
+            Assert.Equal(Copy(d, name), Plays(d, "hat"));
             // It can be drawn in the lane's own box too.
             Select(d, "hat");
         }
         // Several at once: the first that is a sound.
         d.Drop(place, Path.Combine(mapset, "A - T (c) [N].osu"), Path.Combine(mapset, "broken.ogg"), Path.Combine(mapset, "tom.flac"), Path.Combine(mapset, "kick.wav"));
-        Assert.Equal(Path.Combine(mapset, "tom.flac"), Plays(d, "hat"));
+        Assert.Equal(Copy(d, "tom.flac"), Plays(d, "hat"));
         d.Said.Clear();
         d.Drop(place, Path.Combine(mapset, "broken.ogg"));
         Assert.Contains("broken.ogg can't be read.", d.Said);
         d.Drop(place, Path.Combine(mapset, "A - T (c) [N].osu"));
         Assert.Contains("Samples are WAV, OGG, MP3 or FLAC files.", d.Said);
-        Assert.Equal(Path.Combine(mapset, "tom.flac"), Plays(d, "hat"));
+        Assert.Equal(Copy(d, "tom.flac"), Plays(d, "hat"));
         d.Studio.Undo();
-        Assert.Equal(Path.Combine(mapset, "ride.wav"), Plays(d, "hat"));
+        Assert.Equal(Copy(d, "ride.wav"), Plays(d, "hat"));
     });
 
     [Fact]
@@ -137,14 +139,14 @@ public sealed class SamplesTests
             d.Click(item, 10, item.Bounds.Height / 2);
             Ui.Pump(100);
             Assert.Equal(["*.wav", "*.ogg", "*.mp3", "*.flac"], asked.Single().FileTypeFilter!.Single().Patterns!);
-            Assert.Equal(Path.Combine(mapset, name), Plays(d, "kick"));
+            Assert.Equal(Copy(d, name), Plays(d, "kick"));
         }
         Files.Answer(d.Window, null);
         d.Click(d.Row("kick").Head, 60, 10, MouseButton.Right);
         Ui.Pump(100);
         d.Click(d.Item("Sample"), 10, 8);
         Ui.Pump(100);
-        Assert.Equal(Path.Combine(mapset, "ride.wav"), Plays(d, "kick"));
+        Assert.Equal(Copy(d, "ride.wav"), Plays(d, "kick"));
     });
 
     /// <summary>A project whose sample was damaged since: it opens, the lane is shown, and its box says what is wrong.</summary>

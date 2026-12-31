@@ -6,6 +6,7 @@ using AHS.Core.Refinement;
 using AHS.Core.Separation;
 using AHS.Osu;
 using AHS.Server;
+using AHS.Server.Playback;
 
 namespace AHS.Tests.Server;
 
@@ -371,7 +372,7 @@ public sealed class KeptSamplesTests : IDisposable
         AudioFile.WriteWav(In("drum-hitnormal2.wav"), own);
         var p = Made("kick.wav", "snare.wav");
         OsuEndpoints.SetSettings(p, OsuEndpoints.WithHitnormal(p, OsuEndpoints.SettingsOf(p) with { Hitnormal = new(Level: 0.5) }, In("drum-hitnormal2.wav")));
-        Assert.Equal(new(In("drum-hitnormal2.wav"), 0.5), OsuEndpoints.SettingsOf(p).Hitnormal);
+        Assert.Equal(new(Path.Combine(KeptSamples.Folder, "drum-hitnormal2.wav"), 0.5), OsuEndpoints.SettingsOf(p).Hitnormal);      // copied as it is picked
         string Now(ProjectSession of) => OsuEndpoints.HitnormalFile(of, OsuEndpoints.SettingsOf(of))!;
         List<string>? names = null;
         for (int i = 1; i <= 3; i++)
@@ -403,7 +404,7 @@ public sealed class KeptSamplesTests : IDisposable
     }
 
     [Fact]
-    public void Samples_elsewhere_midi_tracks_and_frozen_audio_are_left_alone()
+    public void Midi_tracks_and_frozen_audio_are_left_alone()
     {
         var p = Made("drum-hitnormal.wav", "soft-hitclap.wav");
         string library = Path.Combine(_root, "library.wav");
@@ -416,11 +417,338 @@ public sealed class KeptSamplesTests : IDisposable
         byte[] was = File.ReadAllBytes(frozen);
         string text = File.ReadAllText(midi);
         for (int i = 0; i < 3; i++) Export(p);
-        Assert.Equal([library], p.LaneSamples("snare").Files);
+        Assert.Equal([Copy("library.wav")], p.LaneSamples("snare").Files);
         Assert.Equal(text, File.ReadAllText(midi));
         Assert.Equal(was, File.ReadAllBytes(frozen));
         Assert.True(MidiTracks.Read(p).Tracks.Single().Frozen);
-        Assert.Single(Directory.GetFiles(Path.Combine(Project, KeptSamples.Folder)));
+        Assert.Equal(["drum-hitnormal.wav", "library.wav"], Copies());
+    }
+
+    // ---- Every sample has its copy ---------------------------------------------------------------
+
+    private string Library(string name, AudioBuffer sound)
+    {
+        string file = Path.Combine(_root, "library", name);
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        AudioFile.WriteWav(file, sound);
+        return file;
+    }
+    private string Copy(string name) => Path.Combine(Project, KeptSamples.Folder, name);
+    private string[] Copies() => Directory.Exists(Copy("")) ? [.. Directory.GetFiles(Copy("")).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal)] : [];
+
+    /// <summary>As the app opens it.</summary>
+    private ProjectSession Opened(string? folder = null)
+    {
+        var p = Open(folder);
+        p.KeepSamples();
+        p.Flush();
+        return p;
+    }
+
+    [Fact]
+    public void A_picked_sample_plays_from_its_copy_and_the_original_can_go()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        string mine = Library("a/kick.wav", Burst(300, 0.5)), other = Library("b/kick.wav", Burst(500, 0.5)), twin = Library("c/kick.wav", Burst(300, 0.5));
+        File.SetAttributes(mine, FileAttributes.ReadOnly);
+        byte[] was = File.ReadAllBytes(mine);
+        p.SetLaneSamples("kick", [mine, other, twin]);
+        Assert.Equal([Copy("kick.wav"), Copy("kick (2).wav")], p.LaneSamples("kick").Files);        // the third is the first again
+        Assert.Equal(was, File.ReadAllBytes(mine));
+        Assert.False(new FileInfo(Copy("kick.wav")).IsReadOnly);
+        p.SetLaneSamples("snare", [Copy("kick.wav")]);
+        Assert.Equal(["kick (2).wav", "kick.wav"], Copies());
+        File.SetAttributes(mine, FileAttributes.Normal);
+        Directory.Delete(Path.Combine(_root, "library"), recursive: true);
+        PlaysItsOwn(Opened(), "snare", Burst(300, 0.5));
+        Assert.Equal(["kick (2).wav", "kick.wav"], Copies());
+        // One that is not there is no copy, and stays what it is.
+        p.SetLaneSamples("snare", [mine]);
+        Assert.Equal([mine], p.LaneSamples("snare").Files);
+    }
+
+    [Fact]
+    public void A_replaced_copy_stays_for_undo_and_goes_when_the_project_opens_again()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        string first = Library("first.wav", Burst(300, 0.5)), second = Library("second.wav", Burst(500, 0.5));
+        p.SetLaneSamples("kick", [first]);
+        string earlier = File.ReadAllText(p.RefinePath);
+        p.SetLaneSamples("kick", [second]);
+        string later = File.ReadAllText(p.RefinePath);
+        File.WriteAllText(p.RefinePath, earlier);
+        p.ReloadFromDisk();
+        PlaysItsOwn(p, "kick", Burst(300, 0.5));
+        File.WriteAllText(p.RefinePath, later);
+        p.ReloadFromDisk();
+        PlaysItsOwn(p, "kick", Burst(500, 0.5));
+        // Another window of the app has it open, and may undo.
+        using (new ProjectHold(Project)) Opened();
+        Assert.Contains("first.wav", Copies());
+        PlaysItsOwn(Opened(), "kick", Burst(500, 0.5));
+        Assert.Equal(["second.wav", "snare.wav"], Copies());
+        Assert.True(File.Exists(first) && File.Exists(second));
+    }
+
+    [Theory]
+    [InlineData("original gone")]
+    [InlineData("original changed")]
+    [InlineData("copy changed")]
+    [InlineData("other lane")]
+    [InlineData("hitnormal")]
+    [InlineData("backup")]
+    [InlineData("damaged backup")]
+    [InlineData("not made by the app")]
+    public void A_replaced_copy_that_is_needed_or_is_the_last_one_stays(string why)
+    {
+        var p = Made("kick.wav", "snare.wav");
+        string first = Library("first.wav", Burst(300, 0.5)), second = Library("second.wav", Burst(500, 0.5));
+        if (why == "not made by the app") { Directory.CreateDirectory(Copy("")); File.Copy(first, Copy("first.wav")); }
+        p.SetLaneSamples("kick", [first]);
+        if (why == "other lane") p.SetLaneSamples("snare", [first]);
+        if (why == "hitnormal") OsuEndpoints.SetSettings(p, OsuEndpoints.WithHitnormal(p, OsuEndpoints.SettingsOf(p), first));
+        string? backup = why.EndsWith("backup", StringComparison.Ordinal) ? ProjectFormat.Backup(Project, "v3-test") : null;
+        if (why == "damaged backup") File.WriteAllText(Path.Combine(backup!, "refine.json"), "{");
+        p.SetLaneSamples("kick", [second]);
+        if (why == "original gone") File.Delete(first);
+        if (why == "original changed") AudioFile.WriteWav(first, Burst(700, 0.5));
+        if (why == "copy changed") AudioFile.WriteWav(Copy("first.wav"), Burst(700, 0.5));
+        Opened();
+        Assert.Contains("first.wav", Copies());
+    }
+
+    [Fact]
+    public void An_older_project_gets_its_copies_as_it_opens()
+    {
+        string a = Library("a/kick.wav", Burst(300, 0.5)), b = Library("b/kick.wav", Burst(500, 0.5)), gone = Path.Combine(_root, "gone.wav"), own = Library("own.wav", Burst(400, 0.6));
+        var p = Made("kick.wav", "snare.wav");
+        p.Refine.LaneSamples["kick"] = [a, b, gone];
+        p.Refine.AutoSamples["hat"] = b;
+        p.Flush();
+        string settings = Path.Combine(Project, "osu", "settings.json");
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { Hitnormal = new(own), Difficulties = [Difficulty, "renamed.osu"] });
+        var before = Directory.GetFiles(_root, "*.wav", SearchOption.AllDirectories).ToDictionary(f => f, File.ReadAllBytes);
+
+        p = Opened();
+        Assert.Equal([Copy("kick.wav"), Copy("kick (2).wav"), gone], p.LaneSamples("kick").Files);
+        Assert.Equal(Copy("kick (2).wav"), p.Refine.AutoSamples["hat"]);
+        PlaysItsOwn(p, "snare", Snare);
+        Assert.Equal(Copy("own.wav"), OsuEndpoints.HitnormalFile(p, OsuEndpoints.SettingsOf(p)));
+        Assert.Contains("renamed.osu", File.ReadAllText(settings));          // still told of at the next export
+        Assert.Contains("gone.wav", ProjectFormat.MissingSamples(Project, p.Refine));
+        Assert.All(before, f => Assert.Equal(f.Value, File.ReadAllBytes(f.Key)));
+        // Once: the next opening changes nothing.
+        string text = File.ReadAllText(p.RefinePath), record = File.ReadAllText(Path.Combine(Project, "osu", "kept-samples.json"));
+        Opened();
+        Assert.Equal((text, record), (File.ReadAllText(p.RefinePath), File.ReadAllText(Path.Combine(Project, "osu", "kept-samples.json"))));
+        Assert.Equal(4, Copies().Length);
+    }
+
+    /// <summary>The whole opening, of projects of every format so far (the song's grid is known: no model runs).</summary>
+    [Theory]
+    [InlineData(0), InlineData(2), InlineData(3), InlineData(4)]
+    public void A_project_of_any_version_opens_with_its_copies(int version)
+    {
+        string song = Path.Combine(Project, "song.wav"), there = Library("kick.wav", Kick), gone = Path.Combine(_root, "gone.wav");
+        AudioFile.WriteWav(song, new AudioBuffer(Rate, [new float[Rate * 4]]));
+        var cache = new StemCache(Path.Combine(_root, "stems"));
+        string hash = ProjectSession.HashOf(song);
+        cache.SaveGrid(hash, new BeatGrid([.. Enumerable.Range(0, 9).Select(i => i * 0.5)], 4, [new TempoSegment(0, 8, 0.5, true, 0)], 4));
+        var refine = new RefineFile { FormatVersion = version, NoStems = true, PlacedOnly = version > 0, SongPath = song, AudioHash = hash, InstrumentLanes = [new() { Id = "kick", Type = "kick" }, new() { Id = "snare", Type = "snare" }] };
+        refine.LaneSamples["kick"] = [there];
+        refine.LaneSamples["snare"] = [gone];
+        refine.Corrections["kick"] = new LaneCorrections { Hits = [new PlacedHit(1, 0.8)] };
+        refine.Save(Path.Combine(Project, RefineFile.DefaultName));
+        using var pipeline = new DrumPipeline(null!, new DrumPipelineOptions(new Dictionary<string, double>()));
+        for (int i = 0; i < 2; i++)
+        {
+            var p = ProjectSession.Open(song, Project, pipeline, new Progress<PipelineProgress>(), cache, CancellationToken.None);
+            Assert.Equal([Copy("kick.wav")], p.LaneSamples("kick").Files);
+            PlaysItsOwn(p, "kick", Kick);
+            Assert.Contains(p.OpenNotes, n => n.Contains("gone.wav", StringComparison.Ordinal));
+            Assert.Equal([Copy("kick.wav")], RefineFile.Load(p.RefinePath).LaneSamples["kick"]);
+            if (i == 0) File.Delete(there);
+        }
+    }
+
+    [Fact]
+    public void A_sample_that_cannot_be_copied_now_is_copied_the_next_time()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        string held = Library("held.wav", Burst(300, 0.5));
+        p.Refine.LaneSamples["kick"] = [held];
+        p.Flush();
+        using (File.Open(held, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Equal([held], Opened().LaneSamples("kick").Files);
+            p.SetLaneSamples("snare", [held]);
+            Assert.Equal([held], p.LaneSamples("snare").Files);
+        }
+        Assert.Equal([Copy("held.wav")], Opened().LaneSamples("snare").Files);
+    }
+
+    [Fact]
+    public void A_backup_that_names_the_originals_plays_the_copies()
+    {
+        // A project of before, whose kick is a file of the mapset, and its files as a backup has them.
+        var p = Made("drum-hitnormal.wav", "soft-hitclap.wav");
+        string gone = Library("gone.wav", Burst(300, 0.5));
+        p.Refine.LaneSamples["snare"] = [gone];
+        p.Flush();
+        string backup = File.ReadAllText(p.RefinePath);
+        p = Opened();
+        ClipEndpoints.Save(p, "kick", new SampleTrim(0, 0, -6));
+        Export(p);                                                  // over the kick's original
+        Assert.NotEqual(Bytes(Kick, _root), File.ReadAllBytes(In("drum-hitnormal.wav")));
+        File.Delete(gone);
+        File.WriteAllText(p.RefinePath, backup);
+        p = Opened();
+        PlaysItsOwn(p, "kick", Kick);
+        PlaysItsOwn(p, "snare", Burst(300, 0.5));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_copied_or_moved_project_plays_and_drops_only_its_own_copies(bool moved)
+    {
+        var p = Made("kick.wav", "snare.wav");
+        p.SetLaneSamples("kick", [Library("first.wav", Burst(300, 0.5))]);
+        p.SetLaneSamples("kick", [Library("second.wav", Burst(500, 0.5))]);
+        string second = Path.Combine(_root, "second");
+        if (moved) Directory.Move(Project, second);
+        else
+            foreach (string file in Directory.EnumerateFiles(Project, "*", SearchOption.AllDirectories))
+            {
+                string to = Path.Combine(second, Path.GetRelativePath(Project, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(file, to);
+            }
+        var copy = Opened(second);
+        Assert.Equal([Path.Combine(second, KeptSamples.Folder, "second.wav")], copy.LaneSamples("kick").Files);
+        PlaysItsOwn(copy, "kick", Burst(500, 0.5));
+        Assert.False(File.Exists(Path.Combine(second, KeptSamples.Folder, "first.wav")));
+        if (!moved) Assert.Equal(["first.wav", "second.wav"], Copies());
+    }
+
+    /// <summary>A sample that is missing from a folder called "samples", and another lane's of the same name.</summary>
+    [Theory]
+    [InlineData("samples", true), InlineData("samples", false), InlineData("drums", true)]
+    public void A_missing_sample_never_becomes_the_copy_of_another_one(string folder, bool reopened)
+    {
+        string there = Library("other/kick.wav", Burst(300, 0.5)), gone = Path.Combine(_root, "usb", folder, "kick.wav");
+        var p = Made("kick.wav", "snare.wav");
+        p.Refine.LaneSamples["kick"] = [there];
+        p.Refine.LaneSamples["snare"] = [gone];
+        p.Flush();
+        p = Opened();
+        for (int i = 0; i < 2; i++)
+        {
+            if (reopened) p = Opened(); else p.ReloadFromDisk();
+            Assert.Equal([Copy("kick.wav")], p.LaneSamples("kick").Files);
+            Assert.Equal([gone], p.LaneSamples("snare").Files);
+            Assert.Contains(gone, ProjectFormat.MissingSamples(Project, p.Refine));
+        }
+    }
+
+    /// <summary>Its file can still name the copies where they were two folders ago: a backup put back, or a crash between two saves.</summary>
+    [Fact]
+    public void A_project_moved_more_than_once_finds_its_copies()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        string first = Library("first.wav", Burst(300, 0.5));
+        p.SetLaneSamples("kick", [first]);
+        p.Flush();
+        string before = File.ReadAllText(p.RefinePath), folder = Project;
+        File.Delete(first);
+        foreach (string next in new[] { "second", "third", "fourth" })
+        {
+            string to = Path.Combine(_root, next);
+            Directory.Move(folder, to);
+            folder = to;
+            File.WriteAllText(Path.Combine(folder, "refine.json"), before);
+            p = Opened(folder);
+            Assert.Equal([Path.Combine(folder, KeptSamples.Folder, "first.wav")], p.LaneSamples("kick").Files);
+            PlaysItsOwn(p, "kick", Burst(300, 0.5));
+        }
+    }
+
+    /// <summary>A copy's name is free again once it went. What takes it next can have the same size and time: a pack's files often do.</summary>
+    [Fact]
+    public void A_sample_that_takes_the_name_of_a_dropped_copy_plays_and_exports_its_own_sound()
+    {
+        // The same number of samples at half the rate: a file of the same size, twice as long.
+        string a = Library("a/kick.wav", Burst(300, 0.5)), b = Library("b/other.wav", Burst(500, 0.5)), c = Library("c/kick.wav", new AudioBuffer(Rate / 2, Burst(900, 0.5).Channels));
+        foreach (string file in new[] { a, b, c }) File.SetLastWriteTimeUtc(file, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(new FileInfo(a).Length, new FileInfo(c).Length);
+        var p = Made("k.wav", "snare.wav");
+        string bounce = Path.Combine(_root, "bounce"), copy = Copy("kick.wav");
+        (string Played, string Pitched, string Rendered, double Seconds) Now()
+        {
+            Assert.Equal([copy], p.LaneSamples("kick").Files);
+            return (LiveAudioCache.Decoded(copy, 1, 48000), LiveAudioCache.Pitched(copy, null, 2, 48000), SampleBouncer.PathFor(copy, 0.5, 0, bounce), new SoundNamer(p, _plugins, []).Length(copy));
+        }
+        p.SetLaneSamples("kick", [a]);
+        var first = Now();
+        Assert.Equal(first, Now());
+        p.SetLaneSamples("kick", [b]);
+        p.Flush();
+        p = Opened();
+        Assert.False(File.Exists(copy));
+        p.SetLaneSamples("kick", [c]);
+        var second = Now();
+        Assert.Equal((0.2, 0.4), (first.Seconds, second.Seconds));
+        Assert.NotEqual(first.Played, second.Played);
+        Assert.NotEqual(first.Pitched, second.Pitched);
+        Assert.NotEqual(first.Rendered, second.Rendered);
+        Assert.Equal(0.4, AudioFile.Read(second.Played).DurationSeconds, 0.01);
+    }
+
+    [Fact]
+    public void The_browser_lists_the_folder_a_sample_was_picked_from_and_the_copies_when_that_is_gone()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        string kick = Library("pack/kick.wav", Burst(300, 0.5)), pack = Path.GetDirectoryName(kick)!;
+        p.SetLaneSamples("kick", [kick]);
+        p.SetLaneSamples("snare", [kick]);
+        Assert.Equal(pack, Path.GetDirectoryName(KeptSamples.OriginalOf(Project, p.LaneSamples("kick").Files[0])));
+        Assert.Equal(kick, KeptSamples.OriginalOf(Project, kick));
+        var state = new AppState(AHS.Core.Platform.AppPaths.ForRepository(_root), []);
+        state.Session = p;
+        Assert.Contains(pack, state.ExtraSampleFolders());
+        Assert.DoesNotContain(Path.Combine(Project, KeptSamples.Folder), state.ExtraSampleFolders());
+        Directory.Delete(pack, recursive: true);
+        Assert.Contains(Path.Combine(Project, KeptSamples.Folder), state.ExtraSampleFolders());
+        Assert.DoesNotContain(pack, state.ExtraSampleFolders());
+    }
+
+    /// <summary>A renamed project finds every sound it rendered: hits with pan, cut ones, and sums of a group.</summary>
+    [Fact]
+    public void Rendered_sounds_are_named_by_what_is_in_the_sample()
+    {
+        string cache = Path.Combine(_root, "one", "bounce"), other = Path.Combine(_root, "two", "bounce");
+        string a = Library("a/kick.wav", Kick), b = Library("b/kick.wav", Kick);
+        File.SetLastWriteTimeUtc(b, DateTime.UtcNow.AddDays(-3));
+        string Name(string sample, string folder) => Path.GetFileName(SampleBouncer.PathFor(sample, 0.5, 0, folder));
+        Assert.Equal(Name(a, cache), Name(b, other));
+        Assert.Equal(Name(Path.Combine(cache, "notes", "x.wav"), cache), Name(Path.Combine(other, "notes", "x.wav"), other));
+        string before = Name(a, cache);
+        AudioFile.WriteWav(a, Snare);
+        Assert.NotEqual(before, Name(a, cache));
+
+        var p = Made("kick.wav", "snare.wav");
+        p.SetLaneSamples("kick", [b]);
+        AutomationEndpoints.Change(p, f => { f.Lanes["kick"] = new() { [AHS.Core.Automation.AutomationParameter.Pan] = new([new(0, 0.5)], 0) }; return true; });
+        OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { Limits = new() { ["kick"] = 0.1, ["snare"] = 0.1 } });
+        Export(p);
+        p.Flush();
+        string bounce = Path.Combine(Project, "osu", SampleBouncer.Folder);
+        string[] rendered = [.. Directory.GetFiles(bounce).Select(f => Path.GetFileName(f)!).Order()];
+        Assert.Equal(3, rendered.Length);           // the kick with its pan, and that and the snare cut
+        string now = ProjectFolders.Rename(Project, "renamed");
+        p = Opened(now);
+        Export(p);
+        Assert.Equal(rendered, Directory.GetFiles(Path.Combine(now, "osu", SampleBouncer.Folder)).Select(f => Path.GetFileName(f)!).Order());
     }
 
     [Fact]

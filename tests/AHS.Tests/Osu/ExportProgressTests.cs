@@ -137,6 +137,129 @@ public sealed class ExportProgressTests
         Assert.InRange(_looks.Last(l => l.At <= end - 2).Now.SecondsLeft!.Value, 1.5, 8);
     }
 
+    /// <summary>A song whose sounds go through plug-ins on Main: each track's whole sounds, then its own ones, which take next to nothing, then Main's sums.</summary>
+    /// <param name="needed">How many of the sounds expected have to be made.</param>
+    private void Song(double needed, double whole, double own, double sum, params int[] tracks)
+    {
+        bool Needed(int i) => (int)((i + 1) * needed) > (int)(i * needed);
+        int hits = tracks.Sum(), sums = hits / 2;
+        var sounds = new Dictionary<string, ExportProgress.Work> { ["main"] = new("eq|limiter", sums, after: true) };
+        for (int i = 0; i < tracks.Length; i++) (sounds[$"t{i}"], sounds[ExportProgress.OwnKey($"t{i}")]) = (new("eq|limiter", tracks[i]), new("", tracks[i]));
+        _progress.Render(hits + sums, 100, sounds, []);
+        for (int i = 0; i < tracks.Length; i++)
+        {
+            _progress.Track($"t{i}", $"t{i}");
+            foreach (var (key, seconds) in new[] { ($"t{i}", whole), (ExportProgress.OwnKey($"t{i}"), own) })
+                for (int hit = 0; hit < tracks[i]; hit++)
+                {
+                    if (Needed(hit)) using (_progress.Making(key)) Pass(seconds);
+                    if (key == $"t{i}") _progress.Hit();
+                }
+        }
+        _progress.Track("main", "Main");
+        for (int i = 0; i < sums; i++)
+        {
+            if (Needed(i)) using (_progress.Making("main")) Pass(sum);
+            _progress.Hit();
+        }
+        _progress.Track(null, null);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(0.65)]
+    public void Halfway_the_time_left_is_right_when_cheap_sounds_come_before_Mains(double needed)
+    {
+        Song(needed, whole: 0.2, own: 0.01, sum: 0.25, 50, 300, 400, 250);
+        double end = _clock.Seconds;
+        Assert.All(Said(end).Where(s => s.At > end * 0.3 && s.Is > 5), s => Assert.InRange(s.Said, s.Is * 0.7, s.Is * 1.33 + 1));
+        Assert.Contains(_looks, l => l.At < end * 0.5 && l.Now.SecondsLeft is not null);
+        Assert.Equal(_looks.Select(l => l.Now.Left).OrderDescending(), _looks.Select(l => l.Now.Left));
+    }
+
+    [Fact]
+    public void An_export_that_waits_for_all_notes_has_its_own_sounds_still_to_make()
+    {
+        ExportProgress.Work first = new("fx", 20), rest = new("fx", 200, after: true), notes = new("synth", 100);
+        _progress.Render(220, 100, new Dictionary<string, ExportProgress.Work> { ["kick"] = first, ["main"] = rest }, [notes]);
+        _progress.Track("kick", "Kick");
+        for (int i = 0; i < 20; i++) using (_progress.Making("kick")) Pass(0.25);
+        _progress.Track("synth", "Synth");
+        using (_progress.Waiting()) Render(4, Enumerable.Repeat((notes, 4.0, false), 100));
+        _progress.Track("main", "Main");
+        for (int i = 0; i < 200; i++) { using (_progress.Making("main")) Pass(0.25); _progress.Hit(); }
+        double end = _clock.Seconds;
+        Assert.All(Said(end).Where(s => s.At > 30 && s.Is > 5), s => Assert.InRange(s.Said, s.Is * 0.7, s.Is * 1.33 + 1));
+    }
+
+    /// <summary>
+    /// A big song as three exports of it were measured: the export waits for all notes, those of one sound two at a time for the memory
+    /// they need. Then come the tracks, each with sounds that take their own time and fewer of them than expected, then Main's.
+    /// </summary>
+    /// <param name="first">What the first sound of each drum lane took.</param>
+    [Theory]
+    [InlineData(1.07, 0.16, 0.17, 0.29, 1.11)]
+    [InlineData(0.21, 0.19, 0.24, 0.23, 0.58)]
+    [InlineData(0.33, 0.17, 0.29, 1.14, 0.15)]
+    public void From_40_to_60_percent_of_a_big_export_the_time_left_is_right(params double[] first)
+    {
+        (string Key, int Planned, int Made, double Seconds)[] tracks =
+        [
+            ("m11", 49, 27, 0.255), ("m12", 21, 12, 0.119), ("m2", 26, 26, 0.118), ("m3", 167, 101, 0.27), ("m4", 217, 100, 0.132), ("m5", 207, 132, 0.323),
+            ("m1", 235, 182, 0.223), ("m7", 113, 82, 0.144), ("m8", 57, 24, 0.109), ("m10", 371, 362, 0.347), ("main", 797, 659, 0.256),
+        ];
+        var sounds = new Dictionary<string, ExportProgress.Work>();
+        for (int i = 0; i < first.Length; i++) sounds[$"drum{i}"] = new(i < 2 ? "band|eq|limiter" : "eq|limiter", 1);
+        foreach (var (key, planned, _, _) in tracks) sounds[key] = new("eq|limiter", planned, after: key == "main");
+        ExportProgress.Work many = new("synth", 844), heavy = new("synth", 230), late = new("synth", 51);
+        _progress.Render(first.Length + tracks.Sum(t => t.Planned), 797, sounds, [many, heavy, late]);
+        for (int i = 0; i < first.Length; i++)
+        {
+            _progress.Track($"drum{i}", "Drum");
+            using (_progress.Making($"drum{i}")) Pass(first[i]);
+            _progress.Hit();
+        }
+        _progress.Track("m11", "m11");
+        using (_progress.Waiting())
+        {
+            Render(8, Enumerable.Range(0, 844).Select(i => (many, 1.85, i < 8)));
+            Render(2, Enumerable.Repeat((heavy, 2.45, false), 115));
+            Render(8, Enumerable.Repeat((heavy, 2.45, false), 115).Concat(Enumerable.Repeat((late, 1.65, false), 51)));
+        }
+        foreach (var (key, planned, made, seconds) in tracks)
+        {
+            if (key != "m11") _progress.Track(key, key);
+            for (int i = 0; i < planned; i++)
+            {
+                if ((i + 1) * made / planned > i * made / planned) using (_progress.Making(key)) Pass(seconds);
+                _progress.Hit();
+            }
+        }
+        double end = _clock.Seconds;
+        var said = Said(end);
+        Assert.All(said.Where(s => s.At > end * 0.4 && s.At < end * 0.6), s => Assert.InRange(s.Said, s.Is * 0.7, s.Is * 1.33));
+        Assert.True(said.Count(s => s.At > end * 0.4 && s.At < end * 0.6) > end * 0.2 * 4 - 3, "it says nothing for a while");
+    }
+
+    [Fact]
+    public void Sounds_made_while_the_notes_render_are_not_added_to_them()
+    {
+        ExportProgress.Work sounds = new("fx", 100), notes = new("synth", 100);
+        _progress.Render(100, 100, new Dictionary<string, ExportProgress.Work> { ["synth"] = sounds }, [notes]);
+        _progress.Track("synth", "Synth");
+        // One note a second; the export takes each as it comes and is done with it in half of that.
+        for (int i = 0; i < 100; i++)
+        {
+            var note = _progress.Began(notes);
+            if (i > 0) using (_progress.Making("synth")) Pass(0.5);
+            using (_progress.Waiting()) Pass(i > 0 ? 0.5 : 1);
+            _progress.Ended(note, made: true);
+        }
+        using (_progress.Making("synth")) Pass(0.5);
+        double end = _clock.Seconds;
+        Assert.All(Said(end).Where(s => s.At > 15 && s.Is > 10), s => Assert.InRange(s.Said, s.Is * 0.7, s.Is * 1.33 + 1));
+    }
+
     [Fact]
     public void Files_are_counted_and_timed_by_those_before()
     {

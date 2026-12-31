@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -14,15 +15,49 @@ public sealed record SampleTrim(double StartMs = 0, double EndMs = 0, double Gai
 
 /// <summary>
 /// Bakes pan and pitch into a sample file, once per distinct sound (the bounce engine, E1/E2).
-/// Files are named by a hash of what made them (source file, its size and date, pan, pitch), so
-/// an unchanged sound is never rendered twice and a changed source renders anew. A neutral sound
-/// is the source file itself.
+/// Files are named by a hash of what made them (what is in the source file, pan, pitch), so an
+/// unchanged sound is never rendered twice, wherever its project is, and a changed source renders
+/// anew. A neutral sound is the source file itself.
 /// </summary>
 public static class SampleBouncer
 {
     /// <summary>The rendered sounds' folder in the project's osu! work folder.</summary>
     public const string Folder = "bounce";
-    private const int Version = 2;     // 2: sounds over full scale stay whole
+    private const int Version = 3;     // 2: sounds over full scale stay whole. 3: named by what is in the source, not by its place
+
+    private static readonly ConcurrentDictionary<string, (FileStamp File, DateTime Made, string Hash)> Contents = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What stands for a source file in the name of a sound made from it. One among the rendered sounds (<paramref name="cacheFolder"/>)
+    /// is named by all that is in it, there or not: its name there. Any other: what is in it (<see cref="ContentOf(string)"/>).
+    /// </summary>
+    public static string ContentOf(string source, string cacheFolder)
+    {
+        string full = Path.GetFullPath(source), cache = Path.GetFullPath(cacheFolder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        return full.StartsWith(cache, StringComparison.OrdinalIgnoreCase) ? "made:" + full[cache.Length..].ToLowerInvariant() : ContentOf(full);
+    }
+
+    /// <summary>
+    /// What stands for a sample in the name of what is made from it: the SHA-256 of the file. It is read once, and again when it changed.
+    /// The app writing it counts as well: another sample under its name can have its size and time.
+    /// </summary>
+    public static string ContentOf(string sample)
+    {
+        string full = Path.GetFullPath(sample);
+        var file = FileStamp.Of(full, AtomicFile.Version(full));
+        if (file.Length < 0) return "gone:" + full.ToLowerInvariant();
+        var made = File.GetCreationTimeUtc(full);
+        if (Contents.TryGetValue(full, out var known) && known.File == file && known.Made == made) return known.Hash;
+        try
+        {
+            using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            string hash = Convert.ToHexString(SHA256.HashData(stream));
+            Contents[full] = (file, made, hash);
+            return hash;
+        }
+        // Held by another program: rendering it says so.
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"{full.ToLowerInvariant()}|{file.Length}|{file.Ticks}"; }
+    }
 
     /// <summary>
     /// The file that plays <paramref name="source"/> at this pan and pitch (not rendered yet).
@@ -32,10 +67,7 @@ public static class SampleBouncer
     {
         trim ??= new SampleTrim();
         if (Math.Abs(pan) < 1e-9 && Math.Abs(pitch) < 1e-9 && trim.Neutral && chainKey is null) return source;
-        // A packed one counts as not there: it is a rendered sound itself, named by all that is in it.
-        var info = new FileInfo(source);
-        string key = string.Join('|', Version, Path.GetFullPath(source).ToLowerInvariant(),
-            info.Exists ? info.Length : -1, info.Exists ? info.LastWriteTimeUtc.Ticks : 0,
+        string key = string.Join('|', Version, ContentOf(source, cacheFolder),
             pan.ToString("R", CultureInfo.InvariantCulture), pitch.ToString("R", CultureInfo.InvariantCulture),
             trim.StartMs.ToString("R", CultureInfo.InvariantCulture), trim.EndMs.ToString("R", CultureInfo.InvariantCulture),
             trim.GainDb.ToString("R", CultureInfo.InvariantCulture)) + (Math.Abs(pan) < 1e-9 ? "" : "|power") + (chainKey is null ? "" : "|" + chainKey);
