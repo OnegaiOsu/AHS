@@ -27,6 +27,13 @@ internal static class StandIn
     /// <summary>What it makes of the sound that comes in (each side's), written over it. Null: it leaves the output as the host gave it.</summary>
     public static Action<StandInComponent, float[][]>? OnSound;
     public static bool HasWindow;
+    /// <summary>The size its window has at first (at 100%), and whether that can be changed.</summary>
+    public static Size WindowSize;
+    public static bool Resizes;
+    /// <summary>What it makes of a size it is offered (null: any will do).</summary>
+    public static Func<Size, Size>? Allows;
+    /// <summary>What it does as its window is told a size, after it has taken it.</summary>
+    public static Action<StandInView, Size>? OnSized;
     /// <summary>It takes one channel only and gives two.</summary>
     public static bool Mono;
     /// <summary>It is an instrument.</summary>
@@ -41,6 +48,7 @@ internal static class StandIn
         (Log, All) = (new(), new());
         (OnCreate, OnAttach, OnRemove, OnSettings, OnProcess, OnSound, HasWindow) = (null, null, null, null, null, null, true);
         (_number, Mono, TwoHalves, Instrument) = (0, false, false, false);
+        (WindowSize, Resizes, Allows, OnSized) = (new(300, 200), false, null, null);
         (StandInSound.Refuses, StandInKnobs.Refuses) = (false, false);
         var before = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FactoryNative, Vst3Module.SharedLibrary.ExitNative);
         Vst3Module.SharedLibrary.LoadNative = path => { Log.Enqueue($"file {Path.GetFileNameWithoutExtension(path)}"); return (1, true); };
@@ -318,7 +326,7 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
 
 /// <summary>Its window: one of its own in the host's, whose messages it handles.</summary>
 [GeneratedComClass]
-internal sealed partial class StandInView(StandInComponent plugin) : IPlugView
+internal sealed partial class StandInView(StandInComponent plugin) : IPlugView, IPlugViewContentScaleSupport
 {
     /// <summary>Its menu opens and stays open until <see cref="MenuClosed"/>.</summary>
     public const int Menu = 0x8005, Click = 0x0201;
@@ -328,6 +336,26 @@ internal sealed partial class StandInView(StandInComponent plugin) : IPlugView
     public nint Handle => _window?.Handle ?? 0;
     private Window? _window;
     private nint _parent;
+    private IPlugFrame? _frame;
+    /// <summary>The size it draws at.</summary>
+    public Size Size = StandIn.WindowSize;
+    /// <summary>It keeps its size, whatever it is told.</summary>
+    public bool Stubborn;
+    /// <summary>The sizes it was told: on which thread, and how big the part of the host's window that it is in was just then.</summary>
+    public readonly ConcurrentQueue<(Size Told, int Thread, Size Room)> Sized = new();
+
+    /// <summary>It asks to be this size, from any thread.</summary>
+    public int Ask(int width, int height)
+    {
+        var size = new ViewRect { Right = width, Bottom = height };
+        return _frame?.ResizeView(0, ref size) ?? 1;
+    }
+
+    private void Take(Size size)
+    {
+        Size = size;
+        if (_window is { } window) SetWindowPos(window.Handle, 0, 0, 0, size.Width, size.Height, 0x0016);
+    }
 
     private sealed class Window(StandInView view) : NativeWindow
     {
@@ -352,7 +380,7 @@ internal sealed partial class StandInView(StandInComponent plugin) : IPlugView
     {
         _parent = parent;
         _window = new Window(this);
-        _window.CreateHandle(new CreateParams { Parent = parent, Style = 0x50000000, Width = 300, Height = 200 });     // WS_CHILD | WS_VISIBLE
+        _window.CreateHandle(new CreateParams { Parent = parent, Style = 0x50000000, Width = Size.Width, Height = Size.Height });     // WS_CHILD | WS_VISIBLE
         plugin.View = this;
         plugin.Holder = GetAncestor(parent, 2);
         plugin.Say("window opened");
@@ -372,17 +400,38 @@ internal sealed partial class StandInView(StandInComponent plugin) : IPlugView
     public int OnWheel(float distance) => 1;
     public int OnKeyDown(ushort key, short keyCode, short modifiers) => 1;
     public int OnKeyUp(ushort key, short keyCode, short modifiers) => 1;
-    public int GetSize(out ViewRect size) { size = new ViewRect { Right = 300, Bottom = 200 }; return 0; }
-    public int OnSize(ref ViewRect newSize) => 0;
+    public int GetSize(out ViewRect size) { size = new ViewRect { Right = Size.Width, Bottom = Size.Height }; return 0; }
+    public int OnSize(ref ViewRect newSize)
+    {
+        var told = new Size(newSize.Width, newSize.Height);
+        GetClientRect(_parent, out var room);
+        Sized.Enqueue((told, Environment.CurrentManagedThreadId, new(room.Right, room.Bottom)));
+        if (!Stubborn) Take(told);
+        StandIn.OnSized?.Invoke(this, told);
+        return 0;
+    }
+    public int SetContentScaleFactor(float factor) { Take(new((int)(StandIn.WindowSize.Width * factor), (int)(StandIn.WindowSize.Height * factor))); return 0; }
     public int OnFocus(byte state) => 0;
-    public int SetFrame(nint frame) => 0;
-    public int CanResize() => 1;
-    public int CheckSizeConstraint(ref ViewRect rect) => 0;
+    public int SetFrame(nint frame)
+    {
+        _frame = frame == 0 ? null : (IPlugFrame)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(frame, CreateObjectFlags.UniqueInstance);
+        return 0;
+    }
+    public int CanResize() => StandIn.Resizes ? 0 : 1;
+    public int CheckSizeConstraint(ref ViewRect rect)
+    {
+        if (StandIn.Allows?.Invoke(new(rect.Width, rect.Height)) is { } size) (rect.Right, rect.Bottom) = (rect.Left + size.Width, rect.Top + size.Height);
+        return 0;
+    }
 
     [DllImport("user32.dll")]
     private static extern bool IsWindow(nint window);
     [DllImport("user32.dll")]
     private static extern nint GetAncestor(nint window, uint which);
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(nint window, out ViewRect rect);
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
 }
 
 /// <summary>The halves of a plug-in that has two: each writes down whom it was connected to and who left it.</summary>
