@@ -21,30 +21,32 @@ public sealed class ProtocolTests(ITestOutputHelper output)
         return node.ToJsonString();
     }
 
-    public static TheoryData<string, object> Events => new()
-    {
-        { Ops.EditorClosed, new EditorKey(@"C:\Maps\Käse & <Brot> ""é"" 日本 🎵|kick|d1") },
-        { Ops.EditorTouched, new EditorTouched("k", true) },
-        { Ops.EditorMoved, new EditorPlace("k", -5, 1080) },
-        { Ops.SettingsChanged, new DeviceSettings("a|b|c", "id", "VlNUMw+/==", true, long.MaxValue) },
-        { Ops.SettingsChanged, new DeviceSettings("a|b|c", "id", null) },
-        { Ops.OutputChanged, new LiveOutput("asio", "Ü-Phoria", 10, 256, 48000) },
-        { Ops.Progress, new RenderedSoFar(Ops.LiveRender, 0.123) },
-        { Ops.Stuck, new PluginStuck(StuckIn.Window, 10) },
-        { Ops.Slow, new PluginSlow(HostStep.Load, "Serum 2", "kick", "d1", 30, true) },
-        { Ops.KnobsSet, new KnobsSet("kick", "d", null) },
-        { Ops.KnobMoved, new KnobMove("midi:t1", "d1", 77, "Cutoff\n", 0, true, true, false, true, 0.1, [new(null, 1 / 3.0), new(1e-9, 1)]) },
-        { "nothing", new { } },
-    };
+    private static readonly (string Name, object Payload)[] Events =
+    [
+        (Ops.EditorClosed, new EditorKey(@"C:\Maps\Käse & <Brot> ""é"" 日本 🎵|kick|d1")),
+        (Ops.EditorTouched, new EditorTouched("k", true)),
+        (Ops.EditorMoved, new EditorPlace("k", -5, 1080)),
+        (Ops.SettingsChanged, new DeviceSettings("a|b|c", "id", "VlNUMw+/==", true, long.MaxValue)),
+        (Ops.SettingsChanged, new DeviceSettings("a|b|c", "id", null)),
+        (Ops.OutputChanged, new LiveOutput("asio", "Ü-Phoria", 10, 256, 48000)),
+        (Ops.Progress, new RenderedSoFar(Ops.LiveRender, 0.123)),
+        (Ops.Stuck, new PluginStuck(StuckIn.Window, 10)),
+        (Ops.Slow, new PluginSlow(HostStep.Load, "Serum 2", "kick", "d1", 30, true)),
+        (Ops.KnobsSet, new KnobsSet("kick", "d", null)),
+        (Ops.KnobMoved, new KnobMove("midi:t1", "d1", 77, "Cutoff\n", 0, true, true, false, true, 0.1, [new(null, 1 / 3.0), new(1e-9, 1)])),
+        ("nothing", new { }),
+    ];
 
-    [Theory]
-    [MemberData(nameof(Events))]
-    public void An_event_is_written_as_before(string name, object payload)
+    [Fact]
+    public void An_event_is_written_as_before()
     {
-        string line = Protocol.Event(name, payload);
-        Assert.Equal(ByTree(name, payload), line);
-        Assert.DoesNotContain('\n', line);
-        Assert.Equal(name, PipeMessage.Read(line).Event);
+        foreach (var (name, payload) in Events)
+        {
+            string line = Protocol.Event(name, payload);
+            Assert.Equal(ByTree(name, payload), line);
+            Assert.DoesNotContain('\n', line);
+            Assert.Equal(name, PipeMessage.Read(line).Event);
+        }
     }
 
     [Fact]
@@ -92,11 +94,14 @@ public sealed class ProtocolTests(ITestOutputHelper output)
     public void A_message_is_not_made_into_a_tree_on_its_way()
     {
         string state = Protocol.Answer(1, State);
-        var settings = new DeviceSettings("a|b|c", "id", new string('A', 400_000));
-        string told = Protocol.Event(Ops.SettingsChanged, settings);
-        Less("state read", () => PipeMessage.Read(state).Body.As<LiveState>(), () => JsonNode.Parse(state)!["result"].Deserialize<LiveState>(Protocol.Json));
-        Less("settings read", () => PipeMessage.Read(told).Body.As<DeviceSettings>(), () => JsonNode.Parse(told)!.Deserialize<DeviceSettings>(Protocol.Json));
-        Less("settings written", () => Protocol.Event(Ops.SettingsChanged, settings), () => ByTree(Ops.SettingsChanged, settings));
+        Less("state", () => PipeMessage.Read(state).Body.As<LiveState>(), () => JsonNode.Parse(state)!["result"].Deserialize<LiveState>(Protocol.Json));
+        foreach (int size in new[] { 2_000, 400_000 })
+        {
+            var settings = new DeviceSettings("a|b|c", "id", new string('A', size));
+            string told = Protocol.Event(Ops.SettingsChanged, settings);
+            Less($"settings of {size} read", () => PipeMessage.Read(told).Body.As<DeviceSettings>(), () => JsonNode.Parse(told)!.Deserialize<DeviceSettings>(Protocol.Json));
+            Less($"settings of {size} written", () => Protocol.Event(Ops.SettingsChanged, settings), () => ByTree(Ops.SettingsChanged, settings));
+        }
     }
 
     private void Less(string what, Func<object?> now, Func<object?> before)
@@ -106,12 +111,20 @@ public sealed class ProtocolTests(ITestOutputHelper output)
         Assert.True(a.Bytes < b.Bytes, $"{what}: {a.Bytes} bytes, before {b.Bytes}");
     }
 
+    /// <summary>What it takes of memory, and how long at best.</summary>
     private static (long Bytes, double Microseconds) Cost(Func<object?> work)
     {
-        const int times = 300;
-        for (int i = 0; i < times; i++) work();
-        long before = GC.GetAllocatedBytesForCurrentThread(), began = Stopwatch.GetTimestamp();
-        for (int i = 0; i < times; i++) work();
-        return ((GC.GetAllocatedBytesForCurrentThread() - before) / times, Stopwatch.GetElapsedTime(began).TotalMicroseconds / times);
+        const int times = 30;
+        for (int i = 0; i < times * 10; i++) work();
+        long bytes = 0;
+        double best = double.MaxValue;
+        for (int round = 0; round < 20; round++)
+        {
+            long before = GC.GetAllocatedBytesForCurrentThread(), began = Stopwatch.GetTimestamp();
+            for (int i = 0; i < times; i++) work();
+            best = Math.Min(best, Stopwatch.GetElapsedTime(began).TotalMicroseconds / times);
+            bytes = (GC.GetAllocatedBytesForCurrentThread() - before) / times;
+        }
+        return (bytes, best);
     }
 }
