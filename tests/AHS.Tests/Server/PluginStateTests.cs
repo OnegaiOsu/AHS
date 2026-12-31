@@ -12,9 +12,11 @@ public sealed class PluginStateTests : IDisposable
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-state-{Guid.NewGuid():N}");
     private string ChainsPath => Path.Combine(_folder, ChainFile.DefaultName);
     private readonly string _plugin;
+    private readonly Xunit.Abstractions.ITestOutputHelper _output;
 
-    public PluginStateTests()
+    public PluginStateTests(Xunit.Abstractions.ITestOutputHelper output)
     {
+        _output = output;
         Directory.CreateDirectory(_folder);
         File.WriteAllText(_plugin = Path.Combine(_folder, "synth.vst3"), "");
     }
@@ -158,6 +160,79 @@ public sealed class PluginStateTests : IDisposable
         Assert.Null(PluginState.Places(Convert.ToBase64String(new byte[1000]), Convert.ToBase64String(Enumerable.Repeat((byte)1, 1000).ToArray())));      // everywhere
         // Another plug-in's, in the same bundle.
         Assert.NotEmpty(PluginState.Places((Saved with { Product = "Other" }).State, (Saved with { Product = "Other", Phasor = 0.8 }).State)!);
+    }
+
+    /// <summary>Settings that are text.</summary>
+    private static string Written(string processor, string controller = "")
+    {
+        byte[] one = Encoding.UTF8.GetBytes(processor), two = Encoding.UTF8.GetBytes(controller);
+        return Convert.ToBase64String([.. "V3ST"u8, .. BitConverter.GetBytes(1), .. BitConverter.GetBytes(one.Length), .. one, .. BitConverter.GetBytes(two.Length), .. two]);
+    }
+
+    [Theory]
+    [InlineData("0.25", "0.123456")]
+    [InlineData("0.25", "0.26")]
+    [InlineData("0.25", "-1E-05")]
+    [InlineData("0.123456", "1")]
+    public void In_a_state_that_is_text_they_are_its_numbers(string from, string to)
+    {
+        // The same place however long it is written, and its neighbour is another.
+        static string Patch(string mix, string tune = "0.5") => $"<osc1 mix='{mix}' tune='{tune}' name='Pad'/>";
+        string place = Assert.Single(PluginState.Places(Written(Patch("0.7")), Written(Patch("0.71")))!);
+        Assert.Equal([place], PluginState.Places(Written(Patch(from)), Written(Patch(to)))!);
+        string next = Assert.Single(PluginState.Places(Written(Patch("0.7", from)), Written(Patch("0.7", to)))!);
+        Assert.NotEqual(place, next);
+        Assert.True(PluginState.Places(Written(Patch(from, from)), Written(Patch(to, to)))!.SetEquals([place, next]));
+        Assert.NotEqual(place, Assert.Single(PluginState.Places(Written("", Patch(from)), Written("", Patch(to)))!));
+    }
+
+    [Theory]
+    [InlineData("name=Pad 2", "name=Organ 2")]
+    [InlineData("list=1 2 3", "list=1 2 3 4")]
+    [InlineData("list=1 2 3", "list=1 2")]
+    [InlineData("list=", "list=1")]
+    [InlineData("on=0.25", "on=off")]
+    [InlineData("on=0.25", "on=NaN")]
+    [InlineData("steps=0101", "steps=01011")]
+    [InlineData("steps=1111111111111111111111111111", "steps=11111111111111111111111111112")]
+    [InlineData("one\0 5", "one\0 55")]
+    public void What_cannot_be_told_by_a_number_has_no_place(string from, string to)
+    {
+        Assert.Null(PluginState.Places(Written(from), Written(to)));
+        Assert.Null(PluginState.Places(Written($"own=0.1 {from}"), Written($"own=0.1234 {to}")));
+    }
+
+    [Fact]
+    public void A_number_is_another_place_once_the_text_around_it_changed()
+    {
+        // What was the third number is the fourth now, and the fourth is the third one's neighbour.
+        string Place(string text, string from, string to) => Assert.Single(PluginState.Places(Written(text.Replace("X", from)), Written(text.Replace("X", to)))!);
+        Assert.NotEqual(Place("1 2 X 4", "0.5", "0.75"), Place("1,2 X 4", "0.5", "0.75"));
+        Assert.NotEqual(Place("a=1 b=X", "0.5", "0.75"), Place("a=1 c=X", "0.5", "0.75"));
+        Assert.NotEqual(Place("1 X", "0.5", "0.75"), Place("1 X 2", "0.5", "0.75"));
+    }
+
+    [Fact]
+    public void Long_texts_take_no_time_worth_a_word()
+    {
+        var watch = new System.Diagnostics.Stopwatch();
+        foreach (int size in new[] { 100_000, PluginState.LongestText - 100, 4 << 20, 7 << 20 })
+        {
+            string all = string.Concat(Enumerable.Range(0, size / 17 + 1).Select(i => $"knob{i % 1000:000}=0.123456;"))[..size];
+            string one = Written(all + "own=0.5;"), two = Written(all + "own=0.4831;"), third = Written(all + "own=0.6;");
+            double Time(string a, string b)
+            {
+                double best = double.MaxValue;
+                for (int i = 0; i < 5; i++) { watch.Restart(); PluginState.Places(a, b); best = Math.Min(best, watch.Elapsed.TotalMilliseconds); }
+                return best;
+            }
+            // The last two only differ in a byte: where the text is too long that is found as it always was.
+            double other = Time(one, two), same = Time(one, third), read = double.MaxValue;
+            for (int i = 0; i < 5; i++) { watch.Restart(); Convert.FromBase64String(one); Convert.FromBase64String(two); read = Math.Min(read, watch.Elapsed.TotalMilliseconds); }
+            _output.WriteLine(FormattableString.Invariant($"{size / 1e6:0.0} MB: {other:0.0} ms, as long: {same:0.0} ms, of which reading the base64: {read:0.0} ms"));
+            Assert.InRange(other, 0, 150);
+            Assert.Equal(size > PluginState.LongestText, PluginState.Places(one, two) is null);
+        }
     }
 
     [Fact]

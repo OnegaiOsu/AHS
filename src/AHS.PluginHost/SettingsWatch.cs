@@ -20,7 +20,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         bool Busy { get; }
         /// <summary>That is a button: a knob is being turned.</summary>
         bool Pressed { get; }
-        /// <summary>Curves turn some of its knobs: its settings change with nothing done in the window.</summary>
+        /// <summary>Curves turn some of its knobs, or it has turned some itself since it was read: its settings change with nothing done in the window.</summary>
         bool Automated { get; }
         /// <summary>Whether what was changed has reached its processor, and so its settings. Asked again until it has, or with <paramref name="wait"/> once.</summary>
         bool Settled(bool wait);
@@ -69,7 +69,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     /// <param name="before">The plug-in does not know of it yet.</param>
     public void Done(bool before)
     {
-        // What it has before this reaches it: the first time, and where curves have turned its knobs since.
+        // What it has before this reaches it: the first time, and where its knobs have turned by themselves since.
         if (before && !AtEnd && !_asking && (_known is null || !_done && plugin.Automated)) Begin();
         Mark();
         _handAt = _at;

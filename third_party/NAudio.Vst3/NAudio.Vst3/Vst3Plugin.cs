@@ -195,6 +195,9 @@ public sealed class Vst3Plugin : IDisposable
 	/// <summary>AHS: a value just set by hand or by the app is not shown over for this long, ms.</summary>
 	private const int HandHolds = 500;
 
+	/// <summary>AHS: how many values its window got by <see cref="ShowReported" />. On the UI thread.</summary>
+	public int ReportsShown { get; private set; }
+
 	private sealed class Reported
 	{
 		public double Value;
@@ -2483,6 +2486,7 @@ public sealed class Vst3Plugin : IDisposable
 				double value = Math.Clamp(Volatile.Read(ref of.Value), 0, 1);
 				if (!Volatile.Read(ref of.Curve) && controller.GetParamNormalized(id) != value)
 				{
+					ReportsShown++;
 					controller.SetParamNormalized(id, value);
 				}
 			}

@@ -233,6 +233,53 @@ public sealed class PluginSidesTests : IDisposable
         Assert.Equal(0.4, plugin.Value);
     }
 
+    [Fact]
+    public void A_click_saves_nothing_of_what_it_reports_all_the_time_and_a_turn_is_saved()
+    {
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        Rig.Done(_rig.Load(_rig.Device("a")), "the plug-in is loaded");
+        var plugin = StandIn.All[1];
+        Rig.Done(_rig.Open("a"), "its window opens");
+        bool knob = true;
+        using var stop = new ManualResetEventSlim();
+        var playback = new Thread(() =>
+        {
+            var random = new Random(1);
+            var mixer = _rig.Plugins.Live.MixerForProbe;
+            var block = new float[2 * LiveMixer.Chunk];
+            while (!stop.Wait(3))
+            {
+                if (Volatile.Read(ref knob)) plugin.Reports.Enqueue((StandInComponent.Knob, random.NextDouble()));
+                plugin.Reports.Enqueue((StandInComponent.Meter, random.NextDouble()));
+                mixer.Read(block);
+            }
+        }) { IsBackground = true };
+        playback.Start();
+        try
+        {
+            Rig.Until(() => Volatile.Read(ref plugin.Saves) > 0, "it is asked what it has at first");
+            double first = Volatile.Read(ref plugin.Value);
+            Rig.Until(() => Volatile.Read(ref plugin.Value) != first, "its knob moves");
+            Rig.Message(plugin.View!.Handle, StandInView.Click);
+            Rig.Until(() => _rig.Told(Ops.EditorTouched) == 2, "the click is looked at");
+            Assert.Equal(0, _rig.Told(Ops.SettingsChanged) + _rig.Told(Ops.KnobMoved) + _rig.Told(Ops.KnobsSet));
+
+            // The meter goes on, and a hand turns the knob.
+            Volatile.Write(ref knob, false);
+            Rig.Until(() => plugin.Reports.All(r => r.Id == StandInComponent.Meter), "its knob stops");
+            Thread.Sleep(300);
+            plugin.View!.Clicked = () => plugin.Turn(0.3);
+            Rig.Message(plugin.View!.Handle, StandInView.Click);
+            Rig.Until(() => _rig.Told(Ops.SettingsChanged) == 1, "the turn is saved");
+            Assert.Equal(StandIn.Settings(0.3), (string?)_rig.Events.Last(e => (string?)e["event"] == Ops.SettingsChanged)["state"]);
+        }
+        finally
+        {
+            stop.Set();
+            playback.Join();
+        }
+    }
+
     // ---- Its end while it still runs ----
 
     [Fact]

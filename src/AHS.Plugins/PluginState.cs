@@ -31,8 +31,8 @@ public static class PluginState
     internal const int MostPlaces = 256;
 
     /// <summary>
-    /// Where two states differ: the names of the values in Serum 2's, the bytes in any other's (none: the same settings). Null when they
-    /// differ in more than values, or in too many places to say where (a state packed or locked anew each time).
+    /// Where two states differ: the names of the values in Serum 2's, the numbers in one that is text, the bytes in any other's (none: the
+    /// same settings). Null when they differ in more than values, or in too many places to say where (a state packed or locked anew each time).
     /// </summary>
     public static IReadOnlySet<string>? Places(string a, string b)
     {
@@ -48,10 +48,95 @@ public static class PluginState
             return Same(one.Processor, two.Processor, places) && Same(one.Controller, two.Controller, places) ? places : null;
         }
         catch (Exception e) when (NotRead(e)) { places.Clear(); }
+        try
+        {
+            var (one, two) = (Parts(all), Parts(other));
+            if (Numbers(one.Processor, two.Processor, "processor", places) && Numbers(one.Controller, two.Controller, "controller", places)) return places;
+        }
+        catch (Exception e) when (NotRead(e)) { }
+        places.Clear();
         if (all.Length != other.Length) return null;
         for (int i = 0; i < all.Length; i++)
             if (all[i] != other[i] && places.Add($"byte {i}") && places.Count > MostPlaces) return null;
         return places;
+    }
+
+    /// <summary>Longer texts than this are not gone through for their numbers, and no number written longer than <see cref="LongestNumber"/> is one.</summary>
+    internal const int LongestText = 1 << 20, LongestNumber = 25;
+
+    /// <summary>
+    /// Two texts that differ in their numbers only, however long those are written: which ones differ. A number's name has in it what stands
+    /// around the numbers, so that it is another one's name as soon as anything else changes. False: they differ in something else too, or it cannot be told.
+    /// </summary>
+    private static bool Numbers(byte[] a, byte[] b, string half, HashSet<string> places)
+    {
+        if (a.AsSpan().SequenceEqual(b)) return true;
+        if (a.Length > LongestText || b.Length > LongestText || !IsText(a) || !IsText(b)) return false;
+        ReadOnlySpan<byte> one = a, two = b;
+        var around = new HashCode();
+        var differ = new List<int>();
+        for (int number = 0; ; number++)
+        {
+            int before = BeforeNumber(one);
+            if (before != BeforeNumber(two) || !one[..before].SequenceEqual(two[..before])) return false;
+            around.AddBytes(one[..before]);
+            around.Add(before);
+            (one, two) = (one[before..], two[before..]);
+            if (one.IsEmpty || two.IsEmpty)
+            {
+                if (one.Length != two.Length) return false;
+                break;
+            }
+            int first = NumberLength(one), second = NumberLength(two);
+            if (!one[..first].SequenceEqual(two[..second]))
+            {
+                if (!IsNumber(one[..first]) || !IsNumber(two[..second]) || differ.Count == MostPlaces) return false;
+                differ.Add(number);
+            }
+            (one, two) = (one[first..], two[second..]);
+        }
+        string text = $"{half} {around.ToHashCode():x8} number";
+        foreach (int number in differ) places.Add($"{text} {number}");
+        return places.Count <= MostPlaces;
+    }
+
+    private static bool IsText(byte[] data) => !data.AsSpan().ContainsAnyExcept(TextBytes);
+    private static readonly System.Buffers.SearchValues<byte> TextBytes =
+        System.Buffers.SearchValues.Create((byte[])[(byte)'\t', (byte)'\n', (byte)'\r', .. Enumerable.Range(0x20, 0xE0).Where(b => b != 0x7F).Select(b => (byte)b)]);
+
+    /// <summary>How much stands before the next number, or all that is left.</summary>
+    private static int BeforeNumber(ReadOnlySpan<byte> text)
+    {
+        int at = text.IndexOfAnyInRange((byte)'0', (byte)'9');
+        return at < 0 ? text.Length : at > 0 && text[at - 1] == '-' ? at - 1 : at;
+    }
+
+    private static int Digits(ReadOnlySpan<byte> text)
+    {
+        int n = 0;
+        while (n < text.Length && text[n] is >= (byte)'0' and <= (byte)'9') n++;
+        return n;
+    }
+
+    /// <summary>How long the number is that is written here, as 12, -0.5 or 1E-05.</summary>
+    private static int NumberLength(ReadOnlySpan<byte> text)
+    {
+        int at = text[0] == '-' ? 1 : 0;
+        at += Digits(text[at..]);
+        if (at < text.Length && text[at] == '.' && Digits(text[(at + 1)..]) is > 0 and var decimals) at += 1 + decimals;
+        if (at + 1 < text.Length && text[at] is (byte)'e' or (byte)'E')
+        {
+            int sign = text[at + 1] is (byte)'-' or (byte)'+' ? 1 : 0;
+            if (Digits(text[(at + 1 + sign)..]) is > 0 and var power) at += 1 + sign + power;
+        }
+        return at;
+    }
+
+    /// <summary>Not several written in one, as in 0102 or a long row of digits: which of those changed cannot be told.</summary>
+    private static bool IsNumber(ReadOnlySpan<byte> text)
+    {
+        var digits = text[0] == '-' ? text[1..] : text;
+        return text.Length <= LongestNumber && !(digits.Length > 1 && digits[0] == '0' && digits[1] is >= (byte)'0' and <= (byte)'9');
     }
 
     /// <summary>No settings: none were ever saved, or the plug-in did not hand its processor's over (then that half has nothing in it).</summary>

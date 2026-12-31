@@ -400,6 +400,45 @@ public sealed class SettingsWatchTests
     }
 
     [Fact]
+    public void What_a_plugin_turns_by_itself_is_no_change_and_what_a_hand_does_meanwhile_is_one()
+    {
+        // Its settings are text, and the number that moves is not always as long.
+        string mode = "a";
+        double own = 0.1, knob = 0.5;
+        string Text() => Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"mode={mode} own={own} knob={knob}")), []);
+        _plugin.Large = Text;
+        _plugin.Automated = true;
+        _watch = new(_plugin, Text());
+        void Moves(int ms) { for (int i = 0; i < ms / 100; i++) { own = own > 0.9 ? 0.1 : own * 1.37; Wait(100); } }
+        Moves(1000);
+        for (int i = 0; i < 4; i++) { Click(); Moves(3000); }
+        Assert.Empty(_plugin.Told);
+        // A turn is saved as soon as ever, and so is what the plug-in says nothing of.
+        Click(() => knob = 0.75);
+        _watch.Turned();
+        Moves(2100);
+        Assert.Contains(" knob=0.75", Said());
+        Click(() => knob = 0.25);
+        Moves(2100);
+        Assert.Contains(" knob=0.25", Said());
+        Assert.Equal(2, _plugin.Told.Count);
+        // Another preset, one of the same name but for its number, a file, a list that gets longer and shorter, and a number that is a word now.
+        string[] modes = ["b", "Pad 2", "Pad 3", "C:\\kits\\808 v1\\kick 01.wav", "C:\\kits\\808 v1\\kick 02.wav", "1 2 3", "1 2 3 4", "1 2", "0.5", "off"];
+        for (int i = 0; i < modes.Length; i++)
+        {
+            Click(() => mode = modes[i]);
+            Moves(2100);
+            Assert.StartsWith($"mode={modes[i]} own=", Said());
+            Assert.Equal(3 + i, _plugin.Told.Count);
+        }
+        // With all that changed, it is still known what moves by itself.
+        Click();
+        Moves(3000);
+        Assert.Equal(2 + modes.Length, _plugin.Told.Count);
+        string Said() => Encoding.ASCII.GetString(Convert.FromBase64String(_plugin.Told[^1].State)[12..^4]);
+    }
+
+    [Fact]
     public void One_that_lets_messages_in_while_it_is_asked_is_not_asked_again_meanwhile()
     {
         Wait(1000);
