@@ -325,13 +325,14 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
 
     /// <summary>
     /// A frozen track: its audio on its lane, so its fader, its group's devices and Main work on it as on the instrument.
-    /// Main's volume and pan automation still follow its notes.
+    /// Main's volume and pan automation still follow its notes, and the devices' curves are told of them.
     /// </summary>
     private void Frozen(MidiTrack track, string file, List<LiveLane> lanes, List<LiveHit> hits, OsuEndpoints.OsuSettings settings)
     {
         var lane = Describe(track.Lane, lanes.Count);
         lanes.Add(new LiveLane(track.Lane, [], Group: lane.Bus, Audio: track.Muted ? null : Decoded(file, 1), Level: SlotLevel(settings, track.Lane)));
-        bool moves = automation.Lanes.ContainsKey(MainTrack.Id) || automation.Pans.ContainsKey(MainTrack.Id);
+        bool moves = automation.Lanes.ContainsKey(MainTrack.Id) || automation.Pans.ContainsKey(MainTrack.Id)
+                     || automation.Devices.ContainsKey(MainTrack.Id) || lane.Bus is { } bus && automation.Devices.ContainsKey(bus);
         if (track.Muted || !moves && !Fills) return;
         foreach (var n in MidiTracks.Played(track))
         {
@@ -339,7 +340,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             if (Fills) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume)));
             if (!moves) continue;
             var (left, right) = AHS.Core.Audio.PanLaw.Gains(main.Pan);
-            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, PostGain: Amplitude(100, main.Volume), PanL: left, PanR: right));
+            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, NoteSeconds: n.Length, PostGain: Amplitude(100, main.Volume), PanL: left, PanR: right));
         }
     }
 

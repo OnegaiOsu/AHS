@@ -390,6 +390,8 @@ internal sealed class LiveMixer : ISampleProvider
     private long _made, _next;
     /// <summary>The first frame mixed since the song was last sent somewhere: until it is heard, the playhead waits at its place and the song is silent, as the lanes are.</summary>
     private long _sentAt;
+    /// <summary>The song's frame it was last sent to, by Play or a loop: no hit from before it sounds.</summary>
+    private long _since;
     private LivePrepared? _cursorsFor;
     // Frames since the transport stopped: plug-ins' musical time goes on, or a note tried out while stopped had its LFO standing still.
     private long _idle;
@@ -867,6 +869,7 @@ internal sealed class LiveMixer : ISampleProvider
         if (seek >= 0)
         {
             _jumped = true;
+            _since = seek;
             _master.Reset();
             _sent[_made & (_sent.Length - 1)] = seek;
             Volatile.Write(ref _places[_made & (_places.Length - 1)], seek);
@@ -924,7 +927,7 @@ internal sealed class LiveMixer : ISampleProvider
             {
                 if (g.Loop is [var loopStart, var loopEnd] && position >= loopEnd)
                 {
-                    position = loopStart;
+                    position = _since = loopStart;
                     _hitCursor = FirstHit(p.Hits, position);
                 }
                 _sent[made & mask] = position;
@@ -1192,7 +1195,7 @@ internal sealed class LiveMixer : ISampleProvider
     {
         long end = loop is [_, var stop] ? stop : long.MaxValue;
         foreach (var curve in p.Curves)
-            curve.Play(_sent[Math.Max(last - Math.Min(curve.Behind, _sent.Length - Chunk), _sentAt) & (_sent.Length - 1)], end);
+            curve.Play(_sent[Math.Max(last - Math.Min(curve.Behind, _sent.Length - Chunk), _sentAt) & (_sent.Length - 1)], end, _since);
     }
 
     /// <summary>Whether a hit the transport comes to is played: not one long past (a jump), outside the loop, on a muted lane or on none.</summary>

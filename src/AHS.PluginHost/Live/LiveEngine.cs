@@ -832,14 +832,16 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         }
         // Each automated parameter with the latency before its device (its sound arrives that much later) and the hits it is heard on.
         var curves = new List<LiveCurveState>();
+        var heard = new Dictionary<(float[][], int, int), int>();
+        LiveCurveState.Sound SoundOf(LiveHitState h) => new(h.Frame, h.Frame + LengthOf(h, h.Lane >= 0 && h.Lane < lanes.Count ? lanes[h.Lane] : null, heard));
         void AddCurves(string owner, List<LiveCurve>? own, IReadOnlyList<LiveChainDevice> chain, int behind, Func<LiveHitState, bool> hears)
         {
-            var starts = new Lazy<long[]>(() => [.. hits.Where(hears).Select(h => h.Frame)]);
+            var sounds = new Lazy<LiveCurveState.Sound[]>(() => [.. hits.Where(hears).Select(SoundOf)]);
             foreach (var c in own ?? [])
             {
                 int at = chain.ToList().FindIndex(d => d.Id == c.Device);
                 if (at < 0) continue;
-                curves.Add(new(owner, c, rate, () => starts.Value, chain[at].Plugin is null ? 0 : (long)(LiveMixer.ParameterLead * rate))
+                curves.Add(new(owner, c, rate, () => sounds.Value, chain[at].Plugin is null ? 0 : (long)(LiveMixer.ParameterLead * rate))
                 {
                     Plugin = chain[at].Plugin, Native = chain[at].Native, Behind = behind + chain.Take(at).Sum(d => d.Latency), Bypassed = chain[at].Bypass,
                 });
@@ -882,6 +884,25 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             Clicks = a.Beats.Select((t, i) => ((long)Math.Round(t * rate), i % perBar == 0)).ToArray(),
             SongSeconds = a.SongSeconds, MaxLatency = maxLatency, Tempo = LiveTempo.From(a.Beats, perBar),
         };
+    }
+
+    /// <summary>
+    /// How long a hit is held, frames: a note until it is let go, a sample until all that comes is 30 dB under its peak (a long
+    /// quiet end would keep every jump waiting).
+    /// </summary>
+    /// <param name="heard">The samples looked at before.</param>
+    internal static long LengthOf(LiveHitState h, LiveLaneState? lane, Dictionary<(float[][], int, int), int> heard)
+    {
+        if (h.Data is not { } data) return lane is null or { Instrument: null, Source: null } ? 0 : h.NoteFrames > 0 ? h.NoteFrames : lane.Instrument is null ? 0 : lane.NoteFrames;
+        if (!heard.TryGetValue((data, h.Start, h.End), out int length))
+        {
+            int start = Math.Max(0, h.Start), end = Math.Min(h.End, data[0].Length);
+            float peak = 0;
+            for (int i = start; i < end; i++) peak = Math.Max(peak, Math.Max(Math.Abs(data[0][i]), Math.Abs(data[1][i])));
+            while (end > start && Math.Max(Math.Abs(data[0][end - 1]), Math.Abs(data[1][end - 1])) <= peak * 0.0316f) end--;
+            heard[(data, h.Start, h.End)] = length = Math.Max(0, end - start);
+        }
+        return (long)(length / h.Step);
     }
 
     /// <summary>
