@@ -8,7 +8,7 @@ namespace AHS.Tests;
 internal static class SoundFiles
 {
     /// <summary>What <see cref="Write"/> can make. A WAV can hold several things, and sample packs have them all.</summary>
-    public const string Wav = "wav", LongForm = "wav, long form", MuLaw = "wav, mu-law", OggInWav = "wav with an ogg in it", Mp3InWav = "wav with an mp3 in it", Ogg = "ogg", Mp3 = "mp3", Flac = "flac";
+    public const string Wav = "wav", Sixteen = "wav, 16 bits", Eight = "wav, 8 bits", TwentyFour = "wav, 24 bits", LongForm = "wav, long form", MuLaw = "wav, mu-law", OggInWav = "wav with an ogg in it", Mp3InWav = "wav with an mp3 in it", Ogg = "ogg", Mp3 = "mp3", Flac = "flac";
 
     /// <summary>A hit: a tone that dies away, half as loud on the right.</summary>
     public static AudioBuffer Hit(double seconds = 0.25, int rate = 44100, double hz = 440)
@@ -25,6 +25,9 @@ internal static class SoundFiles
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         switch (kind)
         {
+            case Sixteen: File.WriteAllBytes(path, Riff(sound, 1, 16, Interleaved(sound, x => BitConverter.GetBytes((short)Math.Round(x * 32767))))); break;
+            case Eight: File.WriteAllBytes(path, Riff(sound, 1, 8, Interleaved(sound, x => [(byte)(128 + Math.Round(x * 127))]))); break;
+            case TwentyFour: File.WriteAllBytes(path, Riff(sound, 1, 24, Interleaved(sound, x => { int v = (int)(x * 8388607); return [(byte)v, (byte)(v >> 8), (byte)(v >> 16)]; }))); break;
             case Wav: AudioFile.WriteWav(path, sound); break;
             case LongForm: File.WriteAllBytes(path, Riff(sound, 0xFFFE, 24, Interleaved(sound, x => { int v = (int)(x * 8388607); return [(byte)v, (byte)(v >> 8), (byte)(v >> 16)]; }))); break;
             case MuLaw: File.WriteAllBytes(path, Riff(sound, 7, 8, Interleaved(sound, x => [MuLawEncoder.LinearToMuLawSample((short)(x * 32767))]))); break;

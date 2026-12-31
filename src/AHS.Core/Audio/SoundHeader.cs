@@ -19,6 +19,9 @@ public enum SoundKind
 /// <param name="At">Where in the file it begins, for an OGG inside a WAV and a FLAC behind a tag.</param>
 public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int Channels, long At = 0)
 {
+    /// <summary>How many bits a sample of a plain WAV has (0: it is something else).</summary>
+    public int Bits { get; init; }
+
     /// <summary>The largest an OGG page can be: the last one begins within so many bytes of the end.</summary>
     private const int OggPage = 27 + 255 + 255 * 255;
 
@@ -58,7 +61,7 @@ public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int C
         stream.Position = wav.At;
         if (Is(first[..stream.ReadAtLeast(first, 4, false)], "OggS")) return Ogg(stream, wav.At);
         double seconds = wav.Bytes / (double)wav.PerSecond;
-        if (wav.Plain) return new(SoundKind.Wav, seconds, wav.Rate, wav.Channels);
+        if (wav.Plain) return new(SoundKind.Wav, seconds, wav.Rate, wav.Channels) { Bits = wav.Bits };
         if (!wav.Long && wav.Counted > 0) seconds = wav.Counted / (double)wav.Rate;
         return wav.IsMp3 ? new(SoundKind.Mp3, seconds, wav.Rate, wav.Channels) : wav.Known ? new(SoundKind.OtherWav, seconds, wav.Rate, wav.Channels) : null;
     }

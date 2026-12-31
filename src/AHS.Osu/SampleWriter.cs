@@ -12,7 +12,7 @@ namespace AHS.Osu;
 public sealed record LimitedFile(string Key, double Db);
 
 /// <summary>
-/// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged WAV or OGG is
+/// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged 16-bit WAV or OGG is
 /// copied as it is, anything else is decoded, scaled, summed and written as 16-bit WAV. This is
 /// what Mapping Tools' sample export does, minus float WAV (untested in osu!) and plus a check
 /// that a copied file is a format osu! plays.
@@ -120,11 +120,11 @@ internal static class SampleWriter
     }
 
     /// <summary>
-    /// Whether a source can go into a mapset as it is: a file of the user's that is a plain WAV or an OGG under its own name. An
-    /// MP3 can't: the ranking criteria want .wav or .ogg, and osu! would play the silence encoders put in front.
+    /// Whether a source can go into a mapset as it is: a file of the user's that is a plain 16-bit WAV or an OGG under its
+    /// own name, in mono or stereo. An MP3 can't: the ranking criteria want .wav or .ogg, and osu! would play the silence encoders put in front.
     /// </summary>
     internal static bool AsItIs(string path, string? renderFolder) => !Rendered(path, renderFolder)
-        && (Path.GetExtension(path).ToLowerInvariant(), SoundHeader.Of(path)) is (".wav", { Kind: SoundKind.Wav }) or (".ogg", { Kind: SoundKind.Ogg, At: 0 });
+        && (Path.GetExtension(path).ToLowerInvariant(), SoundHeader.Of(path)) is (".wav", { Kind: SoundKind.Wav, Bits: 16, Channels: <= 2 }) or (".ogg", { Kind: SoundKind.Ogg, At: 0, Channels: <= 2 });
 
     private static bool Rendered(string path, string? folder) =>
         folder is not null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);

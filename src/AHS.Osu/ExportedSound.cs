@@ -23,7 +23,7 @@ public sealed record ExportedSound(double Seconds, int Rate, int Channels, bool 
 {
     /// <summary>
     /// What it takes in a .osz as the user's own file (0: it is not one). A sound that is alone in its file goes in like that with
-    /// "WAV, as they are", as long as nothing is done to it: with 24 bits, or as an OGG.
+    /// "WAV, as they are", as long as nothing is done to it: a WAV with 16 bits, or an OGG.
     /// </summary>
     public long AsItIs { get; init; }
 
@@ -42,7 +42,7 @@ public sealed record ExportedSound(double Seconds, int Rate, int Channels, bool 
         {
             static double Share(SampleFormat f, double s, int rate, int channels) => f.EstimatePacked(s, rate, channels) / (double)f.EstimateBytes(s, rate, channels);
             double share = Share(then, seconds, Rate, Channels);
-            // But not a file of the user's with 24 or 32 bits: once something is done to it, it is written with 16.
+            // But not one that is larger than what is written now.
             if (Bytes <= was.EstimateBytes(Seconds, Rate, Channels) * 1.1) share *= Packed / (double)Bytes / Share(was, Seconds, Rate, Channels);
             // One cut short packs worse, as what goes is the quiet end: by the power 0.35 of the length, on 300 hitsounds.
             return (long)(then.EstimateBytes(seconds, Rate, Channels) * Math.Min(1, share * Math.Pow(Math.Max(0.02, Seconds) / seconds, 0.35)));
