@@ -28,6 +28,8 @@ public sealed class SettingsWatchTests
         public bool Busy { get => field || Pressed; set; }
         public bool Pressed { get; set; }
         public bool Automated { get; set; }
+        /// <summary>Its curve, if it has one, is on the last number.</summary>
+        public string CurvesAt => Automated ? $"{Values[3]}" : "";
         /// <summary>It reports values all the time, whether they are in its settings or not.</summary>
         public bool Reports;
         public int ReportsShown { get; set; }
@@ -469,6 +471,35 @@ public sealed class SettingsWatchTests
         Wait(3000);
         Assert.Equal(State(10, 99, 30, 40), _plugin.Told[^1].State);
         Assert.Equal(5, _plugin.Told.Count);
+    }
+
+    [Fact]
+    public void What_comes_late_beside_a_curve_that_stands_still_is_saved_with_the_next_click()
+    {
+        _plugin.Automated = true;
+        Wait(1000);
+        Click();
+        Wait(3000);
+        foreach (byte value in new byte[] { 90, 91 })
+        {
+            _plugin.Values[1] = value;
+            Wait(1000);
+            Click();
+            Wait(3000);
+            Assert.Equal(State(10, value, 30, 40), _plugin.Told[^1].State);
+        }
+        Assert.Equal(2, _plugin.Told.Count);
+        // The song played on: that is the curve's.
+        _plugin.Values[3] = 70;
+        Click();
+        Wait(3000);
+        _plugin.Values[3] = 71;
+        Click();
+        Wait(3000);
+        Assert.Equal(2, _plugin.Told.Count);
+        Click(() => _plugin.Values[1] = 92);
+        Wait(3000);
+        Assert.Equal(State(10, 92, 30, 71), _plugin.Told[^1].State);
     }
 
     [Theory]

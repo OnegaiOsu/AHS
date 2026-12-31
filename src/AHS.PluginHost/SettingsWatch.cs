@@ -22,6 +22,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         bool Pressed { get; }
         /// <summary>Curves turn some of its knobs: its settings change with nothing done in the window.</summary>
         bool Automated { get; }
+        /// <summary>Which knobs those are and where the curves have them now.</summary>
+        string CurvesAt { get; }
         /// <summary>How many values it has reported by itself and got shown in its window; it may keep them in its settings.</summary>
         int ReportsShown { get; }
         /// <summary>Whether what was changed has reached its processor, and so its settings. Asked again until it has, or with <paramref name="wait"/> once.</summary>
@@ -70,6 +72,11 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private int _shown, _shownKnown;
     /// <summary>What it handed over last while it is found out what it changes by itself, since when that is waited for, and the places that changed each time (null: asked once so far).</summary>
     private (string Last, long At, HashSet<string>? Moved)? _comparing;
+    /// <summary>Where the curves were last seen, since when, and when <see cref="_known"/> was asked for.</summary>
+    private string _curves = "";
+    private long _curvesSince, _askedAt, _knownAt = long.MinValue / 2;
+    /// <summary>A curve's value is in the settings by then, ms.</summary>
+    internal const int Arrives = 500;
     /// <summary>It is waited this long for the next value it reports, ms.</summary>
     internal const int Reports = 500;
 
@@ -78,9 +85,18 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     public void Done(bool before)
     {
         // What it has before this reaches it: the first time, and where curves have turned its knobs since.
-        if (before && !AtEnd && !_asking && (_known is null || !_done && plugin.Automated)) Begin();
+        // Where they stand as they did then, what is another by now is no curve's.
+        if (before && !AtEnd && !_asking && (_known is null || !_done && plugin.Automated && CurvesMoved())) Begin();
         Mark();
         _handAt = _at;
+    }
+
+    /// <summary>The curves' knobs may be elsewhere than in <see cref="_known"/>.</summary>
+    private bool CurvesMoved()
+    {
+        string now = plugin.CurvesAt;
+        if (now != _curves) (_curves, _curvesSince) = (now, plugin.Now);
+        return _curvesSince > _knownAt - Arrives;
     }
 
     /// <summary>A hand turned a knob: the plug-in says so itself.</summary>
@@ -121,6 +137,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         if (_asking) return;
         long now = plugin.Now;
+        CurvesMoved();
         if (plugin.Busy)
         {
             // The time in a menu or a dialog is not counted: what is picked there may take a while to load.
@@ -191,6 +208,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         if (Ask(surely: false) is not { } now) { _known ??= stored; return; }
         (_earlier, _known, _shownKnown) = (_known, now, _shown);
+        _knownAt = _askedAt;
         _first ??= (now, stored);
     }
 
@@ -262,6 +280,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private void Settle(string now)
     {
         bool more = _meanwhile;
+        if (!ReferenceEquals(now, _known)) _knownAt = _askedAt;
         (_known, _earlier, _comparing, _shownKnown) = (now, null, null, _shown);
         (_turned, _meanwhile, _left) = (more, false, false);
         _since = _at;
@@ -282,6 +301,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         string now = "", why = "";
         long began = plugin.Now;
         _shown = plugin.ReportsShown;
+        _askedAt = began;
+        CurvesMoved();
         _asking = true;
         try { now = plugin.Read(); }
         catch (Exception e) when (e is not OutOfMemoryException) { why = e.Message; }

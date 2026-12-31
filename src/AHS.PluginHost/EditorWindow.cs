@@ -534,6 +534,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     public bool Busy => _inside || WindowInput.Pressed || WindowInput.InMenu;
     public bool Pressed => WindowInput.Pressed && !_inside && !WindowInput.InMenu;
     public bool Automated => Shared && Playback?.CurvesOf(_lane, _device).Count > 0;
+    public string CurvesAt => Shared && Playback?.CurvesOf(_lane, _device) is { Count: > 0 } curves ? string.Join('|', curves.Select(c => $"{c.Id} {BitConverter.DoubleToInt64Bits(c.Now)}")) : "";
     public int ReportsShown => Plugin.ReportsShown;
 
     /// <summary>Edits reach the processor with a process call: a live instance's is playback's to make, another one gets a few short blocks of silence here.</summary>

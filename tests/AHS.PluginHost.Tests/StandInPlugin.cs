@@ -215,19 +215,21 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
         var text = new byte[64];
         int read = 0;
         fixed (byte* to = text) Stream(state).Read((nint)to, text.Length, (nint)(&read));
-        Sound = Value = double.Parse(Encoding.ASCII.GetString(text, 0, read), System.Globalization.CultureInfo.InvariantCulture);
+        Sound = Value = double.Parse(Encoding.ASCII.GetString(text, 0, read).Split(' ')[0], System.Globalization.CultureInfo.InvariantCulture);
         BlocksAtSettings.Add(Blocks);
         _part.Gone = true;
         _part = new();
         Say($"has {Encoding.ASCII.GetString(text, 0, read)}");
         return 0;
     }
+    /// <summary>Its preset, which is in its settings after the knob (null: none).</summary>
+    public volatile string? Preset;
     /// <summary>How often it was asked for its settings.</summary>
     public int Saves;
     public int GetState(nint state)
     {
         Interlocked.Increment(ref Saves);
-        byte[] text = Encoding.ASCII.GetBytes(Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        byte[] text = Encoding.ASCII.GetBytes(Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + (Preset is { } preset ? $" {preset}" : ""));
         fixed (byte* from = text) Stream(state).Write((nint)from, text.Length, 0);
         return 0;
     }

@@ -325,6 +325,64 @@ public sealed class PluginSidesTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Where_a_curve_left_its_knob_is_not_saved_and_what_came_late_beside_it_is()
+    {
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        var curve = new LiveCurve("a", StandInComponent.Knob, [0, 10], [0, 1], [], 0);
+        _rig.Get(Ops.LiveLoad, new LiveArrangement(null, [], [new LiveLane("lane", [_rig.Device("a", StandIn.Settings(0.3))], Curves: [curve])], [], [], 4, 10));
+        var plugin = StandIn.All[1];
+        Rig.Done(_rig.Open("a"), "its window opens");
+        using var stop = new ManualResetEventSlim();
+        var playback = new Thread(() =>
+        {
+            var mixer = _rig.Plugins.Live.MixerForProbe;
+            var block = new float[2 * LiveMixer.Chunk];
+            while (!stop.Wait(3)) mixer.Read(block);
+        }) { IsBackground = true };
+        playback.Start();
+        try
+        {
+            int clicks = 0;
+            void Click()
+            {
+                Rig.Message(plugin.View!.Handle, StandInView.Click);
+                clicks++;
+                Rig.Until(() => _rig.Told(Ops.EditorTouched) == 2 * clicks, $"click {clicks} is looked at");
+            }
+            Rig.Until(() => Volatile.Read(ref plugin.Value) == 0, "its knob is where the curve begins");
+            Thread.Sleep(1000);
+            Click();
+            for (int round = 0; round < 2; round++)
+            {
+                _rig.Get(Ops.LivePlay, new LivePlayArgs(1 + round));
+                Rig.Until(() => Volatile.Read(ref plugin.Value) > 0.12 + round * 0.1, "its knob follows the curve");
+                _rig.Get(Ops.LiveStop);
+                Click();
+                _rig.Get(Ops.LiveAt, new LivePlayArgs(5 + round));
+                Rig.Until(() => Math.Abs(Volatile.Read(ref plugin.Value) - 0.5 - round * 0.1) < 0.001, "its knob is where the playhead stands");
+                Click();
+            }
+            Assert.Equal(0, _rig.Told(Ops.SettingsChanged));
+
+            // A preset that is there only after the click was looked at.
+            foreach (string preset in new[] { "Pad", "Organ" })
+            {
+                plugin.Preset = preset;
+                Thread.Sleep(300);
+                Click();
+                byte[] told = Convert.FromBase64String((string)_rig.Events.Last(e => (string?)e["event"] == Ops.SettingsChanged)["state"]!);
+                Assert.EndsWith($" {preset}", System.Text.Encoding.ASCII.GetString(told[12..^4]));
+            }
+            Assert.Equal(2, _rig.Told(Ops.SettingsChanged));
+        }
+        finally
+        {
+            stop.Set();
+            playback.Join();
+        }
+    }
+
     // ---- Its end while it still runs ----
 
     [Fact]
