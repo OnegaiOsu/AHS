@@ -28,10 +28,14 @@ public sealed class SongPlaceTests : IDisposable
 
     private static List<double> Beats(double bpm, double first = 0.518, int count = 200) => [.. Enumerable.Range(0, count).Select(i => first + i * 60 / bpm)];
 
+    // So long a plug-in has to be quiet before it is told of a stop.
+    private const int Wait = 4;
+    private readonly DeviceRest _rest = new() { After = Wait * Chunk };
+
     private LivePrepared Song(List<double> beats, int perBar = 4, bool bypass = false) => new()
     {
         Rate = Rate, SongSeconds = 60, Tempo = LiveTempo.From(beats, perBar),
-        Lanes = [new LiveLaneState { Id = "lane", Devices = [new LiveChainDevice { Id = "fx", Plugin = _loaded.Plugin, Bypass = bypass }], L = new float[Chunk], R = new float[Chunk], DelayLine = new float[2] }],
+        Lanes = [new LiveLaneState { Id = "lane", Devices = [new LiveChainDevice { Id = "fx", Plugin = _loaded.Plugin, Bypass = bypass, Rest = _rest }], L = new float[Chunk], R = new float[Chunk], DelayLine = new float[2] }],
     };
 
     private static LiveMix Mix(double[]? loop = null, double speed = 1) => new(1, 1, 1, [], new() { ["lane"] = 1 }, [], loop, false, Speed: speed);
@@ -80,6 +84,7 @@ public sealed class SongPlaceTests : IDisposable
     [Fact]
     public void A_plug_in_knows_whether_the_song_plays()
     {
+        _loaded.Plugin.Watched = true;
         _mixer.Load(Song(Beats(174)));
         _mixer.SetMix(Mix());
         Assert.Equal(0u, Next().State & Playing);
@@ -87,7 +92,8 @@ public sealed class SongPlaceTests : IDisposable
         Assert.Equal(Playing, Next().State & Playing);
         var last = Next();
         _mixer.Stop();
-        // Stopped, the time goes on from there: what moves with the song (an arpeggio, a slow wave) does not stand still under a note tried out.
+        for (int i = 0; i < Wait; i++) last = Next();
+        // A window of it is open, so it goes on. Stopped, the time goes on from there: what moves with the song (an arpeggio, a slow wave) does not stand still under a note tried out.
         for (int i = 0; i < 5; i++)
         {
             var now = Next();
@@ -172,6 +178,7 @@ public sealed class SongPlaceTests : IDisposable
         Assert.Equal(Playing | Looping, now.State & (Playing | Looping));
         Assert.Equal((120, 256 + 3, 256 + 2, 256 + 4), (now.Tempo, now.ProjectTimeMusic, now.CycleStartMusic, now.CycleEndMusic));
         _mixer.Stop();
+        for (int i = 0; i < Wait; i++) Next();
         Assert.Equal(0u, Next().State & Playing);
     }
 
@@ -191,6 +198,150 @@ public sealed class SongPlaceTests : IDisposable
         Assert.InRange(size, 1, Chunk);
         for (int i = 1; i < told.Count; i++)
             Assert.Equal((size, size), (told[i].ProjectTimeSamples - told[i - 1].ProjectTimeSamples, told[i].ContinousTimeSamples - told[i - 1].ContinousTimeSamples));
+    }
+
+    /// <summary>The stand-ins ring on for so many blocks each, by their number.</summary>
+    private static Dictionary<int, int> Ringing()
+    {
+        var left = new Dictionary<int, int>();
+        StandIn.OnSound = (p, sides) =>
+        {
+            left.TryGetValue(p.Number, out int more);
+            left[p.Number] = more - 1;
+            foreach (var side in sides) Array.Fill(side, more > 0 ? 0.1f : 0);
+        };
+        return left;
+    }
+
+    [Fact]
+    public void A_plug_in_hears_of_a_stop_once_its_echo_has_died_away_and_then_rests()
+    {
+        var ringing = Ringing();
+        var beats = Beats(174);
+        _mixer.Load(Song(beats));
+        _mixer.SetMix(Mix());
+        _mixer.Play(2);
+        Next();
+        _mixer.Stop();
+        ringing[_plugin.Number] = 20;
+        var last = _plugin.Song;
+        for (int i = 0; i < 20 + Wait; i++)
+        {
+            if (i == 10) _mixer.Load(Song(beats));              // an edit under it changes nothing of that
+            var now = Next();
+            Assert.Equal(Playing, now.State & Playing);
+            Assert.Equal(last.ProjectTimeSamples + Chunk, now.ProjectTimeSamples);
+            last = now;
+        }
+        Assert.Equal(0u, Next().State & Playing);
+        int blocks = _plugin.Blocks;
+        for (int i = 0; i < 10; i++) _mixer.Read(_buffer);
+        Assert.Equal(blocks, _plugin.Blocks);
+        // What comes after it finds the song stopped, and is not taken for a start.
+        ringing[_plugin.Number] = 10;
+        _loaded.Plugin.QueueProcessorParameter(StandInComponent.Knob, 0.5);
+        for (int i = 0; i < 10 + Wait; i++) Assert.Equal(0u, Next().State & Playing);
+    }
+
+    [Fact]
+    public void Play_again_under_an_echo_is_no_stop_and_start()
+    {
+        var ringing = Ringing();
+        _mixer.Load(Song(Beats(174)));
+        _mixer.SetMix(Mix());
+        _mixer.Play(2);
+        long place = Next().ProjectTimeSamples;
+        _mixer.Stop();
+        ringing[_plugin.Number] = 50;
+        var last = _plugin.Song;
+        for (int i = 0; i < 10; i++) { var now = Next(); Assert.Equal(Playing, now.State & Playing); last = now; }
+        _mixer.Play(2);
+        var again = Next();
+        Assert.Equal((Playing, place, last.ContinousTimeSamples + Chunk), (again.State & Playing, again.ProjectTimeSamples, again.ContinousTimeSamples));
+        Assert.Equal(place + Chunk, Next().ProjectTimeSamples);
+    }
+
+    [Fact]
+    public void One_that_never_goes_quiet_hears_of_the_stop_all_the_same()
+    {
+        var ringing = Ringing();
+        _mixer.Load(Song(Beats(174)));
+        _mixer.SetMix(Mix());
+        _mixer.Play(2);
+        Next();
+        _mixer.Stop();
+        ringing[_plugin.Number] = int.MaxValue;
+        int blocks = 0;
+        while ((Next().State & Playing) != 0) blocks++;
+        Assert.Equal((int)Math.Ceiling(DeviceRest.Longest * (double)Rate / Chunk), blocks);
+        for (int i = 0; i < 10; i++) Assert.Equal(0u, Next().State & Playing);
+    }
+
+    [Fact]
+    public void A_note_tried_out_under_an_echo_keeps_the_echo_and_one_after_it_finds_the_song_stopped()
+    {
+        StandIn.Instrument = true;
+        using var synth = new LoadedPlugin(_rig.File("synth"), StandIn.ClassId, Rate, Chunk, HostOptions.Live);
+        var plugin = StandIn.All.Values.MaxBy(p => p.Number)!;
+        _mixer.Load(new LivePrepared
+        {
+            Rate = Rate, SongSeconds = 60, Tempo = LiveTempo.From(Beats(174), 4),
+            Lanes = [new LiveLaneState { Id = "lane", Devices = [], Instrument = new LiveChainDevice { Id = "synth", Plugin = synth.Plugin, Bypass = false, Rest = _rest }, L = new float[Chunk], R = new float[Chunk], DelayLine = new float[2] }],
+        });
+        _mixer.SetMix(Mix());
+        _mixer.Play(2);
+        for (int i = 0; i < 4; i++) _mixer.Read(_buffer);
+        _mixer.Stop();
+        _mixer.Read(_buffer); _mixer.Read(_buffer);
+        _mixer.PreviewNotes("lane", [60], 0.8f, 0.2);
+        int note = (int)(0.2 * Rate / Chunk);
+        for (int i = 0; i < note; i++) { _mixer.Read(_buffer); Assert.Equal(Playing, plugin.Song.State & Playing); }
+        for (int i = 0; i < 3 * Wait; i++) _mixer.Read(_buffer);
+        Assert.Equal(0u, plugin.Song.State & Playing);
+        int blocks = plugin.Blocks;
+        _mixer.PreviewNotes("lane", [60], 0.8f, 0.2);
+        for (int i = 0; i < note; i++) { _mixer.Read(_buffer); Assert.Equal(0u, plugin.Song.State & Playing); }
+        Assert.Equal(blocks + note, plugin.Blocks);
+    }
+
+    [Fact]
+    public void In_a_chain_each_hears_of_the_stop_when_it_is_quiet_itself()
+    {
+        using var second = new LoadedPlugin(_rig.File("group"), StandIn.ClassId, Rate, Chunk, HostOptions.Live);
+        var onGroup = StandIn.All.Values.MaxBy(p => p.Number)!;
+        using var third = new LoadedPlugin(_rig.File("main"), StandIn.ClassId, Rate, Chunk, HostOptions.Live);
+        var onMain = StandIn.All.Values.MaxBy(p => p.Number)!;
+        LiveGroupState Bus(string id, LoadedPlugin plugin) => new()
+        {
+            Id = id, Devices = [new LiveChainDevice { Id = id, Plugin = plugin.Plugin, Bypass = false, Rest = new() { After = Wait * Chunk } }],
+            L = new float[Chunk], R = new float[Chunk], DelayLine = new float[2],
+        };
+        // Main's own echo is longer than the group's, and that one is longer than the lane's, which has none.
+        var left = new Dictionary<int, int>();
+        StandIn.OnSound = (p, sides) =>
+        {
+            left.TryGetValue(p.Number, out int more);
+            left[p.Number] = more - 1;
+            if (more > 0) foreach (var side in sides) Array.Fill(side, 0.1f);
+        };
+        _mixer.Load(new LivePrepared
+        {
+            Rate = Rate, SongSeconds = 60, Tempo = LiveTempo.From(Beats(174), 4),
+            Lanes = [new LiveLaneState { Id = "lane", Group = 0, Devices = [new LiveChainDevice { Id = "fx", Plugin = _loaded.Plugin, Bypass = false, Rest = _rest }], L = new float[Chunk], R = new float[Chunk], DelayLine = new float[2] }],
+            Groups = [Bus("group", second)], Main = Bus("main", third),
+        });
+        _mixer.SetMix(Mix());
+        _mixer.Play(2);
+        for (int i = 0; i < 4; i++) _mixer.Read(_buffer);
+        _mixer.Stop();
+        (left[onGroup.Number], left[onMain.Number]) = (20, 40);
+        var told = new Dictionary<int, int>();
+        for (int i = 0; i < 80; i++)
+        {
+            _mixer.Read(_buffer);
+            foreach (var p in new[] { _plugin, onGroup, onMain }) if ((p.Song.State & Playing) == 0) told.TryAdd(p.Number, i);
+        }
+        Assert.Equal((Wait, 20 + Wait, 40 + Wait), (told[_plugin.Number], told[onGroup.Number], told[onMain.Number]));
     }
 
     /// <summary>Sounds made before stay as they are: a render tells a plug-in what it always did.</summary>

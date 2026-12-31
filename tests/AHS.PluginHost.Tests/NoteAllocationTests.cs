@@ -26,7 +26,7 @@ public sealed class NoteAllocationTests : IDisposable
         mixer.Load(new LivePrepared
         {
             Rate = Rate, SongSeconds = 20, Tempo = LiveTempo.From([.. Enumerable.Range(0, 40).Select(i => i * 0.5)], 4),
-            Lanes = [new LiveLaneState { Id = "lane", Devices = [], Instrument = new LiveChainDevice { Id = "synth", Plugin = loaded.Plugin, Bypass = false }, L = new float[Chunk], R = new float[Chunk], DelayLine = new float[2] }],
+            Lanes = [new LiveLaneState { Id = "lane", Devices = [], Instrument = new LiveChainDevice { Id = "synth", Plugin = loaded.Plugin, Bypass = false, Rest = new() { After = 5 * Chunk } }, L = new float[Chunk], R = new float[Chunk], DelayLine = new float[2] }],
             Hits = [.. Enumerable.Range(0, 4000).Select(i => new LiveHitState(i * 100, 0, null, 0, 0, 1, 1, 1, 0.8f, Note: i % 128, NoteFrames: 20000))],
         });
         mixer.SetMix(new LiveMix(1, 1, 1, [], new() { ["lane"] = 1 }, [], null, false));
