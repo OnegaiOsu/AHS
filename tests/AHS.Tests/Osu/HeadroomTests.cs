@@ -127,7 +127,7 @@ public sealed class HeadroomTests : IDisposable
     [Fact]
     public void A_file_that_goes_in_as_it_is_stays_as_it_is()
     {
-        string wav = Sound("loud.wav", Loud(1)), ogg = Path.Combine(_root, "loud.ogg");
+        string wav = SoundFiles.Write(Path.Combine(_root, "loud.wav"), SoundFiles.Sixteen, Loud(1)), ogg = Path.Combine(_root, "loud.ogg");
         OggWriter.Write(ogg, Loud(1));
         foreach (string path in new[] { wav, ogg })
             Assert.Equal(File.ReadAllBytes(path), File.ReadAllBytes(Write(SampleFormat.Default, (path, 1)).File));

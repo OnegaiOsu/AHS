@@ -80,8 +80,8 @@ public sealed class StandardExportTests : IDisposable
         File.WriteAllText(_basePath, BaseMap.ReplaceLineEndings("\r\n"));
         _kick = Path.Combine(_folder, "kick.wav");
         _clap = Path.Combine(_folder, "clap.wav");
-        AudioFile.WriteWav(_kick, Burst(44100, channels: 1, frequency: 60, peak: 0.8f));
-        AudioFile.WriteWav(_clap, Burst(48000, channels: 2, frequency: 1500, peak: 0.5f));
+        SoundFiles.Write(_kick, SoundFiles.Sixteen, Burst(44100, channels: 1, frequency: 60, peak: 0.8f));
+        SoundFiles.Write(_clap, SoundFiles.Sixteen, Burst(48000, channels: 2, frequency: 1500, peak: 0.5f));
     }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
@@ -199,7 +199,7 @@ public sealed class StandardExportTests : IDisposable
     {
         // Its file peaks at 0.6. The clap alone: as loud as the lane, at half volume, and at 2 %, which is under osu!'s quietest line.
         string own = Path.Combine(_folder, "own.wav");
-        AudioFile.WriteWav(own, Burst(44100, 1, 200, 0.6f));
+        SoundFiles.Write(own, SoundFiles.Sixteen, Burst(44100, 1, 200, 0.6f));
         var layers = new[]
         {
             new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, _kick, [1000, 1500]) { Priority = 0 },
@@ -232,7 +232,7 @@ public sealed class StandardExportTests : IDisposable
         // A synth (peaking at 0.2) turned up on a whistle, alone: its file is made louder, the default's (0.6, at half) is not.
         // osu! plays a file at the line's percentage, 100 at most: the line, and what both are heard at, worked out by hand.
         string own = Path.Combine(_folder, "own.wav"), synth = Path.Combine(_folder, "synth.wav");
-        AudioFile.WriteWav(own, Burst(44100, 1, 200, 0.6f));
+        SoundFiles.Write(own, SoundFiles.Sixteen, Burst(44100, 1, 200, 0.6f));
         AudioFile.WriteWav(synth, Burst(44100, 1, 300, 0.2f));
         foreach (var (db, line, hitnormal, whistle) in new[] { (0.0, 100, 0.300, 0.2000), (2, 89, 0.267, 0.2518), (3, 100, 0.300, 0.2825), (4, 79, 0.237, 0.3170), (6, 100, 0.300, 0.3991) })
         {
@@ -253,7 +253,7 @@ public sealed class StandardExportTests : IDisposable
     {
         // The synth has the hitnormal: alone at 1000, with a snare at 1500, and a second synth's whistle over it at 2000.
         string own = Path.Combine(_folder, "own.wav"), silent = Path.Combine(_folder, "silent.wav");
-        AudioFile.WriteWav(own, Burst(44100, 1, 200, 0.8f));
+        SoundFiles.Write(own, SoundFiles.Sixteen, Burst(44100, 1, 200, 0.8f));
         AudioFile.WriteWav(silent, new AudioBuffer(44100, [new float[4410]]));
         var layers = new[]
         {
@@ -579,7 +579,7 @@ public sealed class StandardExportTests : IDisposable
         var burst = Burst(44100, 1, 60, 0.8f);
         var padded = new float[882 + burst.Channels[0].Length];
         Array.Copy(burst.Channels[0], 0, padded, 882, burst.Channels[0].Length);
-        AudioFile.WriteWav(late, new AudioBuffer(44100, [padded]));
+        SoundFiles.Write(late, SoundFiles.Sixteen, new AudioBuffer(44100, [padded]));
         Assert.Equal(20, SampleChecks.FirstPeakMs(AudioFile.Read(late))!.Value, 1);
         var layers = new[] { new OsuLayer("kick", OsuSampleSet.Drum, OsuHitsound.Normal, late, [1000]) };
         var trimmed = StandardExport.Run(layers, Options(Path.Combine(_folder, "trim")));
