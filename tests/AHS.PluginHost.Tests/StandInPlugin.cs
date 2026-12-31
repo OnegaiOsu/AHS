@@ -20,6 +20,8 @@ internal static class StandIn
     public static ConcurrentDictionary<int, StandInComponent> All { get; private set; } = new();
     /// <summary>What a plug-in does as it is created, as it gets its window and as that is taken from it.</summary>
     public static Action<StandInComponent>? OnCreate, OnAttach, OnRemove;
+    /// <summary>What it does before it takes settings.</summary>
+    public static Action<StandInComponent>? OnSettings;
     /// <summary>What it does in each block of sound.</summary>
     public static Action<StandInComponent>? OnProcess;
     /// <summary>What it makes of the sound that comes in (each side's), written over it. Null: it leaves the output as the host gave it.</summary>
@@ -31,7 +33,7 @@ internal static class StandIn
     public static IDisposable Install()
     {
         (Log, All) = (new(), new());
-        (OnCreate, OnAttach, OnRemove, OnProcess, OnSound, HasWindow) = (null, null, null, null, null, true);
+        (OnCreate, OnAttach, OnRemove, OnSettings, OnProcess, OnSound, HasWindow) = (null, null, null, null, null, null, true);
         _number = 0;
         var before = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FactoryNative, Vst3Module.SharedLibrary.ExitNative);
         Vst3Module.SharedLibrary.LoadNative = path => { Log.Enqueue($"file {Path.GetFileNameWithoutExtension(path)}"); return (1, true); };
@@ -117,6 +119,8 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
 {
     public int Number { get; } = StandIn.Next();
     public double Value;
+    /// <summary>What its sound has the knob at: from its settings, or from what came with the last block that had something for it.</summary>
+    public double Sound;
     public uint Latency;
     /// <summary>Something of it is under way (its menu is open).</summary>
     public bool Inside;
@@ -166,10 +170,11 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
     public int SetActive(byte state) => 0;
     public int SetState(nint state)
     {
+        StandIn.OnSettings?.Invoke(this);
         var text = new byte[64];
         int read = 0;
         fixed (byte* to = text) Stream(state).Read((nint)to, text.Length, (nint)(&read));
-        Value = double.Parse(Encoding.ASCII.GetString(text, 0, read), System.Globalization.CultureInfo.InvariantCulture);
+        Sound = Value = double.Parse(Encoding.ASCII.GetString(text, 0, read), System.Globalization.CultureInfo.InvariantCulture);
         BlocksAtSettings.Add(Blocks);
         _part.Gone = true;
         _part = new();
@@ -193,6 +198,15 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
     public int Process(ref ProcessData data)
     {
         Blocks++;
+        if (data.InputParameterChanges != 0)
+        {
+            var all = (IParameterChanges)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(data.InputParameterChanges, CreateObjectFlags.UniqueInstance);
+            for (int i = 0; i < all.GetParameterCount(); i++)
+            {
+                var values = (IParamValueQueue)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(all.GetParameterData(i), CreateObjectFlags.UniqueInstance);
+                if (values.GetPointCount() is > 0 and var points && values.GetPoint(points - 1, out _, out double to) == 0) Volatile.Write(ref Sound, to);
+            }
+        }
         if (data.ProcessContext != 0)
         {
             var at = (ProcessContext*)data.ProcessContext;

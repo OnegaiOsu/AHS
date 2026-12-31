@@ -80,7 +80,10 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
 
     /// <summary>The curves the arrangement playing now has for a device.</summary>
     public IReadOnlyList<LiveCurveState> CurvesOf(string lane, string device) =>
-        _mixer?.Prepared is { Curves: { Length: > 0 } all } ? [.. all.Where(c => c.Device == device && c.Owner == lane)] : [];
+        _mixer?.Prepared is { Curves: { Length: > 0 } all } ? [.. all.Where(c => c.Device == device && c.Owner == lane && !_letGo.Contains(c))] : [];
+
+    /// <summary>The curves playing now that the arrangement being loaded does not have: they say nothing more (another array each time: a plug-in may ask on any thread).</summary>
+    private volatile LiveCurveState[] _letGo = [];
 
     /// <summary>The song time heard now, or null while stopped.</summary>
     public double? Heard => _mixer is { IsPlaying: true } mixer ? mixer.Position(_outputLatency) : null;
@@ -674,6 +677,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             throw;
         }
         // It is in: from here on the engine has what the arrangement has.
+        _letGo = [];
         var kept = load.Has.Values.ToHashSet();
         var gone = _instances.Values.Concat(load.Made).Where(i => !kept.Contains(i)).Distinct().ToList();
         _instances.Clear();
@@ -737,8 +741,9 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         var stems = a.Stems.Where(s => File.Exists(s.Path)).Select(s => (s.Name, Audio(s.Path))).ToArray();
         LiveFillSource[] fills = [.. (a.Fill?.Sounds ?? []).Select(s => new LiveFillSource(File.Exists(s.Sample) ? Audio(s.Sample) : [[], []], s.Start, s.FadeIn))];
         ThrowIfStopped();
+        LetGo(load, before);
         foreach (var (lane, device, give) in load.Gives) OrWithout(load, lane, device, give);
-        PutBack(load, before);
+        PutBack(load);
         foreach (var (key, ids) in load.Automated)
         {
             if (!load.Has.TryGetValue(key, out var instance) || instance.Loaded is not { } loaded) continue;
@@ -855,7 +860,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     /// the device's saved state is loaded again to put it back. While its window is open only that knob goes back: others
     /// turned there are not in the saved state yet.
     /// </summary>
-    private void PutBack(Loading load, LivePrepared? before)
+    private void PutBack(Loading load)
     {
         foreach (var (key, instance) in load.Has)
         {
@@ -869,14 +874,12 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
                 {
                     if (!instance.Saved.TryGetValue(id, out double value) || !plugin.Plugin.Parameters.TryGetById(id, out var knob) || knob is null) continue;
                     if (Returns?.Invoke(plugin.Plugin, id, value) == false) continue;
-                    LetGo(plugin.Plugin, id);
                     knob.NormalizedValue = value;
                 }
                 continue;
             }
             string back = instance.AppliedState.Length > 0 ? instance.AppliedState : instance.Initial ?? "";
             if (back.Length == 0) continue;
-            foreach (uint id in gone) LetGo(plugin.Plugin, id);
             load.Back.Push(() => CurvesAgain(instance.Device));
             try
             {
@@ -885,16 +888,37 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             }
             catch (PluginFailedException e) when (!load.Strict) { HostLog.Line($"a knob stays where its automation left it: {e.Message}"); }
         }
+    }
 
-        // The arrangement that plays until this one is in says nothing more for the knob, or its value would come after the one put back.
-        void LetGo(Vst3Plugin plugin, uint id)
+    /// <summary>
+    /// Curves this load takes from a device that goes on say nothing more, before the device gets its settings: the arrangement that has
+    /// them plays until this one is in, however long other plug-ins take, and their values would come after the ones put back.
+    /// </summary>
+    private void LetGo(Loading load, LivePrepared? before)
+    {
+        var gone = (before?.Curves ?? []).Where(c => Key(c.Owner, c.Device) is var key && load.Has.TryGetValue(key, out var instance) && ReferenceEquals(instance, _instances.GetValueOrDefault(key))
+            && load.Automated.GetValueOrDefault(key)?.Contains(c.Id) != true).ToArray();
+        if (gone.Length == 0) return;
+        // The first to be pushed, so the last to be undone: the devices have their settings again by then.
+        var was = gone.Select(c => (Curve: c, c.Held, Quiet: double.IsNaN(c.Now))).ToList();
+        load.Back.Push(() =>
         {
-            foreach (var curve in (before?.Curves ?? []).Where(c => c.Id == id && ReferenceEquals(c.Plugin, plugin)))
+            _letGo = [];
+            foreach (var (curve, held, quiet) in was)
             {
-                curve.Held = true;
-                load.Back.Push(() => { curve.Held = false; curve.Again(); curve.Shown = double.NaN; });
+                curve.Held = held;
+                // One that a hand had turned off stays so.
+                if (!held && !quiet) curve.Again();
+                curve.Shown = double.NaN;
             }
-        }
+        });
+        _letGo = gone;
+        foreach (var curve in gone) curve.Held = true;
+        // The callback that runs now may have taken their values already: it brings them to the devices first.
+        if (_mixer is not { } mixer) return;
+        long epoch = mixer.Epoch;
+        var waited = Stopwatch.StartNew();
+        while (!AudioPast(mixer, epoch, _mixer) && waited.ElapsedMilliseconds < 100) Thread.Sleep(1);
     }
 
     /// <summary>The parameters the arrangement automates, by instance.</summary>

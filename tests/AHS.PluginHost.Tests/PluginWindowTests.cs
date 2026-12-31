@@ -396,6 +396,62 @@ public sealed class PluginWindowTests : IDisposable
         Assert.Equal(value, One(1).Value);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_curve_deleted_together_with_other_settings_says_nothing_after_them(bool window)
+    {
+        LiveArrangement With(string a, string b, params LiveCurve[] curves) =>
+            new(null, [], [new LiveLane("lane", [_rig.Device("a", a), _rig.Device("b", b)], Curves: [.. curves])], [], [], 4, 1000);
+        var curve = new LiveCurve("a", 1, [0, 1000], [0, 1], [], 0);        // another value in every block
+        var live = _rig.Plugins.Live;
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        _rig.Get(Ops.LiveLoad, With(StandIn.Settings(0.3), StandIn.Settings(0.1), curve));
+        if (window) Window("a");
+        _rig.Get(Ops.LivePlay, new LivePlayArgs(1));
+        bool over = false;
+        var audio = new Thread(() =>
+        {
+            var block = new float[512];
+            while (!Volatile.Read(ref over)) { live.MixerForProbe.Read(block); Thread.Sleep(1); }
+        }) { IsBackground = true };
+        audio.Start();
+        try
+        {
+            // The second takes its time, while the arrangement that has the curve goes on playing.
+            StandIn.OnSettings = p => { if (p.Number == 2) Thread.Sleep(20); };
+            bool Follows() => Volatile.Read(ref One(1).Sound) is > 0 and < 0.1;
+            for (int round = 1; round <= 10; round++)
+            {
+                Rig.Until(Follows, "the sound follows the curve");
+                if (round % 2 == 0)
+                {
+                    // One that fails at the second has the first back at its old settings, and its curve goes on.
+                    Exception? failed = null;
+                    using var tried = new ManualResetEventSlim();
+                    _rig.Thread.Post(() =>
+                    {
+                        try { live.Load(With(StandIn.Settings(0.6), LeftOutTests.NoSettings), strict: true); }
+                        catch (Exception e) { failed = e; }
+                        tried.Set();
+                    }, Touches.Changes);
+                    Assert.True(tried.Wait(10_000));
+                    Assert.NotNull(failed);
+                    Rig.Until(Follows, "the curve goes on after a load that failed");
+                    double then = Volatile.Read(ref One(1).Sound);
+                    Rig.Until(() => Volatile.Read(ref One(1).Sound) > then, "the curve moves on");
+                }
+                _rig.Get(Ops.LiveLoad, With(StandIn.Settings(0.6), StandIn.Settings(0.1 + round * 0.01)));
+                int blocks = One(1).Blocks;
+                Rig.Until(() => One(1).Blocks > blocks + 3, "some more blocks");
+                if (window) Thread.Sleep(80);                               // it looks at the curves a few times
+                Assert.Equal((0.6, 0.6), (Volatile.Read(ref One(1).Sound), One(1).Value));
+                _rig.Get(Ops.LiveLoad, With(StandIn.Settings(0.3), StandIn.Settings(0.1), curve));
+            }
+        }
+        finally { Volatile.Write(ref over, true); audio.Join(); }
+    }
+
     [Fact]
     public void What_was_turned_a_moment_ago_is_done_with_before_other_settings_come()
     {
