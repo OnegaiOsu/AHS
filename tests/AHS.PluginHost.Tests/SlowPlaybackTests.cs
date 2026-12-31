@@ -131,7 +131,7 @@ public sealed class SlowPlaybackTests
         var (song, _, places) = Read(mixer, 0.5);
         int silent = places.TakeWhile(p => Math.Abs(p - 1.99) < 1e-4).Count();
         Assert.InRange(silent, 1, 6);                                      // at most 60 ms
-        Assert.InRange(Middles(song).Single() / Rate - silent * 0.01, 0.018, 0.024);
+        Assert.InRange((Middles(song).Single() - mixer.Lookahead) / Rate - silent * 0.01, 0.018, 0.024);
         Assert.InRange(places[^1], 1.99 + 0.5 * (0.5 - 0.06), 1.99 + 0.25);
     }
 
@@ -189,12 +189,14 @@ public sealed class SlowPlaybackTests
         var mixer = Start(Clicks([]), Mix(0.5) with { Master = 0.5 });
         Read(mixer, 0.3);
         mixer.Preview([burst, burst], 0, burst.Length, 0.8f, over: true);
+        mixer.Skip();
         var (left, _, _) = Read(mixer, 0.02);
         for (int i = 0; i < burst.Length; i++) Assert.Equal(burst[i] * 0.4f, left[i], 5);
         Assert.All(left[burst.Length..], v => Assert.Equal(0f, v, 5));
         Assert.True(mixer.IsPlaying);
         // One that is only listened to stops the song and is not slowed down either.
         mixer.Preview([burst, burst], 0, burst.Length, 0.8f);
+        mixer.Skip();
         (left, _, _) = Read(mixer, 0.02);
         for (int i = 0; i < burst.Length; i++) Assert.Equal(burst[i] * 0.4f, left[i], 5);
     }
@@ -207,6 +209,7 @@ public sealed class SlowPlaybackTests
         var mixer = Start(new() { Rate = Rate, Song = [song, song], SongSeconds = 5 }, Mix(0.6) with { Master = 2 });
         Assert.InRange(Read(mixer, 1).Left.Max(Math.Abs), 0.8f, 1f);
         mixer.SetMix(Mix(0.6) with { Master = 0 });
+        mixer.Skip();
         Assert.All(Read(mixer, 0.1).Left, v => Assert.Equal(0f, v));
     }
 
@@ -216,7 +219,7 @@ public sealed class SlowPlaybackTests
         var prepared = Clicks([4800]);
         var mixer = new LiveMixer(Rate) { Offline = true };
         mixer.Load(prepared);
-        mixer.SetMix(Mix(0.5));
+        mixer.SetMix(Mix(0.5) with { Limit = false });
         mixer.Play(0);
         Assert.InRange(Middles(Read(mixer, 0.5).Right).Single() - 4800 - Middle(Burst()), -0.1, 0.1);
     }

@@ -125,10 +125,11 @@ public sealed class EffectExportTests : IDisposable
         Assert.Equal(key, Of(Device("other", Reverb)).Key(rules));
         string?[] others = [Of(Device("r", Reverb, ("mix", 21))).Key(rules), Of(Device("r", Reverb)).Key(rules with { CapSeconds = 2 }), Of(Device("r", Reverb)).Key(rules with { Rate = 44100 }), Of(Device("e", Eq)).Key(rules)];
         Assert.Equal(4, others.Append(key).Distinct().Count() - 1);
-        // What was rendered through Utility and Limiter before is still found.
+        // What was rendered through Utility before is still found; the Limiter sounds different since 0.2.4, so that is rendered again.
         ChainDevice utility = new("u", NativeDevices.UtilityPath, "", "Utility", "AHS", "{\"gainDb\":3,\"width\":1,\"mono\":false,\"invertLeft\":false,\"invertRight\":false}"),
                     limiter = new("l", NativeDevices.LimiterPath, "", "Limiter", "AHS", "{\"ceilingDb\":-1,\"releaseMs\":60,\"lookaheadMs\":1.5}");
-        Assert.Equal("c5cab3950c2a", Of(utility, limiter).Key(rules));
+        Assert.Equal("f01427fa0da9", Of(utility).Key(rules));
+        Assert.NotEqual("c5cab3950c2a", Of(utility, limiter).Key(rules));
     }
 
     [Fact]

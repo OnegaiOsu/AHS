@@ -51,6 +51,7 @@ public sealed class MixerStateTests
         mixer.Play(0);
         Read(mixer, 512);
         mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("snare")], SongSeconds = 10 });
+        mixer.Skip();
         Assert.All(Read(mixer, 512), v => Assert.Equal(0f, v));
     }
 
@@ -71,6 +72,7 @@ public sealed class MixerStateTests
         var mixer = new LiveMixer(Rate);
         mixer.Preview(Flat(100, 0.25f), 0, 100, 1);
         Assert.True(mixer.Previewing);
+        mixer.Skip();
         Assert.Equal(0.25f, Read(mixer, 256)[0], 3);
         Assert.False(mixer.Previewing);
     }
@@ -81,6 +83,7 @@ public sealed class MixerStateTests
         var mixer = new LiveMixer(Rate);
         mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("kick")], Hits = [Hit(0, 0, Flat(100, 0.5f)), Hit(256, 0, Flat(100, 0.5f), fadeOut: 10)], SongSeconds = 10 });
         mixer.Play(0);
+        mixer.Skip();
         var output = Read(mixer, 512);
         Assert.Equal(0.5f, output[2 * 99], 3);                      // the last frame was dropped before
         Assert.Equal(0f, output[2 * 100]);
@@ -114,8 +117,10 @@ public sealed class MixerStateTests
         mixer.Load(new LivePrepared { Rate = Rate, Lanes = [Lane("midi:1", [ramp, ramp])], SongSeconds = 1 });
         mixer.SetMix(Mix(new() { ["midi:1"] = 0.5 }));
         mixer.Play(0.5);
+        mixer.Skip();
         Assert.Equal(0.125f, Read(mixer, 256)[0], 3);               // half of the ramp at 0.5 s
         mixer.SetMix(Mix(new() { ["midi:1"] = 0.5 }, muted: ["midi:1"]));
+        mixer.Skip();
         Assert.All(Read(mixer, 256), v => Assert.Equal(0f, v));
     }
 
@@ -130,7 +135,7 @@ public sealed class MixerStateTests
         mixer.Play(0);
         mixer.Read(new float[LiveMixer.Chunk * 2]);
         Assert.True(mixer.IsPlaying);
-        Assert.Equal(LiveMixer.Chunk / (double)Rate, mixer.Position(0), 6);
+        Assert.Equal((LiveMixer.Chunk - mixer.Lookahead) / (double)Rate, mixer.Position(0), 6);
     }
 
     [Fact]
@@ -159,8 +164,11 @@ public sealed class MixerStateTests
             int count = Math.Min(256, n - at);
             float[] a = l[at..(at + count)], b = r[at..(at + count)];
             limiter.Process(a, b, count);
-            Assert.Equal(wantL[at..(at + count)], a);
-            Assert.Equal(wantR[at..(at + count)], b);
+            for (int i = 0; i < count; i++)
+            {
+                Assert.InRange(a[i] - wantL[at + i], -3e-5, 3e-5);
+                Assert.InRange(b[i] - wantR[at + i], -3e-5, 3e-5);
+            }
         }
         Assert.True(limiter.TakeReductionDb() > 3);
         Assert.Equal(0, limiter.TakeReductionDb());
@@ -168,9 +176,10 @@ public sealed class MixerStateTests
 
     private static (float[] L, float[] R) Scanned(float[] l, float[] r, double lookaheadMs)
     {
-        float ceiling = (float)Math.Pow(10, -3.0 / 20), release = 1f / Math.Max(1, (float)(20.0 / 1000 * Rate)), gain = 1;
+        float ceiling = (float)Math.Pow(10, -3.0 / 20);
+        double release = 1 - Math.Exp(-1 / (20.0 / 1000 * Rate)), gain = 1;
         int ahead = Math.Max(1, (int)(lookaheadMs / 1000 * Rate));
-        var needs = new List<float>();
+        List<float> needs = [], least = [];
         var outL = new float[l.Length]; var outR = new float[l.Length];
         for (int i = 0; i < l.Length; i++)
         {
@@ -178,9 +187,13 @@ public sealed class MixerStateTests
             needs.Add(peak > ceiling ? ceiling / peak : 1);
             float lowest = 1;
             for (int k = Math.Max(0, i - ahead); k <= i; k++) lowest = Math.Min(lowest, needs[k]);
-            gain = lowest < gain ? lowest : Math.Min(lowest, gain + release);
-            outL[i] = i >= ahead ? l[i - ahead] * gain : 0;
-            outR[i] = i >= ahead ? r[i - ahead] * gain : 0;
+            least.Add(lowest);
+            // Its average over as long, with silence before the sound.
+            double ramp = 0;
+            for (int k = i - ahead; k <= i; k++) ramp += k < 0 ? 1 : least[k];
+            gain = Math.Min(ramp / (ahead + 1), gain + (1 - gain) * release);
+            outL[i] = i >= ahead ? (float)(l[i - ahead] * gain) : 0;
+            outR[i] = i >= ahead ? (float)(r[i - ahead] * gain) : 0;
         }
         return (outL, outR);
     }

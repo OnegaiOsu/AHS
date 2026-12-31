@@ -53,6 +53,9 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
     /// <summary>A built-in device (Utility, Limiter): rendered in the app, its settings as JSON in the state.</summary>
     public static bool IsNative(ChainDevice d) => d.Path.StartsWith("native:", StringComparison.Ordinal);
 
+    /// <summary>Counts up for a built-in device that sounds different since an update: what was rendered through it before is not used again.</summary>
+    private static string Made(ChainDevice d) => d.Path == "native:limiter" ? "|made2" : "";
+
     /// <summary>
     /// What makes a rendered sound different: each active device's plug-in and state, and the
     /// render rules. Null when nothing is active (the sound is the plain bounce).
@@ -62,7 +65,7 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
         var active = Active;
         if (active.Count == 0) return null;
         var text = new StringBuilder($"chain{ChainFile.Version}|{rules}|roll{Roll}");
-        foreach (var d in active) text.Append('|').Append(d.Path.ToLowerInvariant()).Append('|').Append(d.ClassId).Append('|').Append(ChainFile.StateDigest(d.State));
+        foreach (var d in active) text.Append('|').Append(d.Path.ToLowerInvariant()).Append('|').Append(d.ClassId).Append('|').Append(ChainFile.StateDigest(d.State)).Append(Made(d));
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text.ToString())))[..12].ToLowerInvariant();
     }
 }

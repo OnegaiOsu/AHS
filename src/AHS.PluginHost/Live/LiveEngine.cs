@@ -961,9 +961,9 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         mixer.Play(args.From);
         int total = (int)(args.Seconds * mixer.Rate), block = Math.Clamp(args.BlockFrames, 16, 8192);
         var buffer = new float[block * 2];
-        // Everything comes out late by the slowest chain's latency: run past it first, so the file
+        // Everything comes out late by the slowest chain's latency and the master limiter's look-ahead: run past them first, so the file
         // starts at the transport's time, as the position the app shows does.
-        for (int late = mixer.Prepared?.MaxLatency ?? 0; late > 0; late -= block)
+        for (int late = (mixer.Prepared?.MaxLatency ?? 0) + mixer.Lookahead; late > 0; late -= block)
         {
             StopHere();
             mixer.Read(buffer.AsSpan(0, Math.Min(block, late) * 2));

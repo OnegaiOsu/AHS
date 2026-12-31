@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AHS.Core.Effects;
 using NAudio.Vst3;
 using NAudio.Wave;
 
@@ -312,7 +313,11 @@ internal sealed class LiveMixer : ISampleProvider
     /// <summary>Where the playhead was put since the song last played, frames (-1: it is where the song stopped).</summary>
     private long _restAt = -1;
     private readonly float[] _asideL = new float[Chunk], _asideR = new float[Chunk];
-    private float _limit = 1, _limitOut = 1;
+    private readonly MasterLimiter _master;
+    /// <summary>The song's place went back to the loop's start since it was last sent somewhere: what is just before the start is the loop's end.</summary>
+    private volatile bool _wrapped;
+    /// <summary>Where the song was last sent, frames: before that nothing is heard.</summary>
+    private long _leastShown;
     private int _voiceTop;               // voices in use are all below this
     private volatile bool _previewing;
     // Commands from other threads, taken whole by the audio thread. A new one is added to what is waiting
@@ -348,6 +353,7 @@ internal sealed class LiveMixer : ISampleProvider
     public LiveMixer(int rate)
     {
         Rate = rate;
+        (_master, _slowMaster) = (new(rate), new(rate));
         WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(rate, 2);
         _clickHigh = Click(rate, 1760);
         _clickLow = Click(rate, 1320);
@@ -397,15 +403,23 @@ internal sealed class LiveMixer : ISampleProvider
         }
     }
 
-    /// <summary>The transport position, seconds (plug-in latency taken off, so it is what is heard minus the output's own latency).</summary>
-    public double Position(int outputLatency)
+    /// <summary>The transport position, seconds (the latency of plug-ins and of the master limiter taken off, so it is what is heard minus the output's own latency).</summary>
+    public double Position(int outputLatency) => Frame(outputLatency) / (double)Rate;
+
+    private long Frame(int outputLatency)
     {
-        // What the output still holds is less of the song when it plays slower.
-        long shown = Interlocked.Read(ref _shown), frame = shown - (long)(outputLatency * Volatile.Read(ref _speed));
+        // What the output and the limiter still hold is less of the song when it plays slower.
+        long shown = Interlocked.Read(ref _shown), frame = shown - (long)((outputLatency + Lookahead) * Volatile.Read(ref _speed));
         // Just after the loop wrapped, what the speakers play is still the loop's end.
-        if (_now.Gains.Loop is [var start, var end] && end > start && frame < start && shown >= start) frame = end - (start - frame);
-        return Math.Max(0, frame) / (double)Rate;
+        if (_now.Gains.Loop is [var start, var end] && end > start && frame < start && shown >= start && _wrapped) return Math.Max(start, end - (start - frame));
+        return Math.Max(Interlocked.Read(ref _leastShown), frame);
     }
+
+    /// <summary>
+    /// How much later everything comes out for the master limiter's look-ahead, frames. The same whether the limiter is on, so that turning it
+    /// on and off is not heard; only a render that is limited later by whoever asked for it goes without.
+    /// </summary>
+    public int Lookahead => Offline && !_now.Gains.Limit ? 0 : _master.Ahead;
 
     /// <summary>The share of the buffer's time the callbacks took since the last call, and the worst so far.</summary>
     public (double Cpu, double Peak) TakeCpu()
@@ -597,7 +611,7 @@ internal sealed class LiveMixer : ISampleProvider
     private readonly long[] _froms = new long[1024];
     private const int Mark = 64;
     private long _putIn;
-    private float _slowLimit = 1;
+    private readonly MasterLimiter _slowMaster;
 
     /// <summary>Another speed, or playback at one begins or ends: while playing the song goes on from the place that is heard.</summary>
     private void ChangeSpeed(double speed, bool playing)
@@ -605,9 +619,12 @@ internal sealed class LiveMixer : ISampleProvider
         if (playing)
         {
             // Unless it was just sent somewhere.
-            if (Interlocked.CompareExchange(ref _seekTo, Math.Max(0, _shown), -1) == -1) Volatile.Write(ref _stopVoices, 1);
+            if (Interlocked.CompareExchange(ref _seekTo, Frame(0), -1) == -1) Volatile.Write(ref _stopVoices, 1);
         }
-        else Interlocked.Exchange(ref _heard, _shown);       // it stopped where it was heard, and not as far ahead as it was mixed
+        // It stopped where it was heard, and not as far ahead as it was mixed.
+        else Interlocked.Exchange(ref _heard, Frame(0) + Lookahead);
+        _master.Reset();
+        _slowMaster.Reset();
         if (speed < 1) { _stretch!.Start(speed); _putIn = 0; _jumped = false; }
         Volatile.Write(ref _speed, speed);
     }
@@ -655,15 +672,9 @@ internal sealed class LiveMixer : ISampleProvider
     {
         Array.Clear(_directL, 0, n); Array.Clear(_directR, 0, n);
         for (int k = 0; k < _voiceTop; k++) if (_voices[k] is { Active: true, Lane: Tap } v) Render(v, null, n);
-        float master = _now.Gains.Master, release = 1f / (0.08f * Rate);
+        float master = _now.Gains.Master;
         for (int i = 0; i < n; i++)
-        {
-            float left = (output[2 * i] + _directL[i]) * master, right = (output[2 * i + 1] + _directR[i]) * master;
-            float over = Math.Max(Math.Abs(left), Math.Abs(right)), hold = over > 1 ? 1 / over : 1;
-            _slowLimit = hold < _slowLimit ? hold : Math.Min(hold, _slowLimit + release);
-            output[2 * i] = left * _slowLimit;
-            output[2 * i + 1] = right * _slowLimit;
-        }
+            _slowMaster.Next(0, 0, (output[2 * i] + _directL[i]) * master, (output[2 * i + 1] + _directR[i]) * master, 1, true, out output[2 * i], out output[2 * i + 1]);
     }
 
     private void Mix(Span<float> output, int n)
@@ -739,6 +750,9 @@ internal sealed class LiveMixer : ISampleProvider
         if (seek >= 0)
         {
             _jumped = true;
+            _master.Reset();
+            _wrapped = false;
+            Interlocked.Exchange(ref _leastShown, seek);
             Interlocked.Exchange(ref _position, seek);
             Interlocked.Exchange(ref _heard, seek - p.MaxLatency);
             _hitCursor = FirstHit(p.Hits, seek);
@@ -786,7 +800,7 @@ internal sealed class LiveMixer : ISampleProvider
         {
             float songMeter = 0;
             long position = _position, heard = _heard;
-            _from = heard;
+            _from = Mixed(heard, g);
             PlayCurves(p, g.Loop, position, n);
             for (int i = 0; i < n; i++)
             {
@@ -798,6 +812,7 @@ internal sealed class LiveMixer : ISampleProvider
                     {
                         heard = HeardFor(loopStart, p.MaxLatency, g.Loop);
                         SetHeard(p, heard);
+                        _wrapped = true;
                     }
                     position = loopStart;
                     _hitCursor = FirstHit(p.Hits, position);
@@ -806,6 +821,7 @@ internal sealed class LiveMixer : ISampleProvider
                 {
                     heard = hs;
                     SetHeard(p, heard);
+                    _wrapped = true;
                 }
                 var hits = p.Hits;
                 while (_hitCursor < hits.Length && hits[_hitCursor].Frame <= position)
@@ -875,7 +891,7 @@ internal sealed class LiveMixer : ISampleProvider
             Interlocked.Exchange(ref _position, position);
             Interlocked.Exchange(ref _heard, heard);
         }
-        else { RestCurves(p); _from = _heard; }
+        else { RestCurves(p); _from = Mixed(_heard, g); }
 
         // An instrument fills its lane; samples (also on that lane) join it before the lane's devices.
         foreach (var lane in p.Lanes)
@@ -966,7 +982,7 @@ internal sealed class LiveMixer : ISampleProvider
     {
         // Slowed down it comes last, and is heard at once.
         float master = _slowly ? 1 : g.Master;
-        if (!g.Limit)
+        if (Offline && !g.Limit)
         {
             for (int i = 0; i < n; i++)
             {
@@ -975,20 +991,56 @@ internal sealed class LiveMixer : ISampleProvider
             }
             return;
         }
-        const float threshold = 0.891f;            // -1 dBFS
-        float release = 1f / (0.08f * Rate);
-        for (int i = 0; i < n; i++)
+        for (int i = 0; i < n; i++) _master.Next(_busL[i], _busR[i], _directL[i], _directR[i], master, g.Limit, out output[2 * i], out output[2 * i + 1]);
+    }
+
+    /// <summary>The song's frame that leaves the mix as the next one while <paramref name="heard"/> goes in: the master limiter looks ahead.</summary>
+    private long Mixed(long heard, Gains g) => _wrapped ? HeardFor(heard, Lookahead, g.Loop) : heard - Lookahead;
+
+    /// <summary>
+    /// The end of the output, held under full scale: the mix at -1 dBFS, then what a click or a preview adds to it and the global box
+    /// above 0 dB at full scale. Everything is delayed by the look-ahead, over which the gains come down before a peak. Audio thread only.
+    /// </summary>
+    private sealed class MasterLimiter
+    {
+        private const float Threshold = 0.891f;            // -1 dBFS
+        private readonly LimiterGain _mix, _all;
+        private readonly double _release;
+        private readonly float[] _held;
+        private int _at;
+
+        public MasterLimiter(int rate)
         {
-            float peak = Math.Max(Math.Abs(_busL[i]), Math.Abs(_busR[i]));
-            float want = peak > threshold ? threshold / peak : 1;
-            _limit = want < _limit ? want : Math.Min(want, _limit + release);
-            float left = (_busL[i] * _limit + _directL[i]) * master, right = (_busR[i] * _limit + _directR[i]) * master;
-            // The global box above 0 dB, or a click or preview on a loud mix, comes after that limiter: held at full scale, not clipped.
-            float over = Math.Max(Math.Abs(left), Math.Abs(right));
-            float hold = over > 1 ? 1 / over : 1;
-            _limitOut = hold < _limitOut ? hold : Math.Min(hold, _limitOut + release);
-            output[2 * i] = left * _limitOut;
-            output[2 * i + 1] = right * _limitOut;
+            Ahead = LimiterGain.Samples(1.5, rate);
+            _release = LimiterGain.Release(80, rate);
+            (_mix, _all, _held) = (new(Ahead), new(Ahead), new float[4 * Ahead]);
+        }
+
+        public int Ahead { get; }
+
+        public void Reset()
+        {
+            Array.Clear(_held);
+            _mix.Reset();
+            _all.Reset();
+        }
+
+        /// <summary>Takes a frame of the mix and of what sounds over it, and gives the one <see cref="Ahead"/> before. Not limiting: its gains let go, and it comes out as it is.</summary>
+        public void Next(float mixL, float mixR, float overL, float overR, float master, bool limit, out float left, out float right)
+        {
+            float need = 1, needAll = 1;
+            if (limit)
+            {
+                need = LimiterGain.Need(Math.Max(Math.Abs(mixL), Math.Abs(mixR)), Threshold);
+                // At most this much is left of it by then.
+                needAll = LimiterGain.Need(Math.Max(Math.Abs(mixL) * need + Math.Abs(overL), Math.Abs(mixR) * need + Math.Abs(overR)) * master, 1);
+            }
+            float gain = _mix.Next(need, _release), all = _all.Next(needAll, _release);
+            var held = _held.AsSpan(4 * _at, 4);
+            left = (held[0] * gain + held[2]) * all;
+            right = (held[1] * gain + held[3]) * all;
+            (held[0], held[1], held[2], held[3]) = (mixL * master, mixR * master, overL * master, overR * master);
+            if (++_at == Ahead) _at = 0;
         }
     }
 

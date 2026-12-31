@@ -61,9 +61,9 @@ public sealed class Limiter(LimiterSettings settings) : ISampleEffect
     public double LastReductionDb { get; private set; }
 
     /// <summary>
-    /// Gain per sample: the lowest gain any peak within the look-ahead needs, then released slowly.
-    /// The look-ahead lets the gain fall before a peak instead of on it, so nothing exceeds the
-    /// ceiling and the attack is not distorted. No delay is added: the sound starts where it did.
+    /// The gain comes down over the look-ahead, before a peak, and recovers slowly (<see cref="LimiterGain"/>), so nothing exceeds
+    /// the ceiling and neither is heard as a click. No delay is added: the sound starts where it did. One that stays under the
+    /// ceiling is returned as it is.
     /// </summary>
     public AudioBuffer Process(AudioBuffer audio) => Process(audio, [(0, Settings)]);
 
@@ -71,41 +71,37 @@ public sealed class Limiter(LimiterSettings settings) : ISampleEffect
     public AudioBuffer Process(AudioBuffer audio, IReadOnlyList<(int Frame, LimiterSettings Settings)> changes)
     {
         static float CeilingOf(LimiterSettings s) => (float)Math.Pow(10, s.CeilingDb / 20);
-        float ReleaseOf(LimiterSettings s) => 1f / Math.Max(1, (float)(s.ReleaseMs / 1000 * audio.SampleRate));
+        double ReleaseOf(LimiterSettings s) => LimiterGain.Release(s.ReleaseMs, audio.SampleRate);
+        int n = audio.Length;
+        LastReductionDb = 0;
         float ceiling = CeilingOf(changes[0].Settings);
-        int n = audio.Length, ahead = Math.Max(1, (int)(Settings.LookaheadMs / 1000 * audio.SampleRate));
-        var need = new float[n];
-        for (int i = 0, next = 1; i < n; i++)
+        int next = 1;
+        float Need(int i)
         {
             for (; next < changes.Count && changes[next].Frame <= i; next++) ceiling = CeilingOf(changes[next].Settings);
             float peak = 0;
             foreach (var c in audio.Channels) peak = Math.Max(peak, Math.Abs(c[i]));
-            need[i] = peak > ceiling ? ceiling / peak : 1;
+            return LimiterGain.Need(peak, ceiling);
         }
-        // Each sample takes the smallest need in [i, i + ahead] (the gain is already down when a peak comes).
-        var gain = new float[n];
-        // The places that count for it, from the lowest need on: window[first..last].
-        var window = new int[n];
-        for (int i = n - 1, first = 0, last = 0; i >= 0; i--)
+        int first = 0;
+        while (first < n && Need(first) >= 1) first++;
+        if (first == n) return audio;
+
+        // Again from the start: the settings change on the way.
+        (ceiling, next) = (CeilingOf(changes[0].Settings), 1);
+        var gains = new LimiterGain(LimiterGain.Samples(Settings.LookaheadMs, audio.SampleRate));
+        double release = ReleaseOf(changes[0].Settings);
+        float lowest = 1;
+        var channels = audio.Channels.Select(_ => new float[n]).ToArray();
+        for (int i = 0, at = -gains.Ahead, moved = 1; at < n; i++, at++)
         {
-            while (last > first && need[window[last - 1]] >= need[i]) last--;
-            window[last++] = i;
-            while (window[first] > i + ahead) first++;
-            gain[i] = need[window[first]];
+            for (; moved < changes.Count && changes[moved].Frame <= at; moved++) release = ReleaseOf(changes[moved].Settings);
+            float gain = gains.Next(i < n ? Need(i) : 1, release);
+            if (at < 0) continue;
+            lowest = Math.Min(lowest, gain);
+            for (int c = 0; c < channels.Length; c++) channels[c][at] = audio.Channels[c][at] * gain;
         }
-        // Release: the gain rises back no faster than the release time allows.
-        float step = ReleaseOf(changes[0].Settings);
-        float current = 1, lowest = 1;
-        for (int i = 0, next = 1; i < n; i++)
-        {
-            for (; next < changes.Count && changes[next].Frame <= i; next++) step = ReleaseOf(changes[next].Settings);
-            current = gain[i] < current ? gain[i] : Math.Min(gain[i], current + step);
-            gain[i] = current;
-            lowest = Math.Min(lowest, current);
-        }
-        LastReductionDb = lowest < 1 ? -20 * Math.Log10(lowest) : 0;
-        if (lowest >= 1) return audio;
-        var channels = audio.Channels.Select(c => { var o = new float[n]; for (int i = 0; i < n; i++) o[i] = c[i] * gain[i]; return o; }).ToArray();
+        LastReductionDb = -20 * Math.Log10(lowest);
         return new AudioBuffer(audio.SampleRate, channels);
     }
 }

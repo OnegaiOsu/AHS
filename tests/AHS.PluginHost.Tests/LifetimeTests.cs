@@ -106,6 +106,7 @@ public sealed class LifetimeTests
         float[][] one = [[0.25f, 0.25f, 0.25f, 0], [0.25f, 0.25f, 0.25f, 0]];
         mixer.Preview(one, 0, 4, 1, over: true);
         mixer.Preview(one, 0, 4, 1, over: true);     // before the audio thread took the first
+        mixer.Skip();
         var buffer = new float[LiveMixer.Chunk * 2];
         mixer.Read(buffer);
         Assert.Equal(0.5f, buffer[0], 3);
@@ -119,6 +120,7 @@ public sealed class LifetimeTests
         float[][] one = [[0.25f, 0.25f, 0], [0.25f, 0.25f, 0]];
         mixer.Preview(one, 0, 3, 1);
         mixer.Preview(one, 0, 3, 1);
+        mixer.Skip();
         var buffer = new float[LiveMixer.Chunk * 2];
         mixer.Read(buffer);
         Assert.Equal(0.25f, buffer[0], 3);
@@ -201,6 +203,7 @@ public sealed class EditAndStopTests
         mixer.Load(new LivePrepared { Rate = Rate, Song = [song, song], SongSeconds = 1, MaxLatency = 960 });
         mixer.SetMix(new AHS.Plugins.LiveMix(1, 1, 1, [], [], [], [0.5, 0.6], false));
         mixer.Play(0.5);
+        mixer.Skip();
         var output = new float[Rate * 2];
         for (int at = 0; at < Rate; at += 256) mixer.Read(output.AsSpan(at * 2, Math.Min(256, Rate - at) * 2));
         var heard = Enumerable.Range(0, Rate).Select(i => (int)Math.Round(output[2 * i] / unit)).ToList();
@@ -230,6 +233,7 @@ public sealed class EditAndStopTests
         mixer.Load(Arrangement());
         mixer.SetMix(new AHS.Plugins.LiveMix(1, 1, 1, [], new() { ["kick"] = 1 }, [], null, false));
         mixer.Play(0);
+        mixer.Skip();
         var output = new float[2048 * 2];
         mixer.Read(output.AsSpan(0, 512 * 2));
         mixer.Load(Arrangement());               // the same hits again: an edit elsewhere
