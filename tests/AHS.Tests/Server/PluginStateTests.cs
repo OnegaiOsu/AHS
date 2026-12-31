@@ -161,7 +161,7 @@ public sealed class PluginStateTests : IDisposable
     }
 
     /// <summary>Settings that are text.</summary>
-    private static string Written(string processor, string controller = "")
+    internal static string Written(string processor, string controller = "")
     {
         byte[] one = Encoding.UTF8.GetBytes(processor), two = Encoding.UTF8.GetBytes(controller);
         return Convert.ToBase64String([.. "V3ST"u8, .. BitConverter.GetBytes(1), .. BitConverter.GetBytes(one.Length), .. one, .. BitConverter.GetBytes(two.Length), .. two]);
@@ -209,21 +209,6 @@ public sealed class PluginStateTests : IDisposable
         Assert.NotEqual(Place("1 X", "0.5", "0.75"), Place("1 X 2", "0.5", "0.75"));
         // In what is no text there are none.
         Assert.Null(PluginState.Places(Written("one\0 5"), Written("one\0 55")));
-    }
-
-    [Fact]
-    public void Long_texts_take_no_time_worth_a_word()
-    {
-        var watch = new System.Diagnostics.Stopwatch();
-        foreach (int size in new[] { 100_000, PluginState.LongestText - 100, 4 << 20, 7 << 20 })
-        {
-            string all = string.Concat(Enumerable.Range(0, size / 17 + 1).Select(i => $"knob{i % 1000:000}=0.123456;"))[..size];
-            string one = Written(all + "own=0.5;"), two = Written(all + "own=0.4831;");
-            double best = double.MaxValue;
-            for (int i = 0; i < 5; i++) { watch.Restart(); PluginState.Places(one, two); best = Math.Min(best, watch.Elapsed.TotalMilliseconds); }
-            Assert.InRange(best, 0, 150);
-            Assert.Equal(size > PluginState.LongestText, PluginState.Places(one, two) is null);
-        }
     }
 
     [Fact]
@@ -331,5 +316,36 @@ public sealed class PluginStateTests : IDisposable
             try { Assert.Equal(1200, ZstdReader.Unpack(broken, 1200).Length); }
             catch (InvalidDataException) { }
         }
+    }
+}
+
+/// <summary>How long it takes to find out where two long texts differ. With nothing else running, and against what reading them takes: runners are not equally fast.</summary>
+[Collection("Alone")]
+public sealed class PluginStateTimeTests
+{
+    [Fact]
+    public void Long_texts_take_no_time_worth_a_word()
+    {
+        foreach (int size in new[] { 100_000, PluginState.LongestText - 100, 4 << 20, 7 << 20 })
+        {
+            string all = string.Concat(Enumerable.Range(0, size / 17 + 1).Select(i => $"knob{i % 1000:000}=0.123456;"))[..size];
+            string one = PluginStateTests.Written(all + "own=0.5;"), two = PluginStateTests.Written(all + "own=0.4831;");
+            double read = Best(() => { Convert.FromBase64String(one); Convert.FromBase64String(two); });
+            Assert.InRange(Best(() => PluginState.Places(one, two)), 0, 50 + 4 * read);
+            Assert.Equal(size > PluginState.LongestText, PluginState.Places(one, two) is null);
+        }
+    }
+
+    /// <summary>The shortest of a few times, ms.</summary>
+    private static double Best(Action does)
+    {
+        double best = double.MaxValue;
+        for (int i = 0; i < 5; i++)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            does();
+            best = Math.Min(best, watch.Elapsed.TotalMilliseconds);
+        }
+        return best;
     }
 }

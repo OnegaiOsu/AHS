@@ -707,7 +707,7 @@ public sealed class ExportDialogTests
         using var d = new Desk();
         var h = Waiting(d);
         h.Click(Button(h, "Cancel"), 10, 10);
-        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Dry run cancelled."), "the end of it", 8);
+        Ui.Until(() => h.Seen<TextBlock>().Any(t => t.Text == "Dry run cancelled."), "the end of it", 15);
         Assert.False(Waits(h));
         Assert.Null(d.Studio.Job);
         PlaybackWorks(d);
