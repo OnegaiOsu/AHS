@@ -119,6 +119,25 @@ public sealed class HitLevelTests
         }
     }
 
+    /// <summary>The song has the same hits, each already at its level: slowed down, the lane's must be the same sound at the same place.</summary>
+    [Theory]
+    [InlineData(0.5, 0), InlineData(0.5, 10), InlineData(0.75, 0), InlineData(0.75, 10)]
+    public void Slowed_down_each_hit_still_has_its_own(double speed, double aheadMs)
+    {
+        float[] drum = [.. Enumerable.Range(0, 1500).Select(i => (float)(0.6 * Math.Cos(i * 0.05) * Math.Exp(-i / 300.0)))];
+        LiveHitState[] hits = [.. Enumerable.Range(0, 24).Select(i => Hit(4800 + i * 6011, [drum, drum], i % 2 == 0 ? 0.1f : 1, 0, i % 3 == 0 ? 0.3f : 1))];
+        var song = new float[4 * Rate];
+        foreach (var h in hits) for (int i = 0; i < drum.Length; i++) song[h.Frame + i] = drum[i] * h.PostGain * h.PanR;
+        var lane = Lane(aheadMs);
+        var mixer = new LiveMixer(Rate);
+        mixer.Load(new() { Rate = Rate, Song = [song, new float[song.Length]], SongSeconds = 4, Lanes = [lane], MaxLatency = lane.Latency, Hits = hits });
+        mixer.SetMix(Mix() with { Speed = speed });
+        mixer.Play(0);
+        var (left, right) = Read(mixer, (int)(3.5 * Rate / speed));
+        Assert.InRange(left.Max(Math.Abs), 0.4f, 0.7f);
+        for (int i = 0; i < left.Length; i++) Assert.InRange(right[i] - left[i], -1e-3f, 1e-3f);
+    }
+
     [Fact]
     public void A_hit_that_is_not_played_changes_nothing()
     {
