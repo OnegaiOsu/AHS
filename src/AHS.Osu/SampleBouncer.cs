@@ -78,23 +78,25 @@ public static class SampleBouncer
 
     /// <summary>Renders the sound if its file is not in the cache yet, and returns the file.</summary>
     public static string Bounce(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim = null) =>
-        Bounce(source, pan, pitch, cacheFolder, trim, null, null);
+        Bounce(source, pan, pitch, cacheFolder, trim, null, null, null);
 
     /// <summary>
     /// Renders the sound if its file is not in the cache yet: the sample box, then pitch, then the
-    /// lane's plug-in chain (<paramref name="chain"/>, named by <paramref name="chainKey"/>), then pan,
-    /// as a sampler feeding the lane's devices and its panner would play it.
+    /// lane's plug-in chain (<paramref name="chain"/>), then pan, as a sampler feeding the lane's devices and its panner
+    /// would play it, then the devices of the group and Main it goes into (<paramref name="bus"/>). <paramref name="chainKey"/>
+    /// names both chains.
     /// </summary>
     public static string Bounce(string source, double pan, double pitch, string cacheFolder, SampleTrim? trim,
-                                string? chainKey, Func<AudioBuffer, AudioBuffer>? chain)
+                                string? chainKey, Func<AudioBuffer, AudioBuffer>? chain, Func<AudioBuffer, AudioBuffer>? bus = null)
     {
-        if (chain is null) chainKey = null;
+        if (chain is null && bus is null) chainKey = null;
         string path = PathFor(source, pan, pitch, cacheFolder, trim, chainKey);
         if (path == source || PackedSound.Exists(path) || !PackedSound.Exists(source)) return path;
         Directory.CreateDirectory(cacheFolder);
         var audio = Render(Trim(AudioFile.Read(source), trim ?? new SampleTrim()), 0, pitch);
         if (chain is not null) audio = chain(audio);
         audio = Render(audio, pan, 0);
+        if (bus is not null) audio = bus(audio);
         Save(path, audio);
         return path;
     }

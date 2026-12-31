@@ -26,7 +26,7 @@ internal static class ChainRenderer
         bool capped = false;
         foreach (var device in args.Devices)
         {
-            var result = Process(device, rate, audio, args.BlockSize, args.Rules, args.Bpm > 0 ? args.Bpm : 120, stopped);
+            var result = Process(device, rate, audio, args.BlockSize, args.Rules, args.Bpm > 0 ? args.Bpm : 120, Math.Max(1, args.BeatsPerBar), stopped);
             audio = result.Audio;
             latencyTrimmed += result.Latency;
             capped |= result.Capped;
@@ -140,7 +140,7 @@ internal static class ChainRenderer
         return new Vst3MusicalContext(playing, samples, beats, bar, bpm, beatsPerBar, 4);
     }
 
-    private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm, Func<bool>? stopped)
+    private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm, int beatsPerBar, Func<bool>? stopped)
     {
         using var loaded = new LoadedPlugin(device.Path, device.ClassId, rate, block, HostOptions.Offline);
         var (plugin, name) = (loaded.Plugin, loaded.Class.Name);
@@ -170,8 +170,8 @@ internal static class ChainRenderer
         // the same hit in a running one. The pre-roll is discarded.
         // Silence first: 0.2 s, or long enough for automated values to finish gliding (as for notes).
         int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), AHS.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
-        // The song's tempo for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
-        plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, 4, playing: false));
+        // The song's tempo and time signature for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
+        plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, beatsPerBar, playing: false));
         for (int warm = 0; warm < warmBlocks; warm++)
         {
             EndIf(stopped);
@@ -191,7 +191,7 @@ internal static class ChainRenderer
             int pastEnd = position - (length + latency);
             if (pastEnd >= 0 && quiet >= hold) break;
             if (pastEnd >= cap) { capped = true; break; }
-            plugin.SetMusicalContext(ContextAt(position, rate, bpm, 0, 4, playing: true));
+            plugin.SetMusicalContext(ContextAt(position, rate, bpm, 0, beatsPerBar, playing: true));
             for (int r = 0; r < ramps.Count; r++)
             {
                 double value = Math.Clamp(ramps[r].At((position + block - 0.5) / rate), 0, 1);

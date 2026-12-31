@@ -130,6 +130,8 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
     private readonly ConcurrentQueue<Part> _turned = new();
     /// <summary>The blocks of sound it has had, and how many those were each time it got settings.</summary>
     public int Blocks;
+    /// <summary>The transport it was given with the last block.</summary>
+    public (double Tempo, int Beats, int Unit, double Place) Transport;
     public List<int> BlocksAtSettings { get; } = [];
 
     /// <summary>What a hand on its knob does.</summary>
@@ -189,6 +191,11 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
     public int Process(ref ProcessData data)
     {
         Blocks++;
+        if (data.ProcessContext != 0)
+        {
+            var at = (ProcessContext*)data.ProcessContext;
+            Transport = (at->Tempo, at->TimeSigNumerator, at->TimeSigDenominator, at->ProjectTimeMusic - at->BarPositionMusic);
+        }
         while (_turned.TryDequeue(out var part)) if (part.Gone) Say("went to a part that is GONE");
         StandIn.OnProcess?.Invoke(this);
         return 0;

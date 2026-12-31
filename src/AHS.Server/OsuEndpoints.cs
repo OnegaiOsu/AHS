@@ -5,6 +5,7 @@ using AHS.Core.Automation;
 using AHS.Core.Effects;
 using AHS.Core.Refinement;
 using AHS.Osu;
+using AHS.Osu.Effects;
 using AHS.Plugins;
 
 namespace AHS.Server;
@@ -635,7 +636,7 @@ public static class OsuEndpoints
 
 /// <summary>
 /// Names (and renders) the file each hit sounds: its sample with the lane's sample box, pitch, plug-in
-/// chain (with the plug-in automation as it moves while the hit sounds) and pan baked in. The export and the baked playback
+/// chain (with the plug-in automation as it moves while the hit sounds), pan, and its group's and Main's devices baked in. The export and the baked playback
 /// both use it, so they play the same files. A sound is named by everything that makes it different,
 /// so an unchanged sound is found in the bounce cache and never rendered twice.
 /// </summary>
@@ -687,7 +688,8 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     /// <param name="seconds">How long it sounds, for the automation that moves meanwhile (null: the sample's own length).</param>
     public (string Path, Func<string>? Render) Resolve(string lane, string file, AutomationValues v, SampleTrim? trim, double time, double? seconds = null)
     {
-        var (key, automation) = ChainKeyAt(lane, time, seconds ?? (Automates(lane) ? Length(file, trim, v.Pitch) : 0));
+        var (chainKey, automation) = ChainKeyAt(lane, time, seconds ?? (Automates(lane) ? Length(file, trim, v.Pitch) : 0));
+        string? key = Named(lane, chainKey, v.Pan);
         if (v.NeutralSound && trim is null && key is null) return (file, null);
         var id = (file, v.Pan, v.Pitch, trim, key);
         if (_sounds.TryGetValue(id, out var known)) return known;
@@ -698,8 +700,12 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
             ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
             : () =>
             {
-                var renderer = ChainEndpoints.Renderer(plugins, TrackNames.Of(p, lane), Of(lane).Chain, _rules, Path.Combine(_bounces, "tmp"), notes, automation, ChainEndpoints.MusicalAt(p, time).Bpm);
-                return SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, renderer);
+                var (bpm, _, beatsPerBar) = ChainEndpoints.MusicalAt(p, time);
+                Func<AudioBuffer, AudioBuffer> Renderer(LaneChain chain) =>
+                    ChainEndpoints.Renderer(plugins, TrackNames.Of(p, lane), chain, _rules, Path.Combine(_bounces, "tmp"), notes, automation, bpm, beatsPerBar);
+                return PansFirst(lane, v.Pan) && Of(lane) is { Bus: { } bus } sounds
+                    ? SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, Renderer(sounds.Own), Renderer(bus))
+                    : SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim, key, Renderer(Of(lane).Chain));
             };
         return _sounds[id] = (path, render);
     }
@@ -711,9 +717,30 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         if (render is null) return path;
         string done;
         using (ExportProgress.Current?.Making(Counted(lane))) done = render();
-        _sounds[(file, v.Pan, v.Pitch, trim, ChainKeyAt(lane, time, seconds ?? (Automates(lane) ? Length(file, trim, v.Pitch) : 0)).Key)] = (done, null);
+        _sounds[(file, v.Pan, v.Pitch, trim, Named(lane, ChainKeyAt(lane, time, seconds ?? (Automates(lane) ? Length(file, trim, v.Pitch) : 0)).Key, v.Pan))] = (done, null);
         return done;
     }
+
+    /// <summary>
+    /// Whether a sound with this pan is panned between its lane's devices and the group's and Main's, as playback does it. Where
+    /// those do the same to it either way, the pan comes last: such a sound keeps the name it has always had.
+    /// </summary>
+    private bool PansFirst(string lane, double pan) => Math.Abs(pan) >= 1e-9 && Of(lane).Bus is not null;
+
+    /// <summary>The same for a lane's sound at a time.</summary>
+    internal bool PansFirstAt(string lane, double time) =>
+        PansFirst(lane, Playback.MainTrack.Combine(Automation.At(lane, time), Automation.At(Playback.MainTrack.Id, time)).Pan);
+
+    /// <summary>The chain's name in a sound's, with where the pan comes in when that is not last.</summary>
+    private string? Named(string lane, string? key, double pan) => PansFirst(lane, pan) ? $"{key}|pan{Of(lane).Own.Active.Count}" : key;
+
+    /// <summary>A device that does the same to each side by itself, however loud it is: a pan before it is a pan after it.</summary>
+    private static bool KeepsSidesApart(ChainDevice d, IEnumerable<uint> automated) => d.Path switch
+    {
+        NativeDevices.UtilityPath => NativeDevices.ValueOf(d.Path, d.State, 1) == 1 && NativeDevices.ValueOf(d.Path, d.State, 2) == 0 && !automated.Any(id => id is 1 or 2),
+        "native:eq" or "native:filter" => true,
+        _ => false,
+    };
 
     /// <summary>What the export's progress counts a lane's sounds under.</summary>
     private string Counted(string lane) => OwnOnly ? ExportProgress.OwnKey(lane) : lane;
@@ -758,8 +785,10 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     }
 
     /// <summary>What does not change from hit to hit on a lane: its devices all the way through, their cache name, and whose automated parameters count.</summary>
+    /// <param name="Own">Its own devices.</param>
+    /// <param name="Bus">Its group's and Main's, when it matters to them how a sound is panned (null: it does not, or there are none).</param>
     /// <param name="Rings">How long its built-in reverbs ring on after a sound, seconds.</param>
-    private sealed record LaneSounds(LaneChain Chain, string? Key, bool Plugins, List<(string Owner, HashSet<string> Active)> Automated, double Rings);
+    private sealed record LaneSounds(LaneChain Chain, LaneChain Own, LaneChain? Bus, string? Key, bool Plugins, List<(string Owner, HashSet<string> Active)> Automated, double Rings);
     private readonly Dictionary<string, LaneSounds> _lanes = new(StringComparer.OrdinalIgnoreCase);
 
     private LaneSounds Of(string lane)
@@ -772,7 +801,9 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         if (!OwnOnly && !lane.Equals(Playback.MainTrack.Id, StringComparison.OrdinalIgnoreCase)) owners.Add(Playback.MainTrack.Id);
         var automated = owners.Where(Automation.Devices.ContainsKey).Select(o => (o, _chains.Of(o).Active.Select(d => d.Id).ToHashSet())).Where(x => x.Item2.Count > 0).ToList();
         double rings = Math.Min(_rules.CapSeconds, chain.Active.Sum(d => BuiltInEffect.Of(d.Path)?.Rings(d.State, -_rules.ThresholdDb, AutomatedOf(d.Id)) ?? 0));
-        return _lanes[lane] = new(chain, chain.Key(_rules), chain.Active.Any(d => !LaneChain.IsNative(d)), automated, rings);
+        var own = _chains.Of(lane);
+        var bus = chain with { Devices = [.. chain.Devices.Skip(own.Devices.Count)] };
+        return _lanes[lane] = new(chain, own, bus.Active.All(d => KeepsSidesApart(d, AutomatedOf(d.Id))) ? null : bus, chain.Key(_rules), chain.Active.Any(d => !LaneChain.IsNative(d)), automated, rings);
 
         IEnumerable<uint> AutomatedOf(string device) => automated.SelectMany(x => Automation.Devices[x.o].Keys)
             .Where(key => key.StartsWith(device + ":", StringComparison.Ordinal)).Select(key => uint.TryParse(key[(device.Length + 1)..], out uint id) ? id : uint.MaxValue);
@@ -793,8 +824,9 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         foreach (var (owner, active) in sounds.Automated)
             foreach (var motion in Automation.DeviceMotionAt(owner, time, seconds > 0 ? seconds + sounds.Rings : 0))
                 if (active.Contains(motion.Key[..Math.Max(0, motion.Key.IndexOf(':'))])) automation.Add(motion);
-        // A chain with plug-ins renders at the song's tempo there (tempo-synced delays and LFOs follow it).
-        string tempo = sounds.Plugins ? FormattableString.Invariant($"|t{ChainEndpoints.MusicalAt(p, time).Bpm}") : "";
+        // A chain with plug-ins renders at the song's tempo there and in its time signature (tempo-synced delays and LFOs follow them).
+        var (bpm, _, beatsPerBar) = ChainEndpoints.MusicalAt(p, time);
+        string tempo = sounds.Plugins ? FormattableString.Invariant($"|t{bpm}") + (beatsPerBar == 4 ? "" : $"/{beatsPerBar}") : "";
         string start = automation.Count == 0 ? "" : "|s" + string.Join(';', automation.Select(m => FormattableString.Invariant($"{m.Key}={m.Start}")));
         var moving = automation.Where(m => m.Moves.Count > 0).ToList();
         string moves = moving.Count == 0 ? "" : "|r" + string.Join(';', moving.Select(m => $"{m.Key}=" + string.Join(',', m.Moves.Select(x => FormattableString.Invariant($"{x.Seconds}:{x.Value}")))));

@@ -238,4 +238,39 @@ public sealed class OsuPlaybackTests : IDisposable
             Assert.True(r.ResidualDb < -40, r.ToString());
         });
     }
+
+    private static ChainDevice Utility(double width = 1, bool mono = false) =>
+        new("u" + Guid.NewGuid().ToString("N")[..6], NativeDevices.UtilityPath, "", "Utility", "AHS", FormattableString.Invariant($"{{\"gainDb\":0,\"width\":{width},\"mono\":{(mono ? "true" : "false")}}}"));
+
+    /// <summary>Regression: the export panned a sound after its group's and Main's devices, playback before them.</summary>
+    [Theory]
+    [InlineData("mono on the group")]
+    [InlineData("width on the group")]
+    [InlineData("mono on Main")]
+    [InlineData("width on Main")]
+    [InlineData("a device on the track, mono on the group and width on Main")]
+    public async Task A_panned_track_goes_through_the_groups_and_Mains_devices_as_it_is_heard(string how)
+    {
+        var p = Made();
+        var chains = ChainEndpoints.Load(p);
+        void On(string key, ChainDevice device) => chains.Lanes[key] = new LaneChain([device]);
+        if (how.Contains("mono on the group")) On("group:g1", Utility(mono: true));
+        if (how.Contains("width on the group")) On("group:g1", Utility(width: 2));
+        if (how.Contains("mono on Main")) On(MainTrack.Id, Utility(mono: true));
+        if (how.Contains("width on Main")) On(MainTrack.Id, Utility(width: 1.7));
+        if (how.Contains("on the track")) On("hat", Utility(width: 0.4));
+        chains.Save(ChainEndpoints.PathOf(p));
+        AutomationEndpoints.Change(p, f =>
+        {
+            foreach (var (lane, pan) in new[] { ("hat", -0.6), ("crash", 0.5), ("kick", 0.8), (MainTrack.Id, 0.1) }) f.Set(lane, AutomationParameter.Pan, new AutomationCurve([new(0, pan)], 0));
+            return true;
+        });
+        var rows = await Task.Run(() => LiveCompare.Compare(p, _plugins, 0, 15));
+        Assert.Equal(4, rows.Count);
+        Assert.All(rows, r =>
+        {
+            Assert.InRange(r.LevelDifferenceDb, -0.1, 0.1);
+            Assert.True(r.ResidualDb < -40, r.ToString());
+        });
+    }
 }

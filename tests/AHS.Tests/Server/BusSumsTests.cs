@@ -1,4 +1,5 @@
 using AHS.Core.Audio;
+using AHS.Core.Automation;
 using AHS.Core.Beats;
 using AHS.Core.Drums;
 using AHS.Core.Pipeline;
@@ -156,6 +157,54 @@ public sealed class BusSumsTests : IDisposable
             int at = 400 + random.Next(300);
             return Each(a, (c, i) => c[i] + (i > at ? 0.3f * c[i - at] : 0));
         }, Rate));
+    }
+
+    private static AudioBuffer Pan(AudioBuffer audio, double pan) => SampleBouncer.Render(audio, pan, 0);
+
+    private static void Pan(ProjectSession p, string lane, double pan) => AutomationEndpoints.Change(p, f => { f.Set(lane, AutomationParameter.Pan, new AutomationCurve([new(0, pan)], 0)); return true; });
+
+    [Fact]
+    public void Panned_sounds_meet_Mains_devices_panned_together_and_alone()
+    {
+        var p = Open();
+        ChainDevice mono = new("m1", NativeDevices.UtilityPath, "", "Utility", "AHS", "{\"mono\":true}");
+        Chain(p, MainTrack.Id, mono, Limiter(-6));
+        Pan(p, "kick", -0.5);
+        Pan(p, "hat", 1);
+        var layers = Layers(p);
+        AudioBuffer Main(AudioBuffer audio) => ChainEndpoints.Renderer(null, "Main", ChainEndpoints.Read(p).Of(MainTrack.Id), ChainEndpoints.Rules(), _folder, [])(audio);
+        AudioBuffer kick = Pan(AudioFile.Read(_kick), -0.5), hat = Pan(AudioFile.Read(_hat), 1);
+        double level = OsuVolume.Clap / OsuVolume.Normal;
+        Assert.Single(At(layers, 1000));
+        Assert.True(BusSums.Difference(Main(BusSums.Mix([(kick, 1, 0), (hat, level, 0)])), Heard(layers, 1000)) < 1e-4);
+        Assert.True(BusSums.Difference(Main(kick), Heard(layers, 2000)) < 1e-4);
+        Assert.True(BusSums.Difference(Main(BusSums.Mix([(hat, level, 0)])), Heard(layers, 3000)) < 1e-4);
+        // Alone, each is its own file: the limiter does the same to it there.
+        Assert.StartsWith("kick", Assert.Single(At(layers, 2000)).Name);
+        Assert.StartsWith("hat", Assert.Single(At(layers, 3000)).Name);
+    }
+
+    [Fact]
+    public void An_answer_from_when_the_pan_came_last_does_not_count_for_a_panned_moment()
+    {
+        // At its own level the panned hat does not reach the limiter; its file, at full level, does.
+        var p = Open();
+        Chain(p, MainTrack.Id, Limiter(-6));
+        Pan(p, "hat", -1);
+        p.Refine.Levels = new() { ["hat"] = Math.Sqrt(0.5) };
+        var alone = Assert.Single(At(Layers(p), 3000));
+        Assert.StartsWith("Main", alone.Name);
+        PackedSound.Delete(alone.SamplePath);
+        File.WriteAllText(alone.SamplePath + ".apart", "");
+        Assert.Equal(alone.SamplePath, Assert.Single(At(Layers(p), 3000)).SamplePath);
+        // The clean-up leaves an answer that is in use, and one for a sound that is not panned is still the one it was.
+        PackedSound.Delete(alone.SamplePath);
+        var asked = OsuEndpoints.SoundsOf(p);
+        string bounces = Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder);
+        Assert.All(Directory.GetFiles(bounces, "*.apart").Where(f => f != alone.SamplePath + ".apart"), f => Assert.Contains(f[..^".apart".Length], asked));
+        Pan(p, "hat", 0);
+        Layers(p);
+        Assert.Contains(Directory.GetFiles(bounces, "sum-main-*.wav.apart"), f => !f.Contains("-pan"));
     }
 
     private static ChainDevice Effect(string path, params (string Key, double Value)[] set) =>

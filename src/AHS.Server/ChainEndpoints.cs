@@ -85,9 +85,10 @@ public static class ChainEndpoints
     /// </summary>
     /// <param name="automation">The devices' automated parameters while the sound plays.</param>
     /// <param name="bpm">The song's tempo where the sound plays, for tempo-synced plug-ins (delays, LFOs).</param>
+    /// <param name="beatsPerBar">The song's time signature, for the same.</param>
     public static Func<AudioBuffer, AudioBuffer> Renderer(PluginService? plugins, string lane, LaneChain chain, RenderRules rules,
                                                           string folder, List<ApplyWarning> notes,
-                                                          IReadOnlyList<DeviceMotion>? automation = null, double bpm = 120)
+                                                          IReadOnlyList<DeviceMotion>? automation = null, double bpm = 120, int beatsPerBar = 4)
     {
         // By device ("deviceId:parameterId" names a parameter).
         var moving = (automation ?? [])
@@ -106,7 +107,7 @@ public static class ChainEndpoints
         return audio =>
         {
             foreach (var (native, run) in steps)
-                audio = native is not null ? BuiltIn(lane, native, moving.GetValueOrDefault(native.Id) ?? [], rules, notes, audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, moving, bpm);
+                audio = native is not null ? BuiltIn(lane, native, moving.GetValueOrDefault(native.Id) ?? [], rules, notes, audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, moving, bpm, beatsPerBar);
             return audio;
         };
     }
@@ -137,7 +138,7 @@ public static class ChainEndpoints
 
     private static AudioBuffer RenderInHost(PluginService? plugins, string lane, List<ChainDevice> run, RenderRules rules,
                                             string folder, List<ApplyWarning> notes, AudioBuffer audio,
-                                            Dictionary<string, List<(uint Id, DeviceMotion Motion)>> moving, double bpm)
+                                            Dictionary<string, List<(uint Id, DeviceMotion Motion)>> moving, double bpm, int beatsPerBar)
     {
         if (plugins is null) throw new InvalidOperationException($"{lane}: its plug-ins could not be started.");
         var devices = run.Select(d => moving.TryGetValue(d.Id, out var own)
@@ -152,7 +153,7 @@ public static class ChainEndpoints
         try
         {
             AudioFile.WriteWav(input, audio);
-            var result = plugins.Render(Ops.Render, new RenderArgs(devices, input, output, rules, Bpm: bpm), RenderTimeout);
+            var result = plugins.Render(Ops.Render, new RenderArgs(devices, input, output, rules, Bpm: bpm, BeatsPerBar: beatsPerBar), RenderTimeout);
             if (result.PeakDb > 0)
                 notes.Add(new("plugin-clip", $"{lane}: {names} clips at +{result.PeakDb:0.0} dBFS. Turn it down or add the Limiter."));
             if (result.TailCapped)
@@ -322,9 +323,10 @@ public static class ChainEndpoints
             notes?.Add(new("instrument-missing", $"{TrackNames.Of(p, lane)}: {missing.Name} is not installed, so the lane plays its sample."));
         if (chain.NoteKey(rules) is not { } key || chain.Instrument is not { } instrument) return null;
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
-        // A drum lane's note is one sound for every hit: the transport runs at the song's tempo from the hit, but
-        // not from its place in the bar (that would make a file per place); only automation makes variants.
-        double bpm = time is { } t0 ? MusicalAt(p, t0).Bpm : 120;
+        // A drum lane's note is one sound for every hit: the transport runs at the song's tempo and time signature from the hit,
+        // but not from its place in the bar (that would make a file per place); only automation makes variants.
+        var (bpm, _, perBar) = MusicalAt(p, time ?? 0);
+        if (time is null) bpm = 120;
         Dictionary<uint, double>? parameters = null;
         List<ParameterRamp>? ramps = null;
         if (time is { } t && automation is not null)
@@ -332,14 +334,14 @@ public static class ChainEndpoints
             (parameters, ramps) = InstrumentAutomation(automation, lane, instrument, t, chain.LengthSeconds + Math.Min(2, rules.CapSeconds));
             if (parameters.Count == 0) parameters = null;
         }
-        string variant = time is null ? "" : "-" + Hash(MotionKey(bpm, 0, 4, ramps) +
+        string variant = time is null && perBar == 4 ? "" : "-" + Hash(MotionKey(bpm, 0, perBar, ramps) +
             (parameters is null ? "" : "|s" + string.Join(';', parameters.OrderBy(kv => kv.Key).Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))), 8);
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{name}-n{chain.Note}-{key}{variant}.wav"));
         if (SameAs(path) is { } same) return same;
         if (!render && !RenderAhead.Looking || PackedSound.Exists(path)) return path;
         string temp = path + ".float.wav";
         var note = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
-                                      temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps);
+                                      temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, BeatsPerBar: perBar, Ramps: ramps);
         if (!render) { RenderAhead.Want(note); return path; }
         if (plugins is null) throw new InvalidOperationException("The plug-ins could not be started.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

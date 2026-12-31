@@ -220,7 +220,7 @@ object? Do(string op, JsonNode? sent, int id)
             return new DeviceParametersResult([], windows.ContainsKey(set.Key) ? null : to, 0, 0, 2, 2, windows.ContainsKey(set.Key));
         case Ops.RenderNote:
             var note = Of<RenderNoteArgs>();
-            Log($"render with {Holds().Count()} loaded", note.Instrument.Path);
+            Log($"render with {Holds().Count()} loaded{In(note.BeatsPerBar)}", note.Instrument.Path);
             string kind = Path.GetFileNameWithoutExtension(note.Instrument.Path), renders = Path.Combine(Path.GetDirectoryName(note.Instrument.Path)!, "renders.log");
             using (var only = kind.StartsWith("one-", StringComparison.Ordinal) ? Only(note.Instrument.Path) : null)
             {
@@ -261,7 +261,7 @@ object? Do(string op, JsonNode? sent, int id)
         // Its effects change nothing.
         case Ops.Render:
             var effects = Of<RenderArgs>();
-            Log($"effects {string.Join(' ', effects.Devices.Select(d => Path.GetFileNameWithoutExtension(d.Path)))}", effects.Devices[0].Path);
+            Log($"effects {string.Join(' ', effects.Devices.Select(d => Path.GetFileNameWithoutExtension(d.Path)))}{In(effects.BeatsPerBar)}", effects.Devices[0].Path);
             foreach (var d in effects.Devices) if (EndlessFor(d) is { } endlessly) return endlessly;
             File.Copy(effects.Input, effects.Output, overwrite: true);
             return new RenderResult(441, 44100, 2, 0, 0, false, -6, 1);
@@ -284,6 +284,9 @@ object? Do(string op, JsonNode? sent, int id)
         default: return null;
     }
 }
+
+// A time signature that is not the usual one.
+static string In(int beats) => beats == 4 ? "" : $" in {beats}/4";
 
 static void Wav(string file, int frames, int? first)
 {

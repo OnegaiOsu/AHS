@@ -84,7 +84,7 @@ internal static class LiveCompare
             var own = whole.Lanes[index];
             var arrangement = whole with
             {
-                Stems = [], Lanes = [own], Beats = [],
+                Stems = [], Lanes = [own],
                 Hits = [.. whole.Hits.Where(h => h.Lane == index && Within(h.Time)).Select(h => h with { Lane = 0 })],
                 Groups = [.. (whole.Groups ?? []).Where(g => g.Id == own.Group)],
                 Fill = null,            // of all the lanes together

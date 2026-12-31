@@ -95,6 +95,20 @@ public sealed class CancelSoundTests : IDisposable
     }
 
     [Fact]
+    public void An_effect_is_told_the_songs_tempo_and_time_signature_from_the_first_block_on()
+    {
+        var told = new List<(double Tempo, int Beats, int Unit, double Place)>();
+        StandIn.OnProcess = plugin => told.Add(plugin.Transport);
+        _rig.Get(Ops.Render, Sound(null) with { Bpm = 150, BeatsPerBar = 3 });
+        Assert.All(told, t => Assert.Equal((150, 3, 4), (t.Tempo, t.Beats, t.Unit)));
+        Assert.All(told, t => Assert.InRange(t.Place, 0, 3));
+        Assert.True(told.Max(t => t.Place) > 2.9);             // 4.5 s are 11 beats: whole bars of three
+        told.Clear();
+        _rig.Get(Ops.Render, Sound(null));
+        Assert.All(told, t => Assert.Equal((120, 4, 4), (t.Tempo, t.Beats, t.Unit)));
+    }
+
+    [Fact]
     public void One_cancelled_while_it_waits_loads_no_plugin()
     {
         Cancel("a");
