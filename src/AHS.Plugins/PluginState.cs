@@ -62,7 +62,7 @@ public static class PluginState
     }
 
     /// <summary>Longer texts than this are not gone through for their numbers, and no number written longer than <see cref="LongestNumber"/> is one.</summary>
-    internal const int LongestText = 1 << 20, LongestNumber = 25;
+    internal const int LongestText = 256 << 10, LongestNumber = 25;
 
     /// <summary>
     /// Two texts that differ in their numbers only, however long those are written: which ones differ. A number's name has in it what stands

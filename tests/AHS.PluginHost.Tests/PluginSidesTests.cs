@@ -239,6 +239,7 @@ public sealed class PluginSidesTests : IDisposable
         _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
         Rig.Done(_rig.Load(_rig.Device("a")), "the plug-in is loaded");
         var plugin = StandIn.All[1];
+        int asked = plugin.Saves;
         Rig.Done(_rig.Open("a"), "its window opens");
         bool knob = true;
         using var stop = new ManualResetEventSlim();
@@ -257,7 +258,7 @@ public sealed class PluginSidesTests : IDisposable
         playback.Start();
         try
         {
-            Rig.Until(() => Volatile.Read(ref plugin.Saves) > 0, "it is asked what it has at first");
+            Rig.Until(() => Volatile.Read(ref plugin.Saves) > asked, "it is asked what it has at first");
             double first = Volatile.Read(ref plugin.Value);
             Rig.Until(() => Volatile.Read(ref plugin.Value) != first, "its knob moves");
             Rig.Message(plugin.View!.Handle, StandInView.Click);
