@@ -12,11 +12,9 @@ public sealed class PluginStateTests : IDisposable
     private readonly string _folder = Path.Combine(Path.GetTempPath(), $"ahs-state-{Guid.NewGuid():N}");
     private string ChainsPath => Path.Combine(_folder, ChainFile.DefaultName);
     private readonly string _plugin;
-    private readonly Xunit.Abstractions.ITestOutputHelper _output;
 
-    public PluginStateTests(Xunit.Abstractions.ITestOutputHelper output)
+    public PluginStateTests()
     {
-        _output = output;
         Directory.CreateDirectory(_folder);
         File.WriteAllText(_plugin = Path.Combine(_folder, "synth.vst3"), "");
     }
@@ -220,18 +218,10 @@ public sealed class PluginStateTests : IDisposable
         foreach (int size in new[] { 100_000, PluginState.LongestText - 100, 4 << 20, 7 << 20 })
         {
             string all = string.Concat(Enumerable.Range(0, size / 17 + 1).Select(i => $"knob{i % 1000:000}=0.123456;"))[..size];
-            string one = Written(all + "own=0.5;"), two = Written(all + "own=0.4831;"), third = Written(all + "own=0.6;");
-            double Time(string a, string b)
-            {
-                double best = double.MaxValue;
-                for (int i = 0; i < 5; i++) { watch.Restart(); PluginState.Places(a, b); best = Math.Min(best, watch.Elapsed.TotalMilliseconds); }
-                return best;
-            }
-            // The last two only differ in a byte: where the text is too long that is found as it always was.
-            double other = Time(one, two), same = Time(one, third), read = double.MaxValue;
-            for (int i = 0; i < 5; i++) { watch.Restart(); Convert.FromBase64String(one); Convert.FromBase64String(two); read = Math.Min(read, watch.Elapsed.TotalMilliseconds); }
-            _output.WriteLine(FormattableString.Invariant($"{size / 1e6:0.0} MB: {other:0.0} ms, as long: {same:0.0} ms, of which reading the base64: {read:0.0} ms"));
-            Assert.InRange(other, 0, 150);
+            string one = Written(all + "own=0.5;"), two = Written(all + "own=0.4831;");
+            double best = double.MaxValue;
+            for (int i = 0; i < 5; i++) { watch.Restart(); PluginState.Places(one, two); best = Math.Min(best, watch.Elapsed.TotalMilliseconds); }
+            Assert.InRange(best, 0, 150);
             Assert.Equal(size > PluginState.LongestText, PluginState.Places(one, two) is null);
         }
     }

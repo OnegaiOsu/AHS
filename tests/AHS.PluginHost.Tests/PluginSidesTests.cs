@@ -281,6 +281,50 @@ public sealed class PluginSidesTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_a_click_did_late_and_without_a_word_is_saved_with_the_next_one(bool meter)
+    {
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        Rig.Done(_rig.Load(_rig.Device("a")), "the plug-in is loaded");
+        var plugin = StandIn.All[1];
+        int asked = plugin.Saves;
+        Rig.Done(_rig.Open("a"), "its window opens");
+        using var stop = new ManualResetEventSlim();
+        var playback = new Thread(() =>
+        {
+            var random = new Random(1);
+            var mixer = _rig.Plugins.Live.MixerForProbe;
+            var block = new float[2 * LiveMixer.Chunk];
+            while (!stop.Wait(3))
+            {
+                if (meter) plugin.Reports.Enqueue((StandInComponent.Meter, random.NextDouble()));
+                mixer.Read(block);
+            }
+        }) { IsBackground = true };
+        playback.Start();
+        try
+        {
+            Rig.Until(() => Volatile.Read(ref plugin.Saves) > asked, "it is asked what it has at first");
+            Thread.Sleep(300);
+            Rig.Message(plugin.View!.Handle, StandInView.Click);
+            Rig.Until(() => _rig.Told(Ops.EditorTouched) == 2, "the first click is looked at");
+            Assert.Equal(0, _rig.Told(Ops.SettingsChanged));
+            Volatile.Write(ref plugin.Value, 0.9);
+            Thread.Sleep(300);
+            Rig.Message(plugin.View!.Handle, StandInView.Click);
+            Rig.Until(() => _rig.Told(Ops.EditorTouched) == 4, "the second click is looked at");
+            Assert.Equal(1, _rig.Told(Ops.SettingsChanged));
+            Assert.Equal(StandIn.Settings(0.9), (string?)_rig.Events.Last(e => (string?)e["event"] == Ops.SettingsChanged)["state"]);
+        }
+        finally
+        {
+            stop.Set();
+            playback.Join();
+        }
+    }
+
     // ---- Its end while it still runs ----
 
     [Fact]

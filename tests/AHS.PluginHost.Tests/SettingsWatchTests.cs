@@ -28,6 +28,9 @@ public sealed class SettingsWatchTests
         public bool Busy { get => field || Pressed; set; }
         public bool Pressed { get; set; }
         public bool Automated { get; set; }
+        /// <summary>It reports values all the time, whether they are in its settings or not.</summary>
+        public bool Reports;
+        public int Shown { get; set; }
         public bool Settled(bool wait) => wait || SettlesIn-- <= 0;
         public string Read()
         {
@@ -53,7 +56,7 @@ public sealed class SettingsWatchTests
     /// <summary>Time goes by, a look every 100 ms.</summary>
     private void Wait(int ms)
     {
-        for (int i = 0; i < ms / 100; i++) { _plugin.Now += 100; _watch.Tick(); }
+        for (int i = 0; i < ms / 100; i++) { _plugin.Now += 100; if (_plugin.Reports) _plugin.Shown++; _watch.Tick(); }
     }
 
     private void Click(Action? does = null) { _watch.Done(before: true); does?.Invoke(); }
@@ -407,7 +410,7 @@ public sealed class SettingsWatchTests
         double own = 0.1, knob = 0.5;
         string Text() => Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"mode={mode} own={own} knob={knob}")), []);
         _plugin.Large = Text;
-        _plugin.Automated = true;
+        _plugin.Reports = true;
         _watch = new(_plugin, Text());
         void Moves(int ms) { for (int i = 0; i < ms / 100; i++) { own = own > 0.9 ? 0.1 : own * 1.37; Wait(100); } }
         Moves(1000);
@@ -436,6 +439,113 @@ public sealed class SettingsWatchTests
         Moves(3000);
         Assert.Equal(2 + modes.Length, _plugin.Told.Count);
         string Said() => Encoding.ASCII.GetString(Convert.FromBase64String(_plugin.Told[^1].State)[12..^4]);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void What_comes_late_and_without_a_word_is_saved_with_the_next_click(bool reports)
+    {
+        _plugin.Reports = reports;
+        Wait(1000);
+        Click();
+        Wait(3000);
+        _plugin.Values[1] = 90;
+        Wait(1000);
+        Click();
+        Wait(3000);
+        Assert.Equal(State(10, 90, 30, 40), Assert.Single(_plugin.Told).State);
+        // The next ones at the same place too, at once or late.
+        foreach (byte value in new byte[] { 91, 92, 93 })
+        {
+            Click(() => _plugin.Values[1] = value);
+            Wait(3000);
+            Assert.Equal(State(10, value, 30, 40), _plugin.Told[^1].State);
+        }
+        // It says so, and the click comes before that was heard.
+        _plugin.Values[1] = 99;
+        _watch.Says(values: true);
+        Click();
+        Wait(3000);
+        Assert.Equal(State(10, 99, 30, 40), _plugin.Told[^1].State);
+        Assert.Equal(5, _plugin.Told.Count);
+    }
+
+    [Theory]
+    [InlineData(1950)]
+    [InlineData(2050)]
+    [InlineData(2150)]
+    public void What_comes_while_it_is_found_out_what_moves_by_itself_is_saved(int after)
+    {
+        // The last value moves by itself, and what the click did is there only as it is looked at.
+        _plugin.Reports = true;
+        void Moves(int ms) { for (int i = 0; i < ms / 50; i++) { _plugin.Now += 50; _plugin.Values[3]++; _plugin.Shown++; _watch.Tick(); } }
+        Moves(1000);
+        Click();
+        Moves(after);
+        _plugin.Values[1] = 99;
+        Moves(3000);
+        if (_plugin.Told.Count == 0) { Click(); Moves(3000); }
+        Assert.Equal(99, Convert.FromBase64String(Assert.Single(_plugin.Told).State)[13]);
+    }
+
+    [Fact]
+    public void What_moved_by_itself_and_stopped_is_saved_with_the_next_click()
+    {
+        // Whether it did, or a hand that nobody heard of, cannot be told then.
+        _plugin.Reports = true;
+        Wait(1000);
+        Click();
+        for (int i = 0; i < 30; i++) { _plugin.Values[3]++; Wait(100); }
+        Assert.Empty(_plugin.Told);
+        Assert.Equal("+-", _plugin.Heard);
+        _plugin.Reports = false;
+        Click();
+        Wait(3000);
+        Assert.Equal(State(10, 20, 30, 70), Assert.Single(_plugin.Told).State);
+        Click();
+        Wait(3000);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void Whatever_hands_do_while_it_moves_by_itself_is_saved()
+    {
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            bool text = seed % 2 == 0;
+            double own = 0.3, knob = 0.5;
+            int preset = 1;
+            var plugin = new Plugin();
+            string Now() => text
+                ? Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"preset={preset} own={own} knob={knob}")), [])
+                : Bundle([(byte)preset, (byte)(own * 255), 7, (byte)(knob * 255)], []);
+            plugin.Large = Now;
+            var watch = new SettingsWatch(plugin, Now());
+            (int, double) saved = (preset, knob);
+            int told = 0;
+            void Heard() { if (plugin.Told.Count > told) (told, saved) = (plugin.Told.Count, (preset, knob)); }
+            void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { own = random.NextDouble(); plugin.Now += 100; plugin.Shown++; watch.Tick(); Heard(); } }
+            void Same(string when)
+            {
+                bool same = saved.Item1 == preset && (text ? saved.Item2 == knob : (byte)(saved.Item2 * 255) == (byte)(knob * 255));
+                Assert.True(same, $"seed {seed}, {when}: {saved} was saved, it has {(preset, knob)}");
+            }
+            Goes(1000);
+            for (int step = 0; step < 30; step++)
+            {
+                watch.Done(before: true);
+                int what = random.Next(4);
+                if (what < 2) knob = Math.Round(random.NextDouble(), random.Next(1, 6));
+                if (what == 0) watch.Turned();
+                if (what == 2) preset = random.Next(1, 200);
+                Goes(random.Next(3) == 0 ? random.Next(1, 25) * 100 : 3500);
+                if (random.Next(6) == 0) { watch.Now(); Heard(); Same($"step {step}"); }
+            }
+            Goes(20_000);
+            Same("at the end");
+        }
     }
 
     [Fact]

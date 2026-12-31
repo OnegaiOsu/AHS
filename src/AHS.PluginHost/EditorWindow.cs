@@ -533,8 +533,8 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     public long Now => Environment.TickCount64;
     public bool Busy => _inside || WindowInput.Pressed || WindowInput.InMenu;
     public bool Pressed => WindowInput.Pressed && !_inside && !WindowInput.InMenu;
-    public bool Automated => Shared && (Playback?.CurvesOf(_lane, _device).Count > 0 || Plugin.ReportsShown != _shownAtRead);
-    private int _shownAtRead;
+    public bool Automated => Shared && Playback?.CurvesOf(_lane, _device).Count > 0;
+    public int Shown => Plugin.ReportsShown;
 
     /// <summary>Edits reach the processor with a process call: a live instance's is playback's to make, another one gets a few short blocks of silence here.</summary>
     public bool Settled(bool wait)
@@ -552,11 +552,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         return true;
     }
 
-    public string Read()
-    {
-        _shownAtRead = Plugin.ReportsShown;
-        return Loaded.SaveState();
-    }
+    public string Read() => Loaded.SaveState();
     public void Touched(bool on) => HandOn?.Invoke(this, on);
     public void Tell(string state, bool byApp) => Changed?.Invoke(this, state, byApp);
     public void Refused(string why) => Refuses?.Invoke(this, why);
