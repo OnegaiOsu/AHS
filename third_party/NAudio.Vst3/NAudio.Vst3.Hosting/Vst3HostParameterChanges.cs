@@ -94,6 +94,14 @@ internal sealed partial class Vst3HostParameterChanges : IParameterChanges, IDis
 		return _active.Count;
 	}
 
+	/// <summary>AHS: what the plug-in reported in a block, for the host: the parameter and its last value there. False: it gave no value.</summary>
+	internal bool TryGetLast(int index, out uint id, out double value)
+	{
+		Vst3HostParamValueQueue queue = _active[index];
+		id = queue.GetParameterId();
+		return queue.GetPoint(queue.GetPointCount() - 1, out _, out value) == 0;
+	}
+
 	public nint GetParameterData(int index)
 	{
 		if ((uint)index >= (uint)_active.Count)

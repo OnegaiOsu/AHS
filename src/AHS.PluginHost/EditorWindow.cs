@@ -13,7 +13,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
 {
     /// <summary>The window edits the live engine's instance (heard at once); it is not the window's to dispose.</summary>
     public bool Shared { get; }
-    private readonly Panel _host = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly Panel _host = new() { Margin = Padding.Empty };
     private Vst3PluginView? _view;
     private readonly long _owner;
     private bool _resizing;
@@ -155,15 +155,16 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         HostLog.Line($"editor '{Text}': getSize before attach {before.Width}x{before.Height}, DeviceDpi {DeviceDpi}, canResize {_view.CanResize()}");
         // Before attaching: a plug-in may ask for its real size (IPlugFrame::resizeView) while it attaches
         // or later (Roland Zenology reports 400x100 until it is attached, then asks for its own size).
-        _view.Resized += OnViewResized;
+        _view.SizeWanted = OnSizeWanted;
         _view.AttachTo(_host.Handle, DeviceDpi / 96f);
         if (_view.CanResize()) { FormBorderStyle = FormBorderStyle.Sizable; MaximizeBox = true; }
         FitToView();
         if (StartPosition == FormStartPosition.CenterScreen)
         {
-            var area = Screen.FromControl(this).WorkingArea;
+            var area = WorkAreaOf(this);
             Location = new Point(area.Left + Math.Max(0, (area.Width - Width) / 2), area.Top + Math.Max(0, (area.Height - Height) / 2));
         }
+        else KeepOnScreen(WorkAreaOf(this));
         _resizing = false;
         HostLog.Line($"editor '{Text}': after attach getSize {ViewSize.Width}x{ViewSize.Height}, client {ClientSize.Width}x{ClientSize.Height}");
         Show();
@@ -251,43 +252,211 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
 
     public (int Width, int Height) ViewSize => _view?.GetSize() is { } s ? (s.Width, s.Height) : (ClientSize.Width, ClientSize.Height);
 
-    /// <summary>The plug-in asked to be this size: the window follows (on the UI thread, within the screen).</summary>
-    private void OnViewResized(object? sender, Vst3ViewSize size)
+    // ---- Its size -----------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The plug-in's size where the window is too small for it: the window shows a part, and its scroll bars bring the rest into it.
+    /// Empty: all of it is there. The window itself is never larger than the screen, so its title bar and its edges are in reach.
+    /// </summary>
+    private Size _whole;
+    /// <summary>The top left corner of the part that shows.</summary>
+    private Point _from;
+    /// <summary>The scroll bars there are.</summary>
+    private bool _across, _down;
+    /// <summary>The size the plug-in has here.</summary>
+    private Size _has;
+    /// <summary>The last size that was too big, and how often it came in a row.</summary>
+    private (Size Size, int Times) _tooBig;
+    /// <summary>A plug-in that wants a size so often, although it was given one that fits, gets it, with scroll bars.</summary>
+    private const int Insists = 3;
+    /// <summary>How often it was made smaller within <see cref="Soon"/>, since when, and how often in a row it was too big again afterwards.</summary>
+    private int _cuts, _again;
+    private long _cutsFrom;
+    /// <summary>One that is made smaller so often in so short a time (ms) keeps its size from then on, whatever that is.</summary>
+    private const int MostCuts = 10, Soon = 1000;
+
+    /// <summary>A hand or another screen gave it a size: what it wanted before no longer counts.</summary>
+    private void Afresh() => (_tooBig, _cuts, _again) = (default, 0, 0);
+
+    /// <summary>The part of the screen it is on that is free for windows.</summary>
+    internal static Func<EditorWindow, Rectangle> WorkAreaOf = window => Screen.FromControl(window).WorkingArea;
+
+    /// <summary>What the scroll bars take from the room in the window.</summary>
+    private Size Bars(bool across, bool down) =>
+        new(down ? SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi) : 0, across ? SystemInformation.GetHorizontalScrollBarHeightForDpi(DeviceDpi) : 0);
+
+    /// <summary>The room there would be without scroll bars.</summary>
+    private Size Room => ClientSize + Bars(_across, _down);
+
+    /// <summary>The most room the window can have there.</summary>
+    private Size Most(Rectangle area)
     {
-        HostLog.Line($"editor '{Text}': plug-in asked for {size.Width}x{size.Height} (client now {ClientSize.Width}x{ClientSize.Height}, DeviceDpi {DeviceDpi})");
-        if (InvokeRequired) { BeginInvoke(() => { if (!IsDisposed && _view is not null) SetClient(size.Width, size.Height); }); return; }
-        SetClient(size.Width, size.Height);
+        if (WindowState == FormWindowState.Maximized) return Room;
+        var frame = SizeFromClientSize(Size.Empty);
+        return new(Math.Max(120, area.Width - frame.Width), Math.Max(60, area.Height - frame.Height));
     }
 
+    private static bool Within(Size size, Size room) => size.Width <= room.Width && size.Height <= room.Height;
+
+    /// <summary>The plug-in asks to be this size: the window follows, and it is told the size it got.</summary>
+    private Vst3ViewSize OnSizeWanted(Vst3ViewSize size)
+    {
+        HostLog.Line($"editor '{Text}': plug-in asked for {size.Width}x{size.Height} (client now {ClientSize.Width}x{ClientSize.Height}, DeviceDpi {DeviceDpi})");
+        if (IsDisposed || _view is null) return size;
+        var got = Fit(new(size.Width, size.Height));
+        return new(got.Width, got.Height);
+    }
+
+    /// <summary>The window follows the size the plug-in says it has.</summary>
     private void FitToView()
     {
         if (_view is null) return;
         var size = _view.GetSize();
-        SetClient(size.Width, size.Height);
+        var got = Fit(new(size.Width, size.Height));
+        if (got.Width != size.Width || got.Height != size.Height) _view.SetSize(got.Width, got.Height);
     }
 
-    /// <summary>Sets the client area to a view size, within the screen's work area, and keeps the window on screen.</summary>
-    private void SetClient(int width, int height)
+    /// <summary>
+    /// Makes the window as big as the plug-in wants to be. Where the screen is too small for that, one that can be smaller is made
+    /// smaller; the others keep their size, and get scroll bars. The size the plug-in has then.
+    /// </summary>
+    private Size Fit(Size wanted)
     {
-        if (width <= 0 || height <= 0) return;
-        var area = Screen.FromControl(this).WorkingArea;
-        int frameW = Width - ClientSize.Width, frameH = Height - ClientSize.Height;
-        int w = Math.Clamp(width, 120, Math.Max(120, area.Width - frameW)), h = Math.Clamp(height, 60, Math.Max(60, area.Height - frameH));
+        if (wanted.Width <= 0 || wanted.Height <= 0) return wanted;
+        var area = WorkAreaOf(this);
+        var most = Most(area);
+        if (Within(wanted, most)) { if (wanted != _has) _tooBig = default; }
+        else
+        {
+            HostLog.Line($"editor '{Text}': {wanted.Width}x{wanted.Height} does not fit the screen's work area {area.Width}x{area.Height}");
+            if (_view!.CanResize())
+            {
+                _tooBig = (wanted, _tooBig.Size == wanted ? _tooBig.Times + 1 : 1);
+                if (_cuts < MostCuts && Now - _cutsFrom > Soon) (_cuts, _cutsFrom) = (0, Now);
+                if (_tooBig.Times < Insists && _cuts < MostCuts && Allowed(Least(most, wanted)) is { } smaller && smaller != wanted && Within(smaller, wanted))
+                {
+                    // Too big one way only: the scroll bar for that takes some of the other.
+                    if (!Within(smaller, most) && Allowed(Least(most - Bars(smaller.Width > most.Width, smaller.Height > most.Height), wanted)) is { } less && Within(less, smaller)) smaller = less;
+                    wanted = smaller;
+                    _cuts++;
+                    BeginInvoke(Content);
+                }
+            }
+        }
+        _has = wanted;
+        Show(wanted, most);
+        KeepOnScreen(area);
+        return wanted;
+    }
+
+    /// <summary>A moment after it was made smaller: some say they can be, and stay as they are or take yet another size.</summary>
+    private void Content()
+    {
+        if (IsDisposed || _view is null) return;
+        var now = _view.GetSize();
+        if (Within(new(now.Width, now.Height), _has)) { _again = 0; return; }
+        if (++_again >= Insists) _cuts = MostCuts;
+        FitToView();
+    }
+
+    private static Size Least(Size a, Size b) => new(Math.Min(a.Width, b.Width), Math.Min(a.Height, b.Height));
+
+    /// <summary>What a plug-in that can be resized makes of this much room (null: it does not say).</summary>
+    private Size? Allowed(Size room) =>
+        _view!.CheckSizeConstraint(room.Width, room.Height) is { Width: > 0, Height: > 0 } size ? new(size.Width, size.Height) : null;
+
+    /// <summary>The window around a plug-in of this size, with this much room at the most.</summary>
+    private void Show(Size plugin, Size most)
+    {
         bool was = _resizing;
         _resizing = true;
         try
         {
-            if (ClientSize.Width != w || ClientSize.Height != h) ClientSize = new Size(w, h);
+            bool down = plugin.Height > most.Height, across = plugin.Width > most.Width - Bars(false, down).Width;
+            down |= plugin.Height > most.Height - Bars(across, false).Height;
+            _whole = across || down ? plugin : Size.Empty;
+            if (_whole.IsEmpty) _from = Point.Empty;
+            if ((across, down) != (_across, _down))
+            {
+                (_across, _down) = (across, down);
+                UpdateStyles();
+            }
+            var bars = Bars(across, down);
+            var room = new Size(Math.Clamp(plugin.Width, Math.Min(120, most.Width - bars.Width), most.Width - bars.Width), Math.Clamp(plugin.Height, Math.Min(60, most.Height - bars.Height), most.Height - bars.Height));
+            // Maximised it is as big as it gets. WinForms would keep a size set now for when it no longer is.
+            if (WindowState == FormWindowState.Maximized) { }
+            else if (_whole.IsEmpty) { if (ClientSize != room) ClientSize = room; }
+            else if (WindowState == FormWindowState.Normal) Size = SizeFromClientSize(room + bars);
+            Arrange();
         }
         finally { _resizing = was; }
-        KeepOnScreen(area);
-        if (w != width || h != height)
-            HostLog.Line($"editor '{Text}': {width}x{height} does not fit the screen's work area {area.Width}x{area.Height}; client limited to {w}x{h}");
+    }
+
+    /// <summary>Puts the part of the plug-in that is to show into the window, and the scroll bars to it.</summary>
+    private void Arrange()
+    {
+        if (_whole.IsEmpty) { _host.Bounds = ClientRectangle; return; }
+        if (WindowState == FormWindowState.Minimized) return;
+        var room = ClientSize;
+        _from = new(Math.Clamp(_from.X, 0, Math.Max(0, _whole.Width - room.Width)), Math.Clamp(_from.Y, 0, Math.Max(0, _whole.Height - room.Height)));
+        _host.Bounds = new(-_from.X, -_from.Y, Math.Max(_whole.Width, room.Width), Math.Max(_whole.Height, room.Height));
+        if (_across) Set(0, _whole.Width, room.Width, _from.X);
+        if (_down) Set(1, _whole.Height, room.Height, _from.Y);
+
+        void Set(int bar, int all, int page, int at)
+        {
+            // SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL
+            var info = new ScrollInfo { Size = Marshal.SizeOf<ScrollInfo>(), Mask = 0xF, Most = all - 1, Page = page, At = at };
+            SetScrollInfo(Handle, bar, in info, true);
+        }
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        Arrange();
+    }
+
+    /// <summary>A scroll bar was used (WM_HSCROLL, WM_VSCROLL).</summary>
+    private void OnScrolled(bool down, int how)
+    {
+        int page = down ? ClientSize.Height : ClientSize.Width, line = DeviceDpi / 2, at = down ? _from.Y : _from.X;
+        var info = new ScrollInfo { Size = Marshal.SizeOf<ScrollInfo>(), Mask = 0x10 };         // SIF_TRACKPOS
+        int to = how switch
+        {
+            0 => at - line,
+            1 => at + line,
+            2 => at - Math.Max(line, page - line),
+            3 => at + Math.Max(line, page - line),
+            4 or 5 when GetScrollInfo(Handle, down ? 1 : 0, ref info) => info.Track,
+            6 => 0,
+            7 => int.MaxValue,
+            _ => at,
+        };
+        ScrollTo(down, to);
+    }
+
+    private void ScrollTo(bool down, int to)
+    {
+        _from = down ? _from with { Y = to } : _from with { X = to };
+        Arrange();
+    }
+
+    /// <summary>The wheel over a scroll bar moves it. Over the plug-in it is the plug-in's, also what that has no use for.</summary>
+    private bool Wheel(in Message m)
+    {
+        var at = PointToClient(new((short)(m.LParam & 0xFFFF), (short)(m.LParam >> 16 & 0xFFFF)));
+        bool onDown = _down && at.X >= ClientSize.Width, onAcross = _across && at.Y >= ClientSize.Height;
+        if (!onDown && !onAcross) return false;
+        int turned = (short)(m.WParam >> 16 & 0xFFFF);
+        if (m.Msg == 0x020E) turned = -turned;                  // to the right is more
+        ScrollTo(onDown, (onDown ? _from.Y : _from.X) - turned * DeviceDpi / 120);
+        return true;
     }
 
     private void KeepOnScreen(Rectangle area)
     {
-        if (!IsHandleCreated || !Visible) return;
+        if (!IsHandleCreated || WindowState != FormWindowState.Normal) return;
         int x = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width)), y = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height));
         if (x != Left || y != Top) Location = new Point(x, y);
     }
@@ -295,21 +464,48 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     protected override void OnClientSizeChanged(EventArgs e)
     {
         base.OnClientSizeChanged(e);
-        if (_resizing || _view is null || !IsHandleCreated || !_view.CanResize()) return;
-        // The user resized the window: the plug-in may round it to a size it can show.
-        int w = _host.ClientSize.Width, h = _host.ClientSize.Height;
-        var allowed = _view.CheckSizeConstraint(w, h);
-        if (allowed.Width > 0 && allowed.Height > 0 && (allowed.Width != w || allowed.Height != h))
+        // Minimised it has no size: the plug-in keeps its own.
+        if (_resizing || _view is null || !IsHandleCreated || WindowState == FormWindowState.Minimized) return;
+        if (!_view.CanResize())
         {
-            SetClient(allowed.Width, allowed.Height);
-            w = allowed.Width; h = allowed.Height;
+            // Back from being minimised: it may have asked for another size meanwhile.
+            Arrange();
+            if (!_whole.IsEmpty) BeginInvoke(OtherScreen);
+            return;
         }
-        _view.SetSize(w, h);
+        // The user resized the window: the plug-in may round it to a size it can show.
+        var room = Room;
+        var size = Allowed(room) ?? room;
+        Afresh();
+        if (size != room || !_whole.IsEmpty) size = Fit(size);
+        _has = size;
+        _view.SetSize(size.Width, size.Height);
+    }
+
+    private Rectangle _screenBefore;
+
+    protected override void OnResizeBegin(EventArgs e)
+    {
+        base.OnResizeBegin(e);
+        _screenBefore = WorkAreaOf(this);
+    }
+
+    /// <summary>It is on another screen, or that has another size: it is made to fit, if it does not or has scroll bars.</summary>
+    private void OtherScreen()
+    {
+        if (IsDisposed || _view is null || WindowState != FormWindowState.Normal) return;
+        if (_whole.IsEmpty && Within(Size, WorkAreaOf(this).Size)) return;
+        Afresh();
+        FitToView();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
-        base.OnDpiChanged(e);
+        // The window is scaled in here. A plug-in that is told the scale makes itself bigger: it would do so twice.
+        bool was = _resizing;
+        _resizing |= _view?.TakesContentScale ?? false;
+        try { base.OnDpiChanged(e); }
+        finally { _resizing = was; }
         HostLog.Line($"editor '{Text}': DPI {e.DeviceDpiOld} -> {e.DeviceDpiNew}");
         ApplyDpi(e.DeviceDpiNew);
     }
@@ -318,6 +514,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     public void ApplyDpi(int dpi)
     {
         if (_view is null) return;
+        Afresh();
         _view.SetContentScaleFactor(dpi / 96f);
         // WinForms has scaled the window; the plug-in's own size at the new scale decides.
         FitToView();
@@ -337,6 +534,8 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     public bool Busy => _inside || WindowInput.Pressed || WindowInput.InMenu;
     public bool Pressed => WindowInput.Pressed && !_inside && !WindowInput.InMenu;
     public bool Automated => Shared && Playback?.CurvesOf(_lane, _device).Count > 0;
+    public string CurvesAt => Shared && Playback?.CurvesOf(_lane, _device) is { Count: > 0 } curves ? string.Join('|', curves.Select(c => $"{c.Id} {BitConverter.DoubleToInt64Bits(c.Now)}")) : "";
+    public int ReportsShown => Plugin.ReportsShown;
 
     /// <summary>Edits reach the processor with a process call: a live instance's is playback's to make, another one gets a few short blocks of silence here.</summary>
     public bool Settled(bool wait)
@@ -363,7 +562,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     public string StateNow()
     {
         Settled(wait: true);
-        return Read();
+        return Loaded.SaveState();
     }
 
     private const int Watching = 1;
@@ -371,7 +570,21 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     protected override void WndProc(ref Message m)
     {
         if (m.Msg == 0x0113 && m.WParam == Watching) Watch(m);          // WM_TIMER
+        else if (m.Msg is 0x0114 or 0x0115 && m.LParam == 0 && !_whole.IsEmpty) OnScrolled(down: m.Msg == 0x0115, (int)(m.WParam & 0xFFFF));
+        else if (m.Msg is 0x020A or 0x020E && !_whole.IsEmpty && Wheel(m)) m.Result = 0;        // WM_MOUSEWHEEL, WM_MOUSEHWHEEL
         else base.WndProc(ref m);
+        // WM_DISPLAYCHANGE, or SPI_SETWORKAREA: the taskbar.
+        if ((m.Msg == 0x007E || m.Msg == 0x001A && m.WParam == 0x2F) && _view is not null) BeginInvoke(OtherScreen);
+    }
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var of = base.CreateParams;
+            of.Style |= (_across ? 0x100000 : 0) | (_down ? 0x200000 : 0);          // WS_HSCROLL, WS_VSCROLL
+            return of;
+        }
     }
 
     private void Watch(in Message timer)
@@ -405,6 +618,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     protected override void OnResizeEnd(EventArgs e)
     {
         base.OnResizeEnd(e);
+        if (WorkAreaOf(this) != _screenBefore) OtherScreen();
         Placed?.Invoke(this);
     }
 
@@ -444,7 +658,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         if (_view is { } view)
         {
             _view = null;
-            view.Resized -= OnViewResized;
+            view.SizeWanted = null;
             using (Trail.Record.Do(HostStep.CloseWindow, Number))
             {
                 view.Detach();
@@ -506,6 +720,15 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         if (disposing) _float?.Dispose();
         base.Dispose(disposing);
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScrollInfo { public int Size, Mask, Least, Most, Page, At, Track; }
+
+    [DllImport("user32.dll")]
+    private static extern int SetScrollInfo(IntPtr window, int bar, in ScrollInfo info, bool draw);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetScrollInfo(IntPtr window, int bar, ref ScrollInfo info);
 
     [DllImport("user32.dll")]
     private static extern nint SetTimer(IntPtr window, nint id, uint interval, nint call);

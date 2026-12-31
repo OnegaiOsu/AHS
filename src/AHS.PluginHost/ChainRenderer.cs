@@ -220,7 +220,9 @@ internal static class ChainRenderer
             {
                 int at = position + i;
                 if (at >= length) break;
-                for (int c = 0; c < inCh; c++) inBlock[i * inCh + c] = input[Math.Min(c, input.Length - 1)][at];
+                // As ProcessStereo: a single input gets both sides.
+                if (inCh == 1 && input.Length > 1) inBlock[i] = Vst3Plugin.Middle(input[0][at], input[1][at]);
+                else for (int c = 0; c < inCh; c++) inBlock[i * inCh + c] = input[Math.Min(c, input.Length - 1)][at];
             }
             loaded.Render(inBlock.AsSpan(0, n * inCh), outBlock.AsSpan(0, n * outCh), n);
             broken |= Silenced(outBlock.AsSpan(0, n * outCh), outCh, keep);

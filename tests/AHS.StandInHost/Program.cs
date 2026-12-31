@@ -18,6 +18,7 @@ using AHS.Plugins;
 // While a file with .held after a plug-in's name is there, what loads or renders that plug-in waits, and the rest is answered meanwhile.
 // A copy of this program called …-silent-… does not answer hello (it says "asked" then), one called …-refuses-… answers it with an error.
 // A plug-in loaded for a moment is an instrument when it is called Synth…. One called Fleeting… takes the process down as it is asked for its settings.
+// One called Mono… has one input. While a file with .falls or .hangs after a plug-in's name is there, loading it for a moment does that.
 // The request "rate" is an output that runs at another rate by itself.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -218,6 +219,13 @@ object? Do(string op, JsonNode? sent, int id)
             writer.WriteLine(Protocol.Event(Ops.EditorClosed, new EditorKey(closing)));
             Log($"closed {closed.Open.Lane}/{closed.Open.Device}");
             return null;
+        // Playback's own plug-in is asked, or one is loaded for it, which needs a file.
+        case Ops.DeviceParameters:
+            var about = Of<DeviceParametersArgs>();
+            var has = Devices().FirstOrDefault(x => (x.Lane, x.Device.Id) == (about.Lane, about.Device)).Device;
+            if (has is null && about.Path.Length == 0) throw new InvalidOperationException("not installed");
+            Log($"asked {Path.GetFileNameWithoutExtension(has?.Path ?? about.Path)}", has?.Path ?? about.Path);
+            return new DeviceParametersResult([], null, 0, 0, Inputs(has?.Path ?? about.Path), 2, has is not null);
         // A value set in the app: the settings are the number then, told before the answer.
         case Ops.SetDeviceParameters:
             var set = Of<DeviceParametersArgs>();
@@ -285,9 +293,11 @@ object? Do(string op, JsonNode? sent, int id)
         case Ops.Load:
             var asks = Of<LoadArgs>();
             string title = Path.GetFileNameWithoutExtension(asks.Path);
+            if (File.Exists(asks.Path + ".falls")) Environment.Exit(3);
+            if (File.Exists(asks.Path + ".hangs")) return Endless(record.Add(title, asks.Path, "", ""));
             loaded.Add(title);
             Log($"loaded {title}", asks.Path);
-            return new LoadResult(loaded.Count, title, "", title.StartsWith("Synth", StringComparison.Ordinal), 0, 0, 2, 2, 0, false);
+            return new LoadResult(loaded.Count, title, "", title.StartsWith("Synth", StringComparison.Ordinal), 0, 0, Inputs(asks.Path), 2, 0, false);
         case Ops.GetState:
             if (loaded[Of<InstanceArgs>().Instance - 1].Contains("Fleeting", StringComparison.Ordinal)) Environment.Exit(3);
             return new StateBlob(Of<InstanceArgs>().Instance, "Sw==");
@@ -305,6 +315,8 @@ object? Do(string op, JsonNode? sent, int id)
 }
 
 static bool Ill(RenderDevice d) => Path.GetFileName(d.Path).StartsWith("ill", StringComparison.Ordinal) && !File.Exists(d.Path + ".mended");
+
+static int Inputs(string path) => Path.GetFileName(path).StartsWith("Mono", StringComparison.Ordinal) ? 1 : 2;
 
 // A time signature that is not the usual one.
 static string In(int beats) => beats == 4 ? "" : $" in {beats}/4";

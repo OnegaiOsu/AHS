@@ -59,6 +59,42 @@ internal sealed class DeviceRest
 
     public void Wake() => _quiet = 0;
 
+    /// <summary>A plug-in that never goes quiet (noise, a feedback without end, a pattern of its own) is told of the stop after this long, seconds.</summary>
+    internal const int Longest = 30;
+    // What it was told last, and since when (frames) it has had nothing to do and made no sound, and has been told that the song goes on after Stop.
+    private bool _plays;
+    private long _silent, _late;
+
+    /// <summary>
+    /// Whether the next block tells it that the song plays. Of a stop it hears only once it has gone quiet: some plug-ins cut their echo
+    /// off with it. <paramref name="queued"/>: a note or a value waits for it; <paramref name="sound"/>: something goes into it.
+    /// </summary>
+    public bool Plays(bool playing, bool queued, bool sound, int rate)
+    {
+        if (playing) (_plays, _silent, _late) = (true, 0, 0);
+        else if (_plays)
+        {
+            if (queued || sound) _silent = 0;
+            if (queued) _late = 0;
+            _plays = _silent < After && _late < (long)Longest * rate;
+        }
+        return _plays;
+    }
+
+    /// <summary>After a block with the song stopped: what came out.</summary>
+    public void Sounded(ReadOnlySpan<float> left, ReadOnlySpan<float> right)
+    {
+        if (!_plays) return;
+        _late += left.Length;
+        _silent = IsSilent(left) && IsSilent(right) ? _silent + left.Length : 0;
+    }
+
+    /// <summary>It is switched off, or nobody listens: it can be told at once.</summary>
+    public void Tell(bool playing) => (_plays, _silent, _late) = (playing, 0, 0);
+
+    /// <summary>It still has to hear of the stop before it rests.</summary>
+    public bool Late => _plays;
+
     public static bool IsSilent(ReadOnlySpan<float> samples)
     {
         foreach (float x in samples) if (x is > Silence or < -Silence) return false;
@@ -215,7 +251,7 @@ internal sealed class LivePrepared
     public (long Frame, bool Downbeat)[] Clicks { get; init; } = [];
     public long SongFrames => Song?[0].Length ?? (long)(SongSeconds * Rate);
     public double SongSeconds { get; init; }
-    /// <summary>The song's tempo for the plug-ins (null: no beat grid).</summary>
+    /// <summary>The song's tempo for the plug-ins (null: they keep their default).</summary>
     public LiveTempo? Tempo { get; init; }
     /// <summary>The slowest lane's plug-in latency: everything else is delayed to meet it.</summary>
     public int MaxLatency { get; init; }
@@ -302,6 +338,9 @@ internal sealed class LiveMixer : ISampleProvider
     // Frames since the transport stopped: plug-ins' musical time goes on, or a note tried out while stopped had its LFO standing still.
     private long _idle;
     private Vst3MusicalContext? _context;
+    // With it: the loop in beats (0, 0: none), and the frames mixed before this chunk and with it, playing or not, which no seek or loop turns back.
+    private double _loopFrom, _loopTo;
+    private long _before, _ran;
     // This chunk's transport stands: silent devices rest.
     private bool _stopped;
     /// <summary>Blocks silent plug-ins were not asked for while stopped (the checks).</summary>
@@ -500,7 +539,31 @@ internal sealed class LiveMixer : ISampleProvider
         if (IsPlaying || Prepared is not { } p || device.Plugin is not { } plugin) return;
         TakeCurves(p);
         RestCurves(p, plugin);
-        do RunQueued(device, Chunk); while (device.Owed > 0);
+        do { SetPlace(p, _now.Gains.Loop, false, Chunk); RunQueued(device, Chunk); } while (device.Owed > 0);
+    }
+
+    /// <summary>What the plug-ins are told of the song with the next chunk (of a stop each at its own time: <see cref="DeviceRest.Plays"/>). Stopped, its time goes on from where it was: see <see cref="_idle"/>.</summary>
+    private void SetPlace(LivePrepared p, long[]? loop, bool playing, int n)
+    {
+        (_before, _ran) = (_ran, _ran + n);
+        if (playing) _idle = 0;
+        long frame = _position + _idle;
+        if (!playing) _idle += n;
+        (_loopFrom, _loopTo) = (0, 0);
+        if (loop is [var start, var end] && p.Tempo is { } tempo)
+        {
+            (_loopFrom, _loopTo) = (tempo.Beats(start, Rate, out _), tempo.Beats(end, Rate, out _));
+            // It goes back there with this chunk's first frame.
+            if (playing && frame >= end) frame = start;
+        }
+        _context = p.Tempo?.At(frame, Rate, playing);
+    }
+
+    private void TellPlace(Vst3Plugin plugin, bool playing)
+    {
+        if (_context is not { } context) return;
+        context = context with { IsPlaying = playing };
+        plugin.SetMusicalContext(in context, _before, _loopFrom, _loopTo);
     }
 
     /// <summary>The curves go on from the arrangement before (the audio thread, or whoever stands in for it).</summary>
@@ -513,6 +576,9 @@ internal sealed class LiveMixer : ISampleProvider
         if (plugin.HasQueuedValues) { plugin.HurryValues(); d.Owed = HostOptions.TakeBlocks; }
         if (d.Owed == 0) return;
         d.Owed--;
+        bool plays = _context is { IsPlaying: true };
+        d.Rest.Tell(plays);
+        TellPlace(plugin, plays);
         Running(d.Number);
         try { plugin.ProcessStereo(_asideL.AsSpan(0, n), _asideR.AsSpan(0, n), n, silentInput: true); }
         catch (InvalidOperationException) { /* as in RunDevice */ }
@@ -807,9 +873,7 @@ internal sealed class LiveMixer : ISampleProvider
         }
 
         _stopped = !playing;
-        if (playing) _idle = 0;
-        _context = p.Tempo?.At(_position + _idle, Rate);
-        if (!playing) _idle += n;
+        SetPlace(p, g.Loop, playing, n);
         if (playing)
         {
             float songMeter = 0;
@@ -1217,9 +1281,12 @@ internal sealed class LiveMixer : ISampleProvider
         else
         {
             var plugin = d.Plugin!;
-            bool busy = !_stopped || plugin.HasQueued || plugin.Watched
-                        || !(instrumentOnly || DeviceRest.IsSilent(laneL.AsSpan(0, n)) && DeviceRest.IsSilent(laneR.AsSpan(0, n)));
-            if (d.Rest.Skip(busy))
+            bool queued = plugin.HasQueued;
+            bool sound = !(instrumentOnly || DeviceRest.IsSilent(laneL.AsSpan(0, n)) && DeviceRest.IsSilent(laneR.AsSpan(0, n)));
+            bool busy = !_stopped || queued || plugin.Watched || sound;
+            bool late = d.Rest.Late;
+            bool plays = d.Rest.Plays(!_stopped, queued, sound, Rate);
+            if (d.Rest.Skip(busy) && !late)
             {
                 plugin.RestBlock(n);
                 d.Clock += n;
@@ -1227,7 +1294,7 @@ internal sealed class LiveMixer : ISampleProvider
                 Array.Clear(laneL, 0, n); Array.Clear(laneR, 0, n);
                 return;
             }
-            if (_context is { } context) plugin.SetMusicalContext(in context);
+            TellPlace(plugin, plays);
             // A plug-in that refuses the block leaves silence rather than stopping the audio.
             Running(d.Number);
             try { plugin.ProcessStereo(laneL.AsSpan(0, n), laneR.AsSpan(0, n), n, silentInput: instrumentOnly); }
@@ -1235,6 +1302,7 @@ internal sealed class LiveMixer : ISampleProvider
             Running(-1);
             d.Clock += n;
             if (!busy) d.Rest.Ran(laneL.AsSpan(0, n), laneR.AsSpan(0, n));
+            if (_stopped) d.Rest.Sounded(laneL.AsSpan(0, n), laneR.AsSpan(0, n));
         }
         BrokenSound.Silence(laneL.AsSpan(0, n), laneR.AsSpan(0, n));
         Interlocked.Add(ref d.Ticks, Stopwatch.GetTimestamp() - started);

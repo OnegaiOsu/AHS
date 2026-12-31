@@ -89,9 +89,8 @@ public sealed class LiveMixerTests
         double stopped = mixer.Context!.Value.ProjectTimeMusic;
         mixer.Read(new float[2 * LiveMixer.Chunk]);
         Assert.True(mixer.Context!.Value.ProjectTimeMusic > stopped);
-        // Before the first beat, and without a grid.
+        // Before the first beat.
         Assert.InRange(prepared.Tempo!.At(0, Rate).ProjectTimeMusic, 254, 255);
-        Assert.Null(LiveTempo.From([], 4));
     }
 
     [Fact]

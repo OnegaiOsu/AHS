@@ -18,6 +18,8 @@ internal sealed class LoadedPlugin : IDisposable
 {
     private readonly Vst3Module _module;
     private bool _gone;
+    /// <summary>Those that never ended their last block: nothing of them is cleared away.</summary>
+    private static readonly List<LoadedPlugin> Staying = [];
 
     public string Path { get; }
     public Vst3ClassInfo Class { get; }
@@ -110,6 +112,13 @@ internal sealed class LoadedPlugin : IDisposable
         using (Trail.Record.Do(HostStep.Remove, Number))
         {
             Plugin.Dispose();
+            // It is still in a block and never came back: its file stays in use, and is not told of the end.
+            if (Plugin.StillRunning)
+            {
+                lock (Staying) Staying.Add(this);
+                HostLog.Line($"{Name} was let go of while it was still making sound, and stays until the host ends");
+                return;
+            }
             _module.Dispose();
         }
         Trail.Record.Gone(Number);

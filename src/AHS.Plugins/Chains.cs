@@ -53,8 +53,11 @@ public sealed record LaneChain(List<ChainDevice> Devices, int Roll = 0)
     /// <summary>A built-in device (Utility, Limiter): rendered in the app, its settings as JSON in the state.</summary>
     public static bool IsNative(ChainDevice d) => d.Path.StartsWith("native:", StringComparison.Ordinal);
 
-    /// <summary>Counts up for a built-in device that sounds different since an update: what was rendered through it before is not used again.</summary>
-    private static string Made(ChainDevice d) => d.Path == "native:limiter" ? "|made2" : "";
+    /// <summary>
+    /// Set for a device that sounds different since an update: what was rendered through it before is not used again. A plug-in with one
+    /// input got the left side only.
+    /// </summary>
+    private static string Made(ChainDevice d) => d.Path == "native:limiter" ? "|made2" : !IsNative(d) && PluginInputs.Of(d.Path, d.ClassId) == 1 ? "|middle" : "";
 
     /// <summary>
     /// What makes a rendered sound different: each active device's plug-in and state, and the
