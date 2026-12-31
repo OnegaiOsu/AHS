@@ -253,6 +253,8 @@ object? Do(string op, JsonNode? sent, int id)
                 if (only is null) Environment.Exit(1);
                 Thread.Sleep(200);
             }
+            if (live.Arrangement.Lanes.SelectMany(l => l.Devices).FirstOrDefault() is { } first)
+                Append(Path.Combine(Path.GetDirectoryName(first.Path)!, "songs.log"), [$"{live.SampleRate}|{live.OnLive}|{live.Arrangement.Song}"]);
             Wav(live.Output, (int)(live.Seconds * 44100), null);
             return null;
         case Ops.CancelRender:

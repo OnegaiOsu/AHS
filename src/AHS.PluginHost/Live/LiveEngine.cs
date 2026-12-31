@@ -502,7 +502,8 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         if (Stopped?.Invoke() == true) throw new OperationCanceledException("Stopped.");
     }
 
-    public bool HasMixer => _mixer is not null;
+    /// <summary>The rate it runs at (0: it was not opened yet).</summary>
+    public int Rate => _mixer?.Rate ?? 0;
     public bool Playing => _mixer?.IsPlaying == true;
 
     public void Close()
@@ -958,6 +959,13 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         var mixer = Mixer;
         if (_output is not null) throw new InvalidOperationException("Bounce runs on an offline engine (open with driver \"offline\").");
         ThrowIfStopped();
+        mixer.Rendering = true;
+        try { return Bounce(mixer, args); }
+        finally { mixer.Rendering = false; }
+    }
+
+    private object? Bounce(LiveMixer mixer, LiveBounceArgs args)
+    {
         mixer.Play(args.From);
         int total = (int)(args.Seconds * mixer.Rate), block = Math.Clamp(args.BlockFrames, 16, 8192);
         var buffer = new float[block * 2];

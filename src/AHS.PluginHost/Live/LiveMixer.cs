@@ -550,6 +550,10 @@ internal sealed class LiveMixer : ISampleProvider
     /// <summary>Only a real device's callbacks count (an offline bounce reads in bursts).</summary>
     public bool CountDropouts;
 
+    private volatile bool _rendering;
+    /// <summary>A file is rendered on playback's own mixer: its plug-ins have the time a render gives them, and nothing counts as a dropout.</summary>
+    public bool Rendering { get => _rendering; set => _rendering = value; }
+
     public int Read(Span<float> buffer)
     {
         Interlocked.Increment(ref _inCallback);
@@ -564,10 +568,10 @@ internal sealed class LiveMixer : ISampleProvider
     private int ReadCore(Span<float> buffer)
     {
         long started = Stopwatch.GetTimestamp();
-        bool playing = IsPlaying;
+        bool playing = IsPlaying, counts = CountDropouts && !_rendering;
         int frames = buffer.Length / 2;
         double period = frames / (double)Rate;
-        if (CountDropouts && playing && _lastRead != 0)
+        if (counts && playing && _lastRead != 0)
         {
             double gap = (started - _lastRead) / (double)Stopwatch.Frequency;
             if (gap > period * 1.8 + 0.003) { Late++; if (gap * 1000 > MaxGapMs) MaxGapMs = gap * 1000; }
@@ -587,8 +591,8 @@ internal sealed class LiveMixer : ISampleProvider
         Interlocked.Add(ref _cpuTicks, spent);
         Interlocked.Add(ref _cpuFrames, frames);
         double cpu = spent / (double)Stopwatch.Frequency / (frames / (double)Rate) * 100;
-        if (cpu > _peakCpu) _peakCpu = cpu;
-        if (CountDropouts && playing && ahead && cpu > 100) Overrun++;
+        if (cpu > _peakCpu && !_rendering) _peakCpu = cpu;
+        if (counts && playing && ahead && cpu > 100) Overrun++;
         return buffer.Length;
     }
 
@@ -1189,7 +1193,7 @@ internal sealed class LiveMixer : ISampleProvider
     /// <summary>Marks the plug-in that runs now in the process's record (-1: none any more), or a crash in it could not name it.</summary>
     private void Running(int plugin)
     {
-        if (Offline) Trail.Record.Rendering(plugin); else Trail.Record.Playing(plugin);
+        if (Offline || _rendering) Trail.Record.Rendering(plugin); else Trail.Record.Playing(plugin);
     }
 
     /// <summary>Runs one device over the lane's chunk, in place (an instrument replaces the lane's sound with its own). One that is off lets the sound be.</summary>

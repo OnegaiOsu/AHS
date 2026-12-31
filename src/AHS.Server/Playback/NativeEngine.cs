@@ -831,7 +831,7 @@ public sealed class NativeEngine : IDisposable
     /// <summary>
     /// Everything heard, rendered as playback plays it (the lanes' chains and automation, MIDI tracks,
     /// Main, pans, levels, mutes and solos) on the host's own offline engine, from the start to the
-    /// end of the song into a WAV at the rate playback runs at; playback on the real output goes on.
+    /// end of the song into a WAV at the rate playback runs at (never a headset's low one); playback on the real output goes on.
     /// Nothing limits it (the caller does, once, on the whole song). <paramref name="cancel"/> stops it at any point.
     /// </summary>
     public void RenderSong(ProjectSession p, MixState mix, string wav, CancellationToken cancel = default)
@@ -847,10 +847,11 @@ public sealed class NativeEngine : IDisposable
         {
             ThrowIfRendering();
             // Stopped, with playback's engine in the host: render on it at its own rate (its plug-ins are
-            // not loaded a second time); the next Play opens the output again. Playing: a separate engine.
-            if (!Playing && There)
+            // not loaded a second time); the next Play opens the output again. Playing, or at a rate no song is made at: a separate engine.
+            if (!Playing && There && _state.Rate == SaneRate(_state.Rate))
             {
-                own = Builder(p, mix, _state.Rate, cancel: cancel).Build();
+                rate = _state.Rate;
+                own = Builder(p, mix, rate, cancel: cancel).Build();
                 _state.Render();
             }
         }
