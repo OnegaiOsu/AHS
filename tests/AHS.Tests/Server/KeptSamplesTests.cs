@@ -6,6 +6,7 @@ using AHS.Core.Refinement;
 using AHS.Core.Separation;
 using AHS.Osu;
 using AHS.Server;
+using AHS.Server.Playback;
 
 namespace AHS.Tests.Server;
 
@@ -628,6 +629,79 @@ public sealed class KeptSamplesTests : IDisposable
         PlaysItsOwn(copy, "kick", Burst(500, 0.5));
         Assert.False(File.Exists(Path.Combine(second, KeptSamples.Folder, "first.wav")));
         if (!moved) Assert.Equal(["first.wav", "second.wav"], Copies());
+    }
+
+    /// <summary>A sample that is missing from a folder called "samples", and another lane's of the same name.</summary>
+    [Theory]
+    [InlineData("samples", true), InlineData("samples", false), InlineData("drums", true)]
+    public void A_missing_sample_never_becomes_the_copy_of_another_one(string folder, bool reopened)
+    {
+        string there = Library("other/kick.wav", Burst(300, 0.5)), gone = Path.Combine(_root, "usb", folder, "kick.wav");
+        var p = Made("kick.wav", "snare.wav");
+        p.Refine.LaneSamples["kick"] = [there];
+        p.Refine.LaneSamples["snare"] = [gone];
+        p.Flush();
+        p = Opened();
+        for (int i = 0; i < 2; i++)
+        {
+            if (reopened) p = Opened(); else p.ReloadFromDisk();
+            Assert.Equal([Copy("kick.wav")], p.LaneSamples("kick").Files);
+            Assert.Equal([gone], p.LaneSamples("snare").Files);
+            Assert.Contains(gone, ProjectFormat.MissingSamples(Project, p.Refine));
+        }
+    }
+
+    /// <summary>Its file can still name the copies where they were two folders ago: a backup put back, or a crash between two saves.</summary>
+    [Fact]
+    public void A_project_moved_more_than_once_finds_its_copies()
+    {
+        var p = Made("kick.wav", "snare.wav");
+        string first = Library("first.wav", Burst(300, 0.5));
+        p.SetLaneSamples("kick", [first]);
+        p.Flush();
+        string before = File.ReadAllText(p.RefinePath), folder = Project;
+        File.Delete(first);
+        foreach (string next in new[] { "second", "third", "fourth" })
+        {
+            string to = Path.Combine(_root, next);
+            Directory.Move(folder, to);
+            folder = to;
+            File.WriteAllText(Path.Combine(folder, "refine.json"), before);
+            p = Opened(folder);
+            Assert.Equal([Path.Combine(folder, KeptSamples.Folder, "first.wav")], p.LaneSamples("kick").Files);
+            PlaysItsOwn(p, "kick", Burst(300, 0.5));
+        }
+    }
+
+    /// <summary>A copy's name is free again once it went. What takes it next can have the same size and time: a pack's files often do.</summary>
+    [Fact]
+    public void A_sample_that_takes_the_name_of_a_dropped_copy_plays_and_exports_its_own_sound()
+    {
+        // The same number of samples at half the rate: a file of the same size, twice as long.
+        string a = Library("a/kick.wav", Burst(300, 0.5)), b = Library("b/other.wav", Burst(500, 0.5)), c = Library("c/kick.wav", new AudioBuffer(Rate / 2, Burst(900, 0.5).Channels));
+        foreach (string file in new[] { a, b, c }) File.SetLastWriteTimeUtc(file, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(new FileInfo(a).Length, new FileInfo(c).Length);
+        var p = Made("k.wav", "snare.wav");
+        string bounce = Path.Combine(_root, "bounce"), copy = Copy("kick.wav");
+        (string Played, string Pitched, string Rendered, double Seconds) Now()
+        {
+            Assert.Equal([copy], p.LaneSamples("kick").Files);
+            return (LiveAudioCache.Decoded(copy, 1, 48000), LiveAudioCache.Pitched(copy, null, 2, 48000), SampleBouncer.PathFor(copy, 0.5, 0, bounce), new SoundNamer(p, _plugins, []).Length(copy));
+        }
+        p.SetLaneSamples("kick", [a]);
+        var first = Now();
+        Assert.Equal(first, Now());
+        p.SetLaneSamples("kick", [b]);
+        p.Flush();
+        p = Opened();
+        Assert.False(File.Exists(copy));
+        p.SetLaneSamples("kick", [c]);
+        var second = Now();
+        Assert.Equal((0.2, 0.4), (first.Seconds, second.Seconds));
+        Assert.NotEqual(first.Played, second.Played);
+        Assert.NotEqual(first.Pitched, second.Pitched);
+        Assert.NotEqual(first.Rendered, second.Rendered);
+        Assert.Equal(0.4, AudioFile.Read(second.Played).DurationSeconds, 0.01);
     }
 
     [Fact]
