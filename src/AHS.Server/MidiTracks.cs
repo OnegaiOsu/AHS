@@ -101,7 +101,7 @@ public static class MidiTracks
         double first = old.Min(n => n.Time), last = old.Max(n => n.Time + n.Length);
         double start = grid is null ? Math.Floor(first) : BarTime(grid, first, up: false);
         double end = grid is null ? Math.Ceiling(last) : BarTime(grid, last, up: true);
-        var notes = old.Select(n => n with { Time = n.Time - start }).ToList();
+        var notes = old.Select(n => n with { Time = Math.Max(0, n.Time - start) }).ToList();      // none is before it, but for a rounding
         return t with { Clips = [new("c1", start, Math.Max(0.01, end - start), notes)], Notes = null };
     }
 
@@ -253,10 +253,13 @@ public static class MidiTracks
         if (to < end - 1e-9) yield return Shift(c, to - c.Start) with { Start = to, Length = end - to };
     }
 
-    /// <summary>The clip's content moved earlier by <paramref name="by"/> seconds (a later start, the notes staying where they sound).</summary>
+    /// <summary>
+    /// The clip's content moved earlier by <paramref name="by"/> seconds (a later start, the notes staying where they sound). A note right
+    /// on the new start is at 0: left a rounding before it, it would not play, nor in the part that ends there (see <see cref="Played"/>).
+    /// </summary>
     public static MidiClip Shift(MidiClip c, double by)
     {
-        if (c.Loop <= 0) return c with { Notes = c.Notes.Select(n => n with { Time = n.Time - by }).ToList() };
+        if (c.Loop <= 0) return c with { Notes = c.Notes.Select(n => n with { Time = n.Time - by is var t && t is < 0 and >= -1e-6 ? 0 : t }).ToList() };
         // Wrapped into [0, Loop); a value a hair under the loop's end is its start (no float drift).
         double Wrap(double t) { double w = ((t % c.Loop) + c.Loop) % c.Loop; return w > c.Loop - 1e-6 ? 0 : w; }
         double phase = Wrap(by);
