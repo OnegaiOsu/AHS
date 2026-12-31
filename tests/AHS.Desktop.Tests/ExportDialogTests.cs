@@ -437,7 +437,7 @@ public sealed class ExportDialogTests
         var asked = Files.Answer(h.Window, sample);
         Press(Named("Pick a sample…"));
         Assert.Equal("Default hitnormal", Assert.Single(asked).Title);
-        Assert.Equal(new(Path.Combine("own", "soft tick.wav")), Now());     // in the project's folder: from there
+        Assert.Equal(new(Path.Combine(KeptSamples.Folder, "soft tick.wav")), Now());     // the project's copy, from its folder
         Press(Under());
         var level = h.Seen<NumberField>().Single();
         Assert.Equal("100 %", level.Text);
@@ -447,22 +447,26 @@ public sealed class ExportDialogTests
         h.Type("30");
         h.Press(Avalonia.Input.Key.Enter);
         Ui.Pump(50);
-        Assert.Equal(new(Path.Combine("own", "soft tick.wav"), 0.3, true), Now());
+        Assert.Equal(new(Path.Combine(KeptSamples.Folder, "soft tick.wav"), 0.3, true), Now());
         h.Press(Avalonia.Input.Key.Up);                                     // still in hand
-        Assert.Equal(new(Path.Combine("own", "soft tick.wav"), 0.35, true), Now());
+        Assert.Equal(new(Path.Combine(KeptSamples.Folder, "soft tick.wav"), 0.35, true), Now());
         Assert.Equal("35 %", h.Seen<NumberField>().Single().Text);
         Assert.True(h.Window.IsVisible);                                    // Enter was the number's, not the window's
         Picture(h, "export 9 default hitnormal");
-        // One from elsewhere, which is gone the next time.
+        // Another one: it can go, and only without the copy too the skin's plays.
         Files.Answer(h.Window, other);
         Press(Named("soft tick.wav"));
-        Assert.Equal(new(other, 0.35, true), Now());
+        string copy = Path.Combine(KeptSamples.Folder, Path.GetFileName(other));
+        Assert.Equal(new(copy, 0.35, true), Now());
         File.Delete(other);
+        Press(Under());
+        Assert.DoesNotContain(h.Seen<TextBlock>(), t => t.Text == "Missing: the skin's plays");
+        File.Delete(Path.Combine(d.Project.OutDir, copy));
         Press(Under());
         Assert.Single(h.Seen<TextBlock>().Where(t => t.Text == "Missing: the skin's plays"));
         Picture(h, "export 10 default hitnormal gone");
         Press(h.Seen<Button>().Single(b => b.Content as string == "Remove"));
-        Assert.Equal(new(null, 0.35), Now());
+        Assert.Equal(new(null, 0.35, true), Now());
         Assert.False(Under().IsEnabled);
     });
 

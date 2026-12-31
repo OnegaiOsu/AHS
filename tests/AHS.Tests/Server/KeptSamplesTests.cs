@@ -543,6 +543,33 @@ public sealed class KeptSamplesTests : IDisposable
         Assert.Equal(4, Copies().Length);
     }
 
+    /// <summary>The whole opening, of projects of every format so far (the song's grid is known: no model runs).</summary>
+    [Theory]
+    [InlineData(0), InlineData(2), InlineData(3), InlineData(4)]
+    public void A_project_of_any_version_opens_with_its_copies(int version)
+    {
+        string song = Path.Combine(Project, "song.wav"), there = Library("kick.wav", Kick), gone = Path.Combine(_root, "gone.wav");
+        AudioFile.WriteWav(song, new AudioBuffer(Rate, [new float[Rate * 4]]));
+        var cache = new StemCache(Path.Combine(_root, "stems"));
+        string hash = ProjectSession.HashOf(song);
+        cache.SaveGrid(hash, new BeatGrid([.. Enumerable.Range(0, 9).Select(i => i * 0.5)], 4, [new TempoSegment(0, 8, 0.5, true, 0)], 4));
+        var refine = new RefineFile { FormatVersion = version, NoStems = true, PlacedOnly = version > 0, SongPath = song, AudioHash = hash, InstrumentLanes = [new() { Id = "kick", Type = "kick" }, new() { Id = "snare", Type = "snare" }] };
+        refine.LaneSamples["kick"] = [there];
+        refine.LaneSamples["snare"] = [gone];
+        refine.Corrections["kick"] = new LaneCorrections { Hits = [new PlacedHit(1, 0.8)] };
+        refine.Save(Path.Combine(Project, RefineFile.DefaultName));
+        using var pipeline = new DrumPipeline(null!, new DrumPipelineOptions(new Dictionary<string, double>()));
+        for (int i = 0; i < 2; i++)
+        {
+            var p = ProjectSession.Open(song, Project, pipeline, new Progress<PipelineProgress>(), cache, CancellationToken.None);
+            Assert.Equal([Copy("kick.wav")], p.LaneSamples("kick").Files);
+            PlaysItsOwn(p, "kick", Kick);
+            Assert.Contains(p.OpenNotes, n => n.Contains("gone.wav", StringComparison.Ordinal));
+            Assert.Equal([Copy("kick.wav")], RefineFile.Load(p.RefinePath).LaneSamples["kick"]);
+            if (i == 0) File.Delete(there);
+        }
+    }
+
     [Fact]
     public void A_sample_that_cannot_be_copied_now_is_copied_the_next_time()
     {
