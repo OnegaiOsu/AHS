@@ -43,6 +43,8 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     private volatile OutputDelay _delay = OutputDelay.None;
     /// <summary>Measures the open output's delay (null: its driver says it, or it is known by now).</summary>
     private OutputClock? _clock;
+    /// <summary>The last one that was measured, and on what: the same output has it from the start when it opens again.</summary>
+    private (LiveOutput Choice, string Name, int Rate, int Frames)? _measured;
     private volatile string? _error;
     // Output recovery: a driver reset request, a device that stopped by itself, or callbacks that stopped for
     // over a second reopen the output (bounded), falling back to the driver's preferred buffer, and say so.
@@ -312,7 +314,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         player.Init(asked);
         // WASAPI: until it is measured, what it was opened with.
         _clock = player is WasapiPlayer wasapi ? new OutputClock(rate, () => (wasapi.GetPosition() / (double)wasapi.OutputWaveFormat.AverageBytesPerSecond, Stopwatch.GetTimestamp()), () => asked.Last) : null;
-        SetDelay(player is AsioPlayer a ? AsioDelay(a, rate) : OutputDelay.Opened((player as WasapiPlayer)?.LatencyMilliseconds ?? 0, wasapiMs, rate));
+        SetDelay(player is AsioPlayer a ? AsioDelay(a, rate) : _measured is { } m && m.Choice == choice && m.Name == _outputName && m.Rate == rate ? m.Frames : OutputDelay.Opened((player as WasapiPlayer)?.LatencyMilliseconds ?? 0, wasapiMs, rate));
         _output = player;
         _output.PlaybackStopped += (_, e) => { if (ReferenceEquals(player, _output) && e.Exception is not null) _error = e.Exception.Message; };
         if (player is AsioPlayer asioPlayer)
@@ -342,7 +344,9 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         // A playhead that rests stays where it is: it is taken once the song plays.
         if (!clock.Done || !_mixer.IsPlaying) return;
         _clock = null;
-        if (clock.Delay is { } frames) SetDelay(frames);
+        if (clock.Delay is not { } frames) return;
+        SetDelay(frames);
+        if (_outputChoice is { } choice) _measured = (choice, _outputName, _mixer.Rate, frames);
     }
 
     /// <summary>A rate the device takes alone: the chosen one (0: none is), else 48 kHz when it does; some take only 44.1 or 96.</summary>
