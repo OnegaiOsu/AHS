@@ -35,9 +35,10 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         private readonly StringBuilder _first = new(), _last = new();
         private int _stopped;
         private int? _code;
-        private volatile bool _examined;
+        private readonly object _gate = new();
+        private int _users;
+        private bool _examined, _letGo;
 
-        public Process Process => process;
         public NamedPipeServerStream Pipe => pipe;
         public int Generation => generation;
         /// <summary>Requests are written under <see cref="Write"/>, and it goes under it.</summary>
@@ -48,14 +49,24 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         /// <summary>It answered Hello with our protocol: only then may requests other than Hello go to it.</summary>
         public volatile bool Ready;
         public bool Running => Connected && Ready && Alive;
-        public bool Alive
+        public bool Alive => With(p => !p.HasExited);
+        /// <summary>The memory it has now, its plug-ins' included, and the most it had (0: it does not run).</summary>
+        public long Bytes => With(p => { p.Refresh(); return p.PrivateMemorySize64; });
+        public long PeakBytes => With(p => { p.Refresh(); return p.PeakPagedMemorySize64; });
+
+        /// <summary>Asks the process something. It is not let go of meanwhile; when it was, or it never ran, there is no answer.</summary>
+        private T? With<T>(Func<Process, T> ask)
         {
-            get
+            lock (_gate)
             {
-                try { return !process.HasExited; }
-                catch (InvalidOperationException) { return false; }         // let go of
+                if (_letGo) return default;
+                _users++;
             }
+            try { return ask(process); }
+            catch (InvalidOperationException) { return default; }
+            finally { lock (_gate) if (--_users == 0 && _letGo) process.Dispose(); }
         }
+
         public int Id { get; } = process.Id;
         public string? Record => record;
         /// <summary>The most memory it may have (null: there is no limit).</summary>
@@ -73,16 +84,26 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         /// <summary>How it ended (null: it has not within that time, or it is not known).</summary>
         public int? ExitCode(int wait)
         {
-            try { if (process.WaitForExit(wait)) _code = process.ExitCode; }
-            catch (InvalidOperationException) { /* let go of: as it was read before */ }
+            if (_code is null && With(p => p.WaitForExit(wait) ? p.ExitCode : (int?)null) is { } code) _code = code;
             return _code;
         }
+
+        /// <summary>Waits until it has ended and all it wrote has come.</summary>
+        public Task Exit(CancellationToken cancel) => process.WaitForExitAsync(cancel);
+
+        public void Kill() => With(p => { p.Kill(); return p.WaitForExit(2000); });
 
         /// <summary>Lets go of the process once it has ended and all about that is read.</summary>
         public void LetGo(bool examined = false)
         {
-            if (examined) _examined = true;
-            if (_examined && ExitCode(0) is not null) process.Dispose();
+            bool ended = ExitCode(0) is not null;
+            lock (_gate)
+            {
+                _examined |= examined;
+                if (_letGo || !_examined || !ended) return;
+                _letGo = true;
+                if (_users == 0) process.Dispose();
+            }
         }
 
         /// <summary>True for the first who sees that it is gone.</summary>
@@ -118,25 +139,9 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     public int Generation => _run?.Generation ?? 0;
     public bool Running => _run is { Running: true };
     /// <summary>The memory the host has now, its plug-ins' included (0: it does not run).</summary>
-    public long MemoryBytes
-    {
-        get
-        {
-            try { if (_run is { Running: true, Process: var p }) { p.Refresh(); return p.PrivateMemorySize64; } }
-            catch (InvalidOperationException) { /* it went */ }
-            return 0;
-        }
-    }
+    public long MemoryBytes => _run is { Running: true } run ? run.Bytes : 0;
     /// <summary>The most memory the host had since it started (0: it does not run).</summary>
-    public long PeakMemoryBytes
-    {
-        get
-        {
-            try { if (_run is { Running: true, Process: var p }) { p.Refresh(); return p.PeakPagedMemorySize64; } }
-            catch (InvalidOperationException) { /* it went */ }
-            return 0;
-        }
-    }
+    public long PeakMemoryBytes => _run is { Running: true } run ? run.PeakBytes : 0;
     /// <summary>A message the host sent by itself: its "event" name and the rest of it.</summary>
     public event Action<string, JsonObject>? HostEvent;
     /// <summary>The host stopped (its open editors are gone).</summary>
@@ -481,7 +486,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         {
             // A program that a plug-in started may hold its end of the pipe open for longer.
             using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            try { await run.Process.WaitForExitAsync(limit.Token).ConfigureAwait(false); }
+            try { await run.Exit(limit.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { /* what there is */ }
         }
         catch (InvalidOperationException) { /* let go of meanwhile */ }
@@ -548,8 +553,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
         }
         finally { if (gate) run.Write.Release(); }
         try { run.Pipe.Dispose(); } catch (IOException) { /* same */ }
-        try { if (alive) { run.Process.Kill(); run.Process.WaitForExit(2000); } }
-        catch (InvalidOperationException) { /* already gone */ }
+        if (alive) run.Kill();
         run.LetGo();
     }
 
@@ -557,9 +561,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     {
         _disposed = true;
         End();
-        if (_run is not { } run) return;
-        Remove(run.Record);
-        run.Process.Dispose();
+        Remove(_run?.Record);
     }
 
     /// <summary>Ends the host: it closes what it has, and is stopped when that takes too long. The next request starts another, unless this is closed.</summary>
@@ -576,7 +578,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
                     if (run.Writer is { } writer) { writer.WriteLine(Protocol.Request(Interlocked.Increment(ref _nextId), Ops.Quit, null)); writer.Flush(); }
                 }
                 finally { run.Write.Release(); }
-                run.Process.WaitForExit(1500);
+                run.ExitCode(1500);
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException) { /* it went already */ }
