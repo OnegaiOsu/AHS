@@ -29,6 +29,8 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         public long Adopted;
         /// <summary>Parameters the last arrangement's automation set on this instance.</summary>
         public HashSet<uint> Automated = [];
+        /// <summary>Where its settings have those: they go back there when their curve is deleted while its window is open.</summary>
+        public Dictionary<uint, double> Saved = [];
         /// <summary>The state a plug-in made without a saved one started with (null: it was made with one), to go back to.</summary>
         public string? Initial;
     }
@@ -162,9 +164,24 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     {
         if (!_instances.TryGetValue(Key(lane, device), out var one) || !ReferenceEquals(one.Loaded?.Plugin, plugin)) return 0;
         one.AppliedState = state;
+        foreach (uint id in one.Automated)
+        {
+            if (ValueOf(plugin, id) is not { } value) continue;
+            // Without a window it does not show what its curve gave it, only what the app set on it since.
+            if (!plugin.Watched && one.Saved.TryGetValue(id, out double before) && before == value
+                && CurvesOf(lane, device).FirstOrDefault(c => c.Id == id)?.Now is { } now && !double.IsNaN(now)) value = now;
+            one.Saved[id] = value;
+        }
         // The computer's own clock: it goes on when this process does not.
         return one.Adopted = Stopwatch.GetTimestamp();
     }
+
+    private static double? ValueOf(Vst3Plugin plugin, uint id) => plugin.Parameters.TryGetById(id, out var p) && p is not null ? p.NormalizedValue : null;
+
+    /// <summary>
+    /// A knob of a plug-in with an open window goes back to a value, as its curve is gone. False: a hand turned it since, and it stays there.
+    /// </summary>
+    public Func<Vst3Plugin, uint, double, bool>? Returns { get; set; }
 
     /// <summary>The settings a live instance has, as the app has them (null: there is none).</summary>
     public string? StateOf(string lane, string device) => _instances.TryGetValue(Key(lane, device), out var one) ? one.AppliedState : null;
@@ -571,6 +588,8 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         /// <summary>Its instances by key, those that go on and those made for it, and how it has each of them.</summary>
         public Dictionary<string, Instance> Has { get; } = [];
         public Dictionary<string, LiveChainDevice> Devices { get; } = [];
+        /// <summary>The same for <see cref="Instance.Saved"/>.</summary>
+        public Dictionary<string, Dictionary<uint, double>> Saved { get; } = [];
         public List<Instance> Made { get; } = [];
         /// <summary>Other settings for instances that go on: given once everything else is there, as they are heard at once.</summary>
         public List<(string Lane, LiveDevice Device, Action Give)> Gives { get; } = [];
@@ -662,6 +681,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         {
             instance.Device = load.Devices[key];
             instance.Automated = load.Automated.GetValueOrDefault(key) ?? [];
+            instance.Saved = load.Saved.GetValueOrDefault(key) ?? [];
             _instances[key] = instance;
         }
         _leftOut = load.LeftOut;
@@ -718,7 +738,16 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         LiveFillSource[] fills = [.. (a.Fill?.Sounds ?? []).Select(s => new LiveFillSource(File.Exists(s.Sample) ? Audio(s.Sample) : [[], []], s.Start, s.FadeIn))];
         ThrowIfStopped();
         foreach (var (lane, device, give) in load.Gives) OrWithout(load, lane, device, give);
-        PutBack(load);
+        PutBack(load, before);
+        foreach (var (key, ids) in load.Automated)
+        {
+            if (!load.Has.TryGetValue(key, out var instance) || instance.Loaded is not { } loaded) continue;
+            using var reading = Trail.Record.In(HostStep.Values, loaded.Number);
+            var saved = load.Saved[key] = [];
+            foreach (uint id in ids)
+                if (instance.Saved.TryGetValue(id, out double known) && !load.Reloaded.Contains(loaded.Plugin)) saved[id] = known;
+                else if (ValueOf(loaded.Plugin, id) is { } value) saved[id] = value;
+        }
 
         var lanes = new List<LiveLaneState>();
         LiveChainDevice[] Chain(string owner, IEnumerable<LiveDevice> devices) => [.. devices.Select(d => load.Devices.GetValueOrDefault(Key(owner, d.Id))).OfType<LiveChainDevice>()];
@@ -823,17 +852,31 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
 
     /// <summary>
     /// A parameter automated before and not any more would keep its last automated value (the instance lives on between loads):
-    /// the device's saved state is loaded again to put it back.
+    /// the device's saved state is loaded again to put it back. While its window is open only that knob goes back: others
+    /// turned there are not in the saved state yet.
     /// </summary>
-    private void PutBack(Loading load)
+    private void PutBack(Loading load, LivePrepared? before)
     {
         foreach (var (key, instance) in load.Has)
         {
-            // While its window is open what it shows stays: knobs turned there are not in the saved state yet.
-            if (instance.Loaded is not { Plugin.Watched: false } plugin || load.Reloaded.Contains(plugin.Plugin)) continue;
-            if (!instance.Automated.Except(load.Automated.GetValueOrDefault(key) ?? []).Any()) continue;
+            if (instance.Loaded is not { } plugin || load.Reloaded.Contains(plugin.Plugin)) continue;
+            var gone = instance.Automated.Except(load.Automated.GetValueOrDefault(key) ?? []).ToList();
+            if (gone.Count == 0) continue;
+            if (plugin.Plugin.Watched)
+            {
+                using var setting = Trail.Record.In(HostStep.Values, plugin.Number);
+                foreach (uint id in gone)
+                {
+                    if (!instance.Saved.TryGetValue(id, out double value) || !plugin.Plugin.Parameters.TryGetById(id, out var knob) || knob is null) continue;
+                    if (Returns?.Invoke(plugin.Plugin, id, value) == false) continue;
+                    LetGo(plugin.Plugin, id);
+                    knob.NormalizedValue = value;
+                }
+                continue;
+            }
             string back = instance.AppliedState.Length > 0 ? instance.AppliedState : instance.Initial ?? "";
             if (back.Length == 0) continue;
+            foreach (uint id in gone) LetGo(plugin.Plugin, id);
             load.Back.Push(() => CurvesAgain(instance.Device));
             try
             {
@@ -841,6 +884,16 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
                 load.Reloaded.Add(plugin.Plugin);
             }
             catch (PluginFailedException e) when (!load.Strict) { HostLog.Line($"a knob stays where its automation left it: {e.Message}"); }
+        }
+
+        // The arrangement that plays until this one is in says nothing more for the knob, or its value would come after the one put back.
+        void LetGo(Vst3Plugin plugin, uint id)
+        {
+            foreach (var curve in (before?.Curves ?? []).Where(c => c.Id == id && ReferenceEquals(c.Plugin, plugin)))
+            {
+                curve.Held = true;
+                load.Back.Push(() => { curve.Held = false; curve.Again(); curve.Shown = double.NaN; });
+            }
         }
     }
 

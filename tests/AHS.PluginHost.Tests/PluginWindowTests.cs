@@ -348,6 +348,54 @@ public sealed class PluginWindowTests : IDisposable
         Assert.False(Said("2 asked for a window"));
     }
 
+    /// <summary>What is done to an automated knob before its curve is deleted.</summary>
+    public enum Before { Nothing, AHand, TheApp, AFailedLoad }
+
+    [Theory]
+    [InlineData(Before.Nothing, 0.3)]
+    [InlineData(Before.AHand, 0.25)]
+    [InlineData(Before.TheApp, 0.6)]
+    [InlineData(Before.AFailedLoad, 0.3)]
+    public void Deleting_a_curve_puts_the_knob_back_with_its_window_open(Before what, double value)
+    {
+        var device = _rig.Device("a", StandIn.Settings(0.3));
+        void Load(params LiveCurve[] curves) => _rig.Get(Ops.LiveLoad, new LiveArrangement(null, [], [new LiveLane("lane", [device], Curves: [.. curves])], [], [], 4, 10));
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        var curve = new LiveCurve("a", 1, [0], [0.8], [], 0);
+        Load(curve);
+        Window("a");
+        Rig.Until(() => One(1).Value == 0.8, "the window follows the curve");
+        if (what == Before.AHand)
+        {
+            One(1).View!.Clicked = () => One(1).Turn(0.25);
+            Rig.Message(One(1).View!.Handle, StandInView.Click, 1);
+            Rig.Until(() => _rig.Told(Ops.KnobMoved) > 0, "the hand");
+        }
+        else if (what == Before.TheApp)
+            _rig.Get(Ops.SetDeviceParameters, new DeviceParametersArgs(device.Path, device.ClassId, device.State, "key/a", new() { [1] = 0.6 }, "lane", "a"));
+        else if (what == Before.AFailedLoad)
+        {
+            int asked = 0;
+            _rig.Plugins.Live.Stopped = () => ++asked == 2;         // once its plug-ins are there
+            Assert.ThrowsAny<Exception>(() => Load());
+            _rig.Plugins.Live.Stopped = null;
+            Assert.Equal(0.8, One(1).Value);
+        }
+        int given = StandIn.Log.Count(l => l.Contains(" has "));
+        Load();
+        Assert.Equal(value, One(1).Value);
+        Thread.Sleep(150);                                          // its window looks at the curves a few times
+        Assert.Equal(value, One(1).Value);
+        // Only that knob: its settings as a whole would take back what else was turned in the window.
+        Assert.Equal(given, StandIn.Log.Count(l => l.Contains(" has ")));
+        if (what == Before.AHand) return;                           // told to the app any moment now, with whatever the knob has then
+        // Drawn again and deleted again.
+        Load(curve);
+        Rig.Until(() => One(1).Value == 0.8, "the window follows the curve");
+        Load();
+        Assert.Equal(value, One(1).Value);
+    }
+
     [Fact]
     public void What_was_turned_a_moment_ago_is_done_with_before_other_settings_come()
     {

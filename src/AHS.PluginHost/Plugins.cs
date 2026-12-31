@@ -17,6 +17,7 @@ internal sealed class Plugins : IDisposable
         _thread = thread;
         Live = new(thread) { Releasing = CloseWindowsOf };
         Live.Given = (plugin, state) => { foreach (var editor in _editors.Values) if (ReferenceEquals(editor.Plugin, plugin)) editor.Settings?.Loaded(state); };
+        Live.Returns = (plugin, id, value) => _editors.Values.FirstOrDefault(e => ReferenceEquals(e.Plugin, plugin))?.Knobs is not Live.EditorKnobs knobs || knobs.Returns(id, value);
     }
 
     /// <summary>The plug-in shown in a window of ours (its number in the record), or null: it is no plug-in's.</summary>
