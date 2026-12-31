@@ -53,9 +53,9 @@ public sealed class MasterLimiterTests
         Assert.Equal(1, Gain(20000 - Ahead - 2), 5);
         for (int i = 20000 - 100; i < 19999; i++) Assert.InRange(Gain(i) - Gain(i + 1), -1e-5, held / Ahead + 1e-4);
         Assert.InRange(Gain(19999), 1 - held, 1 - held + 2.5 * held / Ahead);
-        // 80 ms, however far down it was.
+        // The same share each moment, however far down it was: all but a twentieth in 80 ms.
         double left = 1 - Gain(20480 + 100);
-        Assert.InRange((1 - Gain(20480 + 100 + 3840)) / left, 0.33, 0.40);
+        Assert.InRange((1 - Gain(20480 + 100 + 1280)) / left, 0.33, 0.40);
         Assert.Equal(even * (float)master, output[^1], 5);
     }
 

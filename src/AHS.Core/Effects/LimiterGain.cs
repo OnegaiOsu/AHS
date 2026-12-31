@@ -34,8 +34,8 @@ public sealed class LimiterGain
     /// <summary>A look-ahead in samples.</summary>
     public static int Samples(double ms, int rate) => Math.Max(1, (int)(ms / 1000 * rate));
 
-    /// <summary>The share of what is missing to full level that comes back with each sample: all but a third is back after this time.</summary>
-    public static double Release(double ms, int rate) => 1 - Math.Exp(-1 / Math.Max(1, ms / 1000 * rate));
+    /// <summary>The share of what is missing to full level that comes back with each sample: all but a twentieth is back after this time.</summary>
+    public static double Release(double ms, int rate) => 1 - Math.Exp(-3 / Math.Max(1, ms / 1000 * rate));
 
     /// <summary>The gain a peak needs to stay under a ceiling (1: none).</summary>
     public static float Need(float peak, float ceiling) => peak > ceiling ? ceiling / peak : 1;

@@ -58,9 +58,9 @@ public sealed class NativeEffectsTests
     {
         var gains = GainsAround(peak, new LimiterSettings(0, ReleaseMs: 60));
         double held = 1 - gains[10000];
-        // What is left of it after once and three times the release time.
-        Assert.InRange((1 - gains[10000 + 2646]) / held, 0.33, 0.40);
-        Assert.InRange((1 - gains[10000 + 3 * 2646]) / held, 0.03, 0.07);
+        // What is left of it after a third of the release time and after all of it.
+        Assert.InRange((1 - gains[10000 + 882]) / held, 0.33, 0.40);
+        Assert.InRange((1 - gains[10000 + 2646]) / held, 0.03, 0.07);
         Assert.Equal(0.1f, (float)(gains[^1] * 0.1f));
     }
 
@@ -73,7 +73,7 @@ public sealed class NativeEffectsTests
         var limiter = new Limiter(new LimiterSettings(CeilingDb: -1, ReleaseMs: 5));
         int ahead = (int)(limiter.Settings.LookaheadMs / 1000 * 44100);
         float ceiling = (float)Math.Pow(10, -1 / 20.0);
-        double back = 1 - Math.Exp(-1 / (5.0 / 1000 * 44100)), gain = 1;
+        double back = 1 - Math.Exp(-3 / (5.0 / 1000 * 44100)), gain = 1;
         // Before the sound there is silence: it starts turned down when it starts with a peak.
         double Least(int i) => Enumerable.Range(i, ahead + 1).Where(k => k >= 0 && k < noise.Length).Select(k => Math.Abs(noise[k]) > ceiling ? ceiling / Math.Abs(noise[k]) : 1).DefaultIfEmpty(1).Min();
         var output = limiter.Process(new AudioBuffer(44100, [noise])).Channels[0];

@@ -177,7 +177,7 @@ public sealed class MixerStateTests
     private static (float[] L, float[] R) Scanned(float[] l, float[] r, double lookaheadMs)
     {
         float ceiling = (float)Math.Pow(10, -3.0 / 20);
-        double release = 1 - Math.Exp(-1 / (20.0 / 1000 * Rate)), gain = 1;
+        double release = 1 - Math.Exp(-3 / (20.0 / 1000 * Rate)), gain = 1;
         int ahead = Math.Max(1, (int)(lookaheadMs / 1000 * Rate));
         List<float> needs = [], least = [];
         var outL = new float[l.Length]; var outR = new float[l.Length];
