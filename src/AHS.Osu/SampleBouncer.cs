@@ -25,29 +25,38 @@ public static class SampleBouncer
     public const string Folder = "bounce";
     private const int Version = 3;     // 2: sounds over full scale stay whole. 3: named by what is in the source, not by its place
 
-    private static readonly ConcurrentDictionary<string, (long Length, long Ticks, string Hash)> Contents = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, (FileStamp File, DateTime Made, string Hash)> Contents = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// What stands for a source file in the name of a sound made from it. One among the rendered sounds (<paramref name="cacheFolder"/>)
-    /// is named by all that is in it, there or not: its name there. Any other: what is in it, read once until its size or time change.
+    /// is named by all that is in it, there or not: its name there. Any other: what is in it (<see cref="ContentOf(string)"/>).
     /// </summary>
     public static string ContentOf(string source, string cacheFolder)
     {
         string full = Path.GetFullPath(source), cache = Path.GetFullPath(cacheFolder).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-        if (full.StartsWith(cache, StringComparison.OrdinalIgnoreCase)) return "made:" + full[cache.Length..].ToLowerInvariant();
-        var info = new FileInfo(full);
-        if (!info.Exists) return "gone:" + full.ToLowerInvariant();
-        var (length, ticks) = (info.Length, info.LastWriteTimeUtc.Ticks);
-        if (Contents.TryGetValue(full, out var known) && known.Length == length && known.Ticks == ticks) return known.Hash;
+        return full.StartsWith(cache, StringComparison.OrdinalIgnoreCase) ? "made:" + full[cache.Length..].ToLowerInvariant() : ContentOf(full);
+    }
+
+    /// <summary>
+    /// What stands for a sample in the name of what is made from it: the SHA-256 of the file. It is read once, and again when it changed.
+    /// The app writing it counts as well: another sample under its name can have its size and time.
+    /// </summary>
+    public static string ContentOf(string sample)
+    {
+        string full = Path.GetFullPath(sample);
+        var file = FileStamp.Of(full, AtomicFile.Version(full));
+        if (file.Length < 0) return "gone:" + full.ToLowerInvariant();
+        var made = File.GetCreationTimeUtc(full);
+        if (Contents.TryGetValue(full, out var known) && known.File == file && known.Made == made) return known.Hash;
         try
         {
             using var stream = new FileStream(full, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             string hash = Convert.ToHexString(SHA256.HashData(stream));
-            Contents[full] = (length, ticks, hash);
+            Contents[full] = (file, made, hash);
             return hash;
         }
         // Held by another program: rendering it says so.
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"{full.ToLowerInvariant()}|{length}|{ticks}"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return $"{full.ToLowerInvariant()}|{file.Length}|{file.Ticks}"; }
     }
 
     /// <summary>

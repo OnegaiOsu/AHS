@@ -726,7 +726,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
 
     private readonly Dictionary<string, double> _lengths = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>The user's samples that were read for their length: again only when one changed.</summary>
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Bytes, long Ticks, double Seconds)> Read = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (AHS.Core.IO.FileStamp File, double Seconds)> Read = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The whole length of a sound, seconds (0: it is not there). A rendered one's file says it exactly; others may be a little off (MP3), so they are read.</summary>
     private double WholeLength(string file)
@@ -734,11 +734,11 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         static double Decoded(string file) { var audio = AudioFile.Read(file); return audio.Length / (double)audio.SampleRate; }
         if (!PackedSound.Exists(file)) return 0;
         if (file.StartsWith(_bounces, StringComparison.OrdinalIgnoreCase)) return SoundHeader.Of(file) is { Seconds: > 0 } header ? header.Seconds : Decoded(file);
-        var info = new FileInfo(PackedSound.FileOf(file) ?? file);
-        var (bytes, ticks) = info.Exists ? (info.Length, info.LastWriteTimeUtc.Ticks) : (-1, 0);
-        if (Read.TryGetValue(file, out var known) && known.Bytes == bytes && known.Ticks == ticks) return known.Seconds;
+        string at = PackedSound.FileOf(file) ?? file;
+        var now = AHS.Core.IO.FileStamp.Of(at, AHS.Core.IO.AtomicFile.Version(at));
+        if (Read.TryGetValue(file, out var known) && known.File == now) return known.Seconds;
         double seconds = Decoded(file);
-        Read[file] = (bytes, ticks, seconds);
+        Read[file] = (now, seconds);
         return seconds;
     }
 
