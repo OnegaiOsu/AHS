@@ -289,8 +289,15 @@ internal sealed class LiveMixer : ISampleProvider
     // MaxLatency behind the transport, and wraps at the loop's end by itself: wrapping it with the transport cut
     // the loop's last MaxLatency frames of the song and played the ones before the loop's start instead.
     private long _heard;
-    // The song's frame that comes out with the next one: what is heard now, or, slowed down, what of it is still on its way.
-    private long _shown;
+    /// <summary>The song's frame each frame of the mix was made of, about a second back: whatever still waits for it (the master limiter, the
+    /// slowing down, the output) looks up here where it is, through loops, seeks and new arrangements alike.</summary>
+    private readonly long[] _places;
+    /// <summary>How many frames were mixed while playing, and the one of them that leaves the mix, or the slowing down, next.</summary>
+    private long _made, _next;
+    /// <summary>The first frame mixed since the song was last sent somewhere: until it is heard, the playhead waits at its place.</summary>
+    private long _sentAt;
+    /// <summary>Where the song was sent, until it gets there: the slowest chain's latency comes first (the audio thread's).</summary>
+    private long _until;
     private LivePrepared? _cursorsFor;
     // Frames since the transport stopped: plug-ins' musical time goes on, or a note tried out while stopped had its LFO standing still.
     private long _idle;
@@ -314,10 +321,6 @@ internal sealed class LiveMixer : ISampleProvider
     private long _restAt = -1;
     private readonly float[] _asideL = new float[Chunk], _asideR = new float[Chunk];
     private readonly MasterLimiter _master;
-    /// <summary>The song's place went back to the loop's start since it was last sent somewhere: what is just before the start is the loop's end.</summary>
-    private volatile bool _wrapped;
-    /// <summary>Where the song was last sent, frames: before that nothing is heard.</summary>
-    private long _leastShown;
     private int _voiceTop;               // voices in use are all below this
     private volatile bool _previewing;
     // Commands from other threads, taken whole by the audio thread. A new one is added to what is waiting
@@ -354,6 +357,7 @@ internal sealed class LiveMixer : ISampleProvider
     {
         Rate = rate;
         (_master, _slowMaster) = (new(rate), new(rate));
+        _places = new long[System.Numerics.BitOperations.RoundUpToPowerOf2((uint)Math.Max(rate, 1 << 16))];
         WaveFormat = WaveFormat.CreateIeeeFloatWaveFormat(rate, 2);
         _clickHigh = Click(rate, 1760);
         _clickLow = Click(rate, 1320);
@@ -406,13 +410,16 @@ internal sealed class LiveMixer : ISampleProvider
     /// <summary>The transport position, seconds (the latency of plug-ins and of the master limiter taken off, so it is what is heard minus the output's own latency).</summary>
     public double Position(int outputLatency) => Frame(outputLatency) / (double)Rate;
 
-    private long Frame(int outputLatency)
+    private long Frame(int outputLatency) => Volatile.Read(ref _places[HeardAt(outputLatency) & (_places.Length - 1)]);
+
+    /// <summary>Which frame of the mix is heard now (<see cref="_places"/>).</summary>
+    private long HeardAt(int outputLatency)
     {
-        // What the output and the limiter still hold is less of the song when it plays slower.
-        long shown = Interlocked.Read(ref _shown), frame = shown - (long)((outputLatency + Lookahead) * Volatile.Read(ref _speed));
-        // Just after the loop wrapped, what the speakers play is still the loop's end.
-        if (_now.Gains.Loop is [var start, var end] && end > start && frame < start && shown >= start && _wrapped) return Math.Max(start, end - (start - frame));
-        return Math.Max(Interlocked.Read(ref _leastShown), frame);
+        // What the output and the limiter still hold is less of the song when it plays slower; what is slowed down went through a limiter before that too.
+        double speed = Volatile.Read(ref _speed);
+        long late = (long)((outputLatency + Lookahead) * speed) + (speed < 1 ? Lookahead : 0);
+        long at = Math.Max(Interlocked.Read(ref _next) - late, Interlocked.Read(ref _made) - _places.Length + Chunk);
+        return Math.Max(at, Interlocked.Read(ref _sentAt));
     }
 
     /// <summary>
@@ -585,7 +592,7 @@ internal sealed class LiveMixer : ISampleProvider
         {
             for (int at = 0; at < frames; at += Chunk)
                 Mix(buffer.Slice(at * 2, Math.Min(Chunk, frames - at) * 2), Math.Min(Chunk, frames - at));
-            Interlocked.Exchange(ref _shown, _heard);
+            Interlocked.Exchange(ref _next, _made);
         }
         long spent = Stopwatch.GetTimestamp() - started;
         Interlocked.Add(ref _cpuTicks, spent);
@@ -608,13 +615,12 @@ internal sealed class LiveMixer : ISampleProvider
     private double _speed = 1;
     /// <summary>The mix goes into <see cref="_stretch"/> now, not to the output.</summary>
     private bool _slowly;
-    /// <summary>The last chunk (or part of one) began at another place; the song's frame it began with.</summary>
+    /// <summary>The last chunk (or part of one) began at another place.</summary>
     private bool _jumped;
-    private long _from;
-    /// <summary>The song's frame at every <see cref="Mark"/> of what was put in last.</summary>
-    private readonly long[] _froms = new long[1024];
-    private const int Mark = 64;
-    private long _putIn;
+    /// <summary>The least that is mixed at a time.</summary>
+    private const int Least = 64;
+    /// <summary>How much was put in since the slowing down began, and the mix's frame it began with.</summary>
+    private long _putIn, _began;
     private readonly MasterLimiter _slowMaster;
 
     /// <summary>Another speed, or playback at one begins or ends: while playing the song goes on from the place that is heard.</summary>
@@ -626,10 +632,14 @@ internal sealed class LiveMixer : ISampleProvider
             if (Interlocked.CompareExchange(ref _seekTo, Frame(0), -1) == -1) Volatile.Write(ref _stopVoices, 1);
         }
         // It stopped where it was heard, and not as far ahead as it was mixed.
-        else Interlocked.Exchange(ref _heard, Frame(0) + Lookahead);
+        else
+        {
+            Interlocked.Exchange(ref _heard, Frame(0));
+            Interlocked.Exchange(ref _made, HeardAt(0) + Lookahead);
+        }
         _master.Reset();
         _slowMaster.Reset();
-        if (speed < 1) { _stretch!.Start(speed); _putIn = 0; _jumped = false; }
+        if (speed < 1) { _stretch!.Start(speed); _putIn = 0; _began = _made; _jumped = false; }
         Volatile.Write(ref _speed, speed);
     }
 
@@ -644,7 +654,7 @@ internal sealed class LiveMixer : ISampleProvider
         bool all = true;
         // With a buffer shorter than a chunk only as much at a time, or every second or fourth one would have the work of all.
         int part = Chunk;
-        while (part > frames && part > Mark) part /= 2;
+        while (part > frames && part > Least) part /= 2;
         int left = Math.Max(1, 4 * frames / part);
         for (int at = 0; at < frames; at += Chunk)
         {
@@ -652,11 +662,11 @@ internal sealed class LiveMixer : ISampleProvider
             // As much each time, not in bursts of a few chunks: a song that takes half the time there is would come late in every one of them.
             for (; _putIn < stretch.Wants(n) && left > 0; left--)
             {
+                long from = _made;
                 _slowly = true;
                 Mix(_mixed.AsSpan(0, 2 * part), part);
                 _slowly = false;
-                if (_jumped) { _jumped = false; stretch.Start(stretch.Speed); _putIn = 0; }
-                for (int i = 0; i < part; i += Mark) _froms[(_putIn + i) / Mark % _froms.Length] = _from + i;
+                if (_jumped) { _jumped = false; stretch.Start(stretch.Speed); _putIn = 0; _began = from; }
                 _putIn += part;
                 stretch.Write(_mixed.AsSpan(0, 2 * part));
             }
@@ -665,9 +675,7 @@ internal sealed class LiveMixer : ISampleProvider
             stretch.Read(piece);
             Taps(piece, n);
         }
-        long next = (long)stretch.At, shown = _froms[next / Mark % _froms.Length] + next % Mark;
-        if (_now.Gains.Loop is [var start, var end] && end > start && shown >= end && shown - Chunk < end) shown = start + (shown - end);
-        Interlocked.Exchange(ref _shown, shown);
+        Interlocked.Exchange(ref _next, Math.Min(_began + (long)stretch.At, _made));
         return all;
     }
 
@@ -756,8 +764,9 @@ internal sealed class LiveMixer : ISampleProvider
         {
             _jumped = true;
             _master.Reset();
-            _wrapped = false;
-            Interlocked.Exchange(ref _leastShown, seek);
+            _until = seek;
+            Volatile.Write(ref _places[_made & (_places.Length - 1)], seek);
+            Interlocked.Exchange(ref _sentAt, _made);
             Interlocked.Exchange(ref _position, seek);
             Interlocked.Exchange(ref _heard, seek - p.MaxLatency);
             _hitCursor = FirstHit(p.Hits, seek);
@@ -805,7 +814,8 @@ internal sealed class LiveMixer : ISampleProvider
         {
             float songMeter = 0;
             long position = _position, heard = _heard;
-            _from = Mixed(heard, g);
+            long made = _made;
+            int mask = _places.Length - 1;
             PlayCurves(p, g.Loop, position, n);
             for (int i = 0; i < n; i++)
             {
@@ -817,7 +827,7 @@ internal sealed class LiveMixer : ISampleProvider
                     {
                         heard = HeardFor(loopStart, p.MaxLatency, g.Loop);
                         SetHeard(p, heard);
-                        _wrapped = true;
+                        _until = 0;
                     }
                     position = loopStart;
                     _hitCursor = FirstHit(p.Hits, position);
@@ -826,8 +836,9 @@ internal sealed class LiveMixer : ISampleProvider
                 {
                     heard = hs;
                     SetHeard(p, heard);
-                    _wrapped = true;
+                    _until = 0;
                 }
+                Volatile.Write(ref _places[made++ & mask], Math.Max(heard, _until));
                 var hits = p.Hits;
                 while (_hitCursor < hits.Length && hits[_hitCursor].Frame <= position)
                 {
@@ -895,8 +906,12 @@ internal sealed class LiveMixer : ISampleProvider
             Raise(ref p.SongMeter, songMeter);
             Interlocked.Exchange(ref _position, position);
             Interlocked.Exchange(ref _heard, heard);
+            // What comes next, for as long as nothing does.
+            Volatile.Write(ref _places[made & mask], Math.Max(g.Loop is [var first, var past] && heard >= past ? first : heard, _until));
+            Interlocked.Exchange(ref _made, made);
+            if (heard >= _until) _until = 0;
         }
-        else { RestCurves(p); _from = Mixed(_heard, g); }
+        else RestCurves(p);
 
         // An instrument fills its lane; samples (also on that lane) join it before the lane's devices.
         foreach (var lane in p.Lanes)
@@ -1002,9 +1017,6 @@ internal sealed class LiveMixer : ISampleProvider
         }
         for (int i = 0; i < n; i++) _master.Next(_busL[i], _busR[i], _directL[i], _directR[i], master, g.Limit, out output[2 * i], out output[2 * i + 1]);
     }
-
-    /// <summary>The song's frame that leaves the mix as the next one while <paramref name="heard"/> goes in: the master limiter looks ahead.</summary>
-    private long Mixed(long heard, Gains g) => _wrapped ? HeardFor(heard, Lookahead, g.Loop) : heard - Lookahead;
 
     /// <summary>
     /// The end of the output, held under full scale: the mix at -1 dBFS, then what a click or a preview adds to it and the global box
