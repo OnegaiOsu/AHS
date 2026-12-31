@@ -95,6 +95,17 @@ public sealed class PluginSidesTests : IDisposable
             Assert.Equal(0, loaded.Plugin.ProcessStereo(Filled(left), Filled(right), 256, silent));
             return plugin.Told;
         }
+        // Not while it takes up its settings: some do nothing in a silent block, and would do it in the sound after it.
+        void Settles()
+        {
+            for (int i = 0; i < 35; i++) Assert.Equal((0ul, 0ul), Told(0, 0));         // 0.2 s
+            Assert.Equal((3ul, 0ul), Told(0, 0));
+        }
+        Settles();
+        loaded.LoadState(StandIn.Settings(0.4));
+        Settles();
+        loaded.Plugin.QueueProcessorParameter(StandInComponent.Knob, 0.3);
+        Settles();
         Assert.Equal((0ul, 0ul), Told(0.1f, 0.1f));
         Assert.Equal((3ul, 0ul), Told(0, 0));
         Assert.Equal((3ul, 0ul), Told(0.1f, 0.1f, silent: true));

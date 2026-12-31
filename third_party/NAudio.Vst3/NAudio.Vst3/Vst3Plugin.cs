@@ -1169,6 +1169,7 @@ public sealed class Vst3Plugin : IDisposable
 			while (_immediateParamChanges.TryDequeue(out result))
 			{
 			}
+			_settledSamples = 0L;
 			// AHS: what it reported was said of the settings before.
 			foreach (Reported of in _reported.Values)
 			{
@@ -1202,6 +1203,7 @@ public sealed class Vst3Plugin : IDisposable
 			return;
 		}
 		int numSamples = Math.Min(MaxBlockSize, 256);
+		_settledSamples = 0L;
 		for (int block = 0; block < 2; block++)
 		{
 			for (int i = 0; i < _inputChannels; i++)
@@ -1777,7 +1779,12 @@ public sealed class Vst3Plugin : IDisposable
 		}
 		BlockObserver?.Invoke(_samplePosition, numSamples, _observed, _observedCount);
 		_observedCount = 0;
+		if (inputParameterChanges != IntPtr.Zero)
+		{
+			_settledSamples = 0L;
+		}
 		int num3 = CallProcessor(numSamples, inputParameterChanges, inputEvents);
+		_settledSamples += numSamples;
 		TakeReported();
 		if (_sysexBuffersThisBlock.Count > 0)
 		{
@@ -1806,13 +1813,23 @@ public sealed class Vst3Plugin : IDisposable
 	}
 
 	/// <summary>
-	/// AHS: which channels are silent, said anew before every block (a plug-in writes into these too): the inputs as they are, the
-	/// side-chains always, and no output until the plug-in says so. 3.3.0 set them once, as the memory was made.
+	/// AHS: so long a plug-in runs after it was made, or got settings or a value, before it is told of a silent input. Pro-Q 3 does
+	/// nothing in a silent block, and glided its settings in over the first milliseconds of the next sound instead.
+	/// </summary>
+	private const double SettleSeconds = 0.2;
+
+	/// <summary>AHS: samples it has run since then.</summary>
+	private long _settledSamples;
+
+	/// <summary>
+	/// AHS: which channels are silent, said anew before every block (a plug-in writes into these too): the inputs as they are
+	/// (<see cref="SettleSeconds" />), the side-chains always, and no output until the plug-in says so. 3.3.0 set them once, as the
+	/// memory was made.
 	/// </summary>
 	private unsafe void SetSilenceFlags(int numSamples)
 	{
 		ulong silent = 0uL;
-		for (int i = 0; i < _inputChannels; i++)
+		for (int i = 0; i < _inputChannels && _settledSamples >= SettleSeconds * SampleRate; i++)
 		{
 			if (!new ReadOnlySpan<float>(_inputBuffers[i], numSamples).ContainsAnyExcept(0f))
 			{
