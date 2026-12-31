@@ -27,6 +27,9 @@ public static class KeptSamples
     {
         /// <summary>The copies by their names. One from before 0.2.4 is not among them.</summary>
         public Dictionary<string, Made> Copies { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>The folders the project was in before, or was copied from: its file and its backups can still name the copies there.</summary>
+        public List<string> Earlier { get; init; } = [];
     }
 
     /// <summary>Held while the record is read, changed and saved: an export runs beside the window.</summary>
@@ -47,6 +50,7 @@ public static class KeptSamples
                 {
                     Files = new(read.Files.Where(f => PathRule.Allows(f.Key, project) && f.Value is { Copy: not null, Written: not null } kept && kept.Written.Values.Append(kept.Copy).All(n => n == PathRule.NameOf(n))), StringComparer.OrdinalIgnoreCase),
                     Copies = new((read.Copies ?? []).Where(c => c.Key == PathRule.NameOf(c.Key) && c.Value is { Original: not null, Hash: not null }), StringComparer.OrdinalIgnoreCase),
+                    Earlier = [.. (read.Earlier ?? []).Where(folder => PathRule.Allows(folder, project))],
                 };
         }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { /* as if there were none: the files are copied again */ }
@@ -55,9 +59,12 @@ public static class KeptSamples
 
     private static void Save(string project, Record record)
     {
+        if (!Same(record.Project, project) && !record.Earlier.Contains(record.Project, StringComparer.OrdinalIgnoreCase)) record.Earlier.Add(record.Project);
         Directory.CreateDirectory(Path.GetDirectoryName(RecordPath(project))!);
         AtomicFile.WriteAllText(RecordPath(project), JsonSerializer.Serialize(record with { Project = project }, Json));
     }
+
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     private static string? HashOf(string file) => File.Exists(file) ? ProjectSession.HashOf(file) : null;
 
@@ -238,33 +245,28 @@ public static class KeptSamples
 
     /// <summary>
     /// Lanes read from the project's file: one that points at a mapset file an export has replaced (undo brought it back) plays
-    /// the copy, and one that points at a copy in the folder this project was copied or moved from plays this project's own. So does
-    /// one whose file is gone (a backup put back names it), when there is a copy of it.
+    /// the copy, and one that points at a copy in a folder this project was copied or moved from plays this project's own. So does
+    /// one whose file is gone (a backup put back names it), when a copy was made of that very file.
     /// </summary>
     internal static void Mend(string project, RefineFile refine)
     {
         var record = Read(project);
         if (record.Files.Count + record.Copies.Count == 0) return;
-        string from = Path.Combine(PathRule.Full(record.Project, project), Folder);
-        bool moved = !string.Equals(from, Path.GetFullPath(Path.Combine(project, Folder)), StringComparison.OrdinalIgnoreCase);
+        string FolderIn(string at) => Path.Combine(PathRule.Full(at, project), Folder);
+        bool moved = !Same(FolderIn(record.Project), FolderIn(project));
+        var before = record.Earlier.Append(record.Project).Select(FolderIn).Where(folder => !Same(folder, FolderIn(project))).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Replace(refine, file =>
         {
             if (!PathRule.Allows(file, project)) return file;
             string full = Path.GetFullPath(file), here = CopyPath(project, Path.GetFileName(file));
-            if (moved && string.Equals(Path.GetDirectoryName(full), from, StringComparison.OrdinalIgnoreCase) && File.Exists(here)) return here;
+            if (before.Contains(Path.GetDirectoryName(full) ?? "") && File.Exists(here)) return here;
             return Known(project, record, full) ?? (File.Exists(full) ? null : CopyOf(full)) ?? file;
         });
         if (moved) lock (Gate) Save(project, Read(project));
 
-        string? CopyOf(string gone)
-        {
-            string name = Path.GetFileName(gone);
-            if (record.Copies.ContainsKey(name) && string.Equals(Path.GetFileName(Path.GetDirectoryName(gone)), Folder, StringComparison.OrdinalIgnoreCase) && File.Exists(CopyPath(project, name)))
-                return CopyPath(project, name);
-            // Of several, the newest: a copy has its original's time.
-            return record.Copies.Where(c => string.Equals(c.Value.Original, gone, StringComparison.OrdinalIgnoreCase)).Select(c => CopyPath(project, c.Key))
-                .Where(File.Exists).MaxBy(File.GetLastWriteTimeUtc);
-        }
+        // Of several, the newest: a copy has its original's time.
+        string? CopyOf(string gone) => record.Copies.Where(c => Same(c.Value.Original, gone)).Select(c => CopyPath(project, c.Key))
+            .Where(File.Exists).MaxBy(File.GetLastWriteTimeUtc);
     }
 
     /// <summary>Every lane's sample files, each as <paramref name="with"/> gives it.</summary>
