@@ -377,7 +377,8 @@ public sealed class AppState
 
     /// <summary>
     /// Folders samples may also be read from besides the library and the mapset: the open song's own folder
-    /// and the folder of every sample the user has assigned in this song.
+    /// and the folder of every sample the user has assigned in this song: where they picked it, or, when that folder is gone, the
+    /// project's own with its copies.
     /// </summary>
     public IEnumerable<string> ExtraSampleFolders()
     {
@@ -386,7 +387,7 @@ public sealed class AppState
         // (the song's own, and those of samples picked from elsewhere) are added, so an auto-picked
         // library sample never pulls its folder to the top of the list or lists it twice.
         var assigned = Session.Refine.LaneSamples.Values.SelectMany(files => files).Where(f => PathRule.Allows(f, Session.OutDir))
-            .Select(f => Path.GetDirectoryName(Path.GetFullPath(f))!);
+            .Select(f => Path.GetDirectoryName(Path.GetFullPath(KeptSamples.OriginalOf(Session.OutDir, f))) is { } picked && Directory.Exists(picked) ? picked : Path.GetDirectoryName(Path.GetFullPath(f))!);
         // The song's original folder (osu! hitsounds sit next to the song), never the project folder
         // itself, which holds the stems.
         string songFolder = Path.GetDirectoryName(Path.GetFullPath(Session.SourcePath ?? Session.AudioPath))!;

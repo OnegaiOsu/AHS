@@ -128,7 +128,7 @@ public static class OsuEndpoints
             cancel.ThrowIfCancellationRequested();
             progress.Hit();
         }
-        // Lane samples that sit in the mapset are read from the project's copies: this export may write over them.
+        // Lane samples that still play from the mapset are read from the project's copies: this export may write over them.
         var kept = settings.MapsetFolder is { } target && Directory.Exists(target) ? KeptSamples.Keep(p, target) : null;
         // Gone through once without rendering: what there is to make.
         List<OsuLayer> layers = [];
@@ -374,7 +374,7 @@ public static class OsuEndpoints
     /// <summary>The project's own hitnormal is this copy from now on, when it is the file one was made of (<see cref="KeptSamples.Around"/>).</summary>
     internal static void UseSamples(ProjectSession p, IReadOnlyDictionary<string, string> copies)
     {
-        var settings = Load(p);
+        var settings = Kept(p);          // nothing else changes: ticks of difficulties that are gone are told of later
         if (HitnormalFile(p, settings) is { } file && copies.TryGetValue(file, out string? copy)) Save(p, WithHitnormal(p, settings, copy));
     }
 
@@ -651,7 +651,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
     public ChainFile Chains => _chains;
     /// <summary>Only the lanes' own devices: what goes into a group's or Main's sum.</summary>
     public bool OwnOnly { get; init; }
-    /// <summary>The project's copies of lane samples that sit in the mapset, read in place of them (<see cref="KeptSamples"/>).</summary>
+    /// <summary>The project's copies of lane samples that still play from the mapset, read in place of them (<see cref="KeptSamples"/>).</summary>
     public IReadOnlyDictionary<string, string>? Kept { get; init; }
     /// <summary>Where the rendered sounds are kept.</summary>
     internal string Folder => _bounces;
