@@ -161,6 +161,7 @@ internal sealed class LaneCarry
         var next = _levels[0];
         long left = next.At - frame;
         if (left > glide) return next.At - glide;
+        if (past > 0) return frame + 1;                 // a first sample is at its own, however near the next hit is
         float step = 1f / (left + 1);
         PostGain += (next.Gain - PostGain) * step;
         PanL += (next.L - PanL) * step;
