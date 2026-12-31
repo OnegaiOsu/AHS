@@ -212,6 +212,13 @@ public sealed class Vst3Plugin : IDisposable
 
 	private Vst3MusicalContext? _musicalContext;
 
+	/// <summary>AHS: with <see cref="_musicalContext" />: the time no seek or loop turns back, and the loop in quarter notes (0, 0: none).</summary>
+	private long _continuousSamples;
+
+	private double _cycleStart;
+
+	private double _cycleEnd;
+
 	// AHS: a sequence counter instead of a lock (odd while the audio thread writes the two fields below), so a
 	// parameter moved in the plug-in's window never makes the audio thread wait.
 	private int _clockSequence;
@@ -2346,7 +2353,20 @@ public sealed class Vst3Plugin : IDisposable
 	/// </summary>
 	public void SetMusicalContext(in Vst3MusicalContext context)
 	{
+		SetMusicalContext(in context, context.ProjectTimeSamples, 0.0, 0.0);
+	}
+
+	/// <summary>
+	/// AHS: the same for a song that can jump and loop. <paramref name="continuousSamples" /> only goes up, whatever the playhead does
+	/// (<c>continousTimeSamples</c>); the loop goes from <paramref name="cycleStart" /> to <paramref name="cycleEnd" />, quarter notes on
+	/// the playhead's own count. No longer than 0: there is none.
+	/// </summary>
+	public void SetMusicalContext(in Vst3MusicalContext context, long continuousSamples, double cycleStart, double cycleEnd)
+	{
 		_musicalContext = context;
+		_continuousSamples = continuousSamples;
+		_cycleStart = cycleStart;
+		_cycleEnd = cycleEnd;
 	}
 
 	/// <summary>Reverts to the free-running default context. See <see cref="M:NAudio.Vst3.Vst3Plugin.SetMusicalContext(NAudio.Vst3.Vst3MusicalContext@)" />.</summary>
@@ -2861,14 +2881,22 @@ public sealed class Vst3Plugin : IDisposable
 			{
 				num |= 2;
 			}
+			// AHS: kCycleActive and kCycleValid.
+			bool loops = _cycleEnd > _cycleStart;
+			if (loops)
+			{
+				num |= 4100u;
+			}
 			return new ProcessContext
 			{
 				State = num,
 				SampleRate = SampleRate,
 				ProjectTimeSamples = valueOrDefault.ProjectTimeSamples,
-				ContinousTimeSamples = valueOrDefault.ProjectTimeSamples,
+				ContinousTimeSamples = _continuousSamples,
 				ProjectTimeMusic = valueOrDefault.ProjectTimeMusic,
 				BarPositionMusic = valueOrDefault.BarPositionMusic,
+				CycleStartMusic = loops ? _cycleStart : 0.0,
+				CycleEndMusic = loops ? _cycleEnd : 0.0,
 				Tempo = valueOrDefault.Tempo,
 				TimeSigNumerator = valueOrDefault.TimeSigNumerator,
 				TimeSigDenominator = valueOrDefault.TimeSigDenominator

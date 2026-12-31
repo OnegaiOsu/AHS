@@ -215,7 +215,7 @@ internal sealed class LivePrepared
     public (long Frame, bool Downbeat)[] Clicks { get; init; } = [];
     public long SongFrames => Song?[0].Length ?? (long)(SongSeconds * Rate);
     public double SongSeconds { get; init; }
-    /// <summary>The song's tempo for the plug-ins (null: no beat grid).</summary>
+    /// <summary>The song's tempo for the plug-ins (null: they keep their default).</summary>
     public LiveTempo? Tempo { get; init; }
     /// <summary>The slowest lane's plug-in latency: everything else is delayed to meet it.</summary>
     public int MaxLatency { get; init; }
@@ -302,6 +302,9 @@ internal sealed class LiveMixer : ISampleProvider
     // Frames since the transport stopped: plug-ins' musical time goes on, or a note tried out while stopped had its LFO standing still.
     private long _idle;
     private Vst3MusicalContext? _context;
+    // With it: the loop in beats (0, 0: none), and the frames mixed before this chunk and with it, playing or not, which no seek or loop turns back.
+    private double _loopFrom, _loopTo;
+    private long _before, _ran;
     // This chunk's transport stands: silent devices rest.
     private bool _stopped;
     /// <summary>Blocks silent plug-ins were not asked for while stopped (the checks).</summary>
@@ -500,7 +503,29 @@ internal sealed class LiveMixer : ISampleProvider
         if (IsPlaying || Prepared is not { } p || device.Plugin is not { } plugin) return;
         TakeCurves(p);
         RestCurves(p, plugin);
-        do RunQueued(device, Chunk); while (device.Owed > 0);
+        do { SetPlace(p, _now.Gains.Loop, false, Chunk); RunQueued(device, Chunk); } while (device.Owed > 0);
+    }
+
+    /// <summary>What the plug-ins are told of the song with the next chunk. Stopped, its time goes on from where it was: see <see cref="_idle"/>.</summary>
+    private void SetPlace(LivePrepared p, long[]? loop, bool playing, int n)
+    {
+        (_before, _ran) = (_ran, _ran + n);
+        if (playing) _idle = 0;
+        long frame = _position + _idle;
+        if (!playing) _idle += n;
+        (_loopFrom, _loopTo) = (0, 0);
+        if (loop is [var start, var end] && p.Tempo is { } tempo)
+        {
+            (_loopFrom, _loopTo) = (tempo.Beats(start, Rate, out _), tempo.Beats(end, Rate, out _));
+            // It goes back there with this chunk's first frame.
+            if (playing && frame >= end) frame = start;
+        }
+        _context = p.Tempo?.At(frame, Rate, playing);
+    }
+
+    private void TellPlace(Vst3Plugin plugin)
+    {
+        if (_context is { } context) plugin.SetMusicalContext(in context, _before, _loopFrom, _loopTo);
     }
 
     /// <summary>The curves go on from the arrangement before (the audio thread, or whoever stands in for it).</summary>
@@ -513,6 +538,7 @@ internal sealed class LiveMixer : ISampleProvider
         if (plugin.HasQueuedValues) { plugin.HurryValues(); d.Owed = HostOptions.TakeBlocks; }
         if (d.Owed == 0) return;
         d.Owed--;
+        TellPlace(plugin);
         Running(d.Number);
         try { plugin.ProcessStereo(_asideL.AsSpan(0, n), _asideR.AsSpan(0, n), n, silentInput: true); }
         catch (InvalidOperationException) { /* as in RunDevice */ }
@@ -807,9 +833,7 @@ internal sealed class LiveMixer : ISampleProvider
         }
 
         _stopped = !playing;
-        if (playing) _idle = 0;
-        _context = p.Tempo?.At(_position + _idle, Rate);
-        if (!playing) _idle += n;
+        SetPlace(p, g.Loop, playing, n);
         if (playing)
         {
             float songMeter = 0;
@@ -1227,7 +1251,7 @@ internal sealed class LiveMixer : ISampleProvider
                 Array.Clear(laneL, 0, n); Array.Clear(laneR, 0, n);
                 return;
             }
-            if (_context is { } context) plugin.SetMusicalContext(in context);
+            TellPlace(plugin);
             // A plug-in that refuses the block leaves silence rather than stopping the audio.
             Running(d.Number);
             try { plugin.ProcessStereo(laneL.AsSpan(0, n), laneR.AsSpan(0, n), n, silentInput: instrumentOnly); }

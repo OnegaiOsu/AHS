@@ -29,6 +29,8 @@ internal static class StandIn
     public static bool HasWindow;
     /// <summary>It takes one channel only and gives two.</summary>
     public static bool Mono;
+    /// <summary>It is an instrument.</summary>
+    public static bool Instrument;
     /// <summary>Its sound and its knobs are two objects, as most plug-ins have it (<see cref="StandInSound"/>, <see cref="StandInKnobs"/>).</summary>
     public static bool TwoHalves;
     private static int _number;
@@ -38,7 +40,7 @@ internal static class StandIn
     {
         (Log, All) = (new(), new());
         (OnCreate, OnAttach, OnRemove, OnSettings, OnProcess, OnSound, HasWindow) = (null, null, null, null, null, null, true);
-        (_number, Mono, TwoHalves) = (0, false, false);
+        (_number, Mono, TwoHalves, Instrument) = (0, false, false, false);
         (StandInSound.Refuses, StandInKnobs.Refuses) = (false, false);
         var before = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FactoryNative, Vst3Module.SharedLibrary.ExitNative);
         Vst3Module.SharedLibrary.LoadNative = path => { Log.Enqueue($"file {Path.GetFileNameWithoutExtension(path)}"); return (1, true); };
@@ -94,7 +96,7 @@ internal static class StandIn
 }
 
 [GeneratedComClass]
-internal sealed unsafe partial class StandInFactory : IPluginFactory
+internal sealed unsafe partial class StandInFactory : IPluginFactory, IPluginFactory2
 {
     public int GetFactoryInfo(out PFactoryInfo info) { info = default; return 0; }
     public int CountClasses() => 1;
@@ -107,6 +109,20 @@ internal sealed unsafe partial class StandInFactory : IPluginFactory
             Convert.FromHexString(StandIn.ClassId).CopyTo(new Span<byte>(id, 16));
             "Audio Module Class"u8.CopyTo(new Span<byte>(category, 32));
             "Stand-in"u8.CopyTo(new Span<byte>(name, 64));
+        }
+        return 0;
+    }
+
+    public int GetClassInfo2(int index, out PClassInfo2 info)
+    {
+        info = default;
+        if (!StandIn.Instrument) return 1;
+        fixed (byte* id = info.Cid, category = info.Category, name = info.Name, kind = info.SubCategories)
+        {
+            Convert.FromHexString(StandIn.ClassId).CopyTo(new Span<byte>(id, 16));
+            "Audio Module Class"u8.CopyTo(new Span<byte>(category, 32));
+            "Stand-in"u8.CopyTo(new Span<byte>(name, 64));
+            "Instrument|Synth"u8.CopyTo(new Span<byte>(kind, 128));
         }
         return 0;
     }
@@ -145,6 +161,8 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
     public int Blocks;
     /// <summary>The transport it was given with the last block.</summary>
     public (double Tempo, int Beats, int Unit, double Place) Transport;
+    /// <summary>All the host said of the song with the last block.</summary>
+    public ProcessContext Song;
     public List<int> BlocksAtSettings { get; } = [];
     /// <summary>What the host said of the silence in the last block's input and output (a bit for each side), before it ran.</summary>
     public (ulong In, ulong Out) Told;
@@ -178,7 +196,7 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
 
     public int GetControllerClassId(nint classId) => 1;
     public int SetIoMode(IoMode mode) => 0;
-    public int GetBusCount(MediaType type, BusDirection dir) => type == MediaType.Audio ? 1 : 0;
+    public int GetBusCount(MediaType type, BusDirection dir) => type == MediaType.Audio || StandIn.Instrument && dir == BusDirection.Input ? 1 : 0;
     public int GetBusInfo(MediaType type, BusDirection dir, int index, out BusInfo bus) { bus = default; bus.ChannelCount = 2; return 0; }
     public int GetRoutingInfo(ref RoutingInfo inInfo, out RoutingInfo outInfo) { outInfo = default; return 1; }
     public int ActivateBus(MediaType type, BusDirection dir, int index, byte state) => 0;
@@ -226,6 +244,7 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
         if (data.ProcessContext != 0)
         {
             var at = (ProcessContext*)data.ProcessContext;
+            Song = *at;
             Transport = (at->Tempo, at->TimeSigNumerator, at->TimeSigDenominator, at->ProjectTimeMusic - at->BarPositionMusic);
         }
         if (data is { Inputs: not 0, Outputs: not 0 })
