@@ -192,6 +192,55 @@ public sealed class ExportProgressTests
         Assert.All(Said(end).Where(s => s.At > 30 && s.Is > 5), s => Assert.InRange(s.Said, s.Is * 0.7, s.Is * 1.33 + 1));
     }
 
+    /// <summary>
+    /// A big song as three exports of it were measured: the export waits for all notes, those of one sound two at a time for the memory
+    /// they need. Then come the tracks, each with sounds that take their own time and fewer of them than expected, then Main's.
+    /// </summary>
+    /// <param name="first">What the first sound of each drum lane took.</param>
+    [Theory]
+    [InlineData(1.07, 0.16, 0.17, 0.29, 1.11)]
+    [InlineData(0.21, 0.19, 0.24, 0.23, 0.58)]
+    [InlineData(0.33, 0.17, 0.29, 1.14, 0.15)]
+    public void From_40_to_60_percent_of_a_big_export_the_time_left_is_right(params double[] first)
+    {
+        (string Key, int Planned, int Made, double Seconds)[] tracks =
+        [
+            ("m11", 49, 27, 0.255), ("m12", 21, 12, 0.119), ("m2", 26, 26, 0.118), ("m3", 167, 101, 0.27), ("m4", 217, 100, 0.132), ("m5", 207, 132, 0.323),
+            ("m1", 235, 182, 0.223), ("m7", 113, 82, 0.144), ("m8", 57, 24, 0.109), ("m10", 371, 362, 0.347), ("main", 797, 659, 0.256),
+        ];
+        var sounds = new Dictionary<string, ExportProgress.Work>();
+        for (int i = 0; i < first.Length; i++) sounds[$"drum{i}"] = new(i < 2 ? "band|eq|limiter" : "eq|limiter", 1);
+        foreach (var (key, planned, _, _) in tracks) sounds[key] = new("eq|limiter", planned, after: key == "main");
+        ExportProgress.Work many = new("synth", 844), heavy = new("synth", 230), late = new("synth", 51);
+        _progress.Render(first.Length + tracks.Sum(t => t.Planned), 797, sounds, [many, heavy, late]);
+        for (int i = 0; i < first.Length; i++)
+        {
+            _progress.Track($"drum{i}", "Drum");
+            using (_progress.Making($"drum{i}")) Pass(first[i]);
+            _progress.Hit();
+        }
+        _progress.Track("m11", "m11");
+        using (_progress.Waiting())
+        {
+            Render(8, Enumerable.Range(0, 844).Select(i => (many, 1.85, i < 8)));
+            Render(2, Enumerable.Repeat((heavy, 2.45, false), 115));
+            Render(8, Enumerable.Repeat((heavy, 2.45, false), 115).Concat(Enumerable.Repeat((late, 1.65, false), 51)));
+        }
+        foreach (var (key, planned, made, seconds) in tracks)
+        {
+            if (key != "m11") _progress.Track(key, key);
+            for (int i = 0; i < planned; i++)
+            {
+                if ((i + 1) * made / planned > i * made / planned) using (_progress.Making(key)) Pass(seconds);
+                _progress.Hit();
+            }
+        }
+        double end = _clock.Seconds;
+        var said = Said(end);
+        Assert.All(said.Where(s => s.At > end * 0.4 && s.At < end * 0.6), s => Assert.InRange(s.Said, s.Is * 0.7, s.Is * 1.33));
+        Assert.True(said.Count(s => s.At > end * 0.4 && s.At < end * 0.6) > end * 0.2 * 4 - 3, "it says nothing for a while");
+    }
+
     [Fact]
     public void Sounds_made_while_the_notes_render_are_not_added_to_them()
     {
