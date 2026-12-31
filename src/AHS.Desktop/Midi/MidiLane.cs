@@ -11,14 +11,15 @@ namespace AHS.Desktop.Midi;
 /// A MIDI track in the arrangement, made of clips as in Live: double-click an empty bar for a
 /// one-bar clip or drag over empty space to draw one; drag a clip to move it (Ctrl copies), drag its
 /// ends to resize it (the start keeps the notes where they sound); click a clip to edit it in the
-/// piano roll. A clip that lands on others cuts them back.
+/// piano roll. Ctrl or Shift+click selects several, which are then dragged, copied and deleted together.
+/// A clip that lands on others cuts them back.
 /// </summary>
 public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, MidiStore store, string trackId) : SkiaControl
 {
     /// <summary>The strip on top of a clip, with its name.</summary>
     internal const float Header = 12;
     private const float Edge = 6;
-    private (string Mode, MidiClip Original, double DownX, double DownTime, bool Moved, MidiClip Draft, bool Copy)? _drag;
+    private (string Mode, MidiClip Original, double DownX, double DownTime, bool Moved, MidiClip Draft)? _drag;
 
     private MidiTrack? Track => store.Track(trackId);
 
@@ -32,7 +33,8 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         int division = editing.Division(grid);
         var notes = clips.SelectMany(c => c.Notes).ToList();
         int low = Math.Min(60, notes.Count > 0 ? notes.Min(n => n.Pitch) : 60), high = Math.Max(72, notes.Count > 0 ? notes.Max(n => n.Pitch) : 72);
-        string? selected = store.Selected is { } s && s.Track == trackId ? s.Clip : null;
+        var selected = clips.Where(x => store.IsSelected(trackId, x.Id)).Select(x => x.Id).ToHashSet();
+        var moving = store.Dragging;
         bool muted = track.Muted;
         var colour = track.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var parsed) ? parsed : Paints.Midi;
         // What the track is heard over, drawn faintly behind its clips: the song without its drums (null while hidden or loading).
@@ -72,12 +74,13 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                     c.DrawRect(X(n.Time), Header + 2 + (high - n.Pitch) / (float)rows * (body2 - 2), Math.Max(2, (float)(n.Length * pps)), Math.Max(2, body2 / rows), note);
                 }
                 c.Restore();
-                using var edge = new SKPaint { Color = clip.Id == selected && !faded ? Paints.Ink : Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+                using var edge = new SKPaint { Color = selected.Contains(clip.Id) && !faded ? Paints.Ink : Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
                 c.DrawRect(x0 + 0.5f, 0.5f, Math.Max(1, x1 - x0 - 1), h - 1, edge);
             }
             foreach (var clip in clips)
-                if (!(drag is { Moved: true } d && d.Mode != "draw" && !d.Copy && d.Original.Id == clip.Id)) Draw(clip, false);
-            if (drag is { Moved: true } dd) Draw(dd.Draft, true);
+                if (!(moving is { Copy: false } && selected.Contains(clip.Id)) && !(drag is { Moved: true, Mode: "start" or "end" } d && d.Original.Id == clip.Id)) Draw(clip, false);
+            if (moving is { } go) foreach (var clip in clips.Where(x => selected.Contains(x.Id))) Draw(clip with { Start = clip.Start + go.By }, true);
+            else if (drag is { Moved: true } dd) Draw(dd.Draft, true);
         };
     }
 
@@ -85,12 +88,14 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
     private double MinLength(double start) => Math.Max(0.02, editing.SnapTime(start + 0.25) - start);
     private static double Bars(BeatGrid g, double start, int bars) => g.TimeAt(g.BeatPosition(start) + bars * g.BeatsPerBar) - start;
 
-    private void Open(string? clip)
+    private void Open(string clip) => Select(() => store.Selected = (trackId, clip));
+
+    private void Select(Action pick)
     {
-        store.Selected = clip is null ? null : (trackId, clip);
+        pick();
         // Hits still selected would take the clip's Delete, copy and duplicate keys.
-        if (clip is not null && editing.Selection is not null) editing.Select(null, null);
-        editing.SelectedLane = MidiStore.LaneOf(trackId);
+        if (editing.Selection is not null) editing.Select(null, null);
+        editing.SelectedLane = MidiStore.LaneOf(store.Selected?.Track ?? trackId);
         InvalidateVisual();
     }
 
@@ -103,8 +108,9 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         var clip = ClipAt(t);
         if (point.Properties.IsRightButtonPressed && clip is not null)
         {
-            Open(clip.Id);
-            ClipMenu(track, clip).Open(this);
+            // One of several selected: the menu is for them all.
+            Select(() => store.Pick(store.IsSelected(trackId, clip.Id) ? store.SelectedClips : [], (trackId, clip.Id)));
+            ClipMenu(clip).Open(this);
             return;
         }
         if (!point.Properties.IsLeftButtonPressed) return;
@@ -122,14 +128,18 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         if (clip is null)
         {
             var draft = new MidiClip(MidiStore.NewId(track), editing.SnapTime(t), 0, []);
-            _drag = ("draw", draft, x, t, false, draft, false);
+            _drag = ("draw", draft, x, t, false, draft);
             return;
         }
-        Open(clip.Id);
-        if (e.ClickCount == 2) { _drag = null; e.Pointer.Capture(null); editing.AskDetail(false); return; }
+        // Ctrl selects one more once it is let go (a drag copies); one of several selected is dragged with them.
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control), shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (shift && !ctrl) Select(() => store.PickTo(trackId, clip.Id));
+        else if (!ctrl && (e.ClickCount == 2 || !store.IsSelected(trackId, clip.Id))) Open(clip.Id);
+        else if (!ctrl) Select(() => store.Pick(store.SelectedClips, (trackId, clip.Id)));
+        if (e.ClickCount == 2 && !ctrl && !shift) { _drag = null; e.Pointer.Capture(null); editing.AskDetail(false); return; }
         double x0 = view.X(clip.Start), x1 = view.X(clip.Start + clip.Length);
         string mode = x1 - x < Edge ? "end" : x - x0 < Edge ? "start" : "move";
-        _drag = (mode, clip, x, t, false, clip, false);
+        _drag = (mode, clip, x, t, false, clip);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -144,15 +154,24 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         }
         if (!d.Moved && Math.Abs(x - d.DownX) < 4) return;
         var o = d.Original;
+        // The other selected clips go along with one that is moved; one is resized by itself.
+        if (!d.Moved && d.Mode != "draw" && !(d.Mode == "move" && store.IsSelected(trackId, o.Id))) Open(o.Id);
+        if (d.Mode == "move")
+        {
+            double first = store.SelectedClips.Select(c => store.Clip(c.Track, c.Clip)!.Start).DefaultIfEmpty(o.Start).Min();
+            double start = Math.Max(o.Start - first, editing.SnapTime(o.Start + t - d.DownTime));
+            _drag = d with { Moved = true, Draft = o with { Start = start } };
+            store.Dragging = (start - o.Start, e.KeyModifiers.HasFlag(KeyModifiers.Control));
+            return;
+        }
         double end = o.Start + o.Length;
         MidiClip draft = d.Mode switch
         {
-            "move" => o with { Start = Math.Max(0, editing.SnapTime(o.Start + t - d.DownTime)) },
             "end" => o with { Length = Math.Max(MinLength(o.Start), editing.SnapTime(t) - o.Start) },
             "start" => StartAt(o, Math.Max(0, Math.Min(end - MinLength(o.Start), editing.SnapTime(t)))),
             _ => Drawn(o, d.DownTime, t),
         };
-        _drag = d with { Moved = true, Draft = draft, Copy = d.Mode == "move" && e.KeyModifiers.HasFlag(KeyModifiers.Control) };
+        _drag = d with { Moved = true, Draft = draft };
         InvalidateVisual();
     }
 
@@ -167,32 +186,42 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         if (_drag is not { } d || Track is not { } track) return;
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         _drag = null;
+        store.Dragging = null;
         e.Pointer.Capture(null);
-        if (!d.Moved) { InvalidateVisual(); return; }
-        store.Checkpoint();
-        if (d.Mode == "draw") { store.SetClips(trackId, MidiStore.Place(track, d.Draft)); Open(d.Draft.Id); return; }
-        if (d.Mode == "move" && e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        if (!d.Moved)
         {
-            var copy = d.Draft with { Id = MidiStore.NewId(track) };
-            store.SetClips(trackId, MidiStore.Place(track, copy, track.Clips));
-            Open(copy.Id);
+            if (d.Mode == "draw") store.PickOne();
+            else if (ctrl) Select(() => store.PickAlso(trackId, d.Original.Id));
+            else if (!e.KeyModifiers.HasFlag(KeyModifiers.Shift)) store.PickOne();
+            InvalidateVisual();
             return;
         }
+        if (d.Mode == "move")
+        {
+            var clips = store.CopyClips();
+            if (clips.Count > 0 && Math.Abs(d.Draft.Start - d.Original.Start) > 1e-9)
+                store.PutClips(clips, d.Draft.Start - (d.Original.Start - clips[0].Clip.Start), move: !ctrl);
+            return;
+        }
+        store.Checkpoint();
+        if (d.Mode == "draw") { store.SetClips(trackId, MidiStore.Place(track, d.Draft)); Open(d.Draft.Id); return; }
         store.SetClips(trackId, MidiStore.Place(track, d.Draft));
     }
 
-    /// <summary>The mouse was taken away in the middle of a drag (another window came up): the clip stays as it was.</summary>
+    /// <summary>The mouse was taken away in the middle of a drag (another window came up): the clips stay as they were.</summary>
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
     {
         base.OnPointerCaptureLost(e);
         if (_drag is null) return;
         _drag = null;
+        store.Dragging = null;
         InvalidateVisual();
     }
 
     /// <summary>A clip's menu (right-click): what its keys and the clip view do.</summary>
-    private ContextMenu ClipMenu(MidiTrack track, MidiClip clip)
+    private ContextMenu ClipMenu(MidiClip clip)
     {
         MenuItem Item(string header, KeyGesture? key, Action act)
         {
@@ -211,37 +240,46 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                     store.Checkpoint();
                     store.SetClip(trackId, now with { Name = string.IsNullOrWhiteSpace(name) ? null : name.Trim() });
                 }),
-                Item("Duplicate", new KeyGesture(Avalonia.Input.Key.D, KeyModifiers.Control), () => studio.Say(Duplicate(store, trackId, clip.Id), info: true)),
-                Item("Delete", new KeyGesture(Avalonia.Input.Key.Delete), () => { store.Checkpoint(); store.SetClips(trackId, [.. (store.Track(trackId)?.Clips ?? []).Where(x => x.Id != clip.Id)]); }),
+                Item("Duplicate", new KeyGesture(Avalonia.Input.Key.D, KeyModifiers.Control), () => studio.Say(Duplicate(store), info: true)),
+                Item("Delete", new KeyGesture(Avalonia.Input.Key.Delete), store.DeleteClips),
             },
         };
     }
 
-    private static string Duplicate(MidiStore store, string track, string clip) => $"Clip duplicated{Editing.AutomationNote(store.DuplicateClip(track, clip), " with")}.";
+    /// <summary>"Clip cut", "3 clips cut".</summary>
+    private static string Said(int clips, string done) => clips == 1 ? $"Clip {done}" : $"{clips} clips {done}";
 
-    // ---- Keys on the selected clip: Ctrl+C/X/V/D, Delete, Ctrl+E ------------------------------
+    private static string Duplicate(MidiStore store)
+    {
+        int clips = store.SelectedClips.Count;
+        return $"{Said(clips, "duplicated")}{Editing.AutomationNote(store.DuplicateClips().Curves, " with")}.";
+    }
 
-    private static MidiClip? _clipboard;
+    // ---- Keys on the selected clips: Ctrl+C/X/V/D, Delete, Alt+arrows; on the open one Ctrl+E ------------
+
+    private static List<CopiedClip>? _clipboard;
 
     public static string? Key(MidiStore store, Editing editing, KeyEventArgs e, double startPoint)
     {
         if (MidiStore.TrackOf(editing.SelectedLane) is not { } trackId || store.Track(trackId) is not { } track) return null;
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         var clip = store.SelectedClip is { } c && store.Selected?.Track == trackId ? c : null;
-        void Edit(List<MidiClip> clips) { store.Checkpoint(); store.SetClips(trackId, clips); }
-        static void Copy(MidiClip copied) { _clipboard = copied; CopiedLast.PutOther(); }
+        int Copy() { _clipboard = store.CopyClips(); CopiedLast.PutOther(); return _clipboard.Count; }
         switch (e.Key)
         {
-            case Avalonia.Input.Key.C when ctrl && clip is not null: Copy(clip); return "Clip copied.";
-            case Avalonia.Input.Key.X when ctrl && clip is not null: Copy(clip); Edit([.. track.Clips!.Where(x => x.Id != clip.Id)]); return "Clip cut.";
-            case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back when clip is not null: Edit([.. track.Clips!.Where(x => x.Id != clip.Id)]); return "";
-            case Avalonia.Input.Key.D when ctrl && clip is not null: return Duplicate(store, trackId, clip.Id);
+            case Avalonia.Input.Key.C when ctrl && clip is not null: return $"{Said(Copy(), "copied")}.";
+            case Avalonia.Input.Key.X when ctrl && clip is not null: { int cut = Copy(); store.DeleteClips(); return $"{Said(cut, "cut")}."; }
+            case Avalonia.Input.Key.Delete or Avalonia.Input.Key.Back when clip is not null: store.DeleteClips(); return "";
+            case Avalonia.Input.Key.D when ctrl && clip is not null: return Duplicate(store);
             case Avalonia.Input.Key.V when ctrl && _clipboard is not null:
             {
-                var copy = _clipboard with { Id = MidiStore.NewId(track), Start = Math.Max(0, editing.SnapTime(startPoint)) };
-                Edit(MidiStore.Place(track, copy));
-                store.Selected = (trackId, copy.Id);
-                return "Clip pasted.";
+                // From one track they go onto the selected one, from several onto the same tracks (as hits do).
+                bool one = _clipboard.Select(c => c.Track).Distinct().Count() == 1;
+                var clips = _clipboard.Select(c => one ? c with { Track = trackId } : c).Where(c => store.Track(c.Track) is not null).ToList();
+                if (clips.Count == 0) return "Nothing pasted. The tracks of these clips are not in this project.";
+                store.PutClips([.. clips.Select(c => c with { Automation = null })], Math.Max(0, editing.SnapTime(startPoint)));
+                int left = _clipboard.Count - clips.Count;
+                return $"{Said(clips.Count, "pasted")}.{(left > 0 ? $" Left out, as the track is not there: {left}." : "")}";
             }
             // Lining a clip up with the song: Alt+Left/Right 5 ms (Shift: 1 ms), Ctrl+Alt a grid step.
             case Avalonia.Input.Key.Left or Avalonia.Input.Key.Right when clip is not null && e.KeyModifiers.HasFlag(KeyModifiers.Alt):
@@ -249,13 +287,14 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 int dir = e.Key == Avalonia.Input.Key.Right ? 1 : -1;
                 double step = ctrl ? editing.CellAt(clip.Start)
                             : e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 0.001 : 0.005;
-                var moved = clip with { Start = Math.Max(0, clip.Start + dir * step) };
-                Edit(MidiStore.Place(track, moved));
-                store.Selected = (trackId, clip.Id);
-                return $"Clip moved {(moved.Start - clip.Start) * 1000:+0.0;-0.0} ms (now at {moved.Start:0.000} s).";
+                var clips = store.CopyClips();
+                double first = clips[0].Clip.Start, at = Math.Max(0, first + dir * step);
+                if (at != first) store.PutClips(clips, at, move: true);
+                return $"{Said(clips.Count, "moved")} {(at - first) * 1000:+0.0;-0.0} ms{(clips.Count == 1 ? $" (now at {at:0.000} s)" : "")}.";
             }
             case Avalonia.Input.Key.E when ctrl && clip is not null:
-                Edit(MidiStore.Split(track, clip, editing.SnapTime(startPoint)));
+                store.Checkpoint();
+                store.SetClips(trackId, MidiStore.Split(track, clip, editing.SnapTime(startPoint)));
                 return "Clip split at the start point.";
         }
         return null;

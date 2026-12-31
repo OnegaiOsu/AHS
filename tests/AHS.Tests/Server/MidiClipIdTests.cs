@@ -82,6 +82,18 @@ public sealed class MidiClipIdTests : IDisposable
         Assert.Equal(14, clips.Single(c => c.Id == "c3").Start, 6);         // its first bar is gone, the rest is still that clip
     }
 
+    /// <summary>The first of several cuts another in two while the second is still to come: the new part must not take the second one's id.</summary>
+    [Fact]
+    public void Several_clips_placed_together_keep_their_ids_and_the_parts_they_leave_get_others()
+    {
+        MidiClip[] placed = [Clip("c1", 2, 1), Clip("c2", 5, 1)];
+        var clips = MidiTracks.Place([Clip("c3", 0, 8, 60), Clip("c4", 8, 2, 90)], placed);
+        AllDifferent(clips);
+        Assert.Equal([0, 2, 3, 5, 6, 8], clips.Select(c => c.Start).Order());
+        Assert.Equal([2, 5, 0, 8], new[] { "c1", "c2", "c3", "c4" }.Select(id => clips.Single(c => c.Id == id).Start));
+        Assert.Equal(2, MidiTracks.WithNewIds(placed, clips).Select(c => c.Id).Except(clips.Select(c => c.Id)).Count());
+    }
+
     [Fact]
     public void A_project_saved_with_doubles_opens_with_ids_of_their_own_and_every_note()
     {

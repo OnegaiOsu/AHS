@@ -134,6 +134,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         Editing.LaneSelected += Highlight;
         Editing.PointsPicked += () => { if (Editing.PickedPoints is not null) Focus(); foreach (var curve in _curves.Values) curve.InvalidateVisual(); };
         studio.Midi.Changed += Redraw;
+        studio.Midi.PicksChanged += Redraw;
+        // Another track selected: the keys are no longer for several clips.
+        Editing.LaneSelected += () => { if (_studio.Midi.Selected?.Track != Midi.MidiStore.TrackOf(Editing.SelectedLane)) _studio.Midi.PickOne(); };
         AddHandler(PointerWheelChangedEvent, OnWheel, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         Focusable = true;
         AddHandler(PointerPressedEvent, (_, e) =>
@@ -167,6 +170,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _studio.StatusChanged -= OnStatus;
         _studio.TrialChanged -= ShowTrial;
         _studio.Midi.Changed -= Redraw;
+        _studio.Midi.PicksChanged -= Redraw;
         _view.Changed -= OnViewChanged;
         Editing.Changed -= OnEditingChanged;
         Knobs.Dispose();
@@ -1886,7 +1890,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         if (Editing.PickedPoints is { } picked && _curves.GetValueOrDefault(picked.Lane) is { } points && PointsKey(points, e.Key, ctrl) is { } done) { Say(done); return true; }
         // The last thing copied was automation: that is what is pasted.
         if (ctrl && e.Key == Avalonia.Input.Key.V && CopiedLast.IsAutomation) { Say(PasteAutomation(Editing.SelectedLane)); return true; }
-        // A MIDI track selected: its selected clip takes the editing keys.
+        // A MIDI track selected: its selected clips take the editing keys.
         if (Editing.Selection is null && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
         if (_braceFocus && e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right or Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
         {
@@ -1928,7 +1932,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             case Avalonia.Input.Key.G when !ctrl:
                 SetWaveformsShown(!Editing.Overlay!.Shown);
                 return true;
-            case Avalonia.Input.Key.Escape: Editing.Select(null, null); Editing.PickedPoints = null; return true;
+            case Avalonia.Input.Key.Escape: Editing.Select(null, null); Editing.PickedPoints = null; _studio.Midi.PickOne(); return true;
             case Avalonia.Input.Key.L when ctrl && shift: Editing.SelectLoop(); return true;
             case Avalonia.Input.Key.L when ctrl: Editing.LoopSelection(_cursor()); return true;
             case Avalonia.Input.Key.D1 or Avalonia.Input.Key.D2 or Avalonia.Input.Key.D3 or Avalonia.Input.Key.D4 or Avalonia.Input.Key.D5 when ctrl:

@@ -217,17 +217,28 @@ public static class MidiTracks
     /// A track's clips with another one placed: those under it are cut back, as in Live. What is left of a clip is still that clip, with
     /// its id; where two parts are left, the second gets one that no clip has.
     /// </summary>
-    public static List<MidiClip> Place(IReadOnlyList<MidiClip> clips, MidiClip placed)
+    public static List<MidiClip> Place(IReadOnlyList<MidiClip> clips, MidiClip placed) => Place(clips, [placed]);
+
+    /// <summary>The same with several placed together: they stay as they are, also where they lie on each other.</summary>
+    public static List<MidiClip> Place(IReadOnlyList<MidiClip> clips, IReadOnlyList<MidiClip> placed)
     {
-        var taken = clips.Select(c => c.Id).Append(placed.Id).ToHashSet();
+        var taken = clips.Concat(placed).Select(c => c.Id).ToHashSet();
         var result = new List<MidiClip>();
         foreach (var clip in clips)
         {
-            var parts = Carve(clip, placed.Start, placed.Start + placed.Length).ToList();
+            List<MidiClip> parts = [clip];
+            foreach (var over in placed) parts = [.. parts.SelectMany(part => Carve(part, over.Start, over.Start + over.Length))];
             for (int i = 0; i < parts.Count; i++) result.Add(i == 0 ? parts[i] : parts[i] with { Id = FreeId(taken) });
         }
-        result.Add(placed);
+        result.AddRange(placed);
         return result;
+    }
+
+    /// <summary>The clips with ids of their own among <paramref name="others"/>.</summary>
+    public static List<MidiClip> WithNewIds(IEnumerable<MidiClip> clips, IEnumerable<MidiClip> others)
+    {
+        var taken = others.Select(c => c.Id).ToHashSet();
+        return [.. clips.Select(c => c with { Id = FreeId(taken) })];
     }
 
     /// <summary>
