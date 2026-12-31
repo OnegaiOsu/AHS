@@ -13,6 +13,13 @@ public static class Mp3Writer
 {
     public const int DefaultBitRate = 320_000;
 
+    /// <summary>The sound with the channels and the rate it is encoded with. Write does it too; before that for what looks at its peaks.</summary>
+    public static AudioBuffer Prepare(AudioBuffer audio)
+    {
+        if (audio.ChannelCount > 2) audio = audio.ToStereo();
+        return audio.SampleRate is 44100 or 48000 ? audio : Resampler.Resample(audio, audio.SampleRate > 44100 ? 48000 : 44100);
+    }
+
     /// <param name="cancel">Stops the encoder; nothing is left behind, and a file already at <paramref name="path"/> stays as it was.</param>
     public static void Write(string path, AudioBuffer audio, int bitRate = DefaultBitRate, CancellationToken cancel = default) =>
         Write(path, audio, bitRate, null, cancel);
@@ -21,9 +28,7 @@ public static class Mp3Writer
     internal static void Write(string path, AudioBuffer audio, int bitRate, Action? reading, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        if (audio.SampleRate is not (44100 or 48000))
-            audio = Resampler.Resample(audio, audio.SampleRate > 44100 ? 48000 : 44100);
-        if (audio.ChannelCount > 2) audio = audio.ToStereo();
+        audio = Prepare(audio);
 
         MediaFoundationApi.Startup();
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);

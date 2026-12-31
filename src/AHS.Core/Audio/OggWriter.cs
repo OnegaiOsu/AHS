@@ -10,11 +10,20 @@ namespace AHS.Core.Audio;
 /// </summary>
 public static class OggWriter
 {
-    public static void Write(string path, AudioBuffer audio, double quality = 0.4)
+    /// <summary>The highest peak a sound should have before it is encoded to OGG or MP3, dBFS: what is decoded goes over the peaks it was made of.</summary>
+    public const double PeakDb = -1;
+
+    /// <summary>The sound with the channels and the rate it is encoded with. <see cref="Write"/> does it too; before that for what looks at its peaks.</summary>
+    public static AudioBuffer Prepare(AudioBuffer audio)
     {
         if (audio.ChannelCount > 2) audio = audio.ToStereo();
         // Vorbis ends at 200 kHz.
-        if (audio.SampleRate > 192000) audio = Resampler.Resample(audio, 96000);
+        return audio.SampleRate > 192000 ? Resampler.Resample(audio, 96000) : audio;
+    }
+
+    public static void Write(string path, AudioBuffer audio, double quality = 0.4)
+    {
+        audio = Prepare(audio);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         // A temporary name first, so a failed encode never leaves half a file behind.
         string temporary = path + ".part.ogg";
