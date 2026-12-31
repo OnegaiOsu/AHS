@@ -183,6 +183,9 @@ public sealed class Vst3PluginView : IDisposable
 		return new Vst3ViewSize(rect.Width, rect.Height);
 	}
 
+	/// <summary>AHS: the plug-in takes the DPI scale, and sizes its editor by it. Known once it is attached.</summary>
+	public bool TakesContentScale { get; private set; }
+
 	/// <summary>Pushes an updated DPI scale to the view at runtime (e.g. the window moved monitors).</summary>
 	public void SetContentScaleFactor(float factor)
 	{
@@ -297,7 +300,7 @@ public sealed class Vst3PluginView : IDisposable
 		try
 		{
 			IPlugViewContentScaleSupport plugViewContentScaleSupport = (IPlugViewContentScaleSupport)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(ppv, CreateObjectFlags.UniqueInstance);
-			plugViewContentScaleSupport.SetContentScaleFactor(factor);
+			TakesContentScale = plugViewContentScaleSupport.SetContentScaleFactor(factor) == 0;
 			((ComObject)(object)plugViewContentScaleSupport).FinalRelease();
 		}
 		finally

@@ -13,7 +13,7 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
 {
     /// <summary>The window edits the live engine's instance (heard at once); it is not the window's to dispose.</summary>
     public bool Shared { get; }
-    private readonly Panel _host = new() { Dock = DockStyle.Fill, Margin = Padding.Empty };
+    private readonly Panel _host = new() { Margin = Padding.Empty };
     private Vst3PluginView? _view;
     private readonly long _owner;
     private bool _resizing;
@@ -324,10 +324,10 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
             if (_view!.CanResize())
             {
                 _tooBig = (wanted, _tooBig.Size == wanted ? _tooBig.Times + 1 : 1);
-                if (_tooBig.Times < Insists && Allowed(most) is { } smaller && smaller != wanted && Within(smaller, wanted))
+                if (_tooBig.Times < Insists && Allowed(Least(most, wanted)) is { } smaller && smaller != wanted && Within(smaller, wanted))
                 {
                     // Too big one way only: the scroll bar for that takes some of the other.
-                    if (!Within(smaller, most) && Allowed(most - Bars(smaller.Width > most.Width, smaller.Height > most.Height)) is { } less && Within(less, smaller)) smaller = less;
+                    if (!Within(smaller, most) && Allowed(Least(most - Bars(smaller.Width > most.Width, smaller.Height > most.Height), wanted)) is { } less && Within(less, smaller)) smaller = less;
                     wanted = smaller;
                     // Some say they can, and stay as they are.
                     BeginInvoke(() => { if (!IsDisposed && _view?.GetSize() is { } now && !Within(new(now.Width, now.Height), _has)) FitToView(); });
@@ -339,6 +339,8 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
         KeepOnScreen(area);
         return wanted;
     }
+
+    private static Size Least(Size a, Size b) => new(Math.Min(a.Width, b.Width), Math.Min(a.Height, b.Height));
 
     /// <summary>What a plug-in that can be resized makes of this much room (null: it does not say).</summary>
     private Size? Allowed(Size room) =>
@@ -358,7 +360,6 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
             if ((across, down) != (_across, _down))
             {
                 (_across, _down) = (across, down);
-                _host.Dock = _whole.IsEmpty ? DockStyle.Fill : DockStyle.None;
                 UpdateStyles();
             }
             var bars = Bars(across, down);
@@ -373,7 +374,8 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
     /// <summary>Puts the part of the plug-in that is to show into the window, and the scroll bars to it.</summary>
     private void Arrange()
     {
-        if (_whole.IsEmpty || WindowState == FormWindowState.Minimized) return;
+        if (_whole.IsEmpty) { _host.Bounds = ClientRectangle; return; }
+        if (WindowState == FormWindowState.Minimized) return;
         var room = ClientSize;
         _from = new(Math.Clamp(_from.X, 0, Math.Max(0, _whole.Width - room.Width)), Math.Clamp(_from.Y, 0, Math.Max(0, _whole.Height - room.Height)));
         _host.Bounds = new(-_from.X, -_from.Y, Math.Max(_whole.Width, room.Width), Math.Max(_whole.Height, room.Height));
@@ -386,6 +388,12 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
             var info = new ScrollInfo { Size = Marshal.SizeOf<ScrollInfo>(), Mask = 0xF, Most = all - 1, Page = page, At = at };
             SetScrollInfo(Handle, bar, in info, true);
         }
+    }
+
+    protected override void OnLayout(LayoutEventArgs e)
+    {
+        base.OnLayout(e);
+        Arrange();
     }
 
     /// <summary>A scroll bar was used (WM_HSCROLL, WM_VSCROLL).</summary>
@@ -472,7 +480,11 @@ internal sealed class EditorWindow : Form, SettingsWatch.IPlugin
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
-        base.OnDpiChanged(e);
+        // The window is scaled in here. A plug-in that is told the scale makes itself bigger: it would do so twice.
+        bool was = _resizing;
+        _resizing |= _view?.TakesContentScale ?? false;
+        try { base.OnDpiChanged(e); }
+        finally { _resizing = was; }
         HostLog.Line($"editor '{Text}': DPI {e.DeviceDpiOld} -> {e.DeviceDpiNew}");
         ApplyDpi(e.DeviceDpiNew);
     }

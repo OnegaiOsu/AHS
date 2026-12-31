@@ -175,6 +175,14 @@ public sealed class WindowSizeTests : IDisposable
     }
 
     [Fact]
+    public void One_that_can_be_smaller_and_is_too_big_one_way_changes_that_way_only()
+    {
+        Window(new(1500, 300), resizes: true);
+        var look = Now();
+        Assert.True(look is { Bars: false, Whole: true } && look.Plugin.Height == 300 && look.Window.Width == Small.Width, $"{look}");
+    }
+
+    [Fact]
     public void One_that_can_not_be_small_enough_is_as_small_as_it_can_be_and_has_scroll_bars()
     {
         var view = Window(new(1500, 1100), resizes: true, allows: s => new(Math.Max(s.Width, 1000), Math.Max(s.Height, 300)));
@@ -349,6 +357,31 @@ public sealed class WindowSizeTests : IDisposable
         On(() => { Form.ApplyDpi(96); return 0; });
         Settle();
         Assert.Equal((new Size(480, 320), false), (Now().Room, Now().Bars));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void On_a_screen_with_another_scaling_it_is_scaled_once(bool resizes)
+    {
+        Window(new(400, 300), resizes);
+        // What WinForms makes of WM_DPICHANGED, which this process does not get: 125%, and the window that much bigger.
+        On(() =>
+        {
+            var form = Form;
+            nint to = Marshal.AllocHGlobal(Marshal.SizeOf<Rect>());
+            try
+            {
+                Marshal.StructureToPtr(new Rect { Left = 70, Top = 50, Right = 70 + form.Width * 5 / 4, Bottom = 50 + form.Height * 5 / 4 }, to, false);
+                const System.Reflection.BindingFlags any = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var said = Activator.CreateInstance(typeof(DpiChangedEventArgs), any, null, [96, Message.Create(form.Handle, 0x02E0, 120 << 16 | 120, to)], null);
+                typeof(EditorWindow).GetMethod("OnDpiChanged", any)!.Invoke(form, [said]);
+            }
+            finally { Marshal.FreeHGlobal(to); }
+            return 0;
+        });
+        Settle();
+        Assert.Equal((new Size(500, 375), new Size(500, 375)), (Now().Room, Now().Plugin.Size));
     }
 
     /// <summary>Moved by hand, by its title bar.</summary>

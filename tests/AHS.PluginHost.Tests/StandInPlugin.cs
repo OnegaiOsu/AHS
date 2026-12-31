@@ -410,7 +410,14 @@ internal sealed partial class StandInView(StandInComponent plugin) : IPlugView, 
         StandIn.OnSized?.Invoke(this, told);
         return 0;
     }
-    public int SetContentScaleFactor(float factor) { Take(new((int)(StandIn.WindowSize.Width * factor), (int)(StandIn.WindowSize.Height * factor))); return 0; }
+    private float _scale = 1;
+    /// <summary>It gets bigger or smaller by that much from what it is.</summary>
+    public int SetContentScaleFactor(float factor)
+    {
+        Take(new((int)Math.Round(Size.Width * factor / _scale), (int)Math.Round(Size.Height * factor / _scale)));
+        _scale = factor;
+        return 0;
+    }
     public int OnFocus(byte state) => 0;
     public int SetFrame(nint frame)
     {
