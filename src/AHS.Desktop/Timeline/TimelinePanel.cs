@@ -131,6 +131,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         // The stems' waveforms behind the lanes (G): their peaks load on a worker thread and redraw the lanes when they arrive.
         Editing.Overlay = new StemOverlay(_studio, Redraw);
         Editing.Changed += OnEditingChanged;
+        Editing.Dragged += Redraw;
         Editing.LaneSelected += Highlight;
         Editing.PointsPicked += () => { if (Editing.PickedPoints is not null) Focus(); foreach (var curve in _curves.Values) curve.InvalidateVisual(); };
         studio.Midi.Changed += Redraw;
@@ -1645,7 +1646,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     }
 
     /// <summary>
-    /// Ctrl+U (Live's Quantize): the hits in the time selection onto the grid, on the selection's lanes;
+    /// Ctrl+U (Live's Quantize): the hits in the time selection onto the grid, on the selection's lanes (not the MIDI tracks);
     /// with no selection, the selected lane's hits in the whole song. One undo step.
     /// </summary>
     private void Quantise()
@@ -1664,7 +1665,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         }
         var lanes = Editing.Selection is null
             ? (Editing.SelectedLane is { } one && p.Instruments.Contains(one, StringComparer.OrdinalIgnoreCase) ? [one] : [])
-            : (Editing.SelectionLanes ?? p.Instruments).ToList();
+            : Editing.HitLanes;
         if (lanes.Count == 0) { Say("Select time or a lane to quantise."); return; }
         var span = Editing.Selection ?? new Span(0, _view.Duration + 1);
         int division = Editing.Division(p.Grid);
@@ -1891,7 +1892,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         // The last thing copied was automation: that is what is pasted.
         if (ctrl && e.Key == Avalonia.Input.Key.V && CopiedLast.IsAutomation) { Say(PasteAutomation(Editing.SelectedLane)); return true; }
         // A MIDI track selected: its selected clips take the editing keys.
-        if (Editing.Selection is null && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
+        if (Editing.Selection is null && !(ctrl && e.Key == Avalonia.Input.Key.V && Editing.PastesSection) && Midi.MidiLane.Key(_studio.Midi, Editing, e, _cursor()) is { } said) { Say(said); return true; }
         if (_braceFocus && e.Key is Avalonia.Input.Key.Left or Avalonia.Input.Key.Right or Avalonia.Input.Key.Up or Avalonia.Input.Key.Down)
         {
             int dir = e.Key is Avalonia.Input.Key.Right or Avalonia.Input.Key.Up ? 1 : -1;

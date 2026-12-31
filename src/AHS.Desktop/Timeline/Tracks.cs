@@ -92,6 +92,16 @@ public static class Paints
         }
     }
 
+    /// <summary>The time selection over a track, from one x to another.</summary>
+    public static void Selection(SKCanvas canvas, float x0, float x1, float height)
+    {
+        using var fill = new SKPaint { Color = Accent.WithAlpha(36) };
+        using var edge = new SKPaint { Color = Accent };
+        canvas.DrawRect(x0, 0, x1 - x0, height, fill);
+        canvas.DrawRect((float)Math.Round(x0), 0, 2, height, edge);
+        canvas.DrawRect((float)Math.Round(x1) - 2, 0, 2, height, edge);
+    }
+
     private static int Gcd(int a, int b) => b == 0 ? a : Gcd(b, a % b);
 }
 
@@ -201,11 +211,7 @@ public sealed class LaneTrack : SkiaControl
             {
                 double offset = dragging?.Offset ?? 0;
                 float x0 = (float)((s.Start + offset - start) * pps), x1 = (float)((s.End + offset - start) * pps);
-                using var fill = new SKPaint { Color = Paints.Accent.WithAlpha(36) };
-                using var edge = new SKPaint { Color = Paints.Accent };
-                canvas.DrawRect(x0, 0, x1 - x0, h, fill);
-                canvas.DrawRect((float)Math.Round(x0), 0, 2, h, edge);
-                canvas.DrawRect((float)Math.Round(x1) - 2, 0, 2, h, edge);
+                Paints.Selection(canvas, x0, x1, h);
                 if (dragging is { } d)
                 {
                     using var preview = new SKPaint { Color = colour.WithAlpha(140) };

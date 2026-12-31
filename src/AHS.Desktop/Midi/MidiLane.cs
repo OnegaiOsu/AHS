@@ -35,6 +35,10 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         int low = Math.Min(60, notes.Count > 0 ? notes.Min(n => n.Pitch) : 60), high = Math.Max(72, notes.Count > 0 ? notes.Max(n => n.Pitch) : 72);
         var selected = clips.Where(x => store.IsSelected(trackId, x.Id)).Select(x => x.Id).ToHashSet();
         var moving = store.Dragging;
+        // The time selection over this track, and while it is dragged, what it takes along.
+        var range = editing.Covers(MidiStore.LaneOf(trackId)) ? editing.Selection : null;
+        var taking = range is null ? null : editing.Dragging;
+        var taken = range is { } r && taking is not null ? MidiStore.Inside(clips, r) : [];
         bool muted = track.Muted;
         var colour = track.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var parsed) ? parsed : Paints.Midi;
         // What the track is heard over, drawn faintly behind its clips: the song without its drums (null while hidden or loading).
@@ -81,6 +85,12 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 if (!(moving is { Copy: false } && selected.Contains(clip.Id)) && !(drag is { Moved: true, Mode: "start" or "end" } d && d.Original.Id == clip.Id)) Draw(clip, false);
             if (moving is { } go) foreach (var clip in clips.Where(x => selected.Contains(x.Id))) Draw(clip with { Start = clip.Start + go.By }, true);
             else if (drag is { Moved: true } dd) Draw(dd.Draft, true);
+            if (range is { } s)
+            {
+                double by = taking?.Offset ?? 0;
+                foreach (var clip in taken) Draw(clip with { Start = clip.Start + by }, true);
+                Paints.Selection(c, X(s.Start + by), X(s.End + by), h);
+            }
         };
     }
 

@@ -1,3 +1,4 @@
+using AHS.Desktop.Timeline;
 using AHS.Server;
 
 namespace AHS.Desktop.Midi;
@@ -95,8 +96,7 @@ public sealed class MidiStore(Studio studio)
     {
         _project = studio.Project;
         Tracks = _project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
-        var there = SelectedClips;
-        Pick(there, Selected is { } s && Clip(s.Track, s.Clip) is not null ? s : there.Count > 0 ? there[0] : null);
+        PickThere();
         Bump();
     }
 
@@ -232,6 +232,88 @@ public sealed class MidiStore(Studio studio)
         });
         if (curves > 0) studio.Changed();
         return (cut, curves);
+    }
+
+    // ---- A time range over some tracks --------------------------------------------------------------
+
+    /// <summary>
+    /// What clips are from one time to another: a clip that goes on outside is cut there, as a split does it. The shortest a clip can be
+    /// (10 ms) is the least that is cut off: one lined up with the song by a few milliseconds is in the range as a whole, or not at all.
+    /// </summary>
+    internal static List<MidiClip> Inside(IEnumerable<MidiClip> clips, Span range) =>
+        [.. clips.Select(c => (Clip: c, Part: PartIn(c, range))).Where(x => x.Part is not null).Select(x => Between(x.Clip, x.Part!.Value.Start, x.Part.Value.End))];
+
+    /// <summary>What is left of clips with a time range taken out (see <see cref="Inside"/>). What is left is still that clip, with its id; a second part gets one of its own.</summary>
+    /// <param name="known">Clips whose ids the second parts do not take either.</param>
+    internal static List<MidiClip> Outside(IReadOnlyList<MidiClip> clips, Span range, IReadOnlyList<MidiClip>? known = null)
+    {
+        var left = new List<MidiClip>();
+        foreach (var c in clips)
+        {
+            if (PartIn(c, range) is not { } part) { left.Add(c); continue; }
+            double end = c.Start + c.Length;
+            if (part.Start > c.Start) left.Add(Between(c, c.Start, part.Start));
+            if (part.End >= end) continue;
+            var after = Between(c, part.End, end);
+            left.Add(part.Start > c.Start ? MidiTracks.WithNewIds([after], clips.Concat(left).Concat(known ?? []))[0] : after);
+        }
+        return left;
+    }
+
+    private const double Shortest = 0.01;
+
+    private static Span? PartIn(MidiClip c, Span range)
+    {
+        double end = c.Start + c.Length;
+        if (c.Length < 2 * Shortest) return range.Contains(c.Start + 0.0005) ? new(c.Start, end) : null;
+        if (Math.Min(end, range.End) - Math.Max(c.Start, range.Start) < Shortest) return null;
+        return new(c.Start > range.Start - Shortest ? c.Start : range.Start, end < range.End + Shortest ? end : range.End);
+    }
+
+    private static MidiClip Between(MidiClip c, double start, double end) =>
+        start == c.Start ? end == c.Start + c.Length ? c : c with { Length = end - start } : MidiTracks.Shift(c, start - c.Start) with { Start = start, Length = end - start };
+
+    /// <summary>The clips of these tracks in a time range, in song time.</summary>
+    public List<(string Track, MidiClip Clip)> ClipsIn(IEnumerable<string> tracks, Span range) =>
+        [.. tracks.SelectMany(t => Inside(Track(t)?.Clips ?? [], range).Select(c => (t, c)))];
+
+    /// <summary>
+    /// These tracks without what they have in the time ranges, and with <paramref name="put"/> on them. A clip keeps its id where no other
+    /// has it. What would be before the song's start is cut off. No undo step of its own: see <see cref="ProjectHistory.Join"/>.
+    /// </summary>
+    public void PutRange(IReadOnlyCollection<string> tracks, IReadOnlyList<Span> cleared, IReadOnlyList<(string Track, MidiClip Clip)> put)
+    {
+        bool changed = false;
+        var now = Tracks.Select(t =>
+        {
+            if (!tracks.Contains(t.Id)) return t;
+            List<MidiClip> was = t.Clips ?? [], clips = was;
+            foreach (var range in cleared) clips = Outside(clips, range, was);
+            var on = new List<MidiClip>();
+            foreach (var clip in put.Where(c => c.Track == t.Id).Select(c => c.Clip))
+            {
+                double end = clip.Start + clip.Length;
+                if (end < Shortest) continue;
+                var own = clip.Start > -Shortest ? clip with { Start = Math.Max(0, clip.Start) } : Between(clip, 0, end);
+                var others = clips.Concat(on).ToList();
+                on.Add(others.Any(c => c.Id == own.Id) ? MidiTracks.WithNewIds([own], was.Concat(others))[0] : own);
+            }
+            if (on.Count > 0) clips = MidiTracks.Place(clips, on);
+            if (clips.SequenceEqual(was)) return t;
+            changed = true;
+            return t with { Clips = [.. clips.OrderBy(c => c.Start)] };
+        }).ToList();
+        if (!changed) return;
+        Tracks = now;
+        PickThere();
+        Write();
+    }
+
+    /// <summary>Of the selected clips, those that are still there.</summary>
+    private void PickThere()
+    {
+        var there = SelectedClips;
+        Pick(there, Selected is { } s && Clip(s.Track, s.Clip) is not null ? s : there.Count > 0 ? there[0] : null);
     }
 
     private void Remove(IReadOnlyCollection<(string Track, string Clip)> gone)
