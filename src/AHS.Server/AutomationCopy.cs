@@ -144,6 +144,64 @@ public sealed record AutomationCopy(string Project, string Track, IReadOnlyList<
         return true;
     });
 
+    /// <summary>
+    /// The automation taken out of these times of a track, as what was there has been cut, or moved to <paramref name="to"/>. Outside
+    /// them every curve stays as it was; in between it goes straight from the value before to the value after, or holds the one before
+    /// if it did so. A curve without a point there stays whole. Returns how many curves changed.
+    /// </summary>
+    public static int TakeOut(AutomationFile file, string track, IEnumerable<(double Start, double End)> from, IReadOnlyCollection<(double Start, double End)> to)
+    {
+        var times = Joined(from);
+        int changed = 0;
+        foreach (var (mixer, curve) in (file.Lanes.GetValueOrDefault(track) ?? []).ToList())
+            if (Without(curve.Points, AutomationFile.Range(mixer).Default, times, to) is { } points) { file.Set(track, mixer, curve with { Points = points }); changed++; }
+        foreach (var (key, curve) in (file.Devices.GetValueOrDefault(track) ?? []).ToList())
+            if (Without(curve.Points, curve.Default, times, to) is { } points) { file.SetDevice(track, key, curve with { Points = points }); changed++; }
+        return changed;
+    }
+
+    /// <summary>Times closer than this are the same.</summary>
+    private const double Close = 1e-6;
+
+    /// <summary>The times in order, those that follow on each other as one.</summary>
+    private static List<(double Start, double End)> Joined(IEnumerable<(double Start, double End)> times)
+    {
+        var all = new List<(double Start, double End)>();
+        foreach (var (start, end) in times.OrderBy(t => t.Start))
+            if (all.Count > 0 && start <= all[^1].End + Close) all[^1] = (all[^1].Start, Math.Max(all[^1].End, end));
+            else all.Add((start, end));
+        return all;
+    }
+
+    /// <summary>A curve without its points in these times (null: it has none there).</summary>
+    private static List<AutomationPoint>? Without(IReadOnlyList<AutomationPoint> points, double fallback, List<(double Start, double End)> times, IReadOnlyCollection<(double Start, double End)> to)
+    {
+        List<AutomationPoint>? now = null;
+        foreach (var time in times.Where(t => points.Any(p => p.Time >= t.Start - Close && p.Time < t.End - CurvePieces.Edge - Close)))
+        {
+            // Where it goes to is written over anyway: only what is left of the old place.
+            List<(double Start, double End)> left = [time];
+            foreach (var over in to)
+                left = [.. left.SelectMany(t => over.End <= t.Start || over.Start >= t.End ? [t]
+                    : new[] { (t.Start, End: over.Start), (Start: over.End, t.End) }.Where(x => x.Item2 - x.Item1 > Close))];
+            foreach (var (start, end) in left)
+            {
+                var before = CurvePieces.Cut(points, start - CurvePieces.Edge, start, fallback).Points[0];
+                double after = CurvePieces.Cut(points, end, end + 1, fallback).Points[0].Value, length = end - start;
+                bool follows = to.Any(t => Math.Abs(t.End - start) <= Close), goesOn = to.Any(t => Math.Abs(t.Start - end) <= Close);
+                // Right beside the new place it is level: a clip nudged again and again would leave a slope of many points behind it.
+                AutomationPoint[] fill = start < CurvePieces.Edge || follows && !goesOn ? [new(0, after)]
+                    : before.Hold ? [new(0, before.Value, true)]
+                    : goesOn ? [new(0, before.Value), new(Math.Max(0, length - CurvePieces.Edge), before.Value)]
+                    : [];
+                now = CurvePieces.Put(now ?? points, fallback, new CurvePiece(fill, length, StartMade: true, EndMade: true), start);
+                int at = now.FindIndex(p => Math.Abs(p.Time - end) <= Close);
+                if (follows && at > 0 && !now[at].Hold && now[at - 1].Value == now[at].Value && (at + 1 == now.Count || now[at + 1].Value == now[at].Value)) now.RemoveAt(at);
+            }
+        }
+        return now;
+    }
+
     private static string? LabelOf(AutomationFile file, string track, string key) => file.Devices.GetValueOrDefault(track)?.GetValueOrDefault(key)?.Label;
 
     private PasteResult Paste(string project, string track, LaneChain chain, Func<CopiedCurve, string?, bool> put)

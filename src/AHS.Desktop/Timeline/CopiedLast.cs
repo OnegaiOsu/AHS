@@ -7,7 +7,8 @@ internal enum CopyOf { Points, Curve, Track }
 
 /// <summary>
 /// The automation copied last, also from another project, and whether it is what was copied last of all: then Ctrl+V takes it.
-/// Hits and MIDI clips copied after it go first again (they are kept where they are copied).
+/// Hits and MIDI clips copied after it go first again (they are kept where they are copied): the clips of a time range before those
+/// that were copied by themselves, if the range was copied later.
 /// </summary>
 internal static class CopiedLast
 {
@@ -18,6 +19,10 @@ internal static class CopiedLast
     public static bool IsAutomation { get; private set; }
 
     public static void Put(CopyOf what, AutomationCopy copy, string name) => (Curves, IsAutomation) = (new(what, copy, name), true);
-    /// <summary>Hits or a MIDI clip were copied.</summary>
-    public static void PutOther() => IsAutomation = false;
+    /// <summary>A time range over a MIDI track was copied last: Ctrl+V takes that, also on a MIDI track.</summary>
+    public static bool IsSection { get; private set; }
+
+    /// <summary>Hits or MIDI clips were copied.</summary>
+    /// <param name="section">A time range over a MIDI track, also one that has no clips there.</param>
+    public static void PutOther(bool section = false) => (IsAutomation, IsSection) = (false, section);
 }

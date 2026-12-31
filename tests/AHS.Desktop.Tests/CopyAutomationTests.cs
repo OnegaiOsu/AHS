@@ -377,11 +377,12 @@ public sealed class CopyAutomationTests
     });
 
     /// <summary>A curve after a piece of it was put at another place: there as it was where it comes from, everywhere else as it was.</summary>
-    private static void Landed(IReadOnlyList<Dot> before, IReadOnlyList<Dot> now, double from, double length, double at)
+    private static void Landed(IReadOnlyList<Dot> before, IReadOnlyList<Dot> now, double from, double length, double at, (double Start, double End)? but = null)
     {
         for (double t = 0; t < 30; t += 0.05)
         {
             bool inside = t > at + 0.001 && t < at + length - 0.002;
+            if (!inside && but is { } old && t > old.Start - 0.002 && t < old.End + 0.001) continue;
             if (!inside && t > at - 0.002 && t < at + length + 0.001) continue;
             Assert.Equal(Value(before, inside ? t - at + from : t), Value(now, t), 5);
         }
@@ -443,6 +444,129 @@ public sealed class CopyAutomationTests
         d.Press(Key.Z, Ctrl);
         Assert.Equal(once, d.Curve(track, "Volume"));
         OneStep(d, () => Assert.Equal(busy, d.Curve(track, "Volume")));
+    });
+
+    // ---- Moved, cut and pasted clips ------------------------------------------------------------------
+
+    /// <summary>A curve after a piece of it was moved: there as it was where it was, everywhere else but in the old place as before.</summary>
+    private static void Moved(IReadOnlyList<Dot> before, IReadOnlyList<Dot> now, double from, double length, double at) =>
+        Landed([.. before], now, from, length, at, but: (from, from + length));
+
+    private static void Everything(Desk d, string track, params MidiClip[] clips)
+    {
+        Assert.Equal(clips.Select(c => (c.Id, c.Start, c.Length)), d.Studio.Midi.Tracks[0].Clips!.Select(c => (c.Id, c.Start, c.Length)));
+        Assert.Equal(Fade, d.Curve(track, "Volume"));
+        Assert.Equal(Cutoff, d.Curve(track, "instrument:7"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_dragged_clip_takes_its_automation_along(bool copy) => Ui.Run(() =>
+    {
+        var clip = new MidiClip("c1", 4, 2, [new MidiNote(0, 0.5, 60, 0.8)]);
+        using var d = WithClips(clip);
+        d.Editing.SetGrid(4, triplets: false, snap: true);
+        d.Studio.History.Reset();
+        string track = Midi(d, 0);
+        Point At(double time) => d.At(d.Row(track).Track, d.Timeline.View.X(time), 30);
+        d.Said.Clear();
+        PianoRollTests.Drag(d, () => At(5), () => At(13), copy ? Ctrl : 0);
+        Assert.Equal(copy ? [4, 12] : [12.0], d.Studio.Midi.Tracks[0].Clips!.Select(c => c.Start));
+        Assert.Contains($"Clip {(copy ? "copied" : "moved")} with 2 automation curves.", d.Said);
+        foreach (var (control, was) in new[] { ("Volume", Fade), ("instrument:7", Cutoff) })
+            if (copy) Landed(was, d.Curve(track, control), 4, 2, 12);
+            else Moved(was, d.Curve(track, control), 4, 2, 12);
+        // Where it was: from the 100 before it to the 90 after it, without the dip.
+        if (!copy) Assert.Equal(95, Value(d.Curve(track, "Volume"), 5), 1);
+        OneStep(d, () => Everything(d, track, clip));
+        d.Press(Key.Y, Ctrl);
+        Assert.Equal(30, Value(d.Curve(track, "Volume"), 13), 1);
+    });
+
+    [Fact]
+    public void A_cut_clip_takes_its_automation_out_and_brings_it_where_it_is_pasted() => Ui.Run(() =>
+    {
+        var clip = new MidiClip("c1", 4, 2, [new MidiNote(0, 0.5, 60, 0.8)]);
+        using var d = WithClips(clip);
+        string track = Midi(d, 0);
+        Select(d, track);
+        d.Studio.Midi.Selected = (d.Studio.Midi.Tracks[0].Id, "c1");
+        Assert.Equal("Clip cut with 1 automation curve.", Press(d, Key.X));        // the other has no point there
+        Assert.Empty(d.Studio.Midi.Tracks[0].Clips!);
+        Assert.Equal(95, Value(d.Curve(track, "Volume"), 5), 1);
+        Assert.Equal(Cutoff, d.Curve(track, "instrument:7"));
+        OneStep(d, () => Everything(d, track, clip));
+        d.Press(Key.Y, Ctrl);
+        d.StartAt(12);
+        d.Studio.History.Reset();
+        var cut = d.Curve(track, "Volume");
+        Assert.Equal("Clip pasted with 2 automation curves.", Press(d, Key.V));
+        Moved(Fade, d.Curve(track, "Volume"), 4, 2, 12);
+        OneStep(d, () => { Assert.Empty(d.Studio.Midi.Tracks[0].Clips!); Assert.Equal(cut, d.Curve(track, "Volume")); });
+    });
+
+    [Fact]
+    public void Onto_another_track_a_clip_brings_what_that_one_has_a_control_for() => Ui.Run(() =>
+    {
+        using var d = Open(2, d =>
+        {
+            d.PutChain(Midi(d, 0), new LaneChain([]) { Instrument = d.Plugin("instrument", "Synth") });
+            d.PutChain(Midi(d, 1), new LaneChain([]) { Instrument = d.Plugin("instrument", "Piano") });
+            d.Studio.Midi.SetClips(d.Studio.Midi.Tracks[0].Id, [new MidiClip("c1", 4, 2, [])]);
+            d.PutCurve(Midi(d, 0), "Volume", Fade);
+            d.PutCurve(Midi(d, 0), "instrument:7", Cutoff);
+            d.PutCurve(Midi(d, 1), "Volume", new Dot(0, 20), new Dot(30, 80));
+        });
+        var (from, to) = (Midi(d, 0), Midi(d, 1));
+        Select(d, from);
+        d.Studio.Midi.Selected = (d.Studio.Midi.Tracks[0].Id, "c1");
+        Press(d, Key.C);
+        d.StartAt(10);
+        Select(d, to);
+        Assert.Equal($"Clip pasted with 1 automation curve. Left out, as {d.Studio.NameOf(to)} does not have the plug-in: Synth: Gain.", Press(d, Key.V));
+        var now = d.Curve(to, "Volume");
+        Assert.Equal([38, 100, 30, 44.1, 60], new[] { 9, 10, 11, 12.05, 20 }.Select(t => Value(now, t)));      // as it was, but for the clip's two seconds
+        Assert.Equal(Fade, d.Curve(from, "Volume"));
+        OneStep(d, () => { Assert.Equal([new(0, 20), new(30, 80)], d.Curve(to, "Volume")); Assert.Empty(d.Studio.Midi.Tracks[1].Clips!); });
+    });
+
+    [Fact]
+    public void Several_clips_move_with_the_automation_of_each_and_what_is_between_stays() => Ui.Run(() =>
+    {
+        MidiClip one = new("c1", 4, 2, []), two = new("c2", 8, 2, []);
+        using var d = WithClips(one, two);
+        string track = Midi(d, 0), id = d.Studio.Midi.Tracks[0].Id;
+        Dot[] busy = [new(0, 100), new(4, 100), new(5, 30), new(6, 100), new(7, 55), new(8, 100), new(9, 10), new(10, 100), new(16, 70), new(20, 70)];
+        d.PutCurve(track, "Volume", busy);
+        d.Studio.History.Reset();
+        Select(d, track);
+        d.Studio.Midi.Pick([(id, "c1"), (id, "c2")], (id, "c1"));
+        Assert.Equal("2 clips cut with 1 automation curve.", Press(d, Key.X));
+        Assert.Equal([100, 55, 100], new double[] { 5, 7, 9 }.Select(t => Math.Round(Value(d.Curve(track, "Volume"), t), 1)));
+        d.StartAt(14);
+        Assert.Equal("2 clips pasted with 2 automation curves.", Press(d, Key.V));
+        // 16 to 18 lies between them: the track's own curve there.
+        Assert.Equal([30, 70, 10, 70], new double[] { 15, 17, 19, 21 }.Select(t => Math.Round(Value(d.Curve(track, "Volume"), t), 1)));
+        d.Press(Key.Z, Ctrl);
+        OneStep(d, () => Assert.Equal(busy, d.Curve(track, "Volume")));
+    });
+
+    [Fact]
+    public void A_deleted_clip_leaves_the_automation_and_a_nudged_one_takes_it_along() => Ui.Run(() =>
+    {
+        var clip = new MidiClip("c1", 4, 2, []);
+        using var d = WithClips(clip);
+        string track = Midi(d, 0);
+        Select(d, track);
+        d.Studio.Midi.Selected = (d.Studio.Midi.Tracks[0].Id, "c1");
+        Press(d, Key.Right, RawInputModifiers.Alt);
+        Assert.Equal(4.005, Assert.Single(d.Studio.Midi.Tracks[0].Clips!).Start);
+        Moved(Fade, d.Curve(track, "Volume"), 4, 2, 4.005);
+        OneStep(d, () => Everything(d, track, clip));
+        d.Press(Key.Delete);
+        Assert.Empty(d.Studio.Midi.Tracks[0].Clips!);
+        Everything(d, track);
     });
 
     [Fact]

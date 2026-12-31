@@ -55,6 +55,49 @@ public sealed class MidiClipTests
         Assert.Equal(cut, MidiTracks.Played(new MidiTrack("m", "x", [right]))[0].Time, 6);
     }
 
+    /// <summary>The song's grid at a tempo: beats that are no round numbers, as in most songs.</summary>
+    private static AHS.Core.Beats.BeatGrid Grid(double bpm) =>
+        new([.. Enumerable.Range(0, 200).Select(i => 0.317 + i * 60 / bpm)], 4, [new AHS.Core.Beats.TempoSegment(0, 199, 60 / bpm, true, 0)], 70);
+
+    /// <summary>Sixteen notes on the grid in a clip that was moved from one place on it to another, cut at each of them: every note is in one of the parts, where it was.</summary>
+    [Theory]
+    [InlineData(120, 0)]
+    [InlineData(174, 0)]
+    [InlineData(174, 4)]
+    [InlineData(174, 6)]
+    [InlineData(222.22, 0)]
+    public void A_note_right_where_a_clip_is_cut_is_the_second_parts(double bpm, int loop)
+    {
+        var grid = Grid(bpm);
+        double T(int step) => grid.TimeAt(step / 4.0);
+        double[] Times(IEnumerable<MidiClip> clips) => [.. MidiTracks.Played(new MidiTrack("m", "x", [.. clips])).Select(n => Math.Round(n.Time, 5))];
+        for (int from = 0; from < 20; from++)
+            for (int to = 40; to < 48; to++)
+            {
+                var clip = new MidiClip("c1", T(to), T(from + 16) - T(from),
+                    [.. Enumerable.Range(0, loop > 0 ? loop : 16).Select(i => N(T(from + i) - T(from), 40 + i, 0.05))], loop > 0 ? T(from + loop) - T(from) : 0);
+                double[] all = Times([clip]);
+                Assert.Equal(16, all.Length);
+                for (int at = 1; at < 16; at++)
+                {
+                    Assert.Equal(all, Times([.. MidiTracks.Carve(clip, T(to + at), 1000), .. MidiTracks.Carve(clip, 0, T(to + at))]));
+                    if (at < 14) Assert.Equal([.. all[..at], .. all[(at + 2)..]], Times(MidiTracks.Carve(clip, T(to + at), T(to + at + 2))));      // out of its middle
+                }
+            }
+    }
+
+    [Fact]
+    public void Tracks_from_before_clips_keep_a_first_note_on_a_bar_at_any_tempo()
+    {
+        foreach (double bpm in new[] { 120, 128, 174, 222.22 })
+            for (int bar = 0; bar < 40; bar++)
+            {
+                double at = 0.317 + bar * 4 * 60 / bpm;
+                foreach (double off in new[] { 0, -1e-7 })       // written with a rounding of its own
+                    Assert.Single(MidiTracks.Played(MidiTracks.Upgrade(new MidiTrack("m", "x", Notes: [N(at + off)]), Grid(bpm))));
+            }
+    }
+
     [Fact]
     public void A_track_from_before_clips_becomes_one_clip_and_plays_the_same()
     {

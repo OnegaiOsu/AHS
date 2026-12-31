@@ -11,7 +11,7 @@ public readonly record struct Span(double Start, double End)
 }
 
 /// <summary>
-/// The arrangement's editing state, as in Live: the time selection (over some lanes, or all), the
+/// The arrangement's editing state, as in Live: the time selection (over some tracks, or all), the
 /// clipboard, the loop brace and switch, mutes and solos, and the grid (division, triplets, snap).
 /// Edits go to the project as one undo step each; <see cref="Changed"/> asks for a redraw.
 /// </summary>
@@ -19,10 +19,17 @@ public sealed class Editing(Studio studio, TimelineView view)
 {
     /// <summary>The time selection, or null.</summary>
     public Span? Selection { get; private set; }
-    /// <summary>The lanes the selection covers; null: every lane.</summary>
+    /// <summary>The lanes and MIDI tracks the selection covers; null: all of them.</summary>
     public IReadOnlyList<string>? SelectionLanes { get; private set; }
     /// <summary>While a selection is dragged: how far (seconds), and whether it copies (Ctrl).</summary>
-    public (double Offset, bool Copy)? Dragging { get; set; }
+    public (double Offset, bool Copy)? Dragging
+    {
+        get => _dragging;
+        set { if (_dragging == value) return; _dragging = value; Dragged?.Invoke(); }
+    }
+    private (double Offset, bool Copy)? _dragging;
+    /// <summary>A selection is being dragged, on every track it covers.</summary>
+    public event Action? Dragged;
     /// <summary>While drawing (B): the lane and the times hits would go.</summary>
     public (string Lane, double[] Times)? Drawing { get; set; }
     /// <summary>While a hit is dragged: its lane, its time and where it would land.</summary>
@@ -130,10 +137,15 @@ public sealed class Editing(Studio studio, TimelineView view)
     public bool Triplets { get; private set; }
     public bool Snap { get; private set; } = true;
 
-    private (double Length, Dictionary<string, List<double>> Lanes)? _clipboard;
-    private List<AutomationCopy> _automationClipboard = [];
+    /// <summary>What a time range holds: the hits of its lanes, its MIDI tracks and their clips, and the automation of them all. Times are from its start.</summary>
+    private sealed record Section(double Length, Dictionary<string, List<double>> Hits, List<string> Tracks, List<(string Track, MidiClip Clip)> Clips, List<AutomationCopy> Automation);
+    /// <summary>What was copied, and the folder of the project it is from: it is for that one, also after it was opened again.</summary>
+    private static (string Project, Section Section)? _clipboard;
 
-    /// <summary>The selected lanes' automation over a range (copied with the hits).</summary>
+    private Section SectionIn(Span s) => new(s.Length, HitsIn(HitLanes, s),
+        MidiIds, [.. studio.Midi.ClipsIn(MidiIds, s).Select(c => (c.Track, c.Clip with { Start = c.Clip.Start - s.Start }))], AutomationIn(Lanes, s));
+
+    /// <summary>The selected tracks' automation over a range.</summary>
     private List<AutomationCopy> AutomationIn(IEnumerable<string> lanes, Span s)
     {
         if (Project is not { } p) return [];
@@ -142,27 +154,38 @@ public sealed class Editing(Studio studio, TimelineView view)
     }
 
     /// <summary>
-    /// Hits and the automation that goes with them, each copied lane's onto its target from <paramref name="at"/> on: one undo step.
-    /// Returns what happened, for the status bar.
+    /// A section put at <paramref name="at"/>, in place of what its tracks have there: each copied track's hits, clips and automation onto
+    /// its target. One undo step. Returns what happened, for the status bar.
     /// </summary>
-    private string Put(string did, Func<ProjectSession, int> hits, List<AutomationCopy> automation, double at, IReadOnlyDictionary<string, string> onto)
+    /// <param name="from">It is moved: where it was, and is taken out.</param>
+    private string Put(string did, Section section, double at, IReadOnlyDictionary<string, string> onto, Span? from = null)
     {
         string message = "";
+        var to = new Span(at, at + section.Length);
+        var hits = section.Hits.Where(h => onto.ContainsKey(h.Key)).ToDictionary(h => onto[h.Key], h => h.Value.Select(t => t + at).ToList(), StringComparer.OrdinalIgnoreCase);
+        var tracks = section.Tracks.Where(t => onto.ContainsKey(Midi.MidiStore.LaneOf(t))).ToList();
+        var clips = section.Clips.Where(c => tracks.Contains(c.Track)).Select(c => (c.Track, c.Clip with { Start = c.Clip.Start + at })).ToList();
         studio.History.Join(() => message = Edit(p =>
         {
-            string pasted = $"{did} {Hits(hits(p))}";
+            int put = p.PasteHits(hits, to.Start, to.End, from?.Start, from?.End);
+            studio.Midi.PutRange(tracks, from is { } old ? [old, to] : [to], clips);
             var done = PasteResult.Nothing;
-            if (automation.Count > 0) AutomationEndpoints.Change(p, file =>
+            if (section.Automation.Count > 0) AutomationEndpoints.Change(p, file =>
             {
                 var chains = Chains.Read(p);
-                foreach (var copy in automation)
-                    if (onto.TryGetValue(copy.Track, out string? to)) done = done.And(copy.PasteAt(file, p.OutDir, to, chains.Of(to), at, key => studio.StandsAt(to, key)));
-                return done.Curves > 0;
+                int taken = from is { } gone ? onto.Keys.Sum(lane => AutomationCopy.TakeOut(file, lane, [(gone.Start, gone.End)], [(to.Start, to.End)])) : 0;
+                foreach (var copy in section.Automation)
+                    if (onto.TryGetValue(copy.Track, out string? lane)) done = done.And(copy.PasteAt(file, p.OutDir, lane, chains.Of(lane), at, key => studio.StandsAt(lane, key)));
+                return taken + done.Curves > 0;
             });
-            return $"{pasted}{AutomationNote(done.Curves)}.{done.Note(onto.Count == 1 ? studio.NameOf(onto.Values.First()) : "the lane")}";
+            return $"{did} {What(Hits(put), clips.Count, done.Curves)}.{done.Note(onto.Count == 1 ? studio.NameOf(onto.Values.First()) : "the lane")}";
         }));
         return message;
     }
+
+    /// <summary>"4 hits", "4 hits and 1 clip", "4 hits, 2 clips and 1 automation curve".</summary>
+    private static string What(string hits, int clips, int curves) =>
+        clips == 0 ? $"{hits}{AutomationNote(curves)}" : $"{hits}{(curves > 0 ? "," : " and")} {clips} clip{(clips == 1 ? "" : "s")}{AutomationNote(curves)}";
 
     private static string Hits(int n) => $"{n} hit{(n == 1 ? "" : "s")}";
     internal static string AutomationNote(int curves, string joined = " and") => curves > 0 ? $"{joined} {curves} automation curve{(curves == 1 ? "" : "s")}" : "";
@@ -172,7 +195,11 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     private ProjectSession? Project => studio.Project;
     private IReadOnlyList<string> LaneIds => Project?.Instruments ?? [];
-    private IReadOnlyList<string> Lanes => SelectionLanes ?? LaneIds;
+    private IReadOnlyList<string> Lanes => SelectionLanes ?? AllTracks;
+    /// <summary>The lanes the selection covers, without the MIDI tracks: those have no hits.</summary>
+    public List<string> HitLanes => [.. Lanes.Where(l => !TrackOrder.IsMidi(l))];
+    /// <summary>The ids of the MIDI tracks the selection covers.</summary>
+    private List<string> MidiIds => [.. Lanes.Select(Midi.MidiStore.TrackOf).OfType<string>()];
 
     // ---- Grid ------------------------------------------------------------------------------
 
@@ -274,23 +301,24 @@ public sealed class Editing(Studio studio, TimelineView view)
         }
     }
 
-    /// <summary>The drum lanes from the topmost of these tracks to the lowest; MIDI tracks between are passed over (time selections hold hits).</summary>
+    /// <summary>The lanes and MIDI tracks from the topmost of these to the lowest.</summary>
     public List<string> LanesOver(IReadOnlyCollection<string> tracks)
     {
         var order = studio.TrackOrder();
         var rows = tracks.Select(t => order.FindIndex(o => o.Equals(t, StringComparison.OrdinalIgnoreCase))).Where(i => i >= 0).ToList();
-        return rows.Count == 0 ? [.. tracks] : [.. order.Skip(rows.Min()).Take(rows.Max() - rows.Min() + 1).Where(l => !TrackOrder.IsMidi(l))];
+        return rows.Count == 0 ? [.. tracks] : [.. order.Skip(rows.Min()).Take(rows.Max() - rows.Min() + 1)];
     }
 
     public bool Covers(string lane) => Selection is not null && (SelectionLanes is null || SelectionLanes.Contains(lane, StringComparer.OrdinalIgnoreCase));
 
     public void SelectAll() { if (Project is { } p) Select(new Span(0, p.Mix.DurationSeconds), null); }
 
-    private Dictionary<string, List<double>> HitsIn(IEnumerable<string> lanes, Span s, double at) =>
+    /// <summary>The hits of lanes in a time range, from its start.</summary>
+    private Dictionary<string, List<double>> HitsIn(IEnumerable<string> lanes, Span s) =>
         lanes.ToDictionary(id => id, id => (Project?.Hits ?? [])
             .Where(h => string.Equals(h.Instrument, id, StringComparison.OrdinalIgnoreCase) && !h.Silent
                         && h.OutputTime >= s.Start - 0.0005 && h.OutputTime < s.End - 0.0005)
-            .Select(h => h.OutputTime - s.Start + at).ToList(), StringComparer.OrdinalIgnoreCase);
+            .Select(h => h.OutputTime - s.Start).ToList(), StringComparer.OrdinalIgnoreCase);
 
     private static int Count(Dictionary<string, List<double>> lanes) => lanes.Values.Sum(l => l.Count);
 
@@ -310,20 +338,21 @@ public sealed class Editing(Studio studio, TimelineView view)
 
     public string Copy()
     {
-        if (Selection is not { } s) return "Select a time range first.";
-        _clipboard = (s.Length, HitsIn(Lanes, s, 0));
-        _automationClipboard = AutomationIn(Lanes, s);
-        CopiedLast.PutOther();
-        return $"Copied {Hits(Count(_clipboard.Value.Lanes))} from {_clipboard.Value.Lanes.Count} lane{(_clipboard.Value.Lanes.Count == 1 ? "" : "s")}{AutomationNote(_automationClipboard.Sum(copy => copy.Curves.Count))}.";
+        if (Selection is not { } s || Project is not { } p) return "Select a time range first.";
+        var copied = SectionIn(s);
+        _clipboard = (p.OutDir, copied);
+        CopiedLast.PutOther(section: copied.Tracks.Count > 0);
+        return $"Copied {What($"{Hits(Count(copied.Hits))} from {copied.Hits.Count} lane{(copied.Hits.Count == 1 ? "" : "s")}", copied.Clips.Count, copied.Automation.Sum(copy => copy.Curves.Count))}.";
     }
 
     public string Cut()
     {
         string copied = Copy();
-        return Selection is null ? copied : Delete("Cut");
+        return Selection is null ? copied : Delete("Cut", automation: true);
     }
 
-    public string Delete(string verb = "Deleted")
+    /// <summary>The hits and clips in the selection deleted, as one undo step; their automation only with <paramref name="automation"/> (Ctrl+X).</summary>
+    public string Delete(string verb = "Deleted", bool automation = false)
     {
         if (Selection is null && HitsToCheck is { Count: > 0 } check)
         {
@@ -331,26 +360,35 @@ public sealed class Editing(Studio studio, TimelineView view)
             return Edit(p => $"{verb} {Hits(p.DeleteHits(check))}.");
         }
         if (Selection is not { } s) return "";
-        var lanes = Lanes.ToList();
-        return Edit(p => $"{verb} {Hits(p.DeleteHits(lanes, s.Start, s.End))}.");
+        var (lanes, hitLanes, tracks) = (Lanes.ToList(), HitLanes, MidiIds);
+        string message = "";
+        studio.History.Join(() => message = Edit(p =>
+        {
+            int hits = p.DeleteHits(hitLanes, s.Start, s.End), clips = studio.Midi.ClipsIn(tracks, s).Count, curves = 0;
+            studio.Midi.PutRange(tracks, [s], []);
+            if (automation) AutomationEndpoints.Change(p, file => (curves = lanes.Sum(lane => AutomationCopy.TakeOut(file, lane, [(s.Start, s.End)], []))) > 0);
+            return $"{verb} {What(Hits(hits), clips, curves)}.";
+        }));
+        return message;
     }
 
-    /// <summary>At the selection's start, else at <paramref name="playhead"/>; one lane copied goes into the selected lane, several into the same lanes.</summary>
+    /// <summary>At the selection's start, else at <paramref name="playhead"/>; one lane copied goes into the selected lane, several (and MIDI tracks) into the same ones.</summary>
     public string Paste(double playhead)
     {
-        if (_clipboard is not { } clip) return "Nothing copied.";
+        if (_clipboard is not { } last || Project is not { } p) return "Nothing copied.";
+        if (!last.Project.Equals(p.OutDir, StringComparison.OrdinalIgnoreCase)) return "Nothing pasted. What was copied is from another project.";
+        var clip = last.Section;
         double at = Selection?.Start ?? SnapTime(playhead);
-        var copied = clip.Lanes.ToList();
-        bool one = copied.Count == 1 && SelectedLane is { } lane && LaneIds.Contains(lane, StringComparer.OrdinalIgnoreCase);
-        var targets = one
-            ? [new KeyValuePair<string, List<double>>(SelectedLane!, copied[0].Value)]
-            : copied.Where(c => LaneIds.Contains(c.Key, StringComparer.OrdinalIgnoreCase)).ToList();
-        if (targets.Count == 0) return "Select a lane to paste into.";
-        var lanes = targets.ToDictionary(t => t.Key, t => t.Value.Select(x => x + at).ToList());
-        var onto = targets.ToDictionary(t => one ? copied[0].Key : t.Key, t => t.Key, StringComparer.OrdinalIgnoreCase);
-        string message = Put("Pasted", p => p.PasteHits(lanes, at, at + clip.Length), _automationClipboard, at, onto);
-        Select(new Span(at, at + clip.Length), lanes.Keys.ToList());
-        return message;
+        List<string> copied = [.. clip.Hits.Keys, .. clip.Tracks.Select(Midi.MidiStore.LaneOf)], there = AllTracks;
+        bool one = copied.Count == 1 && clip.Hits.Count == 1 && SelectedLane is { } lane && LaneIds.Contains(lane, StringComparer.OrdinalIgnoreCase);
+        var onto = one
+            ? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { [copied[0]] = SelectedLane! }
+            : copied.Where(c => there.Contains(c, StringComparer.OrdinalIgnoreCase)).ToDictionary(c => c, c => c, StringComparer.OrdinalIgnoreCase);
+        if (onto.Count == 0) return "Select a lane to paste into.";
+        string message = Put("Pasted", clip, at, onto);
+        Select(new Span(at, at + clip.Length), [.. onto.Values]);
+        int left = clip.Clips.Count(c => !onto.ContainsKey(Midi.MidiStore.LaneOf(c.Track)));
+        return left > 0 ? $"{message} Clips left out, as the track is not there: {left}." : message;
     }
 
     /// <summary>The selection after itself (the selection moves onto the copy); with no selection, the selected lane.</summary>
@@ -369,19 +407,16 @@ public sealed class Editing(Studio studio, TimelineView view)
             }
             return Edit(p => { string twin = p.DuplicateInstrument(lane); LaneCopy.Copy(p, lane, twin); SelectedLane = twin; return $"Duplicated {TrackNames.Of(p, lane)} as {TrackNames.Of(p, twin)}."; });
         }
-        var copy = HitsIn(Lanes, s, s.End);
-        string message = Put("Duplicated", p => p.PasteHits(copy, s.End, s.End + s.Length), AutomationIn(Lanes, s), s.End, Same);
+        string message = Put("Duplicated", SectionIn(s), s.End, Same);
         Select(new Span(s.End, s.End + s.Length), SelectionLanes);
         return message;
     }
 
-    /// <summary>Drops a dragged selection: moves its hits by <paramref name="offset"/>, or copies them.</summary>
+    /// <summary>Drops a dragged selection: moves what it holds by <paramref name="offset"/>, or copies it.</summary>
     public string Drop(double offset, bool copy)
     {
         if (Selection is not { } s || Math.Abs(offset) < 0.002) return "";
-        var moved = HitsIn(Lanes, s, s.Start + offset);
-        string message = Put(copy ? "Copied" : "Moved", p => p.PasteHits(moved, s.Start + offset, s.End + offset, copy ? null : s.Start, copy ? null : s.End),
-                             copy ? AutomationIn(Lanes, s) : [], s.Start + offset, Same);
+        string message = Put(copy ? "Copied" : "Moved", SectionIn(s), s.Start + offset, Same, from: copy ? null : s);
         Select(new Span(s.Start + offset, s.End + offset), SelectionLanes);
         return message;
     }

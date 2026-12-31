@@ -1,6 +1,10 @@
+using AHS.Desktop.Timeline;
 using AHS.Server;
 
 namespace AHS.Desktop.Midi;
+
+/// <summary>A clip that was copied: the track it is from (or is to go to), and the automation under it.</summary>
+public sealed record CopiedClip(string Track, MidiClip Clip, AutomationCopy Automation);
 
 /// <summary>
 /// The project's MIDI tracks (midi.json) as the app edits them: kept in memory, written after each
@@ -15,15 +19,64 @@ public sealed class MidiStore(Studio studio)
     /// before its tracks are read.
     /// </summary>
     private ProjectSession? _project;
-    /// <summary>The selected clip: its track and id.</summary>
-    /// <summary>The clip open in the piano roll; another clip clicked opens that one.</summary>
-    public (string Track, string Clip)? Selected
-    {
-        get => _selected;
-        set { if (_selected == value) return; _selected = value; SelectionChanged?.Invoke(); }
-    }
+    /// <summary>The clip open in the piano roll, by its track and id; another clip clicked opens that one. Set, it is the only one selected.</summary>
+    public (string Track, string Clip)? Selected { get => _selected; set => Pick([], value); }
     private (string Track, string Clip)? _selected;
+    /// <summary>Another clip is open.</summary>
     public event Action? SelectionChanged;
+
+    private readonly HashSet<(string Track, string Clip)> _picked = [];
+    /// <summary>The clips selected together (Ctrl or Shift+click), the open one among them; with none picked, that one.</summary>
+    public IReadOnlyList<(string Track, string Clip)> SelectedClips =>
+        [.. (_picked.Count > 0 ? _picked : _selected is { } one ? [one] : Enumerable.Empty<(string Track, string Clip)>()).Where(c => Clip(c.Track, c.Clip) is not null)];
+    public bool IsSelected(string track, string clip) => _picked.Contains((track, clip)) || _selected == (track, clip);
+
+    /// <summary>Other clips are selected, or the selected ones are dragged elsewhere.</summary>
+    public event Action? PicksChanged;
+
+    /// <summary>While the selected clips are dragged: how far (seconds), and whether copies are (Ctrl).</summary>
+    public (double By, bool Copy)? Dragging
+    {
+        get => _dragging;
+        set { if (_dragging == value) return; _dragging = value; PicksChanged?.Invoke(); }
+    }
+    private (double By, bool Copy)? _dragging;
+
+    /// <summary>These clips selected, one of them open.</summary>
+    public void Pick(IEnumerable<(string Track, string Clip)> clips, (string Track, string Clip)? open)
+    {
+        var picks = clips.ToHashSet();
+        if (picks.Count < 2) picks.Clear();
+        bool other = _selected != open;
+        if (!other && _picked.SetEquals(picks)) return;
+        _picked.Clear();
+        _picked.UnionWith(picks);
+        _selected = open;
+        if (other) SelectionChanged?.Invoke();
+        PicksChanged?.Invoke();
+    }
+
+    /// <summary>Only the open clip stays selected.</summary>
+    public void PickOne() => Pick([], _selected);
+
+    /// <summary>Ctrl+click on a clip: it joins the selection, or leaves it.</summary>
+    public void PickAlso(string track, string clip)
+    {
+        var picks = SelectedClips.ToList();
+        if (!picks.Remove((track, clip))) { picks.Add((track, clip)); Pick(picks, (track, clip)); }
+        else Pick(picks, _selected is { } open && picks.Contains(open) ? open : picks.Count > 0 ? picks[0] : null);
+    }
+
+    /// <summary>Shift+click on a clip: every clip from the open one to this, in time and over the tracks between, in the order they are shown.</summary>
+    public void PickTo(string track, string clip)
+    {
+        if (Selected is not { } open || SelectedClip is not { } from || Clip(track, clip) is not { } to) { Selected = (track, clip); return; }
+        double start = Math.Min(from.Start, to.Start), end = Math.Max(from.Start + from.Length, to.Start + to.Length);
+        var order = studio.TrackOrder().Select(TrackOf).OfType<string>().ToList();
+        int a = order.IndexOf(open.Track), b = order.IndexOf(track);
+        Pick(order.Skip(Math.Min(a, b)).Take(Math.Abs(a - b) + 1)
+            .SelectMany(t => (Track(t)?.Clips ?? []).Where(c => c.Start < end - 0.0005 && c.Start + c.Length > start + 0.0005).Select(c => (t, c.Id))), open);      // the first click stays the start
+    }
     public int Version { get; private set; }
     public event Action? Changed;
 
@@ -43,7 +96,7 @@ public sealed class MidiStore(Studio studio)
     {
         _project = studio.Project;
         Tracks = _project is { } p ? MidiTracks.Load(p).Tracks.Select(t => t with { Clips = t.Clips ?? [] }).ToList() : [];
-        if (Selected is { } s && Clip(s.Track, s.Clip) is null) Selected = null;
+        PickThere();
         Bump();
     }
 
@@ -69,8 +122,12 @@ public sealed class MidiStore(Studio studio)
         if (save) Write(); else Bump();
     }
 
-    public void SetClip(string track, MidiClip clip, bool save = true) =>
+    public void SetClip(string track, MidiClip clip, bool save = true)
+    {
+        // Notes moved or pasted in the piano roll, to the clip's start too.
+        if (clip.Notes.Any(n => MidiTracks.OnStart(n.Time) != n.Time)) clip = clip with { Notes = [.. clip.Notes.Select(n => n with { Time = MidiTracks.OnStart(n.Time) })] };
         SetClips(track, [.. (Track(track)?.Clips ?? []).Select(c => c.Id == clip.Id ? clip : c)], save);
+    }
 
     public MidiTrack Add()
     {
@@ -101,26 +158,175 @@ public sealed class MidiStore(Studio studio)
         return copy;
     }
 
-    /// <summary>
-    /// A clip once more, right after itself and selected, with the track's automation under it: volume, pan, pitch and every device's
-    /// curves, in place of what they had there. One undo step. Returns how many curves went along.
-    /// </summary>
-    public int DuplicateClip(string track, string clip)
+    // ---- The selected clips --------------------------------------------------------------------------
+
+    /// <summary>The selected clips, the earliest first, each with its track's automation under it: volume, pan, pitch and every device's curves.</summary>
+    public List<CopiedClip> CopyClips()
     {
-        if (_project is not { } p || Track(track) is not { } on || Clip(track, clip) is not { } own) return 0;
-        var copy = own with { Id = NewId(on), Start = own.Start + own.Length };
-        string lane = LaneOf(track);
-        var chain = Chains.Read(p).Of(lane);
-        var automation = AutomationCopy.Range(p.OutDir, AutomationEndpoints.Read(p), chain, lane, own.Start, copy.Start);
-        int curves = 0;
+        if (_project is not { } p) return [];
+        var (file, chains) = (AutomationEndpoints.Read(p), Chains.Read(p));
+        return [.. SelectedClips.Select(s => (s.Track, Clip: Clip(s.Track, s.Clip)!)).OrderBy(c => c.Clip.Start)
+            .Select(c => new CopiedClip(c.Track, c.Clip, AutomationCopy.Range(p.OutDir, file, chains.Of(LaneOf(c.Track)), LaneOf(c.Track), c.Clip.Start, c.Clip.Start + c.Clip.Length)))];
+    }
+
+    /// <summary>
+    /// Copied clips (see <see cref="CopyClips"/>) onto their tracks, the first of them at <paramref name="at"/>, and selected there. Their
+    /// automation takes the place of what the tracks have under them; before and after, the tracks' curves stay as they are. One undo
+    /// step. Returns how many curves went along.
+    /// </summary>
+    /// <param name="move">They are the clips that are there, somewhere else: they and their automation leave the old place.</param>
+    public PasteResult PutClips(IReadOnlyList<CopiedClip> copied, double at, bool move = false)
+    {
+        if (_project is not { } p || copied.Count == 0) return PasteResult.Nothing;
+        double first = copied.Min(c => c.Clip.Start);
+        var put = copied.Select(c => c with { Clip = c.Clip with { Start = at + (c.Clip.Start - first) } }).ToList();
+        if (!move) put = [.. put.GroupBy(c => c.Track).SelectMany(on =>
+            on.Zip(MidiTracks.WithNewIds(on.Select(c => c.Clip), Track(on.Key)?.Clips ?? []), (c, own) => c with { Clip = own }))];
+        int open = move && Selected is { } s ? put.FindIndex(c => (c.Track, c.Clip.Id) == s) : 0;
+        var done = PasteResult.Nothing;
         studio.History.Join(() =>
         {
-            SetClips(track, Place(on, copy));
-            AutomationEndpoints.Change(p, file => (curves = automation.PasteAt(file, p.OutDir, lane, chain, copy.Start).Curves) > 0);
+            Tracks = [.. Tracks.Select(t => put.Where(c => c.Track == t.Id).Select(c => c.Clip).ToList() is { Count: > 0 } on
+                ? t with { Clips = [.. MidiTracks.Place([.. (t.Clips ?? []).Where(c => on.All(x => x.Id != c.Id))], on).OrderBy(c => c.Start)] } : t)];
+            Write();
+            AutomationEndpoints.Change(p, file => (move ? TakeOut(file, copied, put) : 0) + (done = Paste(p, file, put)).Curves > 0);
         });
-        Selected = (track, copy.Id);
+        var picks = put.Select(c => (c.Track, c.Clip.Id)).ToList();
+        Pick(picks, picks[Math.Max(0, open)]);
+        if (done.Curves > 0) studio.Changed();
+        return done;
+    }
+
+    /// <summary>The clips' automation put where they are now. A curve that several of them bring counts once.</summary>
+    private PasteResult Paste(ProjectSession p, AHS.Core.Automation.AutomationFile file, IReadOnlyList<CopiedClip> clips)
+    {
+        var chains = Chains.Read(p);
+        var all = PasteResult.Nothing;
+        foreach (var on in clips.GroupBy(c => LaneOf(c.Track)))
+        {
+            var each = on.Select(c => c.Automation.PasteAt(file, p.OutDir, on.Key, chains.Of(on.Key), c.Clip.Start, key => studio.StandsAt(on.Key, key))).ToList();
+            all = all.And(new PasteResult(each.Max(r => r.Curves), [.. each.SelectMany(r => r.LeftOut).Distinct()]));
+        }
+        return all;
+    }
+
+    /// <summary>The automation of clips taken out where they were; how many curves that changed.</summary>
+    private static int TakeOut(AHS.Core.Automation.AutomationFile file, IEnumerable<CopiedClip> clips, IReadOnlyList<CopiedClip> moved)
+    {
+        static (double, double) Times(CopiedClip c) => (c.Clip.Start, c.Clip.Start + c.Clip.Length);
+        return clips.GroupBy(c => c.Track).Sum(on => AutomationCopy.TakeOut(file, LaneOf(on.Key), on.Select(Times), [.. moved.Where(c => c.Track == on.Key).Select(Times)]));
+    }
+
+    /// <summary>The selected clips once more, right after themselves: the first copy begins where the last clip ends.</summary>
+    public PasteResult DuplicateClips() =>
+        CopyClips() is { Count: > 0 } clips ? PutClips(clips, clips.Max(c => c.Clip.Start + c.Clip.Length)) : PasteResult.Nothing;
+
+    /// <summary>The selected clips deleted, as one undo step; their automation stays.</summary>
+    public void DeleteClips() => Remove(SelectedClips);
+
+    /// <summary>The selected clips and the automation under them taken out, as one undo step: how many curves that changed.</summary>
+    public (List<CopiedClip> Clips, int Curves) CutClips()
+    {
+        var cut = CopyClips();
+        int curves = 0;
+        if (_project is { } p && cut.Count > 0) studio.History.Join(() =>
+        {
+            Remove(SelectedClips);
+            AutomationEndpoints.Change(p, file => (curves = TakeOut(file, cut, [])) > 0);
+        });
         if (curves > 0) studio.Changed();
-        return curves;
+        return (cut, curves);
+    }
+
+    // ---- A time range over some tracks --------------------------------------------------------------
+
+    /// <summary>
+    /// What clips are from one time to another: a clip that goes on outside is cut there, as a split does it. The shortest a clip can be
+    /// (10 ms) is the least that is cut off: one lined up with the song by a few milliseconds is in the range as a whole, or not at all.
+    /// </summary>
+    internal static List<MidiClip> Inside(IEnumerable<MidiClip> clips, Span range) =>
+        [.. clips.Select(c => (Clip: c, Part: PartIn(c, range))).Where(x => x.Part is not null).Select(x => Between(x.Clip, x.Part!.Value.Start, x.Part.Value.End))];
+
+    /// <summary>What is left of clips with a time range taken out (see <see cref="Inside"/>). What is left is still that clip, with its id; a second part gets one of its own.</summary>
+    /// <param name="known">Clips whose ids the second parts do not take either.</param>
+    internal static List<MidiClip> Outside(IReadOnlyList<MidiClip> clips, Span range, IReadOnlyList<MidiClip>? known = null)
+    {
+        var left = new List<MidiClip>();
+        foreach (var c in clips)
+        {
+            if (PartIn(c, range) is not { } part) { left.Add(c); continue; }
+            double end = c.Start + c.Length;
+            if (part.Start > c.Start) left.Add(Between(c, c.Start, part.Start));
+            if (part.End >= end) continue;
+            var after = Between(c, part.End, end);
+            left.Add(part.Start > c.Start ? MidiTracks.WithNewIds([after], clips.Concat(left).Concat(known ?? []))[0] : after);
+        }
+        return left;
+    }
+
+    private const double Shortest = 0.01;
+
+    private static Span? PartIn(MidiClip c, Span range)
+    {
+        double end = c.Start + c.Length;
+        if (c.Length < 2 * Shortest) return range.Contains(c.Start + 0.0005) ? new(c.Start, end) : null;
+        if (Math.Min(end, range.End) - Math.Max(c.Start, range.Start) < Shortest) return null;
+        return new(c.Start > range.Start - Shortest ? c.Start : range.Start, end < range.End + Shortest ? end : range.End);
+    }
+
+    private static MidiClip Between(MidiClip c, double start, double end) =>
+        start == c.Start ? end == c.Start + c.Length ? c : c with { Length = end - start } : MidiTracks.Shift(c, start - c.Start) with { Start = start, Length = end - start };
+
+    /// <summary>The clips of these tracks in a time range, in song time.</summary>
+    public List<(string Track, MidiClip Clip)> ClipsIn(IEnumerable<string> tracks, Span range) =>
+        [.. tracks.SelectMany(t => Inside(Track(t)?.Clips ?? [], range).Select(c => (t, c)))];
+
+    /// <summary>
+    /// These tracks without what they have in the time ranges, and with <paramref name="put"/> on them. A clip keeps its id where no other
+    /// has it. What would be before the song's start is cut off. No undo step of its own: see <see cref="ProjectHistory.Join"/>.
+    /// </summary>
+    public void PutRange(IReadOnlyCollection<string> tracks, IReadOnlyList<Span> cleared, IReadOnlyList<(string Track, MidiClip Clip)> put)
+    {
+        bool changed = false;
+        var now = Tracks.Select(t =>
+        {
+            if (!tracks.Contains(t.Id)) return t;
+            List<MidiClip> was = t.Clips ?? [], clips = was;
+            foreach (var range in cleared) clips = Outside(clips, range, was);
+            var on = new List<MidiClip>();
+            foreach (var clip in put.Where(c => c.Track == t.Id).Select(c => c.Clip))
+            {
+                double end = clip.Start + clip.Length;
+                if (end < Shortest) continue;
+                var own = clip.Start > -Shortest ? clip with { Start = Math.Max(0, clip.Start) } : Between(clip, 0, end);
+                var others = clips.Concat(on).ToList();
+                on.Add(others.Any(c => c.Id == own.Id) ? MidiTracks.WithNewIds([own], was.Concat(others))[0] : own);
+            }
+            if (on.Count > 0) clips = MidiTracks.Place(clips, on);
+            if (clips.SequenceEqual(was)) return t;
+            changed = true;
+            return t with { Clips = [.. clips.OrderBy(c => c.Start)] };
+        }).ToList();
+        if (!changed) return;
+        Tracks = now;
+        PickThere();
+        Write();
+    }
+
+    /// <summary>Of the selected clips, those that are still there.</summary>
+    private void PickThere()
+    {
+        var there = SelectedClips;
+        Pick(there, Selected is { } s && Clip(s.Track, s.Clip) is not null ? s : there.Count > 0 ? there[0] : null);
+    }
+
+    private void Remove(IReadOnlyCollection<(string Track, string Clip)> gone)
+    {
+        if (gone.Count == 0) return;
+        Checkpoint();
+        Tracks = [.. Tracks.Select(t => t with { Clips = [.. (t.Clips ?? []).Where(c => !gone.Contains((t.Id, c.Id)))] })];
+        PickOne();
+        Write();
     }
 
     public void Remove(string id) { Checkpoint(); Tracks = Tracks.Where(t => t.Id != id).ToList(); Write(); }

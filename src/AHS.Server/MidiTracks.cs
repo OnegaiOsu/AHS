@@ -101,7 +101,7 @@ public static class MidiTracks
         double first = old.Min(n => n.Time), last = old.Max(n => n.Time + n.Length);
         double start = grid is null ? Math.Floor(first) : BarTime(grid, first, up: false);
         double end = grid is null ? Math.Ceiling(last) : BarTime(grid, last, up: true);
-        var notes = old.Select(n => n with { Time = n.Time - start }).ToList();
+        var notes = old.Select(n => n with { Time = Math.Max(0, n.Time - start) }).ToList();      // none is before it, but for a rounding
         return t with { Clips = [new("c1", start, Math.Max(0.01, end - start), notes)], Notes = null };
     }
 
@@ -217,17 +217,28 @@ public static class MidiTracks
     /// A track's clips with another one placed: those under it are cut back, as in Live. What is left of a clip is still that clip, with
     /// its id; where two parts are left, the second gets one that no clip has.
     /// </summary>
-    public static List<MidiClip> Place(IReadOnlyList<MidiClip> clips, MidiClip placed)
+    public static List<MidiClip> Place(IReadOnlyList<MidiClip> clips, MidiClip placed) => Place(clips, [placed]);
+
+    /// <summary>The same with several placed together: they stay as they are, also where they lie on each other.</summary>
+    public static List<MidiClip> Place(IReadOnlyList<MidiClip> clips, IReadOnlyList<MidiClip> placed)
     {
-        var taken = clips.Select(c => c.Id).Append(placed.Id).ToHashSet();
+        var taken = clips.Concat(placed).Select(c => c.Id).ToHashSet();
         var result = new List<MidiClip>();
         foreach (var clip in clips)
         {
-            var parts = Carve(clip, placed.Start, placed.Start + placed.Length).ToList();
+            List<MidiClip> parts = [clip];
+            foreach (var over in placed) parts = [.. parts.SelectMany(part => Carve(part, over.Start, over.Start + over.Length))];
             for (int i = 0; i < parts.Count; i++) result.Add(i == 0 ? parts[i] : parts[i] with { Id = FreeId(taken) });
         }
-        result.Add(placed);
+        result.AddRange(placed);
         return result;
+    }
+
+    /// <summary>The clips with ids of their own among <paramref name="others"/>.</summary>
+    public static List<MidiClip> WithNewIds(IEnumerable<MidiClip> clips, IEnumerable<MidiClip> others)
+    {
+        var taken = others.Select(c => c.Id).ToHashSet();
+        return [.. clips.Select(c => c with { Id = FreeId(taken) })];
     }
 
     /// <summary>
@@ -242,10 +253,16 @@ public static class MidiTracks
         if (to < end - 1e-9) yield return Shift(c, to - c.Start) with { Start = to, Length = end - to };
     }
 
-    /// <summary>The clip's content moved earlier by <paramref name="by"/> seconds (a later start, the notes staying where they sound).</summary>
+    /// <summary>A note's time in its clip: 0 for one that only a rounding puts before the clip's start, where it would not play.</summary>
+    public static double OnStart(double time) => time is < 0 and >= -1e-6 ? 0 : time;
+
+    /// <summary>
+    /// The clip's content moved earlier by <paramref name="by"/> seconds (a later start, the notes staying where they sound). A note right
+    /// on the new start is at 0: left a rounding before it, it would not play, nor in the part that ends there (see <see cref="Played"/>).
+    /// </summary>
     public static MidiClip Shift(MidiClip c, double by)
     {
-        if (c.Loop <= 0) return c with { Notes = c.Notes.Select(n => n with { Time = n.Time - by }).ToList() };
+        if (c.Loop <= 0) return c with { Notes = c.Notes.Select(n => n with { Time = OnStart(n.Time - by) }).ToList() };
         // Wrapped into [0, Loop); a value a hair under the loop's end is its start (no float drift).
         double Wrap(double t) { double w = ((t % c.Loop) + c.Loop) % c.Loop; return w > c.Loop - 1e-6 ? 0 : w; }
         double phase = Wrap(by);
