@@ -68,7 +68,7 @@ internal sealed class Rig : IDisposable
         {
             try { answer.SetResult(JsonSerializer.SerializeToNode(Plugins.Handle(op, sent), Protocol.Json)); }
             catch (Exception e) { answer.SetException(e); }
-        });
+        }, Plugins.With(op));
         return answer.Task;
     }
 

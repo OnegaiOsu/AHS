@@ -126,7 +126,7 @@ internal sealed class Serve(string name, HostThread thread, Plugins plugins)
     }
 
     private Plugins? _fast;
-    private Action<Action>? _post;
+    private Action<Action, Touches>? _post;
 
     private void Loop(StreamReader reader, Func<(string Op, JsonText Args), object?> handle)
     {
@@ -156,7 +156,7 @@ internal sealed class Serve(string name, HostThread thread, Plugins plugins)
                             done = Protocol.Failure(requestId, inner.Message);
                         }
                         Send(done);
-                    });
+                    }, Plugins.With(op));
                     continue;
                 }
                 else answer = Protocol.Answer(id, handle((op, request.Body)));

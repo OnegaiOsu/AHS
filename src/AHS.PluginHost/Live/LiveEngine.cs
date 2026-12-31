@@ -150,7 +150,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     {
         if (asked || thread is null) return;
         asked = true;
-        thread.Post(work);
+        thread.Post(work, Touches.Changes);
     }
 
     private bool _draining, _checking;
@@ -339,7 +339,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     }
 
     /// <summary>A driver event from its own thread: handled on the host's UI thread, and only for the output that is open now.</summary>
-    private void Trouble(IWavePlayer player, string why, bool byDriver = false) => thread?.Post(() => { if (ReferenceEquals(player, _output)) Recover(why, byDriver); });
+    private void Trouble(IWavePlayer player, string why, bool byDriver = false) => thread?.Post(() => { if (ReferenceEquals(player, _output)) Recover(why, byDriver); }, Touches.Changes);
 
     /// <summary>The driver's preferred buffer when the output was opened: another one now means its panel was used.</summary>
     private int _preferredAtOpen;
@@ -588,7 +588,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         if (_mixer is null || _last is not { } last || Latencies() == _alignedFor) return;
         try { LoadResolved(last, last.Lanes.GroupBy(l => l.Id).Where(g => g.Count() == 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal), sameRevision: true); }
         catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"lining up after a latency change failed: {e.Message}"); }
-    });
+    }, Touches.Changes);
 
     /// <summary>Every live device's latency, as one text: what the last load lined up.</summary>
     private string _alignedFor = "";

@@ -114,6 +114,16 @@ internal sealed class Plugins : IDisposable
     }
 
 
+    /// <summary>
+    /// What a request has to do with playback's plug-ins. A window closes, and hands over its settings, whatever goes on: the app waits for
+    /// that as it ends.
+    /// </summary>
+    internal static Touches With(string op) => op switch
+    {
+        Ops.LiveOpen or Ops.LiveRelease or Ops.LiveLoad or Ops.LiveBounce or Ops.LiveRender or Ops.AsioInfo => Touches.Changes,
+        Ops.OpenEditor or Ops.DeviceParameters or Ops.SetDeviceParameters or Ops.AsioPanel => Touches.Needs,
+        _ => Touches.Nothing,
+    };
 
     public object? Handle(string op, JsonText args) => op switch
     {
@@ -426,7 +436,8 @@ internal sealed class Plugins : IDisposable
         finally { _stopped.TryRemove(name, out _); }
     }
 
-    private object? CloseLive() { Live.Close(); return null; }
+    /// <summary>Answered at once: a load may stand still at a plug-in's dialog, and the app ends without waiting for that. It closes after the load then.</summary>
+    private object? CloseLive() { _thread.Post(Live.Close, Touches.Changes); return null; }
 
     /// <summary>An arrangement through a throwaway offline engine, so playback on the real output carries on.</summary>
     private object? LiveRender(LiveRenderArgs args, Func<bool>? stopped)

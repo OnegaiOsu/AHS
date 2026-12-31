@@ -2,6 +2,17 @@ using System.Runtime.InteropServices;
 
 namespace AHS.PluginHost;
 
+/// <summary>What a piece of work on the <see cref="HostThread"/> has to do with playback's plug-ins.</summary>
+internal enum Touches
+{
+    /// <summary>Nothing, or nothing that a change under way could spoil.</summary>
+    Nothing,
+    /// <summary>It needs them as they are before a change or after it, not in the middle.</summary>
+    Needs,
+    /// <summary>It changes which ones there are, or what they run on.</summary>
+    Changes,
+}
+
 /// <summary>
 /// The thread the plug-ins live on. What the app asks for, and what the host does there by itself, is done in order and one thing at a time.
 /// A plug-in may let messages in at any point of a call (a menu, a dialog, a window it waits for). What came with them used to run in the
@@ -13,14 +24,15 @@ internal sealed class HostThread : NativeWindow, IMessageFilter, IDisposable
     private const uint Every = 50;
     /// <summary>
     /// So many looks at something that lets messages in all the while, and it is a dialog: what waits is done inside it then, or the app
-    /// would stand still until it is answered.
+    /// would stand still until it is answered. But for what has to do with playback's plug-ins while those are being changed.
     /// </summary>
     internal const int Patience = 20;
 
     /// <summary>What is to be done here (it comes from every thread), and what is to be taken away once nothing is under way.</summary>
-    private readonly Queue<Action> _waiting = [], _taking = [];
+    private readonly LinkedList<(Action Work, Touches With)> _waiting = [];
+    private readonly Queue<Action> _taking = [];
     private int _running, _looks;
-    private bool _follows, _ours, _free, _looking;
+    private bool _follows, _ours, _free, _looking, _changing;
 
     public HostThread() => CreateHandle(new CreateParams { Parent = -3 });      // HWND_MESSAGE: a window that only gets messages
 
@@ -31,10 +43,13 @@ internal sealed class HostThread : NativeWindow, IMessageFilter, IDisposable
         _follows = true;
     }
 
-    /// <summary>Does this on the thread, after what was given before it. From any thread.</summary>
-    public void Post(Action work)
+    /// <summary>
+    /// Does this on the thread, after what was given before it. From any thread. While a change of playback's plug-ins stands still at a
+    /// dialog, only what is <see cref="Touches.Nothing"/> is done inside it; the rest keeps its order and waits for the change to end.
+    /// </summary>
+    public void Post(Action work, Touches with = Touches.Nothing)
     {
-        lock (_waiting) _waiting.Enqueue(work);
+        lock (_waiting) _waiting.AddLast((work, with));
         PostMessage(Handle, Work, 0, 0);
     }
 
@@ -67,23 +82,28 @@ internal sealed class HostThread : NativeWindow, IMessageFilter, IDisposable
         _ours = false;
         if (m.Msg == Timer && _running > 0) _looks++;
         if (free) while (_taking.TryDequeue(out var take)) Run(take, free);
-        Action? work = null;
+        LinkedListNode<(Action Work, Touches With)>? next = null;
         lock (_waiting)
-            if (_running == 0 || _looks >= Patience) _waiting.TryDequeue(out work);
-        if (work is not null) Run(work, free);
+            if (_running == 0 || _looks >= Patience)
+            {
+                next = _waiting.First;
+                while (_changing && next is { Value.With: not Touches.Nothing }) next = next.Next;
+                if (next is not null) _waiting.Remove(next);
+            }
+        if (next is not null) Run(next.Value.Work, free, next.Value.With);
         if (m.Msg == Timer && _running == 0 && _taking.Count == 0) { KillTimer(Handle, 1); _looking = false; }
         else if (_running > 0) Look();
     }
 
-    private void Run(Action work, bool free)
+    private void Run(Action work, bool free, Touches with = Touches.Nothing)
     {
-        var before = (_free, _looks);
-        (_free, _looks) = (free, 0);
+        var before = (_free, _looks, _changing);
+        (_free, _looks, _changing) = (free, 0, _changing || with == Touches.Changes);
         _running++;
         try { work(); }
         catch (Exception e) { Console.Error.WriteLine($"UI thread: {e}"); }
         _running--;
-        (_free, _looks) = before;
+        (_free, _looks, _changing) = before;
         // What came meanwhile was held back.
         bool more;
         lock (_waiting) more = _waiting.Count > 0;

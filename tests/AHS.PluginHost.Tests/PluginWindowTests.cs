@@ -196,6 +196,58 @@ public sealed class PluginWindowTests : IDisposable
         Assert.Equal(1, StandIn.Log.Count(l => l.Contains("asked for a window")));
     }
 
+    /// <summary>A plug-in that asks something as it is made, in the middle of an arrangement. It is answered as this is disposed.</summary>
+    private ManualResetEventSlim Asks(int number)
+    {
+        var answered = new ManualResetEventSlim();
+        StandIn.OnCreate = plugin => { if (plugin.Number == number) { StandIn.Loop(() => answered.IsSet); plugin.Say("answered"); } };
+        return answered;
+    }
+
+    [Fact]
+    public void A_dialog_while_an_arrangement_loads_lets_no_other_one_begin()
+    {
+        Live(_rig.Device("a"));
+        Window("a");
+        using var answered = Asks(2);
+        var first = _rig.Load(_rig.Device("a"), _rig.Device("b"));
+        Rig.Until(() => Said("2 created"), "the dialog");
+        var second = _rig.Load(_rig.Device("c"));
+        var window = _rig.Open("c");
+        // What does not touch playback's plug-ins does not wait for the answer: its settings are kept, a window closes, the state is there.
+        _rig.Get(Ops.KeepSettings, new KeepSettingsArgs());
+        _rig.Get(Ops.CloseEditor, new EditorKey("key/a"));
+        _rig.Get(Ops.Hello);
+        Thread.Sleep(1500);
+        Assert.False(first.IsCompleted || second.IsCompleted || window.IsCompleted);
+        Assert.False(Said("3 created"));
+        answered.Set();
+        Rig.Done(first, "the first");
+        Rig.Done(second, "the second");
+        Rig.Done(window, "the window");
+        Assert.Equal((null, null), (_rig.Plugins.Live.InstanceOf("lane", "a"), _rig.Plugins.Live.InstanceOf("lane", "b")));
+        Assert.NotNull(_rig.Plugins.Live.InstanceOf("lane", "c"));
+        Assert.True(Said("3 window opened"));
+        Rig.Until(() => Said("1 gone") && Said("2 gone"), "the others go");
+        Assert.DoesNotContain("BEFORE", Log);
+    }
+
+    [Fact]
+    public void The_app_can_end_with_a_dialog_open_while_an_arrangement_loads()
+    {
+        _rig.Get(Ops.LiveOpen, new LiveOutput("offline"));
+        using var answered = Asks(1);
+        var load = _rig.Load(_rig.Device("a"));
+        Rig.Until(() => Said("1 created"), "the dialog");
+        _rig.Get(Ops.LiveClose);
+        Assert.False(load.IsCompleted);
+        Assert.True(_rig.Plugins.Live.State().Open);             // it closes after the load, not under it
+        answered.Set();
+        Rig.Done(load, "the arrangement");
+        Rig.Until(() => Said("1 gone"), "it closes");
+        Assert.False(_rig.Plugins.Live.State().Open);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
