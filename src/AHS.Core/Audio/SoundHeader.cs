@@ -16,7 +16,7 @@ public enum SoundKind
 /// <summary>What a sound file says about itself: read from its first and last bytes, with nothing decoded, whatever its size.</summary>
 /// <param name="Kind">What is in it. An OGG or MP3 inside a WAV counts as what it is.</param>
 /// <param name="Seconds">Its length (0: it does not say).</param>
-/// <param name="At">Where in the file it begins, for an OGG inside a WAV and a FLAC behind a tag.</param>
+/// <param name="At">Where in the file it begins, for an OGG inside a WAV, and an OGG or FLAC behind a tag.</param>
 public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int Channels, long At = 0)
 {
     /// <summary>How many bits a sample of a plain WAV has (0: it is something else).</summary>
@@ -35,7 +35,7 @@ public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int C
             if (stream.ReadAtLeast(head, 12, false) < 12) return null;
             if (Is(head, "RIFF") || Is(head, "RF64")) return Is(head[8..], "WAVE") ? Wav(stream) : null;
             if (Is(head, "OggS")) return Ogg(stream, 0);
-            return AfterTags(stream, head) is not { } at ? null : Is(head, "fLaC") ? Flac(stream, at) : Mp3(stream, at);
+            return AfterTags(stream, head) is not { } at ? null : Is(head, "fLaC") ? Flac(stream, at) : Is(head, "OggS") ? Ogg(stream, at) : IsOther(stream, at, head) ? null : Mp3(stream, at);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException) { return null; }
     }
@@ -99,6 +99,18 @@ public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int C
             if (stream.ReadAtLeast(head, 12, false) < 12) return null;
         }
         return at;
+    }
+
+    /// <summary>It begins as a sound that is no MP3 (AAC has two pieces in a row, as an MP3 has). In such a file any bytes can look like the start of an MP3's piece.</summary>
+    private static bool IsOther(FileStream stream, long at, ReadOnlySpan<byte> head)
+    {
+        if (Is(head, "OggS") || Is(head, "fLaC") || Is(head, "RIFF") || Is(head, "RF64") || Is(head[4..], "ftyp")) return true;
+        static bool Aac(ReadOnlySpan<byte> b) => b[0] == 0xFF && (b[1] & 0xF6) == 0xF0;
+        int bytes = (head[3] & 3) << 11 | head[4] << 3 | head[5] >> 5;
+        if (!Aac(head) || bytes < 7) return false;
+        Span<byte> second = stackalloc byte[2];
+        stream.Position = at + bytes;
+        return stream.ReadAtLeast(second, 2, false) == 2 && Aac(second);
     }
 
     /// <summary>How long a tag at the start of a file is (0: there is none).</summary>
@@ -190,7 +202,7 @@ public sealed record SoundHeader(SoundKind Kind, double Seconds, int Rate, int C
     {
         using var stream = File.OpenRead(path);
         Span<byte> head = stackalloc byte[12];
-        if (stream.ReadAtLeast(head, 12, false) < 12 || Is(head, "RIFF") || AfterTags(stream, head) is not { } at) return null;
+        if (stream.ReadAtLeast(head, 12, false) < 12 || AfterTags(stream, head) is not { } at || IsOther(stream, at, head)) return null;
         var bytes = new byte[65536];
         stream.Position = at;
         var read = bytes.AsSpan(0, stream.ReadAtLeast(bytes, bytes.Length, false));

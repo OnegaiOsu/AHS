@@ -117,6 +117,53 @@ public sealed class SongStartTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The bytes of any sound can look like two pieces of an MP3 in a row: an OGG song was read as one, and was a moment of noise. Here a whole
+    /// MP3 is behind the sound, or in a part of the file that every program skips.
+    /// </summary>
+    [Theory]
+    [InlineData(".ogg", ".ogg", false), InlineData(".ogg", ".ogg", true), InlineData(".ogg", ".mp3", false), InlineData(".ogg", ".mp3", true)]
+    [InlineData(".flac", ".flac", false), InlineData(".flac", ".flac", true), InlineData(".flac", ".mp3", false), InlineData(".flac", ".mp3", true)]
+    [InlineData(".m4a", ".m4a", false)]
+    [InlineData(".aac", ".aac", false), InlineData(".aac", ".aac", true)]
+    [InlineData(".wav", ".wav", false), InlineData(".wav", ".mp3", false)]
+    public void What_is_no_MP3_is_never_read_as_one(string kind, string ending, bool tagged)
+    {
+        string plain = Path.Combine(_root, "plain" + kind);
+        var sound = SoundFiles.Hit(0.5);
+        if (kind is ".m4a" or ".aac")
+        {
+            NAudio.MediaFoundation.MediaFoundationApi.Startup();
+            var pcm = sound.Channels[0].SelectMany((x, i) => new[] { x, sound.Channels[1][i] }).SelectMany(x => BitConverter.GetBytes((short)(x * 32767))).ToArray();
+            NAudio.Wave.MediaFoundationEncoder.EncodeToAac(new NAudio.Wave.RawSourceWaveStream(new MemoryStream(pcm), new NAudio.Wave.WaveFormat(44100, 16, 2)), plain, 128_000);
+        }
+        else SoundFiles.Write(plain, kind switch { ".ogg" => SoundFiles.Ogg, ".flac" => SoundFiles.Flac, _ => SoundFiles.Sixteen }, sound);
+        var right = AudioFile.Read(plain);
+        byte[] bytes = File.ReadAllBytes(plain), mp3 = Bare(Path.Combine(_root, "x.mp3"))[..5000];
+        byte[] Size(int n) => [(byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n];
+        byte[] both = kind switch
+        {
+            // Room for what a program likes to keep, behind the first block.
+            ".flac" => [.. bytes[..42], 1, .. Size(mp3.Length)[1..], .. mp3, .. bytes[42..]],
+            ".m4a" => [.. bytes, .. Size(mp3.Length + 8), .. "free"u8, .. mp3],
+            ".wav" => [.. bytes, .. "junk"u8, .. BitConverter.GetBytes(mp3.Length), .. mp3],
+            _ => [.. bytes, .. mp3],
+        };
+        if (kind == ".flac" && bytes[4] >= 0x80) both[4] &= 0x7F;
+        if (tagged) both = [.. "ID3"u8, 3, 0, 0, 0, 0, 2, 0, .. new byte[256], .. both];
+
+        string file = File_("song" + ending, both);
+        var (song, moved) = AudioFile.ReadSong(file);
+
+        Assert.False(moved);
+        foreach (var read in new[] { AudioFile.Read(file), song })
+        {
+            Assert.Equal((right.SampleRate, right.ChannelCount), (read.SampleRate, read.ChannelCount));
+            Assert.InRange(read.Length, right.Length, right.Length + 5000);
+            Assert.Equal(right.Channels[0][2000..12000], read.Channels[0][2000..12000]);
+        }
+    }
+
     [Fact]
     public void Tags_in_front_change_nothing()
     {

@@ -613,6 +613,31 @@ public sealed class PlaybackTests : IDisposable
         Assert.Equal(Song, Heard());
     }
 
+    [Theory]
+    [InlineData(false)]     // stopped by the user
+    [InlineData(true)]      // the process went down, and is started again
+    public async Task After_a_render_that_did_not_end_well_the_next_one_is_whole(bool crash)
+    {
+        var p = Open();
+        await OutputAt(KeptRate);
+        _engine.Prepare(p);
+        Hold("Hat");
+        using var cancel = new CancellationTokenSource();
+        string wav = Path.Combine(_folder, "render.wav");
+        var render = Task.Run(() => _engine.RenderSong(p, Mix, wav, cancel.Token));
+        UntilAsked(Ops.LiveRender);
+        if (crash) _plugins.Host.Terminate(); else cancel.Cancel();
+        Release("Hat");
+        await Assert.ThrowsAnyAsync<Exception>(() => render);
+        File.Delete(wav);
+        _engine.RenderSong(p, Mix, wav);
+        Assert.True(File.Exists(wav));
+        string[] asked = File.ReadAllLines(Path.Combine(_folder, "songs.log"))[^1].Split('|');
+        Assert.Equal((KeptRate.ToString(), KeptRate), (asked[0], SoundHeader.Of(asked[2])!.Rate));
+        _engine.Play(p, 0, Mix);
+        Assert.Equal(Song, Heard());
+    }
+
     // ---- The output ---------------------------------------------------------------------------------------------------
 
     [Fact]

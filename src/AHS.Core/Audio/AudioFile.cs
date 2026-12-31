@@ -62,27 +62,25 @@ public static class AudioFile
     private static AudioBuffer ReadWithWindows(string path, long most = long.MaxValue) =>
         ReadWithNAudio(new MediaFoundationReader(path, new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true }), most);
 
-    /// <summary>Windows does not take one with a tag in front, and not every edition of it has a decoder.</summary>
+    /// <summary>Windows does not take one with a tag in front (or finds something else in it, by its name), and not every edition of it has a decoder.</summary>
     private static AudioBuffer ReadFlac(string path, long at)
     {
-        try { return ReadWithWindows(path); }
-        catch (System.Runtime.InteropServices.COMException) when (at == 0) { return LibSndFile.Read(path); }
-        catch (System.Runtime.InteropServices.COMException)
+        if (at == 0)
+            try { return ReadWithWindows(path); }
+            catch (System.Runtime.InteropServices.COMException) { return LibSndFile.Read(path); }
+        // libsndfile takes one that begins as a FLAC does, so it gets the file from there on.
+        string bare = Path.Combine(Path.GetTempPath(), $"ahs-{Guid.NewGuid():N}.flac");
+        try
         {
-            // libsndfile takes one that begins as a FLAC does, so it gets the file from there on.
-            string bare = Path.Combine(Path.GetTempPath(), $"ahs-{Guid.NewGuid():N}.flac");
-            try
+            using (var from = File.OpenRead(path))
+            using (var to = File.Create(bare))
             {
-                using (var from = File.OpenRead(path))
-                using (var to = File.Create(bare))
-                {
-                    from.Position = at;
-                    from.CopyTo(to);
-                }
-                return LibSndFile.Read(bare);
+                from.Position = at;
+                from.CopyTo(to);
             }
-            finally { File.Delete(bare); }
+            return LibSndFile.Read(bare);
         }
+        finally { File.Delete(bare); }
     }
 
     /// <summary>Writes 32-bit float WAV, which keeps the full range of model output.</summary>
