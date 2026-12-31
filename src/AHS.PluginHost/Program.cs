@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text;
-using System.Text.Json.Nodes;
 using AHS.Plugins;
 using NAudio.Vst3;
 
@@ -108,7 +107,7 @@ internal sealed class Serve(string name, HostThread thread, Plugins plugins)
     }
 
     /// <summary>Serves one connected pipe: reads requests, runs each with <paramref name="handle"/>, writes answers and queued events.</summary>
-    internal void Run(Stream pipe, Func<(string Op, JsonNode? Args), object?> handle, Plugins? fast = null)
+    internal void Run(Stream pipe, Func<(string Op, JsonText Args), object?> handle, Plugins? fast = null)
     {
         _fast = fast;
         var utf8 = new UTF8Encoding(false);
@@ -129,7 +128,7 @@ internal sealed class Serve(string name, HostThread thread, Plugins plugins)
     private Plugins? _fast;
     private Action<Action>? _post;
 
-    private void Loop(StreamReader reader, Func<(string Op, JsonNode? Args), object?> handle)
+    private void Loop(StreamReader reader, Func<(string Op, JsonText Args), object?> handle)
     {
         while (reader.ReadLine() is { } line)
         {
@@ -137,16 +136,16 @@ internal sealed class Serve(string name, HostThread thread, Plugins plugins)
             string answer;
             try
             {
-                var request = JsonNode.Parse(line)!.AsObject();
-                id = (int?)request["id"] ?? 0;
-                string op = (string?)request["op"] ?? "";
+                var request = PipeMessage.Read(line);
+                id = request.Id;
+                string op = request.Op ?? "";
                 if (op == Ops.Quit) { Send(Protocol.Answer(id, null)); break; }
                 // Here, on the pipe thread: a plug-in window or a load busy on the UI thread can never hold up the position, the meters or Stop.
-                if (_fast is not null && Ops.AtOnce(op)) answer = Protocol.Answer(id, _fast.HandleFast(op, request["args"]));
+                if (_fast is not null && Ops.AtOnce(op)) answer = Protocol.Answer(id, _fast.HandleFast(op, request.Body));
                 else if (_post is { } post)
                 {
                     int requestId = id;
-                    var args = request["args"];
+                    var args = request.Body;
                     post(() =>
                     {
                         string done;
@@ -160,7 +159,7 @@ internal sealed class Serve(string name, HostThread thread, Plugins plugins)
                     });
                     continue;
                 }
-                else answer = Protocol.Answer(id, handle((op, request["args"])));
+                else answer = Protocol.Answer(id, handle((op, request.Body)));
             }
             catch (Exception e)
             {

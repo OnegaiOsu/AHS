@@ -56,10 +56,13 @@ internal sealed class Rig : IDisposable
         return file;
     }
 
+    /// <summary>What a request has with it, as it comes in.</summary>
+    public static JsonText Sent(object? args) => new(JsonSerializer.SerializeToUtf8Bytes(args, Protocol.Json));
+
     /// <summary>A request of the app's, as it comes in.</summary>
     public Task<JsonNode?> Ask(string op, object? args = null)
     {
-        var sent = JsonSerializer.SerializeToNode(args, Protocol.Json);
+        var sent = Sent(args);
         var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
         Thread.Post(() =>
         {

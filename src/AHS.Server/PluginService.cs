@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using AHS.Osu;
 using AHS.Plugins;
 using AHS.Server.Playback;
@@ -238,9 +237,9 @@ public sealed class PluginService : IDisposable
     }
 
     /// <summary>What a host says about a plug-in that takes long (null: it is through).</summary>
-    internal static PluginSlow? SlowIn(JsonObject message) => message.Deserialize<PluginSlow>(Protocol.Json) is { Seconds: > 0 } slow ? slow : null;
+    internal static PluginSlow? SlowIn(JsonText message) => message.As<PluginSlow>() is { Seconds: > 0 } slow ? slow : null;
 
-    private void OnHostEvent(string name, JsonObject message)
+    private void OnHostEvent(string name, JsonText message)
     {
         if (name == Ops.Slow)
         {
@@ -249,32 +248,32 @@ public sealed class PluginService : IDisposable
         }
         if (name == Ops.KnobMoved)
         {
-            if (message.Deserialize<KnobMove>(Protocol.Json) is { } move && _editors.Values.FirstOrDefault(e => e.Lane == move.Lane && e.Device == move.Device) is { OutDir: { } project })
+            if (message.As<KnobMove>() is { } move && _editors.Values.FirstOrDefault(e => e.Lane == move.Lane && e.Device == move.Device) is { OutDir: { } project })
                 KnobMoved?.Invoke(project, move);
             return;
         }
         if (name == Ops.KnobsSet)
         {
-            if (message.Deserialize<KnobsSet>(Protocol.Json) is { } set && _editors.Values.FirstOrDefault(e => e.Lane == set.Lane && e.Device == set.Device) is { OutDir: { } of })
+            if (message.As<KnobsSet>() is { } set && _editors.Values.FirstOrDefault(e => e.Lane == set.Lane && e.Device == set.Device) is { OutDir: { } of })
                 KnobsSet?.Invoke(of, set);
             return;
         }
         if (name == Ops.SettingsChanged)
         {
-            if (message.Deserialize<DeviceSettings>(Protocol.Json) is not { } told) return;
+            if (message.As<DeviceSettings>() is not { } told) return;
             if (told.State is not null) { _came[told.Key] = DateTime.UtcNow; _untold.TryRemove(told.Key, out _); }
             Settings.Take(told);
         }
         else if (name == Ops.EditorTouched)
         {
-            if (message.Deserialize<EditorTouched>(Protocol.Json) is not { } touched) return;
+            if (message.As<EditorTouched>() is not { } touched) return;
             if (touched.On) _touched[touched.Key] = true; else _touched.TryRemove(touched.Key, out _);
         }
         else if (name == Ops.EditorMoved)
         {
-            if (message.Deserialize<EditorPlace>(Protocol.Json) is { } place && _editors.TryGetValue(place.Key, out var moved)) _editors.TryUpdate(place.Key, moved with { Place = place }, moved);
+            if (message.As<EditorPlace>() is { } place && _editors.TryGetValue(place.Key, out var moved)) _editors.TryUpdate(place.Key, moved with { Place = place }, moved);
         }
-        else if (name == Ops.EditorClosed && message.Deserialize<EditorKey>(Protocol.Json) is { } closed)
+        else if (name == Ops.EditorClosed && message.As<EditorKey>() is { } closed)
         {
             _editors.TryRemove(closed.Key, out _);
             if (_touched.TryRemove(closed.Key, out _)) _untold.TryAdd(closed.Key, false);

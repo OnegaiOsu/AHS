@@ -126,7 +126,7 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
 
     /// <summary>A request that waits for its answer.</summary>
     /// <param name="Render">What a render is called (<see cref="INamedRender"/>).</param>
-    internal sealed record Asked(string Op, DateTime Since, string? Render, TaskCompletionSource<JsonNode?> Answer);
+    internal sealed record Asked(string Op, DateTime Since, string? Render, TaskCompletionSource<JsonText> Answer);
 
     private readonly SemaphoreSlim _start = new(1, 1);
     private volatile Run? _run;
@@ -142,8 +142,8 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     public long MemoryBytes => _run is { Running: true } run ? run.Bytes : 0;
     /// <summary>The most memory the host had since it started (0: it does not run).</summary>
     public long PeakMemoryBytes => _run is { Running: true } run ? run.PeakBytes : 0;
-    /// <summary>A message the host sent by itself: its "event" name and the rest of it.</summary>
-    public event Action<string, JsonObject>? HostEvent;
+    /// <summary>A message the host sent by itself: its "event" name, and the message to read as what it is.</summary>
+    public event Action<string, JsonText>? HostEvent;
     /// <summary>The host stopped (its open editors are gone).</summary>
     public event Action? HostStopped;
     /// <summary>It went down by itself, or was ended because it did not answer: what is known of it, some moments after <see cref="HostStopped"/>.</summary>
@@ -163,6 +163,9 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     /// </summary>
     /// <remarks>Never resumes on the caller's context: the engine waits on these calls from the app's UI thread.</remarks>
     public async Task<JsonNode?> CallAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel = default) =>
+        (await SendAsync(op, args, timeout, cancel).ConfigureAwait(false)).As<JsonNode>();
+
+    private async Task<JsonText> SendAsync(string op, object? args, TimeSpan timeout, CancellationToken cancel) =>
         await AskAsync(await EnsureStartedAsync(cancel).ConfigureAwait(false), op, args, timeout, cancel).ConfigureAwait(false);
 
     /// <summary>
@@ -174,10 +177,10 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
 
     /// <summary>Sends a request to this host, and to no other: when it is gone, the request fails.</summary>
     /// <param name="stopWhenLate">False: a host that is late is left as it is (the liveness probe, Hello).</param>
-    private async Task<JsonNode?> AskAsync(Run run, string op, object? args, TimeSpan timeout, CancellationToken cancel, bool stopWhenLate = true)
+    private async Task<JsonText> AskAsync(Run run, string op, object? args, TimeSpan timeout, CancellationToken cancel, bool stopWhenLate = true)
     {
         int id = Interlocked.Increment(ref _nextId);
-        var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<JsonText>(TaskCreationOptions.RunContinuationsAsynchronously);
         run.Asked[id] = new(op, DateTime.UtcNow, (args as INamedRender)?.Name, answer);
         try
         {
@@ -215,9 +218,9 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
     }
 
     public async Task<T> CallAsync<T>(string op, object? args, TimeSpan timeout, CancellationToken cancel = default) =>
-        As<T>(await CallAsync(op, args, timeout, cancel).ConfigureAwait(false));
+        As<T>(await SendAsync(op, args, timeout, cancel).ConfigureAwait(false));
 
-    private static T As<T>(JsonNode? answer) => answer.Deserialize<T>(Protocol.Json) ?? throw new PluginHostException("A plug-in gave no answer.");
+    private static T As<T>(JsonText answer) => answer.As<T>() ?? throw new PluginHostException("A plug-in gave no answer.");
 
     /// <summary>Loads a plug-in for a moment, to ask it something. It is unloaded as this is disposed.</summary>
     public async Task<Momentary> LoadAsync(LoadArgs args, TimeSpan timeout)
@@ -372,29 +375,22 @@ public sealed class PluginHostClient(string hostExe, string? records = null) : I
             while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
             {
                 // A line that is not a message object (garbage a plug-in printed, "null") is skipped, never the end of the reader.
-                JsonObject? message;
-                try { message = JsonNode.Parse(line) as JsonObject; }
-                catch (JsonException) { continue; }
-                if (message is null) continue;
-                if (message["event"] is { } name)
+                PipeMessage message;
+                try { message = PipeMessage.Read(line); }
+                catch (Exception e) when (e is JsonException or InvalidOperationException) { continue; }
+                if (message.Event is { } name)
                 {
                     try
                     {
-                        string what = name.GetValueKind() == JsonValueKind.String ? (string?)name ?? "" : "";
-                        if (what == Ops.Stuck) EndStuck(run, message.Deserialize<PluginStuck>(Protocol.Json)!);
-                        else HostEvent?.Invoke(what, message);
+                        if (name == Ops.Stuck) EndStuck(run, message.Body.As<PluginStuck>()!);
+                        else HostEvent?.Invoke(name, message.Body);
                     }
                     catch (Exception e) { run.Wrote($"The app failed on {name}: {e.Message}"); }
                     continue;
                 }
-                try
-                {
-                    int id = (int?)message["id"] ?? 0;
-                    if (!run.Asked.TryGetValue(id, out var asked)) continue;     // a call that timed out earlier
-                    if ((bool?)message["ok"] == true) asked.Answer.TrySetResult(message["result"]);
-                    else asked.Answer.TrySetException(new PluginHostException((string?)message["error"] ?? "A plug-in failed."));
-                }
-                catch (Exception e) when (e is InvalidOperationException or FormatException) { /* a malformed answer: skipped */ }
+                if (!run.Asked.TryGetValue(message.Id, out var asked)) continue;     // a call that timed out earlier
+                if (message.Ok) asked.Answer.TrySetResult(message.Body);
+                else asked.Answer.TrySetException(new PluginHostException(message.Error ?? "A plug-in failed."));
             }
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { /* the host went */ }
