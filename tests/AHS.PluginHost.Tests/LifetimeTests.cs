@@ -260,8 +260,11 @@ public sealed class EditAndStopTests
     {
         // (sample, on, note id): a note sounding since 100 (its off at 9000), and one to start at 5000.
         var events = new List<(long Sample, bool On, int Id)> { (9000, false, 1), (5000, true, 2), (12000, false, 2), (500, false, 7) };
-        var kept = Vst3Plugin.StopAt(events, 0, 2000, e => e.On, e => !e.On, e => e.Sample, (e, at) => (at, e.On, e.Id));
-        Assert.Equal([(2000L, false, 1), (2000L, false, 2), (500L, false, 7)], kept);
-        Assert.DoesNotContain(kept, e => e.On);
+        Vst3Plugin.StopAt(events, 0, 2000, e => e.On, e => !e.On, e => e.Sample, (e, at) => (at, e.On, e.Id));
+        Assert.Equal([(2000L, false, 1), (2000L, false, 2), (500L, false, 7)], events);
+        // From a place on: what is before it stays.
+        events = [(9000, true, 1), (9000, false, 1), (5000, true, 2), (9000, false, 2)];
+        Vst3Plugin.StopAt(events, 2, 2000, e => e.On, e => !e.On, e => e.Sample, (e, at) => (at, e.On, e.Id));
+        Assert.Equal([(9000L, true, 1), (9000L, false, 1), (2000L, false, 2)], events);
     }
 }

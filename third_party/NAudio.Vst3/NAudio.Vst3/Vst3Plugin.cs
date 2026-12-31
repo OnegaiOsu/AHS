@@ -1668,6 +1668,37 @@ public sealed class Vst3Plugin : IDisposable
 				_openNoteIds[pitch] = new Queue<int>(8);
 			}
 		}
+		if (_isInstrument)
+		{
+			// Scheduling and stopping once: what .NET makes for their first run is made here.
+			ScheduleNoteOff(1L, 0);
+			ScheduleNoteOn(0L, 0, 0f);
+			SortSchedule();
+			StopScheduledNotes(0L);
+			ResetEventSchedule();
+			_noteIdCounter = 0;
+			_scheduleSequence = 0L;
+		}
+	}
+
+	/// <summary>AHS: puts the scheduled events in the order of their time, those of one time in the order they came.</summary>
+	private void SortSchedule()
+	{
+		_scheduledEvents.Sort(static (ScheduledEvent a, ScheduledEvent b) =>
+		{
+			int c = a.SampleTime.CompareTo(b.SampleTime);
+			return c != 0 ? c : a.Sequence.CompareTo(b.Sequence);
+		});
+		_scheduleSorted = true;
+	}
+
+	/// <summary>AHS: no note is open any more. The queues stay, each pitch's: the audio thread makes none.</summary>
+	private void ForgetOpenNotes()
+	{
+		foreach (KeyValuePair<int, Queue<int>> open in _openNoteIds)
+		{
+			open.Value.Clear();
+		}
 	}
 
 	private unsafe void ProcessInterleaved(ReadOnlySpan<float> interleavedInput, Span<float> interleavedOutput, int numSamples)
@@ -1751,12 +1782,7 @@ public sealed class Vst3Plugin : IDisposable
 			// note-off was sent again at offset 0 of the next block (live playback schedules a note per hit).
 			if (!_scheduleSorted)
 			{
-				_scheduledEvents.Sort(static (ScheduledEvent a, ScheduledEvent b) =>
-				{
-					int c = a.SampleTime.CompareTo(b.SampleTime);
-					return c != 0 ? c : a.Sequence.CompareTo(b.Sequence);
-				});
-				_scheduleSorted = true;
+				SortSchedule();
 				if (Options.LegacyScheduleReplay)
 				{
 					_scheduleCursor = 0;
@@ -1937,18 +1963,16 @@ public sealed class Vst3Plugin : IDisposable
 		}
 		// Only what is still to be sent (the legacy replay keeps sent events before its cursor; they stay as they are).
 		int start = Options.LegacyScheduleReplay ? Math.Min(_scheduleCursor, _scheduledEvents.Count) : 0;
-		List<ScheduledEvent> kept = StopAt(_scheduledEvents, start, atSample, static e => e.NativeEvent.Type == (ushort)EventType.NoteOn,
+		StopAt(_scheduledEvents, start, atSample, static e => e.NativeEvent.Type == (ushort)EventType.NoteOn,
 			static e => e.NativeEvent.Type == (ushort)EventType.NoteOff, static e => e.SampleTime, static (e, at) => new ScheduledEvent(at, e.NativeEvent, e.Sequence));
-		_scheduledEvents.RemoveRange(start, _scheduledEvents.Count - start);
-		_scheduledEvents.AddRange(kept);
 		_scheduleSorted = false;
-		_openNoteIds.Clear();
+		ForgetOpenNotes();
 	}
 
-	/// <summary>AHS: the events from <paramref name="start" /> on as a stop at <paramref name="at" /> leaves them: no note-on, every later note-off moved to it, the rest as they were.</summary>
-	internal static List<T> StopAt<T>(List<T> events, int start, long at, Func<T, bool> isOn, Func<T, bool> isOff, Func<T, long> time, Func<T, long, T> retime)
+	/// <summary>AHS: leaves of the events from <paramref name="start" /> on what a stop at <paramref name="at" /> does: no note-on, every later note-off moved to it, the rest as they were. In the list itself: the audio thread makes no other.</summary>
+	internal static void StopAt<T>(List<T> events, int start, long at, Func<T, bool> isOn, Func<T, bool> isOff, Func<T, long> time, Func<T, long, T> retime)
 	{
-		List<T> kept = new List<T>(Math.Max(0, events.Count - start));
+		int kept = start;
 		for (int i = start; i < events.Count; i++)
 		{
 			T e = events[i];
@@ -1956,9 +1980,9 @@ public sealed class Vst3Plugin : IDisposable
 			{
 				continue;
 			}
-			kept.Add(isOff(e) && time(e) > at ? retime(e, at) : e);
+			events[kept++] = isOff(e) && time(e) > at ? retime(e, at) : e;
 		}
-		return kept;
+		events.RemoveRange(kept, events.Count - kept);
 	}
 
 	/// <summary>AHS: scheduled events not yet sent (tests): their sample, whether a note-on, and the note id.</summary>
@@ -1982,7 +2006,7 @@ public sealed class Vst3Plugin : IDisposable
 		_scheduleCursor = 0;
 		_scheduleSorted = true;
 		_samplePosition = 0L;
-		_openNoteIds.Clear();
+		ForgetOpenNotes();
 	}
 
 	/// <summary>
