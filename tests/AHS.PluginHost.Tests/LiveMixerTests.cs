@@ -38,6 +38,7 @@ public sealed class LiveMixerTests
         mixer.Load(prepared);
         mixer.SetMix(mix);
         mixer.Play(0);
+        mixer.Skip();
         return mixer;
     }
 
@@ -321,6 +322,7 @@ public sealed class LaneInputTests
         mixer.Load(prepared);
         mixer.SetMix(new LiveMix(1, 1, 1, [], new() { ["kick"] = 1, ["snare"] = 1 }, [], null, false));
         mixer.Play(0);
+        mixer.Skip();
         var buffer = new float[4800 * 2];
         mixer.Read(buffer);
         // The device heard silence, then exactly the kick hit (0.25) for its 200 frames: no song (0.5), no snare (0.125).

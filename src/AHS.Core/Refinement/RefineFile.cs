@@ -94,6 +94,11 @@ public sealed class RefineFile
     [JsonPropertyName("sourcePath")] public string? SourcePath { get; set; }
     /// <summary>SHA-256 of the song's file, so importing the same song again reuses its separated stems.</summary>
     [JsonPropertyName("audioHash")] public string? AudioHash { get; set; }
+    /// <summary>
+    /// The song starts where osu! starts it (<see cref="AHS.Core.Audio.AudioFile.ReadSong"/>): so for projects made since 0.2.4. In those from before
+    /// it starts where it always did, as their hits are placed by that. It stays with the project, also when its song is replaced.
+    /// </summary>
+    [JsonPropertyName("startsAsOsu"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool StartsAsOsu { get; set; }
     /// <summary>The lanes the user added, in order. Null for projects from before instruments: every lane.</summary>
     [JsonPropertyName("instruments")] public List<string>? Instruments { get; set; }
     /// <summary>The lanes with their types, names and notes (replaces "instruments", which stays readable).</summary>

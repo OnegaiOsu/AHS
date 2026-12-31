@@ -85,9 +85,10 @@ public static class ChainEndpoints
     /// </summary>
     /// <param name="automation">The devices' automated parameters while the sound plays.</param>
     /// <param name="bpm">The song's tempo where the sound plays, for tempo-synced plug-ins (delays, LFOs).</param>
+    /// <param name="beatsPerBar">The song's time signature, for the same.</param>
     public static Func<AudioBuffer, AudioBuffer> Renderer(PluginService? plugins, string lane, LaneChain chain, RenderRules rules,
                                                           string folder, List<ApplyWarning> notes,
-                                                          IReadOnlyList<DeviceMotion>? automation = null, double bpm = 120)
+                                                          IReadOnlyList<DeviceMotion>? automation = null, double bpm = 120, int beatsPerBar = 4)
     {
         // By device ("deviceId:parameterId" names a parameter).
         var moving = (automation ?? [])
@@ -105,8 +106,13 @@ public static class ChainEndpoints
         }
         return audio =>
         {
+            if (AHS.Core.Effects.BrokenSound.Silenced(audio.Channels) is { } silenced)
+            {
+                notes.Add(BrokenMark.OfSample(lane));
+                audio = new AudioBuffer(audio.SampleRate, silenced);
+            }
             foreach (var (native, run) in steps)
-                audio = native is not null ? BuiltIn(lane, native, moving.GetValueOrDefault(native.Id) ?? [], rules, notes, audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, moving, bpm);
+                audio = native is not null ? BuiltIn(lane, native, moving.GetValueOrDefault(native.Id) ?? [], rules, notes, audio) : RenderInHost(plugins, lane, run, rules, folder, notes, audio, moving, bpm, beatsPerBar);
             return audio;
         };
     }
@@ -117,7 +123,7 @@ public static class ChainEndpoints
         if (BuiltInEffect.Of(d.Path) is not null && (moving.Count > 0 || !NativeDevices.Create(d.Path, d.State).Neutral)) audio = Resampler.Resample(audio, rules.Rate);
         return NativeDevices.Process(d.Path, d.State, moving.ToDictionary(x => x.Id, x => x.Motion.Start),
                                      [.. moving.SelectMany(x => x.Motion.Moves.Skip(1).Select(m => (m.Seconds, x.Id, m.Value)))], audio,
-                                     new(rules.ThresholdDb, rules.HoldMs, rules.CapSeconds), () => notes.Add(StillRings(lane, d.Name, rules)));
+                                     new(rules.ThresholdDb, rules.HoldMs, rules.CapSeconds), () => notes.Add(StillRings(lane, d.Name, rules)), () => notes.Add(BrokenMark.Of(lane, d.Name)));
     }
 
     private static ApplyWarning StillRings(string lane, string devices, RenderRules rules) =>
@@ -137,7 +143,7 @@ public static class ChainEndpoints
 
     private static AudioBuffer RenderInHost(PluginService? plugins, string lane, List<ChainDevice> run, RenderRules rules,
                                             string folder, List<ApplyWarning> notes, AudioBuffer audio,
-                                            Dictionary<string, List<(uint Id, DeviceMotion Motion)>> moving, double bpm)
+                                            Dictionary<string, List<(uint Id, DeviceMotion Motion)>> moving, double bpm, int beatsPerBar)
     {
         if (plugins is null) throw new InvalidOperationException($"{lane}: its plug-ins could not be started.");
         var devices = run.Select(d => moving.TryGetValue(d.Id, out var own)
@@ -152,11 +158,12 @@ public static class ChainEndpoints
         try
         {
             AudioFile.WriteWav(input, audio);
-            var result = plugins.Render(Ops.Render, new RenderArgs(devices, input, output, rules, Bpm: bpm), RenderTimeout);
+            var result = plugins.Render(Ops.Render, new RenderArgs(devices, input, output, rules, Bpm: bpm, BeatsPerBar: beatsPerBar), RenderTimeout);
             if (result.PeakDb > 0)
                 notes.Add(new("plugin-clip", $"{lane}: {names} clips at +{result.PeakDb:0.0} dBFS. Turn it down or add the Limiter."));
             if (result.TailCapped)
                 notes.Add(StillRings(lane, names, rules));
+            foreach (int at in result.Broken ?? []) notes.Add(BrokenMark.Of(lane, run[at].Name));
             return AudioFile.Read(output);
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
@@ -322,9 +329,10 @@ public static class ChainEndpoints
             notes?.Add(new("instrument-missing", $"{TrackNames.Of(p, lane)}: {missing.Name} is not installed, so the lane plays its sample."));
         if (chain.NoteKey(rules) is not { } key || chain.Instrument is not { } instrument) return null;
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
-        // A drum lane's note is one sound for every hit: the transport runs at the song's tempo from the hit, but
-        // not from its place in the bar (that would make a file per place); only automation makes variants.
-        double bpm = time is { } t0 ? MusicalAt(p, t0).Bpm : 120;
+        // A drum lane's note is one sound for every hit: the transport runs at the song's tempo and time signature from the hit,
+        // but not from its place in the bar (that would make a file per place); only automation makes variants.
+        var (bpm, _, perBar) = MusicalAt(p, time ?? 0);
+        if (time is null) bpm = 120;
         Dictionary<uint, double>? parameters = null;
         List<ParameterRamp>? ramps = null;
         if (time is { } t && automation is not null)
@@ -332,14 +340,15 @@ public static class ChainEndpoints
             (parameters, ramps) = InstrumentAutomation(automation, lane, instrument, t, chain.LengthSeconds + Math.Min(2, rules.CapSeconds));
             if (parameters.Count == 0) parameters = null;
         }
-        string variant = time is null ? "" : "-" + Hash(MotionKey(bpm, 0, 4, ramps) +
+        string variant = time is null && perBar == 4 ? "" : "-" + Hash(MotionKey(bpm, 0, perBar, ramps) +
             (parameters is null ? "" : "|s" + string.Join(';', parameters.OrderBy(kv => kv.Key).Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))), 8);
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{name}-n{chain.Note}-{key}{variant}.wav"));
-        if (SameAs(path) is { } same) return same;
-        if (!render && !RenderAhead.Looking || PackedSound.Exists(path)) return path;
+        if (SameAs(path) is { } same) { BrokenMark.Tell(same, notes, () => TrackNames.Of(p, lane)); return same; }
+        if (PackedSound.Exists(path)) { BrokenMark.Tell(path, notes, () => TrackNames.Of(p, lane)); return path; }
+        if (!render && !RenderAhead.Looking) return path;
         string temp = path + ".float.wav";
         var note = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters), chain.Note, chain.Velocity, chain.LengthSeconds,
-                                      temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, Ramps: ramps);
+                                      temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, BeatsPerBar: perBar, Ramps: ramps);
         if (!render) { RenderAhead.Want(note); return path; }
         if (plugins is null) throw new InvalidOperationException("The plug-ins could not be started.");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -352,15 +361,26 @@ public static class ChainEndpoints
             if (result.PeakDb > 0)
                 notes?.Add(new("instrument-clip", $"{TrackNames.Of(p, lane)}: {instrument.Name} clips at +{result.PeakDb:0.0} dBFS. Turn it down."));
             var audio = AudioFile.Read(temp);
-            if (variant.Length > 0) return Keep(path, audio, $"{name}-n{chain.Note}-{key}-");
-            SampleBouncer.Save(path, audio);
-            return path;
+            string done = path;
+            if (variant.Length > 0) done = Keep(path, audio, $"{name}-n{chain.Note}-{key}-");
+            else SampleBouncer.Save(path, audio);
+            return Marked(path, done, result, notes, TrackNames.Of(p, lane), instrument);
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {
             throw NotRendered($"{TrackNames.Of(p, lane)}: {instrument.Name} failed to play its note", e);
         }
         finally { Discard(temp); }
+    }
+
+    /// <summary>A note that was just rendered, with a mark beside it and a warning when its instrument gave broken sound.</summary>
+    /// <param name="kept">The sound that is used for it: its own, or an earlier one that sounds the same (<see cref="Keep"/>).</param>
+    private static string Marked(string path, string kept, RenderResult result, List<ApplyWarning>? notes, string track, ChainDevice instrument)
+    {
+        ApplyWarning[] said = result.Broken is { Count: > 0 } ? [BrokenMark.Of(track, instrument.Name)] : [];
+        if (said.Length > 0 || kept == path) BrokenMark.Set(kept, said, track);
+        if (notes is not null) notes.AddRange(said.Except(notes));
+        return kept;
     }
 
     /// <summary>
@@ -371,7 +391,7 @@ public static class ChainEndpoints
     /// </summary>
     public static string MidiNoteFile(ProjectSession p, PluginService? plugins, LaneChain chain, ChainDevice instrument,
                                       int pitch, double velocity, double length, bool render, List<ApplyWarning>? notes = null,
-                                      Dictionary<uint, double>? parameters = null, double? time = null, List<ParameterRamp>? ramps = null)
+                                      Dictionary<uint, double>? parameters = null, double? time = null, List<ParameterRamp>? ramps = null, string? track = null)
     {
         var rules = Rules();
         velocity = Math.Round(Math.Clamp(velocity, 0.01, 1), 2);
@@ -384,8 +404,10 @@ public static class ChainEndpoints
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
         string family = $"{name}-n{pitch}-v{(int)Math.Round(velocity * 100)}-{key}";
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{family}-{motion}.wav"));
-        if (SameAs(path) is { } same) return same;
-        if (!render && !RenderAhead.Looking || PackedSound.Exists(path)) return path;
+        track ??= instrument.Name;
+        if (SameAs(path) is { } same) { BrokenMark.Tell(same, notes, () => track); return same; }
+        if (PackedSound.Exists(path)) { BrokenMark.Tell(path, notes, () => track); return path; }
+        if (!render && !RenderAhead.Looking) return path;
         string temp = path + ".float.wav";
         var asked = new RenderNoteArgs(new(instrument.File, instrument.ClassId, instrument.State, parameters is { Count: > 0 } ? parameters : null), pitch, velocity, length,
                                        temp, rules, rules.Rate, WarmupMs: chain.WarmupMs, Bpm: bpm, PhaseBeats: phase, BeatsPerBar: perBar, Ramps: ramps);
@@ -398,7 +420,7 @@ public static class ChainEndpoints
             var result = plugins.Render(Ops.RenderNote, asked, TimeSpan.FromSeconds(180));
             if (result.PeakDb < -100)
                 notes?.Add(new("instrument-silent", $"{instrument.Name} is silent on note {pitch}. Load a sound in its window."));
-            return Keep(path, AudioFile.Read(temp), family + "-");
+            return Marked(path, Keep(path, AudioFile.Read(temp), family + "-"), result, notes, track, instrument);
         }
         catch (Exception e) when (e is PluginHostException or PluginHostCrashedException)
         {

@@ -161,7 +161,7 @@ public sealed class AppState
         new AHS.Core.Refinement.RefineFile
         {
             SongPath = song, SourcePath = Path.GetFullPath(sourcePath), AudioHash = hash, InstrumentLanes = [], PlacedOnly = true, FormatVersion = ProjectFormat.Current,
-            NoStems = !AppSettings.Load().SeparateStems,
+            NoStems = !AppSettings.Load().SeparateStems, StartsAsOsu = true,
         }.Save(Path.Combine(folder, AHS.Core.Refinement.RefineFile.DefaultName));
         return StartOpen(song, folder);
     }

@@ -32,6 +32,38 @@ public sealed class NativeEffectsTests
         Assert.Equal(input.Length, output.Length);
     }
 
+    /// <summary>An even sound with one peak in it, and what a limiter makes of it as its gain at each sample.</summary>
+    private static double[] GainsAround(double peak, LimiterSettings settings)
+    {
+        var x = Enumerable.Repeat(0.1f, 44100).ToArray();
+        x[10000] = (float)peak;
+        var output = new Limiter(settings).Process(new AudioBuffer(44100, [x])).Channels[0];
+        return [.. output.Select((v, i) => v / (double)x[i])];
+    }
+
+    [Fact]
+    public void The_limiter_turns_down_step_by_step_over_its_look_ahead()
+    {
+        // 6 dB over the ceiling, looked ahead for 66 samples.
+        var gains = GainsAround(2, new LimiterSettings(0));
+        Assert.Equal(0.5, gains[10000], 4);
+        Assert.Equal(1, gains[10000 - 67], 6);
+        Assert.InRange(gains[10000 - 33], 0.7, 0.8);
+        for (int i = 9900; i <= 10000; i++) Assert.InRange(gains[i - 1] - gains[i], -1e-6, 0.5 / 66 + 1e-4);
+    }
+
+    [Theory]
+    [InlineData(1.1), InlineData(2), InlineData(8)]
+    public void The_limiter_recovers_as_smoothly_from_a_small_peak_as_from_a_large_one(double peak)
+    {
+        var gains = GainsAround(peak, new LimiterSettings(0, ReleaseMs: 60));
+        double held = 1 - gains[10000];
+        // What is left of it after a third of the release time and after all of it.
+        Assert.InRange((1 - gains[10000 + 882]) / held, 0.33, 0.40);
+        Assert.InRange((1 - gains[10000 + 2646]) / held, 0.03, 0.07);
+        Assert.Equal(0.1f, (float)(gains[^1] * 0.1f));
+    }
+
     [Fact]
     public void The_limiters_gain_is_the_least_that_any_peak_ahead_needs()
     {
@@ -40,15 +72,17 @@ public sealed class NativeEffectsTests
         float[] noise = [.. Enumerable.Range(0, 6000).Select(i => (float)((random.NextDouble() - 0.5) * (i % 900 < 60 ? 5 : 1.5)))];
         var limiter = new Limiter(new LimiterSettings(CeilingDb: -1, ReleaseMs: 5));
         int ahead = (int)(limiter.Settings.LookaheadMs / 1000 * 44100);
-        float ceiling = (float)Math.Pow(10, -1 / 20.0), step = 1f / (float)(5.0 / 1000 * 44100), gain = 1;
-        var expected = new float[noise.Length];
+        float ceiling = (float)Math.Pow(10, -1 / 20.0);
+        double back = 1 - Math.Exp(-3 / (5.0 / 1000 * 44100)), gain = 1;
+        // Before the sound there is silence: it starts turned down when it starts with a peak.
+        double Least(int i) => Enumerable.Range(i, ahead + 1).Where(k => k >= 0 && k < noise.Length).Select(k => Math.Abs(noise[k]) > ceiling ? ceiling / Math.Abs(noise[k]) : 1).DefaultIfEmpty(1).Min();
+        var output = limiter.Process(new AudioBuffer(44100, [noise])).Channels[0];
         for (int i = 0; i < noise.Length; i++)
         {
-            float least = noise[i..Math.Min(noise.Length, i + ahead + 1)].Min(x => Math.Abs(x) > ceiling ? ceiling / Math.Abs(x) : 1);
-            gain = least < gain ? least : Math.Min(least, gain + step);
-            expected[i] = noise[i] * gain;
+            gain = Math.Min(Enumerable.Range(i - ahead, ahead + 1).Average(Least), gain + (1 - gain) * back);
+            Assert.InRange(output[i] - noise[i] * gain, -3e-5, 3e-5);
+            Assert.True(Math.Abs(output[i]) <= ceiling);
         }
-        Assert.Equal(expected, limiter.Process(new AudioBuffer(44100, [noise])).Channels[0]);
     }
 
     [Fact]

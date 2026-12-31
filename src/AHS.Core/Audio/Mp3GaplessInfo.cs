@@ -4,6 +4,7 @@ namespace AHS.Core.Audio;
 /// The Xing/Info header that LAME and FFmpeg write into the first MP3 frame. It holds the
 /// number of audio frames and the encoder delay and padding, which a gapless decoder trims
 /// so that sample 0 of the decoded audio is sample 0 of the original recording.
+/// Samples, and the songs of projects from before <see cref="AudioFile.ReadSong"/>, start by this.
 /// </summary>
 public sealed record Mp3GaplessInfo(int? FrameCount, int EncoderDelay, int Padding)
 {
@@ -18,7 +19,7 @@ public sealed record Mp3GaplessInfo(int? FrameCount, int EncoderDelay, int Paddi
         {
             // Skip an ID3v2 tag first: with cover art it can be far larger than the read buffer.
             var id3 = new byte[10];
-            stream.ReadExactly(id3);
+            if (stream.ReadAtLeast(id3, id3.Length, throwOnEndOfStream: false) < id3.Length) return null;
             stream.Position = Id3Size(id3);
             read = stream.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
         }
@@ -34,6 +35,7 @@ public sealed record Mp3GaplessInfo(int? FrameCount, int EncoderDelay, int Paddi
         if (id is not ("Xing" or "Info")) return null;
 
         int flags = BigEndian(head, tag + 4);
+        if ((flags & 1) != 0 && tag + 12 > read) return null;
         int at = tag + 8;
         int? frames = null;
         if ((flags & 1) != 0) { frames = BigEndian(head, at); at += 4; }

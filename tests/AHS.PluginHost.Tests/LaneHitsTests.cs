@@ -79,12 +79,13 @@ public sealed class LaneHitsTests
         mixer.Load(Arrangement(before));
         mixer.SetMix(new LiveMix(1, 1, 1, [], new() { ["kick"] = 1 }, [], null, false));
         mixer.Play(0);
-        var output = new float[2048 * 2];
+        int late = mixer.Lookahead;
+        var output = new float[(2048 + late) * 2];
         mixer.Read(output.AsSpan(0, 512 * 2));
         mixer.Load(Arrangement(Math.Max(before, after) + 1));      // two edits before the audio thread sees either
         mixer.Load(Arrangement(after));
-        mixer.Read(output.AsSpan(512 * 2, 1536 * 2));
-        int Heard(int frame) => (int)Math.Round(output[2 * frame] / 1e-4f);
+        mixer.Read(output.AsSpan(512 * 2));
+        int Heard(int frame) => (int)Math.Round(output[2 * (frame + late)] / 1e-4f);
         Assert.Equal(512 - before, Heard(511));
         // A longer delay waits for the difference, a shorter one skips it; then it goes on in step.
         for (int i = 512; i < 512 + after - before; i++) Assert.Equal(0, Heard(i));

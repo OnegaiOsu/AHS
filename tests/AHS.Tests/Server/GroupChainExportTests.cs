@@ -123,6 +123,50 @@ public sealed class GroupChainExportTests : IDisposable
         Assert.Equal(["u1", "m1"], kick.Devices.Select(d => d.Id));                // the group's, then Main's
     }
 
+    /// <summary>What a sound was called while the pan always came last.</summary>
+    private static string PanLast(ProjectSession p, SoundNamer sounds, string lane, double pan) =>
+        SampleBouncer.PathFor("one-shot.wav", pan, 0, Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder), null, sounds.ChainKeyAt(lane, 1, 0).Key);
+
+    private static string Panned(SoundNamer sounds, string lane, double pan) => sounds.Resolve(lane, "one-shot.wav", new AutomationValues(100, pan, 0), null, 1.0).Path;
+
+    [Fact]
+    public void Only_a_panned_sound_that_a_groups_or_Mains_device_makes_different_gets_a_new_name()
+    {
+        var p = Open();
+        TrackGroups.Save(p, [new("g1", "A", ["kick", "snare"])]);
+        ChainDevice mono = new("m", NativeDevices.UtilityPath, "", "Utility", "AHS", "{\"mono\":true}"), limiter = new("l", NativeDevices.LimiterPath, "", "Limiter", "AHS", "");
+        void Same(string lane, double pan, bool same)
+        {
+            var sounds = new SoundNamer(p, null, []);
+            Assert.Equal(same, PanLast(p, sounds, lane, pan) == Panned(sounds, lane, pan));
+        }
+        // A track's own devices still come before its pan.
+        Chain(p, "kick", mono);
+        Same("kick", 0.5, true);
+        // A gain does the same to a sound before its pan and after it.
+        Chain(p, "group:g1", Utility("u1", 0.4));
+        Same("kick", 0.5, true);
+        foreach (var device in new[] { mono, limiter })
+        {
+            Chain(p, "group:g1", device);
+            Same("kick", 0, true);
+            Same("kick", 0.5, false);
+            Same("hat", 0.5, true);                 // not in the group
+        }
+        // On the track and on the group the same device makes two sounds, when they are panned.
+        Chain(p, "kick", mono);
+        Chain(p, "group:g1");
+        string own = Panned(new SoundNamer(p, null, []), "kick", 0.5);
+        Chain(p, "kick");
+        Chain(p, "group:g1", mono);
+        Assert.NotEqual(own, Panned(new SoundNamer(p, null, []), "kick", 0.5));
+        // Its width automated, a Utility is not only a gain any more.
+        Chain(p, "group:g1", Utility("u1", 0.4));
+        AutomationEndpoints.Change(p, f => { f.SetDevice("group:g1", "u1:1", new DeviceCurve([new(0, 0.2)], 0, "Utility: Width", 0.5)); return true; });
+        Same("kick", 0.5, false);
+        Same("kick", 0, true);
+    }
+
     [Fact]
     public void A_group_that_is_gone_takes_its_devices_with_it()
     {

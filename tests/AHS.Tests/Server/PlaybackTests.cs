@@ -522,10 +522,35 @@ public sealed class PlaybackTests : IDisposable
 
     // ---- A render -------------------------------------------------------------------------------------------------
 
+    /// <summary>One the app has in its settings already: it does not save it.</summary>
+    private static int KeptRate => NativeEngine.SaneRate(AppSettings.Load().EngineRate);
+    private Task OutputAt(int rate) => _plugins.Host.CallAsync("rate", new { to = rate }, TimeSpan.FromSeconds(10));
+
+    /// <summary>
+    /// The MP3 export took the rate of a headset's microphone mode, and an arrangement made for one rate could be rendered at another.
+    /// </summary>
+    [Theory]
+    [InlineData(16000, false)]
+    [InlineData(8000, false)]
+    [InlineData(0, true)]           // the usual one
+    public async Task A_render_has_a_proper_rate_and_the_arrangement_is_made_for_it(int rate, bool onLive)
+    {
+        var p = Open();
+        await OutputAt(rate > 0 ? rate : KeptRate);
+        _engine.Prepare(p);
+        _engine.RenderSong(p, Mix, Path.Combine(_folder, "render.wav"));
+        string[] asked = File.ReadAllLines(Path.Combine(_folder, "songs.log")).Single().Split('|');
+        Assert.Equal((KeptRate.ToString(), onLive.ToString()), (asked[0], asked[1]));
+        Assert.Equal(KeptRate, SoundHeader.Of(asked[2])!.Rate);
+        _engine.Play(p, 0, Mix);
+        Assert.Equal(Song, Heard());
+    }
+
     [Fact]
     public async Task While_a_file_is_rendered_on_it_nothing_plays_and_after_it_the_next_Play_loads_again()
     {
         var p = Open();
+        await OutputAt(KeptRate);
         _engine.Prepare(p);
         Hold("Hat");
         string wav = Path.Combine(_folder, "render.wav");
@@ -574,6 +599,7 @@ public sealed class PlaybackTests : IDisposable
     public async Task A_render_that_does_not_end_well_leaves_playback_ready(bool crash)
     {
         var p = Open();
+        await OutputAt(KeptRate);
         _engine.Prepare(p);
         Hold("Hat");
         using var cancel = new CancellationTokenSource();
@@ -584,6 +610,31 @@ public sealed class PlaybackTests : IDisposable
         await Assert.ThrowsAnyAsync<Exception>(() => render);
         _engine.Play(p, 0, Mix);
         Assert.Equal([Whole, Whole], Loads());
+        Assert.Equal(Song, Heard());
+    }
+
+    [Theory]
+    [InlineData(false)]     // stopped by the user
+    [InlineData(true)]      // the process went down, and is started again
+    public async Task After_a_render_that_did_not_end_well_the_next_one_is_whole(bool crash)
+    {
+        var p = Open();
+        await OutputAt(KeptRate);
+        _engine.Prepare(p);
+        Hold("Hat");
+        using var cancel = new CancellationTokenSource();
+        string wav = Path.Combine(_folder, "render.wav");
+        var render = Task.Run(() => _engine.RenderSong(p, Mix, wav, cancel.Token));
+        UntilAsked(Ops.LiveRender);
+        if (crash) _plugins.Host.Terminate(); else cancel.Cancel();
+        Release("Hat");
+        await Assert.ThrowsAnyAsync<Exception>(() => render);
+        File.Delete(wav);
+        _engine.RenderSong(p, Mix, wav);
+        Assert.True(File.Exists(wav));
+        string[] asked = File.ReadAllLines(Path.Combine(_folder, "songs.log"))[^1].Split('|');
+        Assert.Equal((KeptRate.ToString(), KeptRate), (asked[0], SoundHeader.Of(asked[2])!.Rate));
+        _engine.Play(p, 0, Mix);
         Assert.Equal(Song, Heard());
     }
 

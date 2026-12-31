@@ -439,8 +439,9 @@ internal sealed class Plugins : IDisposable
 
     private object? Render(LiveRenderArgs args, Func<bool>? stopped)
     {
-        // Stopped: playback's own instances render it (a heavy chain is not loaded a second time).
-        if (args.OnLive && Live.HasMixer && !Live.Playing)
+        // Stopped: playback's own instances render it (a heavy chain is not loaded a second time), unless this process was started
+        // again meanwhile and has none, or runs at another rate than the arrangement was made for.
+        if (args.OnLive && Live.Rate == args.SampleRate && !Live.Playing)
         {
             Live.ReleaseOutput();
             Live.Load(args.Arrangement, strict: true);

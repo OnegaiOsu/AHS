@@ -87,8 +87,8 @@ public sealed class KeptSamplesTests : IDisposable
 
     private ProjectSession Made(string kick, string snare, SampleFormat? format = null)
     {
-        AudioFile.WriteWav(In(kick), Kick);
-        AudioFile.WriteWav(In(snare), Snare);
+        SoundFiles.Write(In(kick), SoundFiles.Sixteen, Kick);
+        SoundFiles.Write(In(snare), SoundFiles.Sixteen, Snare);
         var refine = new RefineFile { InstrumentLanes = [new() { Id = "kick", Type = "kick" }, new() { Id = "snare", Type = "snare" }], PlacedOnly = true, AudioHash = "test" };
         refine.LaneSamples["kick"] = [In(kick)];
         refine.LaneSamples["snare"] = [In(snare)];
@@ -191,7 +191,7 @@ public sealed class KeptSamplesTests : IDisposable
     private static byte[] Bytes(AudioBuffer audio, string folder)
     {
         string file = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".wav");
-        AudioFile.WriteWav(file, audio);
+        SoundFiles.Write(file, SoundFiles.Sixteen, audio);
         try { return File.ReadAllBytes(file); } finally { File.Delete(file); }
     }
 
@@ -323,7 +323,7 @@ public sealed class KeptSamplesTests : IDisposable
         Export(p);
         PlaysItsOwn(p, "snare", Kick);
         var other = Burst(400, 0.6);
-        AudioFile.WriteWav(In("drum-hitnormal.wav"), other);             // the user's own new file under that name
+        SoundFiles.Write(In("drum-hitnormal.wav"), SoundFiles.Sixteen, other);             // the user's own new file under that name
         p.SetLaneSamples("snare", [In("drum-hitnormal.wav")]);
         PlaysItsOwn(p, "snare", other);
         Export(p); Export(p);
@@ -338,7 +338,7 @@ public sealed class KeptSamplesTests : IDisposable
         Assert.Throws<IOException>(() => KeptSamples.Around<int>(p, Mapset, () => throw new IOException("disk full")));
         Assert.Equal([In("drum-hitnormal.wav")], p.LaneSamples("kick").Files);
         // It got as far as the kick's file: the kick is saved, the snare is as it was.
-        Assert.Throws<IOException>(() => KeptSamples.Around<int>(p, Mapset, () => { AudioFile.WriteWav(In("drum-hitnormal.wav"), Snare); throw new IOException("disk full"); }));
+        Assert.Throws<IOException>(() => KeptSamples.Around<int>(p, Mapset, () => { SoundFiles.Write(In("drum-hitnormal.wav"), SoundFiles.Sixteen, Snare); throw new IOException("disk full"); }));
         PlaysItsOwn(p, "kick", Kick);
         Assert.Equal([In("soft-hitclap.wav")], p.LaneSamples("snare").Files);
     }
@@ -369,7 +369,7 @@ public sealed class KeptSamplesTests : IDisposable
     {
         // Under the snare alone the export writes a hitnormal of its own, here over the very file that was picked.
         var own = Burst(400, 0.6);
-        AudioFile.WriteWav(In("drum-hitnormal2.wav"), own);
+        SoundFiles.Write(In("drum-hitnormal2.wav"), SoundFiles.Sixteen, own);
         var p = Made("kick.wav", "snare.wav");
         OsuEndpoints.SetSettings(p, OsuEndpoints.WithHitnormal(p, OsuEndpoints.SettingsOf(p) with { Hitnormal = new(Level: 0.5) }, In("drum-hitnormal2.wav")));
         Assert.Equal(new(Path.Combine(KeptSamples.Folder, "drum-hitnormal2.wav"), 0.5), OsuEndpoints.SettingsOf(p).Hitnormal);      // copied as it is picked
@@ -408,12 +408,12 @@ public sealed class KeptSamplesTests : IDisposable
     {
         var p = Made("drum-hitnormal.wav", "soft-hitclap.wav");
         string library = Path.Combine(_root, "library.wav");
-        AudioFile.WriteWav(library, Snare);
+        SoundFiles.Write(library, SoundFiles.Sixteen, Snare);
         p.SetLaneSamples("snare", [library]);
         string midi = Path.Combine(Project, MidiTracks.FileName), frozen = MidiTracks.FrozenPath(p, "m1");
         File.WriteAllText(midi, """{"tracks":[{"id":"m1","name":"Keys","frozen":true,"clips":[]}]}""");
         Directory.CreateDirectory(Path.GetDirectoryName(frozen)!);
-        AudioFile.WriteWav(frozen, Snare);
+        SoundFiles.Write(frozen, SoundFiles.Sixteen, Snare);
         byte[] was = File.ReadAllBytes(frozen);
         string text = File.ReadAllText(midi);
         for (int i = 0; i < 3; i++) Export(p);
@@ -430,7 +430,7 @@ public sealed class KeptSamplesTests : IDisposable
     {
         string file = Path.Combine(_root, "library", name);
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-        AudioFile.WriteWav(file, sound);
+        SoundFiles.Write(file, SoundFiles.Sixteen, sound);
         return file;
     }
     private string Copy(string name) => Path.Combine(Project, KeptSamples.Folder, name);
@@ -511,7 +511,7 @@ public sealed class KeptSamplesTests : IDisposable
         if (why == "damaged backup") File.WriteAllText(Path.Combine(backup!, "refine.json"), "{");
         p.SetLaneSamples("kick", [second]);
         if (why == "original gone") File.Delete(first);
-        if (why == "original changed") AudioFile.WriteWav(first, Burst(700, 0.5));
+        if (why == "original changed") SoundFiles.Write(first, SoundFiles.Sixteen, Burst(700, 0.5));
         if (why == "copy changed") AudioFile.WriteWav(Copy("first.wav"), Burst(700, 0.5));
         Opened();
         Assert.Contains("first.wav", Copies());
@@ -550,7 +550,7 @@ public sealed class KeptSamplesTests : IDisposable
     public void A_project_of_any_version_opens_with_its_copies(int version)
     {
         string song = Path.Combine(Project, "song.wav"), there = Library("kick.wav", Kick), gone = Path.Combine(_root, "gone.wav");
-        AudioFile.WriteWav(song, new AudioBuffer(Rate, [new float[Rate * 4]]));
+        SoundFiles.Write(song, SoundFiles.Sixteen, new AudioBuffer(Rate, [new float[Rate * 4]]));
         var cache = new StemCache(Path.Combine(_root, "stems"));
         string hash = ProjectSession.HashOf(song);
         cache.SaveGrid(hash, new BeatGrid([.. Enumerable.Range(0, 9).Select(i => i * 0.5)], 4, [new TempoSegment(0, 8, 0.5, true, 0)], 4));
@@ -733,7 +733,7 @@ public sealed class KeptSamplesTests : IDisposable
         Assert.Equal(Name(a, cache), Name(b, other));
         Assert.Equal(Name(Path.Combine(cache, "notes", "x.wav"), cache), Name(Path.Combine(other, "notes", "x.wav"), other));
         string before = Name(a, cache);
-        AudioFile.WriteWav(a, Snare);
+        SoundFiles.Write(a, SoundFiles.Sixteen, Snare);
         Assert.NotEqual(before, Name(a, cache));
 
         var p = Made("kick.wav", "snare.wav");

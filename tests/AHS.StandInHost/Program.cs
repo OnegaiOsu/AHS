@@ -14,6 +14,7 @@ using AHS.Plugins;
 // Playback goes without a plug-in called Broken… until a file with .mended after its name is there, one called Heavy… takes the process down
 // as it is loaded a second time, and one called Endless… is never loaded: what is asked for after it waits too. One called Never… is loaded
 // for playback, but never for a render. A note of one called Patient… ends only when the render is stopped by its name.
+// A plug-in called ill… gives broken sound while no file with .mended after its name is there.
 // While a file with .held after a plug-in's name is there, what loads or renders that plug-in waits, and the rest is answered meanwhile.
 // The request "rate" is an output that runs at another rate by itself.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
@@ -220,7 +221,7 @@ object? Do(string op, JsonNode? sent, int id)
             return new DeviceParametersResult([], windows.ContainsKey(set.Key) ? null : to, 0, 0, 2, 2, windows.ContainsKey(set.Key));
         case Ops.RenderNote:
             var note = Of<RenderNoteArgs>();
-            Log($"render with {Holds().Count()} loaded", note.Instrument.Path);
+            Log($"render with {Holds().Count()} loaded{In(note.BeatsPerBar)}", note.Instrument.Path);
             string kind = Path.GetFileNameWithoutExtension(note.Instrument.Path), renders = Path.Combine(Path.GetDirectoryName(note.Instrument.Path)!, "renders.log");
             using (var only = kind.StartsWith("one-", StringComparison.Ordinal) ? Only(note.Instrument.Path) : null)
             {
@@ -241,7 +242,7 @@ object? Do(string op, JsonNode? sent, int id)
             if (note.Note == 2) Environment.Exit(1);
             if (note.Note == 3) Thread.Sleep(1000);
             Wav(note.Output, 441, note.Note * 100);
-            return new RenderResult(441, 44100, 2, 0, 0, false, -6, 1);
+            return new RenderResult(441, 44100, 2, 0, 0, false, -6, 1, Ill(note.Instrument) ? [0] : null);
         // Whether the synth plays one note at a time is asked with one of these: it hears nothing.
         case Ops.LiveRender:
             var live = Of<LiveRenderArgs>();
@@ -252,6 +253,8 @@ object? Do(string op, JsonNode? sent, int id)
                 if (only is null) Environment.Exit(1);
                 Thread.Sleep(200);
             }
+            if (live.Arrangement.Lanes.SelectMany(l => l.Devices).FirstOrDefault() is { } first)
+                Append(Path.Combine(Path.GetDirectoryName(first.Path)!, "songs.log"), [$"{live.SampleRate}|{live.OnLive}|{live.Arrangement.Song}"]);
             Wav(live.Output, (int)(live.Seconds * 44100), null);
             return null;
         case Ops.CancelRender:
@@ -261,10 +264,11 @@ object? Do(string op, JsonNode? sent, int id)
         // Its effects change nothing.
         case Ops.Render:
             var effects = Of<RenderArgs>();
-            Log($"effects {string.Join(' ', effects.Devices.Select(d => Path.GetFileNameWithoutExtension(d.Path)))}", effects.Devices[0].Path);
+            Log($"effects {string.Join(' ', effects.Devices.Select(d => Path.GetFileNameWithoutExtension(d.Path)))}{In(effects.BeatsPerBar)}", effects.Devices[0].Path);
             foreach (var d in effects.Devices) if (EndlessFor(d) is { } endlessly) return endlessly;
             File.Copy(effects.Input, effects.Output, overwrite: true);
-            return new RenderResult(441, 44100, 2, 0, 0, false, -6, 1);
+            var ill = Enumerable.Range(0, effects.Devices.Count).Where(i => Ill(effects.Devices[i])).ToList();
+            return new RenderResult(441, 44100, 2, 0, 0, false, -6, 1, ill.Count > 0 ? ill : null);
         case Ops.Scan:
             string file = Of<ScanArgs>().Path, called = Path.GetFileNameWithoutExtension(file);
             Append(Path.Combine(Path.GetDirectoryName(file)!, "scan.log"), [$"{Environment.ProcessId} {called}"]);
@@ -284,6 +288,11 @@ object? Do(string op, JsonNode? sent, int id)
         default: return null;
     }
 }
+
+static bool Ill(RenderDevice d) => Path.GetFileName(d.Path).StartsWith("ill", StringComparison.Ordinal) && !File.Exists(d.Path + ".mended");
+
+// A time signature that is not the usual one.
+static string In(int beats) => beats == 4 ? "" : $" in {beats}/4";
 
 static void Wav(string file, int frames, int? first)
 {

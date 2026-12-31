@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AHS.Core.Effects;
 using AHS.Plugins;
 using NAudio.Vst3;
 using NAudio.Wave;
@@ -24,18 +25,31 @@ internal static class ChainRenderer
         int inputFrames = audio[0].Length, latencyTrimmed = 0;
         double tailSeconds = 0;
         bool capped = false;
-        foreach (var device in args.Devices)
+        var broken = new List<int>();
+        for (int d = 0; d < args.Devices.Count; d++)
         {
-            var result = Process(device, rate, audio, args.BlockSize, args.Rules, args.Bpm > 0 ? args.Bpm : 120, stopped);
+            var device = args.Devices[d];
+            var result = Process(device, rate, audio, args.BlockSize, args.Rules, args.Bpm > 0 ? args.Bpm : 120, Math.Max(1, args.BeatsPerBar), stopped);
             audio = result.Audio;
             latencyTrimmed += result.Latency;
             capped |= result.Capped;
+            if (result.Broken) broken.Add(d);
         }
         tailSeconds = Math.Max(0, (audio[0].Length - inputFrames) / (double)rate);
         float peak = audio.Max(c => c.Length == 0 ? 0 : c.Max(Math.Abs));
         Write(args.Output, rate, audio);
         return new(audio[0].Length, rate, audio.Length, latencyTrimmed, tailSeconds, capped,
-                   peak > 0 ? 20 * Math.Log10(peak) : -200, watch.Elapsed.TotalMilliseconds);
+                   peak > 0 ? 20 * Math.Log10(peak) : -200, watch.Elapsed.TotalMilliseconds, broken.Count > 0 ? broken : null);
+    }
+
+    /// <summary>Silences a block of a plug-in's sound that is broken (<see cref="BrokenSound"/>), and says whether it was.</summary>
+    /// <param name="keep">How many of its channels are used.</param>
+    private static bool Silenced(Span<float> block, int channels, int keep)
+    {
+        for (int at = 0; at < block.Length; at += channels)
+            for (int c = 0; c < keep; c++)
+                if (BrokenSound.Is(block[at + c])) { block.Clear(); return true; }
+        return false;
     }
 
     /// <summary>
@@ -90,7 +104,7 @@ internal static class ChainRenderer
         int hold = (int)(args.Rules.HoldMs / 1000 * args.SampleRate), cap = (int)(args.Rules.CapSeconds * args.SampleRate);
         var output = Enumerable.Range(0, keep).Select(_ => new List<float>(length + args.SampleRate)).ToArray();
         int position = 0, quiet = 0;
-        bool capped = false;
+        bool capped = false, broken = false;
         var ramps = args.Ramps ?? [];
         var sent = new double[ramps.Count];
         Array.Fill(sent, double.NaN);
@@ -110,6 +124,7 @@ internal static class ChainRenderer
                 plugin.QueueProcessorParameter(ramps[r].Id, value);
             }
             loaded.Render(inBlock, outBlock, block);
+            broken |= Silenced(outBlock, outCh, keep);
             for (int i = 0; i < block; i++)
             {
                 float loudest = 0;
@@ -124,7 +139,7 @@ internal static class ChainRenderer
         float peak = audio.Max(c => c.Length == 0 ? 0 : c.Max(Math.Abs));
         Write(args.Output, args.SampleRate, audio);
         return new(audio[0].Length, args.SampleRate, audio.Length, latency, Math.Max(0, (audio[0].Length - length) / (double)args.SampleRate), capped,
-                   peak > 0 ? 20 * Math.Log10(peak) : -200, watch.Elapsed.TotalMilliseconds);
+                   peak > 0 ? 20 * Math.Log10(peak) : -200, watch.Elapsed.TotalMilliseconds, broken ? [0] : null);
     }
 
     /// <summary>
@@ -140,7 +155,7 @@ internal static class ChainRenderer
         return new Vst3MusicalContext(playing, samples, beats, bar, bpm, beatsPerBar, 4);
     }
 
-    private static (float[][] Audio, int Latency, bool Capped) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm, Func<bool>? stopped)
+    private static (float[][] Audio, int Latency, bool Capped, bool Broken) Process(RenderDevice device, int rate, float[][] input, int block, RenderRules rules, double bpm, int beatsPerBar, Func<bool>? stopped)
     {
         using var loaded = new LoadedPlugin(device.Path, device.ClassId, rate, block, HostOptions.Offline);
         var (plugin, name) = (loaded.Plugin, loaded.Class.Name);
@@ -170,15 +185,15 @@ internal static class ChainRenderer
         // the same hit in a running one. The pre-roll is discarded.
         // Silence first: 0.2 s, or long enough for automated values to finish gliding (as for notes).
         int warmBlocks = Math.Max(Math.Max(1, (int)(0.2 * rate / block)), AHS.Plugins.RenderSettle.Blocks(device.Parameters?.Count > 0, rate, block));
-        // The song's tempo for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
-        plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, 4, playing: false));
+        // The song's tempo and time signature for tempo-synced effects: standing while the pre-roll runs, then running with the sound.
+        plugin.SetMusicalContext(ContextAt(0, rate, bpm, 0, beatsPerBar, playing: false));
         for (int warm = 0; warm < warmBlocks; warm++)
         {
             EndIf(stopped);
             loaded.Render(inBlock, outBlock, block);
         }
         int quiet = 0, position = 0;
-        bool capped = false;
+        bool capped = false, broken = false;
         // Automated parameters that move during the sound are sent as often as live playback sends them.
         var ramps = device.Ramps ?? [];
         var sent = new double[ramps.Count];
@@ -191,7 +206,7 @@ internal static class ChainRenderer
             int pastEnd = position - (length + latency);
             if (pastEnd >= 0 && quiet >= hold) break;
             if (pastEnd >= cap) { capped = true; break; }
-            plugin.SetMusicalContext(ContextAt(position, rate, bpm, 0, 4, playing: true));
+            plugin.SetMusicalContext(ContextAt(position, rate, bpm, 0, beatsPerBar, playing: true));
             for (int r = 0; r < ramps.Count; r++)
             {
                 double value = Math.Clamp(ramps[r].At((position + block - 0.5) / rate), 0, 1);
@@ -208,6 +223,7 @@ internal static class ChainRenderer
                 for (int c = 0; c < inCh; c++) inBlock[i * inCh + c] = input[Math.Min(c, input.Length - 1)][at];
             }
             loaded.Render(inBlock.AsSpan(0, n * inCh), outBlock.AsSpan(0, n * outCh), n);
+            broken |= Silenced(outBlock.AsSpan(0, n * outCh), outCh, keep);
             for (int i = 0; i < n; i++)
             {
                 float loudest = 0;
@@ -224,7 +240,7 @@ internal static class ChainRenderer
         // Drop the latency from the front and the quiet run from the end (never into the sample itself).
         int end = Math.Max(Math.Min(output[0].Count, length + latency), output[0].Count - quiet);
         var audio = output.Select(c => c.Skip(latency).Take(Math.Max(1, end - latency)).ToArray()).ToArray();
-        return (audio, latency, capped);
+        return (audio, latency, capped, broken);
     }
 
     /// <summary>How long each device's process() takes per block, as the live engine would call it.</summary>

@@ -147,9 +147,12 @@ public sealed record RenderDevice(string Path, string ClassId, string State, Dic
 /// </summary>
 /// <param name="Bpm">The song's tempo where the sound plays: tempo-synced effects (delays, LFOs) follow it, on a transport that runs with the sound.</param>
 /// <param name="Name">What <see cref="Ops.CancelRender"/> calls it (null: it is not stopped).</param>
-public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512, double Bpm = 120, string? Name = null) : INamedRender;
+/// <param name="BeatsPerBar">The song's time signature, in quarters.</param>
+public sealed record RenderArgs(List<RenderDevice> Devices, string Input, string Output, RenderRules Rules, int BlockSize = 512, double Bpm = 120, string? Name = null, int BeatsPerBar = 4) : INamedRender;
 
-public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds);
+/// <param name="Broken">Which of its plug-ins (their places in the request; 0: a note's instrument) gave broken sound, which was silenced there. Null: none.</param>
+public sealed record RenderResult(int Frames, int SampleRate, int Channels, int LatencyTrimmed, double TailSeconds, bool TailCapped, double PeakDb, double Milliseconds,
+                                  List<int>? Broken = null);
 
 /// <summary>
 /// Opens (or brings to the front) the editor of a chain device: a live instance with this state, in

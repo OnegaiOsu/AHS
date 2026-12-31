@@ -1,4 +1,5 @@
 using AHS.Core.Audio;
+using AHS.Core.Effects;
 using AHS.Core.IO;
 using Mapping_Tools.Core.HitsoundStuff;
 using NAudio.Wave;
@@ -11,7 +12,7 @@ namespace AHS.Osu;
 public sealed record LimitedFile(string Key, double Db);
 
 /// <summary>
-/// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged WAV or OGG is
+/// Writes one file per schema entry (such as <c>drum-hitnormal2</c>): a lone unchanged 16-bit WAV or OGG is
 /// copied as it is, anything else is decoded, scaled, summed and written as 16-bit WAV. This is
 /// what Mapping Tools' sample export does, minus float WAV (untested in osu!) and plus a check
 /// that a copied file is a format osu! plays.
@@ -84,23 +85,30 @@ internal static class SampleWriter
         }
 
         double limitedDb = 0;
-        var mix = Mix(valid, sounds);
+        var mix = Mix(valid, sounds, file => warnings.Add($"{Path.GetFileName(file)} is broken in places. Those are silent."));
         foreach (var effect in effects)
             mix = effect.Process(mix);
         // Fixed quietly: the tick box asked for it.
         if (trimLatePeaks && SampleChecks.FirstPeakMs(mix) is { } peakMs && peakMs > SampleChecks.MaxPeakDelayMs)
             mix = SampleChecks.TrimToPeak(mix);
-        // A file that sums several sounds, or one over full scale (turned up above 0 dB, a loud plug-in, panned to one side),
-        // is limited (at -0.3 dBFS) instead of clipping in osu!.
-        if (valid.Count > 1 || valid[0].Volume > 1 || mix.Channels.Any(c => c.Any(x => x is > 1 or < -1)))
-        {
-            var limiter = new Effects.Limiter(new Effects.LimiterSettings());
-            mix = limiter.Process(mix);
-            if (limiter.LastReductionDb > 0.05) limitedDb = limiter.LastReductionDb;
-        }
+        // The channels and the rate it is written with come first: they change the peaks.
+        bool ogg = format.Kind == "ogg";
         if (format.Mono && mix.ChannelCount > 1) mix = Mono(mix);
         if (format.Kind is "wav" or "ogg" && format.SampleRate > 0 && mix.SampleRate != format.SampleRate) mix = Resampler.Resample(mix, format.SampleRate);
-        if (format.Kind == "ogg")
+        if (ogg) mix = OggWriter.Prepare(mix);
+        // A file that sums several sounds, or one over full scale (turned up above 0 dB, a loud plug-in, panned to one side),
+        // is limited (at -0.3 dBFS) instead of clipping in osu!. An OGG always is, and lower: decoding it goes over the peaks.
+        bool loud = valid.Count > 1 || valid[0].Volume > 1 || mix.Channels.Any(c => c.Any(x => x is > 1 or < -1));
+        if (loud || ogg)
+        {
+            var settings = new Effects.LimiterSettings();
+            double room = ogg ? settings.CeilingDb - OggWriter.PeakDb : 0;
+            var limiter = new Effects.Limiter(settings with { CeilingDb = settings.CeilingDb - room });
+            mix = limiter.Process(mix);
+            // The room every OGG leaves is not the sounds' fault: what they were too loud by is told.
+            if (loud && limiter.LastReductionDb - room > 0.05) limitedDb = limiter.LastReductionDb - room;
+        }
+        if (ogg)
         {
             OggWriter.Write(Path.Combine(folder, key + ".ogg"), mix, format.OggQuality);
             return (key + ".ogg", warnings, limitedDb);
@@ -112,11 +120,11 @@ internal static class SampleWriter
     }
 
     /// <summary>
-    /// Whether a source can go into a mapset as it is: a file of the user's that is a plain WAV or an OGG under its own name. An
-    /// MP3 can't: the ranking criteria want .wav or .ogg, and osu! would play the silence encoders put in front.
+    /// Whether a source can go into a mapset as it is: a file of the user's that is a plain 16-bit WAV or an OGG under its
+    /// own name, in mono or stereo. An MP3 can't: the ranking criteria want .wav or .ogg, and osu! would play the silence encoders put in front.
     /// </summary>
     internal static bool AsItIs(string path, string? renderFolder) => !Rendered(path, renderFolder)
-        && (Path.GetExtension(path).ToLowerInvariant(), SoundHeader.Of(path)) is (".wav", { Kind: SoundKind.Wav }) or (".ogg", { Kind: SoundKind.Ogg, At: 0 });
+        && (Path.GetExtension(path).ToLowerInvariant(), SoundHeader.Of(path)) is (".wav", { Kind: SoundKind.Wav, Bits: 16, Channels: <= 2 }) or (".ogg", { Kind: SoundKind.Ogg, At: 0, Channels: <= 2 });
 
     private static bool Rendered(string path, string? folder) =>
         folder is not null && Path.GetFullPath(path).StartsWith(Path.GetFullPath(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
@@ -130,12 +138,20 @@ internal static class SampleWriter
     }
 
     /// <summary>Sums the sources at the highest sample rate among them, stereo if any is stereo.</summary>
-    internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources, DecodedSounds sounds)
+    /// <param name="broken">Told which files have something in them that is no sound (<see cref="BrokenSound"/>): it is silent.</param>
+    internal static AudioBuffer Mix(IReadOnlyList<SampleGeneratingArgs> sources, DecodedSounds sounds, Action<string>? broken = null)
     {
         if (sources.Any(s => Math.Abs(s.Panning) > 1e-12 || Math.Abs(s.PitchShift) > 1e-12 || s.UsesSoundFont))
             throw new NotSupportedException("Pan, pitch and SoundFonts are baked into AHS's own renders, not applied at export.");
 
-        var clips = sources.Select(s => (Audio: sounds.Read(s.Path), Gain: (float)s.Volume)).ToList();
+        AudioBuffer Whole(string path)
+        {
+            var audio = sounds.Read(path);
+            if (BrokenSound.Silenced(audio.Channels) is not { } silenced) return audio;
+            broken?.Invoke(path);
+            return new AudioBuffer(audio.SampleRate, silenced);
+        }
+        var clips = sources.Select(s => (Audio: Whole(s.Path), Gain: (float)s.Volume)).ToList();
         int rate = clips.Max(c => c.Audio.SampleRate);
         int channels = Math.Min(2, clips.Max(c => c.Audio.ChannelCount));
         var prepared = clips.Select(c =>
@@ -176,6 +192,7 @@ internal static class SampleWriter
             for (int c = 0; c < audio.ChannelCount; c++)
             {
                 float value = audio.Channels[c][i];
+                if (float.IsNaN(value)) value = 0;
                 if (value is > 1f or < -1f)
                 {
                     clipped++;

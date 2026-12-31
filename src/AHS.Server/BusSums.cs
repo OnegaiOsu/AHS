@@ -115,13 +115,17 @@ internal sealed class BusSums
             parts.Add(new(x, group, Math.Round(20 * Math.Log10(amplitude) / step) * step + 20 * Math.Log10(slot), groupGain, Math.Round(x.Ms - moment[0].Ms)));
         }
         if (parts.Count == 0 || loudest <= 1e-5) return null;
-        string path = PathOf(bus, parts, time), apart = path + ".apart";
+        string path = PathOf(bus, parts, time);
+        // Whether the sounds' own files do is another question since a pan comes before the bus in them: answers from before do not count for those.
+        string apart = (parts.Any(x => _sounds.PansFirstAt(x.Sound.Lane, x.Sound.Time)) ? RenderCache.Ask(path[..^".wav".Length] + "-pan.wav") : path) + ".apart";
         if (File.Exists(apart)) return null;
         bool there = PackedSound.Exists(path);
+        if (there) BrokenMark.Tell(path, _notes);
         if (!there && RenderAhead.Looking && _looked.Add(path)) RenderAhead.Want(bus);
         if (!there && _render)
         {
             using var making = ExportProgress.Current?.Making(bus);
+            int said = _notes.Count;
             var (together, separate) = Render(parts, time);
             if (Difference(together, separate) < Same)
             {
@@ -131,6 +135,7 @@ internal sealed class BusSums
             }
             Directory.CreateDirectory(_sounds.Folder);
             SampleBouncer.Save(path, together);
+            BrokenMark.Set(path, _notes.Skip(said));
         }
         // One sound now: it plays where the moment's hitnormal did, or else its loudest sound, at the volume that one had.
         var lead = parts.OrderBy(x => x.Sound.Slot.Sound == OsuHitsound.Normal ? 0 : 1).ThenByDescending(x => Math.Round(x.Level, 6)).ThenBy(x => x.Sound.Priority).First().Sound;
@@ -174,11 +179,12 @@ internal sealed class BusSums
     {
         if (owner is null) return audio;
         var chain = _sounds.Chains.Of(owner);
-        return chain.Active.Count == 0 ? audio : Renderer(owner, chain, _own.ChainKeyAt(owner, time, audio.Length / (double)audio.SampleRate).Automation, ChainEndpoints.MusicalAt(_p, time).Bpm)(audio);
+        var (bpm, _, beatsPerBar) = ChainEndpoints.MusicalAt(_p, time);
+        return chain.Active.Count == 0 ? audio : Renderer(owner, chain, _own.ChainKeyAt(owner, time, audio.Length / (double)audio.SampleRate).Automation, bpm, beatsPerBar)(audio);
     }
 
-    private Func<AudioBuffer, AudioBuffer> Renderer(string owner, LaneChain chain, IReadOnlyList<DeviceMotion> values, double bpm) =>
-        ChainEndpoints.Renderer(_plugins, NameOf(owner), chain, _sounds.Rules, Path.Combine(_sounds.Folder, "tmp"), _notes, values, bpm);
+    private Func<AudioBuffer, AudioBuffer> Renderer(string owner, LaneChain chain, IReadOnlyList<DeviceMotion> values, double bpm, int beatsPerBar = 4) =>
+        ChainEndpoints.Renderer(_plugins, NameOf(owner), chain, _sounds.Rules, Path.Combine(_sounds.Folder, "tmp"), _notes, values, bpm, beatsPerBar);
 
     private readonly Dictionary<string, AudioBuffer> _read = new(StringComparer.OrdinalIgnoreCase);
 

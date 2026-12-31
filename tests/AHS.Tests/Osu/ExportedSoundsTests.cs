@@ -158,11 +158,14 @@ public sealed class ExportedSoundsTests : IDisposable
 
     /// <summary>A map gets sounds that osu! plays and the ranking criteria allow, whatever kind of file a lane has.</summary>
     [Theory]
-    [InlineData(SoundFiles.Wav, ".wav", true)]
+    [InlineData(SoundFiles.Sixteen, ".wav", true)]
     [InlineData(SoundFiles.Ogg, ".ogg", true)]
     [InlineData(SoundFiles.Ogg, ".OGG", true)]
     [InlineData(SoundFiles.Mp3, ".mp3", false)]
     [InlineData(SoundFiles.Flac, ".flac", false)]
+    [InlineData(SoundFiles.Eight, ".wav", false)]
+    [InlineData(SoundFiles.TwentyFour, ".wav", false)]
+    [InlineData(SoundFiles.Wav, ".wav", false)]
     [InlineData(SoundFiles.LongForm, ".wav", false)]
     [InlineData(SoundFiles.MuLaw, ".wav", false)]
     [InlineData(SoundFiles.OggInWav, ".wav", false)]
@@ -179,6 +182,25 @@ public sealed class ExportedSoundsTests : IDisposable
         Assert.Equal(copied ? extension.ToLowerInvariant() : ".wav", Path.GetExtension(made));
         Assert.Equal(copied && kind == SoundFiles.Ogg ? SoundKind.Ogg : SoundKind.Wav, SoundHeader.Of(made)!.Kind);
         Assert.Equal(0.6, AudioFile.Read(made).Channels[0].Max(), 0.05);
+        if (!made.EndsWith(".ogg", StringComparison.Ordinal)) Assert.Equal((16, 2), (SoundHeader.Of(made)!.Bits, SoundHeader.Of(made)!.Channels));
+    }
+
+    /// <summary>One with more than two channels is written with its front two, as playback has it; one with a single channel stays so.</summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(4, false)]
+    [InlineData(6, false)]
+    public void A_sample_with_more_than_two_channels_becomes_stereo(int channels, bool copied)
+    {
+        var hit = SoundFiles.Hit();
+        string file = SoundFiles.Write(Path.Combine(_root, "samples", "kick.wav"), SoundFiles.Sixteen, new AudioBuffer(hit.SampleRate, [.. Enumerable.Range(0, channels).Select(c => hit.Channels[c % 2])]));
+        var plan = Export([new("kick", OsuSampleSet.Drum, OsuHitsound.Normal, file, [1000, 2000, 3000])]);
+        string made = In(plan.Export.SampleFiles.Single(n => n.StartsWith("drum-hitnormal", StringComparison.Ordinal)));
+        Assert.Equal(copied, File.ReadAllBytes(file).SequenceEqual(File.ReadAllBytes(made)));
+        Assert.Equal((SoundKind.Wav, 16, Math.Min(channels, 2)), (SoundHeader.Of(made)!.Kind, SoundHeader.Of(made)!.Bits, SoundHeader.Of(made)!.Channels));
+        Assert.Equal(0.6, AudioFile.Read(made).Channels[0].Max(), 0.05);
+        // What the export window tells about its size goes by the same.
+        Assert.Equal(copied, plan.Sounds.Single().AsItIs > 0);
     }
 
     /// <summary>Nothing goes into a map with a sound missing that the user counts on: the dry run ends and names the file.</summary>

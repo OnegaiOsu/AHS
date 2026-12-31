@@ -502,7 +502,8 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         if (Stopped?.Invoke() == true) throw new OperationCanceledException("Stopped.");
     }
 
-    public bool HasMixer => _mixer is not null;
+    /// <summary>The rate it runs at (0: it was not opened yet).</summary>
+    public int Rate => _mixer?.Rate ?? 0;
     public bool Playing => _mixer?.IsPlaying == true;
 
     public void Close()
@@ -958,12 +959,19 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         var mixer = Mixer;
         if (_output is not null) throw new InvalidOperationException("Bounce runs on an offline engine (open with driver \"offline\").");
         ThrowIfStopped();
+        mixer.Rendering = true;
+        try { return Bounce(mixer, args); }
+        finally { mixer.Rendering = false; }
+    }
+
+    private object? Bounce(LiveMixer mixer, LiveBounceArgs args)
+    {
         mixer.Play(args.From);
         int total = (int)(args.Seconds * mixer.Rate), block = Math.Clamp(args.BlockFrames, 16, 8192);
         var buffer = new float[block * 2];
-        // Everything comes out late by the slowest chain's latency: run past it first, so the file
+        // Everything comes out late by the slowest chain's latency and the master limiter's look-ahead: run past them first, so the file
         // starts at the transport's time, as the position the app shows does.
-        for (int late = mixer.Prepared?.MaxLatency ?? 0; late > 0; late -= block)
+        for (int late = (mixer.Prepared?.MaxLatency ?? 0) + mixer.Lookahead; late > 0; late -= block)
         {
             StopHere();
             mixer.Read(buffer.AsSpan(0, Math.Min(block, late) * 2));

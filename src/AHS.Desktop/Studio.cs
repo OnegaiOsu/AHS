@@ -785,7 +785,7 @@ public sealed class Studio : IDisposable
     /// <summary>
     /// What is heard now as a 320 kbps MP3 in the project folder: rendered the way playback plays it
     /// (lane chains and their automation, MIDI tracks, Main, pans, the Global and Main levels, mutes and
-    /// solos, the stems or the song), on the plug-in host's own offline engine. Peaks over -0.3 dBFS are
+    /// solos, the stems or the song), on the plug-in host's own offline engine. Peaks over -1 dBFS are
     /// limited; returns the file and the most they were.
     /// </summary>
     /// <param name="mix">What is heard, taken on the UI thread before the export starts (null: now).</param>

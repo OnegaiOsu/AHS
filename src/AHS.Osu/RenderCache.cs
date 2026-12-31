@@ -33,7 +33,7 @@ public static class RenderCache
                 if (file.Extension == ".tmp" && file.LastWriteTimeUtc < before.ToUniversalTime().AddDays(-1))
                     try { bytes += file.Length; file.Delete(); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                string sound = file.Extension is ".same" or ".apart" ? file.FullName[..^file.Extension.Length] : PackedSound.NameOf(file.FullName);
+                string sound = file.Extension is ".same" or ".apart" or ".broken" ? file.FullName[..^file.Extension.Length] : PackedSound.NameOf(file.FullName);
                 if (Path.GetExtension(sound) != ".wav" || asked.Contains(sound) || file.LastWriteTimeUtc >= before.ToUniversalTime()) continue;
                 long size = file.Length;
                 try { file.Delete(); }

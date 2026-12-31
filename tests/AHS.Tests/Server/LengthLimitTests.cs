@@ -193,7 +193,7 @@ public sealed class LengthLimitTests : IDisposable
     public void What_a_limit_saves_is_known_after_a_dry_run_and_comes_true(string kind)
     {
         var p = Open();
-        SoundFiles.Write(Pad, SoundFiles.Wav, Tone(3, 700, fall: 1.3));
+        SoundFiles.Write(Pad, SoundFiles.Sixteen, Tone(3, 700, fall: 1.3));
         OsuEndpoints.SetSettings(p, OsuEndpoints.SettingsOf(p) with { Format = new(kind) });
         Assert.Empty(ExportSize.SavingsOf(p, OsuEndpoints.SettingsOf(p), [1]));
         long whole = DryRun(p).Size!.Hitsounds;

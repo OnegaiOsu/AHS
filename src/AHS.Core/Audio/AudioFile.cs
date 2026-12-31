@@ -62,27 +62,25 @@ public static class AudioFile
     private static AudioBuffer ReadWithWindows(string path, long most = long.MaxValue) =>
         ReadWithNAudio(new MediaFoundationReader(path, new MediaFoundationReader.MediaFoundationReaderSettings { RequestFloatOutput = true }), most);
 
-    /// <summary>Windows does not take one with a tag in front, and not every edition of it has a decoder.</summary>
+    /// <summary>Windows does not take one with a tag in front (or finds something else in it, by its name), and not every edition of it has a decoder.</summary>
     private static AudioBuffer ReadFlac(string path, long at)
     {
-        try { return ReadWithWindows(path); }
-        catch (System.Runtime.InteropServices.COMException) when (at == 0) { return LibSndFile.Read(path); }
-        catch (System.Runtime.InteropServices.COMException)
+        if (at == 0)
+            try { return ReadWithWindows(path); }
+            catch (System.Runtime.InteropServices.COMException) { return LibSndFile.Read(path); }
+        // libsndfile takes one that begins as a FLAC does, so it gets the file from there on.
+        string bare = Path.Combine(Path.GetTempPath(), $"ahs-{Guid.NewGuid():N}.flac");
+        try
         {
-            // libsndfile takes one that begins as a FLAC does, so it gets the file from there on.
-            string bare = Path.Combine(Path.GetTempPath(), $"ahs-{Guid.NewGuid():N}.flac");
-            try
+            using (var from = File.OpenRead(path))
+            using (var to = File.Create(bare))
             {
-                using (var from = File.OpenRead(path))
-                using (var to = File.Create(bare))
-                {
-                    from.Position = at;
-                    from.CopyTo(to);
-                }
-                return LibSndFile.Read(bare);
+                from.Position = at;
+                from.CopyTo(to);
             }
-            finally { File.Delete(bare); }
+            return LibSndFile.Read(bare);
         }
+        finally { File.Delete(bare); }
     }
 
     /// <summary>Writes 32-bit float WAV, which keeps the full range of model output.</summary>
@@ -157,6 +155,50 @@ public static class AudioFile
         var span = interleaved.AsSpan(trimStart * channels, (frames - trimStart - trimEnd) * channels);
         return Deinterleave(span, channels, sampleRate);
     }
+
+    /// <summary>
+    /// Reads a project's song so that it starts where osu! starts it. For most files that is where <see cref="Read"/> does, and the result is
+    /// the same. osu! starts MP3s without a note of their encoder 529 samples later: it plays what the decoder puts before the sound.
+    /// </summary>
+    /// <returns>The song, and whether it starts elsewhere than <see cref="Read"/> has it.</returns>
+    public static (AudioBuffer Audio, bool Moved) ReadSong(string path)
+    {
+        var read = Read(path);
+        try { return SoundHeader.StartOf(path) is { } start ? ReadSong(path, read, start) : (read, false); }
+        // The decoder found no sound from there on. A file that can't be opened this time must not pass for one that starts elsewhere.
+        catch (Exception e) when (e is EndOfStreamException or not (IOException or UnauthorizedAccessException or OutOfMemoryException)) { return (read, false); }
+    }
+
+    private static (AudioBuffer Audio, bool Moved) ReadSong(string path, AudioBuffer read, SoundHeader.Mp3Start start)
+    {
+        var bytes = File.ReadAllBytes(path);
+        using var reader = new NLayer.MpegFile(new MemoryStream(bytes, (int)start.At, bytes.Length - (int)start.At));
+        int channels = reader.Channels;
+        var samples = new List<float>();
+        var block = new float[channels * 8192];
+        int got, same = 0;
+        bool moved = start.Lost > 0 || channels != read.ChannelCount || reader.SampleRate != read.SampleRate;
+        while ((got = reader.ReadSamples(block, 0, block.Length)) > 0)
+        {
+            // Decoded alike, sample by sample, until they are known to start at the same place. The first pieces depend on what was before them.
+            for (int i = 0; i < got && !moved; i++)
+            {
+                int at = (samples.Count + i) / channels - start.Skip;
+                if (at < Settled || block[i] == 0) continue;
+                if (at < read.Length ? read.Channels[i % channels][at] != block[i] : at >= read.Length + Settled) moved = true;
+                else if (at < read.Length && ++same == Settled) return (read, false);
+            }
+            samples.AddRange(block.AsSpan(0, got));
+        }
+        samples.InsertRange(0, new float[Math.Clamp(start.Samples - samples.Count / channels, 0, start.Lost) * channels]);
+        int frames = samples.Count / channels, from = Math.Min(start.Skip, frames), to = Math.Max(from, frames - start.SkipAtEnd);
+        if (!moved || to == from) return (read, false);
+        var all = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(samples);
+        return (Deinterleave(all[(from * channels)..(to * channels)], channels, reader.SampleRate), true);
+    }
+
+    /// <summary>After so many samples a decoder gives the same whatever came before, and so many alike are no coincidence.</summary>
+    private const int Settled = 4608;
 
     private static AudioBuffer ReadVorbis(string path, long at)
     {
