@@ -14,6 +14,7 @@ namespace AHS.Server;
 /// <item>2: a hit plays exactly where it is kept (before, it was pulled onto the grid as it played: <see cref="PlayedTimes"/>).</item>
 /// <item>3: the volume boxes say what osu! plays (before, playback and the export went by a curve osu! does not have: <see cref="PlayedVolumes"/>).</item>
 /// <item>4: a device chain has one of the built-in effects (<see cref="AHS.Core.Effects.BuiltInEffect"/>), which 0.2.2 and earlier do not know.</item>
+/// <item>5: the song starts where osu! starts it, and that is elsewhere than 0.2.3 and earlier have it (<see cref="RefineFile.StartsAsOsu"/>).</item>
 /// </list>
 /// </summary>
 public static class ProjectFormat
@@ -22,8 +23,10 @@ public static class ProjectFormat
     public const int Current = 3;
     /// <summary>The version of a project with built-in effects in it.</summary>
     public const int WithEffects = 4;
+    /// <summary>The version of a project whose song starts elsewhere than it did in earlier versions.</summary>
+    public const int WithOsuStart = 5;
     /// <summary>The newest version this build reads.</summary>
-    public const int Newest = WithEffects;
+    public const int Newest = WithOsuStart;
 
     public const string BackupsFolder = AHS.Core.Platform.AppPaths.BackupsFolder;
 

@@ -59,7 +59,7 @@ public sealed partial class ProjectSession
 
     private static Func<string, AudioBuffer> FromKit(AHS.Core.Separation.StemSet kit) => name => kit[name];
 
-    /// <summary>SHA-256 of the song's file: the key of its stems in the shared cache.</summary>
+    /// <summary>The key of the song's stems in the shared cache: SHA-256 of its file, and "-osu" where it starts elsewhere than it did before (<see cref="RefineFile.StartsAsOsu"/>).</summary>
     public string Hash { get; }
 
     public string AudioPath { get; }
@@ -103,14 +103,15 @@ public sealed partial class ProjectSession
     {
         Directory.CreateDirectory(outDir);
         progress.Report(new PipelineProgress("Read the song", 0));
-        var mix = AudioFile.Read(audioPath);
-        progress.Report(new PipelineProgress("Read the song", 1));
         string refinePath = Path.Combine(outDir, RefineFile.DefaultName);
         bool existed = File.Exists(refinePath);
         var refine = existed ? RefineFile.Load(refinePath) : new RefineFile { FormatVersion = ProjectFormat.Current };
+        var (mix, moved) = refine.StartsAsOsu ? AudioFile.ReadSong(audioPath) : (AudioFile.Read(audioPath), false);
+        progress.Report(new PipelineProgress("Read the song", 1));
         if (existed) ProjectFormat.Prepare(outDir, refine);
         refine.AudioHash ??= HashOf(audioPath);
-        string hash = refine.AudioHash;
+        // The same song may start elsewhere in a project from before: what is made from it is kept apart.
+        string hash = refine.AudioHash + (moved ? "-osu" : "");
         progress.Report(new PipelineProgress("Read the stems", 0));
         // Names only when the transcription and grid are saved too (nothing to work out again): the
         // stems are decoded later, one at a time, when something reads them.
@@ -125,6 +126,7 @@ public sealed partial class ProjectSession
             TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
         progress.Report(new PipelineProgress("Project", 0));
         var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
+        if (moved) session.NeedsFormat(ProjectFormat.WithOsuStart);
         if (existed) session.KeepSamples();
         string? missing = existed ? ProjectFormat.MissingSamples(outDir, session.Refine) : null;
         session.OpenNotes = [.. new[] { missing, session.Carried?.Note, session.CarriedVolumes?.Note }.OfType<string>()];
@@ -223,8 +225,10 @@ public sealed partial class ProjectSession
     {
         lock (_gate)
         {
+            var (asOsu, format) = (Refine.StartsAsOsu, Refine.FormatVersion);
             Refine = RefineFile.Load(RefinePath);
             Refine.SongPath = AudioPath;
+            Refine.StartsAsOsu = asOsu;         // as the song was read
             KeptSamples.Mend(OutDir, Refine);
             Timing = LoadTiming();
             Grid = Timing?.ToBeatGrid(Mix.DurationSeconds) ?? DetectedGrid;
@@ -232,6 +236,7 @@ public sealed partial class ProjectSession
             if (Refine.FormatVersion < 2) CarryPlayedTimes();
             if (Refine.FormatVersion < 3) CarryPlayedVolumes();
             Recompute();
+            if (format == ProjectFormat.WithOsuStart) Refine.FormatVersion = format;
             Refine.Save(RefinePath);
             HitsFile.Write(Path.Combine(OutDir, "hits.json"), Hits);
         }
