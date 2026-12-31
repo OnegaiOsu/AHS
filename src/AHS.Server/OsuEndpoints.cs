@@ -134,8 +134,9 @@ public static class OsuEndpoints
         List<OsuLayer> layers = [];
         int hits = 0, moments = 0;
         var wants = RenderAhead.Wanted(() => layers = Layers(p, settings, render: false, step: () => { cancel.ThrowIfCancellationRequested(); hits++; }, mutes: mutes, moreSteps: more => moments = more, kept: kept));
+        var buses = new SoundNamer(p, plugins, []);
         void Begins(IReadOnlyList<ExportProgress.Work> notes) => progress.Render(hits, layers.Select(l => l.SamplePath).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
-            wants.Sounds.ToDictionary(s => s.Key, s => new ExportProgress.Work(s.Value.Through, s.Value.Count, after: s.Key == RenderAhead.Cuts || BusSums.IsBus(s.Key)), StringComparer.OrdinalIgnoreCase), notes);
+            wants.Sounds.ToDictionary(s => s.Key, s => new ExportProgress.Work(BusSums.IsBus(s.Key) ? buses.Through(s.Key) : s.Value.Through, s.Value.Count, after: s.Key == RenderAhead.Cuts || BusSums.IsBus(s.Key)), StringComparer.OrdinalIgnoreCase), notes);
         // The synths' notes take nearly all the time: they are rendered several at once, beside this.
         using (var ahead = plugins.Ahead(wants.Notes, Path.Combine(WorkFolder(p), SampleBouncer.Folder, "ahead"), cancel, progress, Begins))
         {
@@ -692,7 +693,7 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         if (_sounds.TryGetValue(id, out var known)) return known;
         string path = SampleBouncer.PathFor(file, v.Pan, v.Pitch, _bounces, trim, key);
         bool there = path == file || PackedSound.Exists(path);
-        if (!there && RenderAhead.Looking) RenderAhead.Want(lane, Through(lane));
+        if (!there && RenderAhead.Looking) RenderAhead.Want(Counted(lane), Through(lane));
         Func<string>? render = there ? null : key is null
             ? () => SampleBouncer.Bounce(file, v.Pan, v.Pitch, _bounces, trim)
             : () =>
@@ -709,13 +710,16 @@ public sealed class SoundNamer(ProjectSession p, PluginService? plugins, List<Ap
         var (path, render) = Resolve(lane, file, v, trim, time, seconds);
         if (render is null) return path;
         string done;
-        using (ExportProgress.Current?.Making(lane)) done = render();
+        using (ExportProgress.Current?.Making(Counted(lane))) done = render();
         _sounds[(file, v.Pan, v.Pitch, trim, ChainKeyAt(lane, time, seconds ?? (Automates(lane) ? Length(file, trim, v.Pitch) : 0)).Key)] = (done, null);
         return done;
     }
 
+    /// <summary>What the export's progress counts a lane's sounds under.</summary>
+    private string Counted(string lane) => OwnOnly ? ExportProgress.OwnKey(lane) : lane;
+
     /// <summary>The plug-ins a lane's sounds go through, by their files.</summary>
-    private string Through(string lane) => string.Join('|', Of(lane).Chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Path));
+    internal string Through(string lane) => string.Join('|', Of(lane).Chain.Active.Where(d => !LaneChain.IsNative(d)).Select(d => d.Path));
 
     /// <summary>Whether the devices a lane's sounds go through have automated parameters.</summary>
     internal bool Automates(string lane) => Of(lane) is { Key: not null, Automated.Count: > 0 };
