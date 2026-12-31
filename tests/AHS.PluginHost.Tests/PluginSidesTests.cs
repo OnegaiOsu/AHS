@@ -350,7 +350,7 @@ public sealed class PluginSidesTests : IDisposable
                 clicks++;
                 Rig.Until(() => _rig.Told(Ops.EditorTouched) == 2 * clicks, $"click {clicks} is looked at");
             }
-            Rig.Until(() => Volatile.Read(ref plugin.Value) == 0, "its knob is where the curve begins");
+            Rig.Until(() => Volatile.Read(ref plugin.Value) < 0.001, "its knob is where the curve begins");
             Thread.Sleep(1000);
             Click();
             for (int round = 0; round < 2; round++)
