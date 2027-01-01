@@ -15,11 +15,17 @@ public sealed class StemCacheTests : IDisposable
     public StemCacheTests() => _cache = new StemCache(_folder);
     public void Dispose() { if (Directory.Exists(_folder)) Directory.Delete(_folder, recursive: true); }
 
-    private static AudioBuffer Stem(float peak, int rate = 44100)
+    private static AudioBuffer Stem(float peak)
     {
         var x = Enumerable.Range(0, 4410).Select(i => peak * (float)Math.Sin(i * 0.05)).ToArray();
-        return new AudioBuffer(rate, [x, [.. x]]);
+        return new AudioBuffer(44100, [x, [.. x]]);
     }
+
+    /// <summary>The same stems, on a disk that is full when it comes to this one.</summary>
+    private StemCache FullAt(string stem) => new(_folder)
+    {
+        Pack = (path, audio) => Path.GetFileName(path).StartsWith(stem, StringComparison.Ordinal) ? throw new IOException("There is not enough space on the disk.") : FlacWriter.Write(path, audio),
+    };
 
     /// <summary>Saves the song's stems, the drums over full scale. Cut off: AHS was ended after so many kit stems, with an empty list and no hits.</summary>
     private void Save(int kit, bool cut = false, float drums = 1.5f)
@@ -43,9 +49,8 @@ public sealed class StemCacheTests : IDisposable
         Save(before);
         SaveGrid();
         var files = Files();
-        // No FLAC has this rate, so that one can't be written, as with a full disk.
-        var stems = Kit.ToDictionary(name => name, name => Stem(0.5f, rate: name == "hh" ? 12345 : 44100));
-        Assert.Throws<NotSupportedException>(() => _cache.Save("song", Stem(0.5f), new StemSet(stems), []));
+        var stems = Kit.ToDictionary(name => name, _ => Stem(0.5f));
+        Assert.Throws<IOException>(() => FullAt("kit_hh").Save("song", Stem(0.5f), new StemSet(stems), []));
         Assert.Equal(files, Files());
         Assert.NotNull(_cache.TryLoadNames("song", needKit: before > 0));
         Assert.Equal(1.5, _cache.TryLoad("song", needKit: before > 0)!.Drums.Channels[0].Max(), 0.001);
@@ -74,7 +79,7 @@ public sealed class StemCacheTests : IDisposable
     [Fact]
     public void A_failed_first_save_leaves_nothing()
     {
-        Assert.Throws<NotSupportedException>(() => _cache.Save("song", Stem(1, rate: 12345), new StemSet(Kit.ToDictionary(name => name, _ => Stem(1))), []));
+        Assert.Throws<IOException>(() => FullAt("drums").Save("song", Stem(1), new StemSet(Kit.ToDictionary(name => name, _ => Stem(1))), []));
         Assert.Empty(Files());
         AssertNotThere();
     }
@@ -220,6 +225,50 @@ public sealed class StemCacheTests : IDisposable
         File.SetLastWriteTimeUtc(Path.Combine(_cache.Folder("song"), "drums.flac"), DateTime.UtcNow.AddHours(1));
         Assert.Equal(1.5, _cache.TryLoad("song")!.Drums.Channels[0].Max(), 0.001);
         Assert.NotNull(_cache.TryLoadNames("song"));
+    }
+
+    /// <summary>A stem as versions up to 0.2.3 wrote it, with Windows' encoder: 1000 samples of a tone that peaks at 1.5, half as loud on the right.</summary>
+    private const string FromWindows =
+        "ZkxhQwAAACIQABAAAAaOAAaOCsRDcAAAA+hE80JgrlzjTgGi8wzne1qdAwAAEgAAAAAAAAAAAAAAAAAAAAAD6IQAACggAAAAcmVmZXJlbmNlIGxpYkZMQUMgMS41LjAgMjAyNTAyMTEAAAAA//h5nA" +
+        "AD5+sYAAAAAMyCwMxBYJjfUBaKJsrssuuOkCDplwuUKlypgyXNGDRo0aNmTJ0yWOmSpsqYLFCpQiUIOk2nm2W1V10F080NMtdd+ePO/faXlX+nVqVa1W1Ut1rNqzXuVrlmrcr2K9epZp1KVWj9Ro8/" +
+        "99b9acY6Y4paoqMLLOrvOPkHCpIkTLlShosYMmTRYQKHjJswbNGi5ssZLlTBMoVIEyLpBxx1dpRtBZFDNXFjLbnjj/enxV9p0K1KrWq2K1ixZsWLVutbsW6tyrbp2a1StU/r/U/fvvOuudt89csEcF" +
+        "kN11WmmX3H3SZIkRLFyZY2UMmjBoyaOGDJ8qcMmyxwoZNETJIuQJk2yrTrrTDK6qaiSOa2Guu3HXPvX9Dyt5Wp1KlavWsV7FurbtV7VqxZs2K1yjco16tShTo0uqfH/PPOnWG2KmKiGq6q7TbL7rxF" +
+        "8oRLEi5UuXNFTZosfKni5wycMGjBsuXMlipYoVfLOk2yLbLyrSqySqOamCue3On3HdDuj7W+p1qVepYr1rNmtcrXal6vYt1blavWsVK1KrT+q+/f9+dccb57Y54ooJqrqNrutPOvk3SpMoSMlSxoqb" +
+        "LnCx4sdNGDhk2XOFTpI4TLlSZUk+TeIMkV22k2klEkk8Eds9+N+++//f6VGhX/s1aVutWt1bVypbuVL1azZr2LNOzRt/06lCl3U3oc+ad6a6YaZIoLpLNKuNuOvEXipAmXJFzBQ2WMmjJk4YNHSx00" +
+        "XOGC5kyVLkzJAqRIkXSLLzazaqyiaKSmKeuvGvXfnVD2jR/q06tKzTtVbNixYuVbta7Tv1bNivYq1qtahVp/UKXfvnXPO+XOCuaeaSyTSrTTjZFsiTIEipYgdJlTpU0aLmzpU8ZMHi5oyZNFDJogZK" +
+        "ES7pR0k22QUeUYUUTRRxVwYz7z+3+98o0Pq/9StVqWK9evbr1r9S5Ys2bNqpcqWa1OvTq0aFTun3553r7jxririhmog4k2s+y86QIvlCZIyQOETpYsdLmjZg6WPljpc2ZMGDJUwWImnyhAk88+2y4u" +
+        "wqqmimjnixltzzv935R9pf1v69SpYqW6lm3Uu2LFm5VuWK9i3StVK9OrT/q/+096O/kYAAAAAzILBmIKCY31AWO6q6rbi75BomQJkCxQqXKHCZsyXOmDB00YOlzhg2WNly5UwXfLlHiZB10gw02quu" +
+        "iohmnjplxtx5rS5/+p/UqtKtRuUq9qvXs26t2xYs269mzVtVbFOvSrf1KH/1Dj/jrfbXTPHBFHhFZlVxpt5wk8TIFCxEwXJniJ0wZNGTZsueLHi5subLGS5YoZIki7hR9111pphhVRVFBDFbHXjbnn" +
+        "v7uh9Ro06dOrWrVbNexZr27Fi5XtV7divXs1bFGzSpVKFD+h3713tzrvgrnurosg2o0y460RfIkChMoUMkzBoqcKnS54sbOGDhg2YMmi5cuXKlCZdws8+6QXdbTbTWRUTyR0z4z572/899p/U6VWha" +
+        "pWK1ivZsWLVqtep361e1Zq2LFKvWoVv6f1Huhx7v5lxnpnopkqkquyww+42RfJESZMqVMFDBoqcLHTBk4aMmzJswbMGC5omYKlChN8o+6864u4sssmkkjinpl1l5v3919T7qUK39r+5Rt1bNi1VvVb" +
+        "le1asV7NmrapWKlWnQq/UKPP/fXHG22eeOSeaqTCjbDTrhB0gUeLkipYsWNFTZgwdLHTRc8YNlzpguZMlDRMsUJFCJFwk408wuysmqgiilpg1nzv333/7Q/p06FatSsWKlmzYsWbVizbr2bdaxZrVq" +
+        "9WrSq0aX1Lz7zvjrfXXTHLJDJRRlNxh1l8g8QJEixEqaInChk2XNGjJo6WPFjxY4XNFy5gqXJGHihRoqyRXeYYWWUUQxQR1y307294oefUvatKjYo2adqrZsV7lW7VvVbdizXuUblSrZ/r0qFT2h95" +
+        "37t3nzjvijggokymyy02+0SeIkihMmXLFi5smdMGjJo4XOGzBswdJnSxcuXJFyhAq4VbeeZcWbUVVRQTSzy11362/3o90f6VGlWqUrVSxXsWLNmzYtW61utcrWa1axVqVaVT+n/7/351ztxrlplkgj" +
+        "umssy0y64QdJPlCZMqXKGSxkwaMGy58qeLnip4uaMGSpwiZKFCZN8q2QcdbZZVYUSWV0R1x1432+3+/7o0KVOjUr069ipbrWLVqrerWblW3ZrWLFarXqUqtGlQ+/+5+4jDuQ==";
+
+    [Fact]
+    public void Stems_written_with_Windows_encoder_still_open()
+    {
+        string dir = Directory.CreateDirectory(_cache.Folder("song")).FullName;
+        var names = Kit.Select(k => "kit_" + k).Prepend("drums").ToList();
+        foreach (string name in names) File.WriteAllBytes(Path.Combine(dir, name + ".flac"), Convert.FromBase64String(FromWindows));
+        Later();
+        TranscribedHitsFile.Write(Path.Combine(dir, TranscribedHitsFile.Name), []);
+        Later();
+        File.WriteAllText(Path.Combine(dir, "stems.json"), $"{{\"Gains\":{{{string.Join(",", names.Select(n => $"\"{n}\":1.5014943417844113"))}}}}}");
+        SaveGrid();
+
+        Assert.Equal(Kit.Order(), _cache.TryLoadNames("song")!.Kit.Names.Order());
+        var stems = _cache.TryLoad("song")!;
+        foreach (var stem in Kit.Select(k => stems.Kit[k]).Prepend(stems.Drums).Append(_cache.ReadStem("song", "kit_hh")))
+        {
+            Assert.Equal((1000, 2, 44100), (stem.Length, stem.ChannelCount, stem.SampleRate));
+            for (int i = 0; i < 1000; i++)
+            {
+                Assert.Equal(1.5 * Math.Sin(i * 0.05), stem.Channels[0][i], 1e-6);
+                Assert.Equal(0.75 * Math.Sin(i * 0.05), stem.Channels[1][i], 1e-6);
+            }
+        }
     }
 
     [Fact]

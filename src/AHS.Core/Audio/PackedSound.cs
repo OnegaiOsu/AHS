@@ -17,7 +17,7 @@ public static class PackedSound
     /// <summary>In front of what the samples are multiplied by. A FLAC without it is none of these.</summary>
     private const string Mark = "AHS sound, play times ";
     private const int Block = 4096;                 // frames: as many as a piece of the FLAC has
-    private const float Full = 1 << 23;             // full scale in 24 bits
+    internal const float Full = 1 << 23;            // full scale in 24 bits
 
     /// <summary>Whether the sound called <paramref name="path"/> is there, packed or not.</summary>
     // The WAV first: where one gets packed it goes last, so one of the two is always found.
@@ -82,34 +82,38 @@ public static class PackedSound
 
     private static void Encode(string path, AudioBuffer audio, float gain, string name)
     {
-        int channels = audio.ChannelCount;
-        var info = new Info { SampleRate = audio.SampleRate, Channels = channels, Format = Flac24 };
+        var info = new Info { SampleRate = audio.SampleRate, Channels = audio.ChannelCount, Format = Flac24 };
         IntPtr file = Open(path, Writing, ref info);
         if (file == IntPtr.Zero) throw new IOException($"Could not write {name}: {Error(IntPtr.Zero)}");
+        try { Fill(file, audio, Full / gain, name, Mark + gain.ToString("R", CultureInfo.InvariantCulture)); }
+        finally { sf_close(file); }
+    }
+
+    /// <summary>Writes a sound into an opened 24-bit FLAC.</summary>
+    /// <param name="scale">What the samples are multiplied by to be steps of 24 bits.</param>
+    /// <param name="comment">A text that goes into the file (null: none).</param>
+    internal static void Fill(IntPtr file, AudioBuffer audio, float scale, string name, string? comment = null)
+    {
+        int channels = audio.ChannelCount;
         int[] samples = ArrayPool<int>.Shared.Rent(Block * channels);
         try
         {
             // The second fastest of nine: the fastest saves a twentieth of the time and makes files a tenth larger, the fifth makes them a sixth smaller in 1.4 times the time.
             double level = 0.125;
             sf_command(file, SetCompression, ref level, sizeof(double));
-            sf_set_string(file, Comment, Mark + gain.ToString("R", CultureInfo.InvariantCulture));
-            float scale = Full / gain;
+            if (comment is not null) sf_set_string(file, Comment, comment);
             for (int at = 0; at < audio.Length; at += Block)
             {
                 int n = Math.Min(Block, audio.Length - at);
                 for (int c = 0; c < channels; c++)
                 {
                     float[] from = audio.Channels[c];
-                    for (int i = 0, to = c; i < n; i++, to += channels) samples[to] = (int)MathF.Round(from[at + i] * scale) << 8;
+                    for (int i = 0, to = c; i < n; i++, to += channels) samples[to] = (int)Math.Clamp(MathF.Round(from[at + i] * scale), -Full, Full - 1) << 8;
                 }
                 if (sf_writef_int(file, samples, n) != n) throw new IOException($"Could not write {name}: {Error(file)}");
             }
         }
-        finally
-        {
-            ArrayPool<int>.Shared.Return(samples);
-            sf_close(file);
-        }
+        finally { ArrayPool<int>.Shared.Return(samples); }
     }
 
     /// <summary>The packed sound called <paramref name="path"/>.</summary>
