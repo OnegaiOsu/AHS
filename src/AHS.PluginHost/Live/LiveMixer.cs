@@ -582,8 +582,10 @@ internal sealed class LiveMixer : ISampleProvider
     private readonly float[] _asideL = new float[Chunk], _asideR = new float[Chunk];
     private readonly MasterLimiter _master;
     private readonly Leaving _leaving;
-    /// <summary>The song was in the last chunk; it was stopped while slowed down, so what sounds in the mix is ahead of what is heard and just ends.</summary>
-    private bool _sang, _cut;
+    /// <summary>The transport ran in the last chunk, and the song was heard in it (it comes later than the lanes start, by the slowest chain).</summary>
+    private bool _played, _sang;
+    /// <summary>It was stopped while slowed down: what sounds in the mix is ahead of what is heard, and just ends.</summary>
+    private bool _cut;
     /// <summary>Frames since the jump, while what rings on in the plug-ins comes back in over the first 2 ms (<see cref="ComeBack"/>).</summary>
     private int _back = int.MaxValue;
     /// <summary>The frame of this chunk the first hit of the new place may sound at.</summary>
@@ -950,7 +952,7 @@ internal sealed class LiveMixer : ISampleProvider
             Interlocked.Exchange(ref _made, HeardAt(0) + Lookahead);
         }
         Leave(_speed < 1);
-        if (!playing) (_cut, _sang) = (true, false);            // the mix was ahead of what is heard
+        if (!playing) (_cut, _played) = (true, false);            // the mix was ahead of what is heard
         _master.Reset();
         _slowMaster.Reset();
         if (speed < 1) { _stretch!.Start(speed); _putIn = 0; _began = _made; _jumped = false; }
@@ -1168,13 +1170,13 @@ internal sealed class LiveMixer : ISampleProvider
             WakeAll(p);
         }
 
-        if (_sang && !playing && !Exact)
+        if (_played && !playing && !Exact)
         {
-            EndSong(p, g);
+            if (_sang) EndSong(p, g);
             for (int l = 0; l < p.Lanes.Length; l++)
                 if (p.Lanes[l].Source is { } source && !(l < g.Muted.Length && g.Muted[l])) End(source, _position, 1, 1, l);
         }
-        _sang = false;
+        (_played, _sang) = (playing, false);
         _firstHit = n;
         _stopped = !playing;
         SetPlace(p, g.Loop, playing, n);
