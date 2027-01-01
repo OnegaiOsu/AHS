@@ -122,8 +122,10 @@ public sealed class StemCacheTests : IDisposable
         Assert.True(all.Wait(limit));
         Assert.Equal(1.1, cache.Playback("song", "song", () => Stem(1.1f)).Gain, 0.01);
         // Who opens the same song waits, and then has them: they are not made twice.
-        var open = Task.Run(() => cache.TryLoad("song"));
-        Assert.NotSame(open, await Task.WhenAny(open, Task.Delay(100)));
+        using var opened = new ManualResetEventSlim();
+        var open = Task.Run(() => { try { return cache.TryLoad("song"); } finally { opened.Set(); } });
+        // Waited for on this thread: an await here came back only once another test left one free.
+        Assert.False(opened.Wait(100), "opened before the stems were there");
         played.Set();
         await save.WaitAsync(limit);
         Assert.Equal(1.5, (await open.WaitAsync(limit))!.Drums.Channels[0].Max(), 0.001);
