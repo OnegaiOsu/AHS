@@ -20,8 +20,12 @@ public abstract class SkiaControl : Control
     /// <summary>Told of every drawing: the kind of control, and how long it took in ms (measurements; on the drawing thread).</summary>
     internal static Action<string, double>? DrawTimed { get; set; }
 
+    /// <summary>Told of every control that makes its drawing anew (the checks).</summary>
+    internal static Action<SkiaControl>? Painted { get; set; }
+
     public override void Render(DrawingContext context)
     {
+        Painted?.Invoke(this);
         if (Paint() is { } paint) context.Custom(new Operation(new Rect(Bounds.Size), paint, GetType().Name));
     }
 
