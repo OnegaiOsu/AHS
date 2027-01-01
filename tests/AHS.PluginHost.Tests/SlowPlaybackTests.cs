@@ -175,7 +175,7 @@ public sealed class SlowPlaybackTests
         Assert.True(left[^480..].Max() > 0.3f);
         mixer.Stop();
         (left, _, var after) = Read(mixer, 0.1);
-        Assert.All(left, v => Assert.Equal(0f, v));
+        Assert.All(left[mixer.Lookahead..], v => Assert.Equal(0f, v));          // but for a short fade
         Assert.All(after, p => Assert.Equal(places[^1], p, 4));
         mixer.Play(after[^1]);
         (_, _, after) = Read(mixer, 0.5);
