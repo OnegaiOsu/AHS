@@ -142,14 +142,14 @@ Hits that land on no object are dropped from that difficulty, so you can hitsoun
 
 ## Where your files are
 
-Projects are in `Documents\HSAssist\Projects`. HSAssist is the app's old name, and some folders and files still use it. Uninstalling AHS leaves your projects in place.
+Projects are in `Documents\AHS\Projects`. If you used AHS 0.2.3 or earlier, they stay in `Documents\HSAssist\Projects`: HSAssist was the app's old name, and AHS keeps using the folders it finds under it. Uninstalling AHS leaves your projects in place.
 
 A project from before 0.2.1 can't be opened in older versions once you have opened it in a newer one. The same goes for a project that uses one of the six effects added in 0.2.3. AHS backs up a project before upgrading it.
 
 ## Known issues
 
 - Memory slowly grows while Serum 2's window is open and the song plays ([#23](https://github.com/OnegaiOsu/AHS/issues/23)).
-- Audio tracks are not supported yet ([#10](https://github.com/OnegaiOsu/AHS/issues/10)).
+- There are no audio tracks.
 
 The rest are in the [issue list](https://github.com/OnegaiOsu/AHS/issues). If you report a bug, please include your AHS version, the plug-ins involved and what you did just before it happened.
 
@@ -182,7 +182,7 @@ cd AHS
 .\scripts\run-desktop.cmd
 ```
 
-This builds the app and its plug-in host, then opens AHS. The models are not in the repository, and importing a song needs them. The simplest way to get them is to install a release and copy its `models` folder (by default `C:\Program Files\HSAssist\models`) into the root of the repository.
+This builds the app and its plug-in host, then opens AHS. The models are not in the repository, and importing a song needs them. The simplest way to get them is to install a release and copy its `models` folder (by default `C:\Program Files\AHS\models`) into the root of the repository.
 
 A build run from the repository keeps its projects in `out\app\projects`, apart from those of an installed copy.
 

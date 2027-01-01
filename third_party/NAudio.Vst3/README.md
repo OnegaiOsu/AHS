@@ -1,6 +1,6 @@
-# NAudio.Vst3 3.3.0, patched for HSAssist
+# NAudio.Vst3 3.3.0, patched for AHS
 
-The plug-in host (src/HSAssist.PluginHost) builds against this copy instead of the NuGet package
+The plug-in host (src/AHS.PluginHost) builds against this copy instead of the NuGet package
 NAudio.Vst3 3.3.0. The source is the 3.3.0 release decompiled with ILSpy (ilspycmd 11.3), made to
 build again (the COM source generator regenerates the interop code, so the decompiled generated
 files were removed and the COM types marked `partial`), plus one fix:
