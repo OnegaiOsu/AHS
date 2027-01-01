@@ -530,12 +530,14 @@ public static class MapsetApply
             SchemaFile.Write(to, schema);
         }
         string shared = Path.Combine(copy, SchemaName);
+        // What came along with the files. A project that is a copy itself has numbers aside of mapsets that only the first one wrote to.
+        foreach (string file in Directory.Exists(copy) ? Directory.GetFiles(copy, SchemaName, SearchOption.AllDirectories) : [])
+            if (new FileInfo(file).Length > None.Length) PutIn(file, file);
         var mapsets = Backups(workFolder).Select(b => b.Manifest.MapsetFolder).DistinctBy(m => PerMapset.FolderOf(m, workFolder), StringComparer.OrdinalIgnoreCase).ToList();
         foreach (string mapset in mapsets)
             if (SchemaFor(workFolder, mapset) is { } file) PutIn(file, PerMapset.PathOf(copy, mapset, SchemaName)); else PutNoneAside(copy, mapset);
+        // With no backups it is a copy that was not exported yet, and keeps the file as it is there.
         if (mapsets.Count > 0) File.Delete(shared);
-        // A copy itself, and not exported yet.
-        else foreach (string file in Directory.Exists(copy) ? Directory.GetFiles(copy, SchemaName, SearchOption.AllDirectories) : []) if (new FileInfo(file).Length > None.Length) PutIn(file, file);
     }
 
     /// <summary>The file in the osu folder is about to become this mapset's: every other one gets what it has now aside, if it is not there yet.</summary>
