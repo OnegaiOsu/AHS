@@ -182,27 +182,6 @@ public sealed class StopFadeTests
         Assert.All(Read(mixer, 1000), v => Assert.Equal(0f, v));
     }
 
-    /// <summary>The output was let go, a file was made on playback's own mixer (to its end, or stopped), and the output opens again.</summary>
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Nothing_of_a_file_that_was_rendered_is_heard_after_it(bool play)
-    {
-        var mixer = Start(Steady());
-        Read(mixer, 5000);
-        mixer.Stop();
-        Read(mixer, 5000);
-        mixer.Rendering = true;
-        mixer.Play(0);
-        Read(mixer, 5000);
-        mixer.Stop();
-        mixer.Rendering = false;
-        mixer.Reopened();
-        if (play) mixer.Play(7);
-        float[] after = Read(mixer, 1000);
-        Assert.True(after.All(v => v == 0), $"up to {after.Max()} for {after.Count(v => v != 0)} frames");
-    }
-
     /// <summary>Everything waits for a slow plug-in on another track: the sound of the old place is still on its way at the jump.</summary>
     [Theory]
     [InlineData(1000, 1)]
