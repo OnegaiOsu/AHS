@@ -415,6 +415,41 @@ public sealed class ExportDialogTests
         Assert.Equal(["00:00:000", "00:59:999", "01:00:000", "12:34:567", "-00:00:250"], new double[] { -0.3, 59999.4, 59999.5, 754567, -250 }.Select(ExportDialog.OsuTime));
     });
 
+    /// <summary>Another program has the export settings' file: the reason is said, and the window goes on.</summary>
+    [Fact]
+    public void A_search_and_a_picked_hitnormal_that_fail_say_why() => Ui.Run(() =>
+    {
+        using var d = new Desk();
+        Mapset(d);
+        string sample = Path.Combine(d.Project.OutDir, "tick.wav");
+        AudioFile.WriteWav(sample, new AudioBuffer(44100, [[.. Enumerable.Range(0, 4410).Select(i => (float)(0.5 * Math.Cos(i * 0.05)))]]));
+        var h = Open(d);
+        var search = h.Seen<TextBox>().Single(t => t.PlaceholderText?.StartsWith("Search mapsets", StringComparison.Ordinal) == true);
+        var pick = h.Seen<Button>().Single(b => b.Content is TextBlock { Text: "Pick a sample…" });
+        pick.BringIntoView();
+        Ui.Pump(300);
+        d.Said.Clear();
+        using (new FileStream(Path.Combine(d.Project.OutDir, "osu", "settings.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            void Says(Action does)
+            {
+                does();
+                Ui.Until(() => d.Said.Count > 0, "the reason");
+                Assert.Contains("used by another process", Assert.Single(d.Said));
+                d.Said.Clear();
+            }
+            Says(() => search.Text = "made up");
+            Files.Answer(h.Window, sample);
+            Says(() => h.Click(pick, 14, pick.Bounds.Height / 2));
+        }
+        Assert.Null(OsuEndpoints.SettingsOf(d.Project).Hitnormal.Sample);
+        h.Click(pick, 14, pick.Bounds.Height / 2);
+        Ui.Pump(100);
+        Assert.NotNull(OsuEndpoints.SettingsOf(d.Project).Hitnormal.Sample);
+        Assert.Empty(d.Said);
+        h.Window.Close();
+    });
+
     [Fact]
     public void A_default_hitnormal_is_picked_turned_down_and_taken_off_again() => Ui.Run(() =>
     {

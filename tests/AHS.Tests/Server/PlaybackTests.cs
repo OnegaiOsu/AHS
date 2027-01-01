@@ -546,6 +546,24 @@ public sealed class PlaybackTests : IDisposable
         Assert.Equal(Song, Heard());
     }
 
+    /// <summary>The output runs at another rate by itself while nothing plays: the host renders on an engine of its own then, and the output stays open.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task After_a_render_the_output_is_let_go(bool moved)
+    {
+        var p = Open();
+        await OutputAt(KeptRate);
+        _engine.Prepare(p);
+        if (moved) await OutputAt(11025);
+        _engine.State();
+        _engine.RenderSong(p, Mix, Path.Combine(_folder, "render.wav"));
+        Assert.DoesNotContain("release", Log());
+        Until(() => Log().Contains("release"), "the output to be let go", NativeEngine.ReleaseAfter.TotalSeconds + 20);
+        _engine.Play(p, 0, Mix);
+        Assert.Equal(Song, Heard());
+    }
+
     [Fact]
     public async Task While_a_file_is_rendered_on_it_nothing_plays_and_after_it_the_next_Play_loads_again()
     {

@@ -502,6 +502,68 @@ public sealed class SettingsWatchTests
         Assert.Equal(State(10, 92, 30, 71), _plugin.Told[^1].State);
     }
 
+    /// <summary>The song plays, and the curve turns the last number.</summary>
+    private void Plays(int ms) { for (int i = 0; i < ms / 100; i++) { _plugin.Values[3]++; Wait(100); } }
+    private byte[] Saved() => Convert.FromBase64String(_plugin.Told[^1].State)[12..16];
+
+    [Fact]
+    public void What_comes_late_while_a_curve_moves_is_saved_with_the_next_click()
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        for (int i = 0; i < 3; i++) { Click(); Plays(5000); }
+        Assert.Empty(_plugin.Told);
+        // At the same place each time, and at the one beside the curve's.
+        foreach (byte value in new byte[] { 90, 91, 92 })
+        {
+            Click();
+            Plays(4000);
+            (_plugin.Values[1], _plugin.Values[2]) = (value, (byte)(value + 50));
+            Plays(1000);
+            Assert.Equal(value - 90, _plugin.Told.Count);
+            Click();
+            Plays(3000);
+            Assert.Equal(value - 89, _plugin.Told.Count);
+            Assert.Equal([10, value, (byte)(value + 50)], Saved()[..3]);
+        }
+        // And the curve alone is no change after that.
+        for (int i = 0; i < 5; i++) { Click(); Plays(4000); }
+        Assert.Equal(3, _plugin.Told.Count);
+    }
+
+    [Fact]
+    public void What_comes_late_after_the_playhead_was_put_elsewhere_is_saved_with_the_next_click()
+    {
+        _plugin.Automated = true;
+        Wait(1000);
+        Click();
+        Wait(3000);
+        _plugin.Values[3] = 70;
+        Wait(1000);
+        _plugin.Values[1] = 90;
+        Wait(1000);
+        Assert.Empty(_plugin.Told);
+        Click();
+        Wait(3000);
+        Assert.Equal(State(10, 90, 30, 70), Assert.Single(_plugin.Told).State);
+    }
+
+    [Fact]
+    public void What_came_late_as_the_song_had_just_begun_is_saved_once_it_is_known_what_the_curve_turns()
+    {
+        _plugin.Automated = true;
+        Wait(1000);
+        Click();
+        Wait(3000);
+        Plays(200);
+        _plugin.Values[1] = 90;
+        Plays(100);
+        Click();
+        Plays(8000);
+        Assert.Equal(90, Saved()[1]);
+        Assert.Single(_plugin.Told);
+    }
+
     [Theory]
     [InlineData(1950)]
     [InlineData(2050)]
