@@ -504,20 +504,29 @@ public static class OsuEndpoints
     {
         var automation = sounds.Automation;
         IReadOnlyList<string> files = [.. p.LaneSamples(lane).Files.Select(f => sounds.Kept?.GetValueOrDefault(f, f) ?? f)];
-        // An instrument lane plays its note (one rendered one-shot) on every hit, whatever the hit's own sample;
-        // with its instrument's parameters automated, the note at each hit carries the values there. The sample box
+        // An instrument lane plays its note (one rendered one-shot for each tempo of the song) on every hit, whatever the hit's own
+        // sample; with its instrument's parameters automated, the note at each hit carries the values there. The sample box
         // is the sample's, so it does not cut the instrument's note (playback never did).
-        string? noteFile = ChainEndpoints.NoteFile(p, plugins, lane, render, notes);
-        bool instrumentAutomated = noteFile is not null && ChainEndpoints.NoteAutomated(automation, sounds.Chains, lane);
+        var all = hits.ToList();
+        if (all.Count == 0) yield break;
+        bool instrumentAutomated = ChainEndpoints.NoteAutomated(automation, sounds.Chains, lane);
+        var noteFiles = new Dictionary<double, string?>();
+        string? NoteAt(double time)
+        {
+            if (instrumentAutomated) return ChainEndpoints.NoteFile(p, plugins, lane, render, notes, time, automation);
+            double tempo = ChainEndpoints.NoteTempo(p.Grid, time);
+            return noteFiles.TryGetValue(tempo, out var known) ? known : noteFiles[tempo] = ChainEndpoints.NoteFile(p, plugins, lane, render, notes, time);
+        }
+        string? noteFile = NoteAt(all[0].OutputTime);
         var trim = noteFile is null ? sounds.Clips.GetValueOrDefault(lane) : null;
         // A note may not be rendered yet: its length is the held part and the tail it may have.
         double? seconds = noteFile is null ? null : sounds.Chains.Of(lane).LengthSeconds + Math.Min(2, ChainEndpoints.Rules().CapSeconds);
-        foreach (var h in hits)
+        foreach (var h in all)
         {
             step?.Invoke();
             double time = h.OutputTime;
             var values = Playback.MainTrack.Combine(automation.At(lane, time), automation.At(Playback.MainTrack.Id, time));
-            string? note = instrumentAutomated ? ChainEndpoints.NoteFile(p, plugins, lane, render, notes, time, automation) : noteFile;
+            string? note = noteFile is null ? null : NoteAt(time);
             foreach (string file in note is not null ? [note] : MixRenderer.SamplesFor(h, lane, _ => files))
                 yield return new(render ? sounds.Render(lane, file, values, trim, time, seconds) : sounds.Resolve(lane, file, values, trim, time, seconds).Path, time);
         }
@@ -593,23 +602,25 @@ public static class OsuEndpoints
     /// <summary>
     /// A hit's volume as osu! plays it, carried by the green line at its moment (the loudest sound of a
     /// moment sets the line; quieter ones sharing it are baked relative to it): the lane's volume
-    /// automation, Main's volume automation, and the lane's and Main's faders, as
+    /// automation, its group's and Main's volume automation, and the three faders, as
     /// heard. The Global box is a listening level and stays out. Over 1 when the boxes are above 0 dB: a green line
     /// ends at 100 %, and osu! plays none quieter than 8 %, so the export bakes the rest into the files (LineBoost).
     /// </summary>
     public static double GreenLineVolume(ProjectSession p, AutomationFile automation, string lane, double time, IReadOnlyList<TrackGroup>? groups = null)
     {
-        double group = TrackGroups.Of(groups ?? TrackGroups.Load(p), lane) is { } g ? Fader(p, g.Key) : 1;      // its group's box, as heard
-        return GreenLine(LaneAmplitude(p, automation, lane, time) * group * Fader(p, Playback.MainTrack.Id));
+        string? group = TrackGroups.Of(groups ?? TrackGroups.Load(p), lane)?.Key;
+        return GreenLine(LaneAmplitude(p, automation, lane, time, group) * (group is null ? 1 : Fader(p, group)) * Fader(p, Playback.MainTrack.Id));
     }
 
     /// <summary>A head's volume box as heard: its position squared.</summary>
     internal static double Fader(ProjectSession p, string key) => (p.Refine.Levels ?? []).TryGetValue(key, out double level) ? level * level : 1;
 
-    /// <summary>How loud a hit leaves its lane (into its group, or Main): the lane's and Main's volume automation and the lane's fader.</summary>
-    internal static double LaneAmplitude(ProjectSession p, AutomationFile automation, string lane, double time)
+    /// <summary>How loud a hit leaves its lane (into its group, or Main): the lane's, its group's and Main's volume automation and the lane's fader.</summary>
+    /// <param name="group">The key of the lane's group (null: it is in none).</param>
+    internal static double LaneAmplitude(ProjectSession p, AutomationFile automation, string lane, double time, string? group)
     {
         double automated = automation.At(lane, time).Volume / 100 * automation.At(Playback.MainTrack.Id, time).Volume / 100;
+        if (group is not null) automated *= automation.At(group, time).Volume / 100;
         return Math.Clamp(automated, 0, 1) * Fader(p, lane);
     }
 
