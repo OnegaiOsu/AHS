@@ -7,6 +7,7 @@ using AHS.Core.Drums;
 using AHS.Core.Refinement;
 using AHS.Desktop.Midi;
 using AHS.Desktop.Timeline;
+using AHS.Osu;
 using AHS.Server;
 using SkiaSharp;
 
