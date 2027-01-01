@@ -168,6 +168,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>The project's view closed: the studio outlives it, so nothing of the studio may keep it (and its song) in memory.</summary>
     public void Dispose()
     {
+        _closed = true;
+        if (_saveHeights is { IsEnabled: true }) { _saveHeights.Stop(); _heights.Save(); }
         _studio.StatusChanged -= OnStatus;
         _studio.TrialChanged -= ShowTrial;
         _studio.Midi.Changed -= Redraw;
@@ -177,6 +179,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         Knobs.Dispose();
         Editing.Overlay!.Reset(null);
     }
+
+    /// <summary>What was begun in this view (a freeze) may end after it: by then the studio's loop, stems and mutes are another project's.</summary>
+    private bool _closed;
 
     public TimelineView View => _view;
     public Editing Editing { get; }
@@ -194,6 +199,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>After opening a project, or an edit that adds or removes lanes.</summary>
     public void Rebuild()
     {
+        if (_closed) return;
         _silent = null;
         _heads.Children.Clear();
         _tracks.Children.Clear();
@@ -677,23 +683,30 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void SaveHeightsSoon()
     {
+        if (_closed) return;
         _saveHeights ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) =>
         {
             _saveHeights!.Stop();
-            _heights.Muted = [.. Editing.Muted];
-            _heights.Soloed = [.. Editing.Soloed];
-            _heights.Automation = [.. Editing.AutomationShown];
-            _heights.StemsOn = [.. _studio.Stems.Keys];
-            _heights.SongWithoutDrums = _studio.SongWithoutDrums;
-            _heights.SongMuted = _studio.SongMuted;
-            _heights.ShowWaveforms = Editing.Overlay!.Shown;
-            _heights.Armed = [.. Editing.Armed];
-            _heights.Key = Editing.Key;
-            _heights.RecordKeys = Editing.RecordKeys.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
+            KeepView();
             _heights.Save();
         });
+        KeepView();         // now too: the view may close before it is saved, and the studio's stems are the next project's then
         _saveHeights.Stop();
         _saveHeights.Start();
+    }
+
+    private void KeepView()
+    {
+        _heights.Muted = [.. Editing.Muted];
+        _heights.Soloed = [.. Editing.Soloed];
+        _heights.Automation = [.. Editing.AutomationShown];
+        _heights.StemsOn = [.. _studio.Stems.Keys];
+        _heights.SongWithoutDrums = _studio.SongWithoutDrums;
+        _heights.SongMuted = _studio.SongMuted;
+        _heights.ShowWaveforms = Editing.Overlay!.Shown;
+        _heights.Armed = [.. Editing.Armed];
+        _heights.Key = Editing.Key;
+        _heights.RecordKeys = Editing.RecordKeys.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
     }
 
     /// <summary>The row under the pointer (the scrolling tracks, or the pinned ones under them).</summary>
@@ -1394,7 +1407,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>A lane edit (one undo step), then the lanes are built again.</summary>
     private void Run(Action<AHS.Server.ProjectSession> change)
     {
-        if (_studio.Project is not { } p) return;
+        if (_closed || _studio.Project is not { } p) return;
         try { change(p); _studio.Changed(); Rebuild(); }
         catch (Exception e) when (e is ArgumentException or IOException) { _studio.Say(e.Message); }
     }
@@ -1494,6 +1507,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void OnEditingChanged()
     {
+        if (_closed) return;
         if (_studio.Project is not null && _heightsFor is not null) SaveHeightsSoon();
         _studio.Loop = Editing.LoopOn && Editing.Loop is { } l ? [l.Start, l.End] : null;
         var silenced = Editing.Silenced();
