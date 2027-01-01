@@ -228,6 +228,38 @@ public sealed class StopFadeTests
         for (int i = 4 * Short; i < a.Length; i++) Assert.Equal(b[i], a[i], 5);
     }
 
+    /// <summary>The device changed while the song plays round a loop, behind a slow plug-in: a moment later all is as if it had not.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1000)]
+    public void A_song_goes_on_in_step_when_the_output_opens_again(int late)
+    {
+        float[] Run(bool again)
+        {
+            float[][] sound = [new float[10 * Rate], new float[10 * Rate]];
+            for (int i = 0; i < sound[0].Length; i++) sound[0][i] = sound[1][i] = (float)(0.2 * Math.Sin(i * 0.01));
+            var mixer = new LiveMixer(Rate);
+            mixer.Load(new()
+            {
+                Rate = Rate, SongSeconds = 10, MaxLatency = late, Song = sound, Lanes = [Lane("kick", delay: late), Lane("midi:1", sound, late)],
+                Hits = [.. Enumerable.Range(0, 90).Select(i => MixerStateTests.Hit(i * 5000, 0, MixerStateTests.Flat(700, 0.3f)))],
+            });
+            mixer.SetMix(Mix() with { Loop = [0.5, 1.3] });
+            mixer.Play(0.1);
+            var all = new List<float>();
+            for (int i = 0; i < 12; i++)
+            {
+                all.AddRange(Read(mixer, 7700, 256)[(late + 800)..]);      // by then what it had begun is over
+                if (again) mixer.Reopened();
+            }
+            return [.. all];
+        }
+        float[] whole = Run(false), cut = Run(true);
+        Assert.Contains(whole, v => v > 0.4f);
+        int wrong = Enumerable.Range(0, whole.Length).Count(i => Math.Abs(whole[i] - cut[i]) > 1e-4f);
+        Assert.True(wrong == 0, $"{wrong} of {whole.Length} frames are others, the first {Enumerable.Range(0, whole.Length).FirstOrDefault(i => Math.Abs(whole[i] - cut[i]) > 1e-4f)}");
+    }
+
     /// <summary>At other rates and block sizes, at full speed and slowed down: quick jumps, Stops and Plays one after the other.</summary>
     [Fact]
     public void Jumps_and_stops_in_any_order_make_no_step_at_any_rate()
