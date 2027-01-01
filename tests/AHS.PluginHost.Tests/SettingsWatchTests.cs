@@ -716,6 +716,93 @@ public sealed class SettingsWatchTests
         Assert.Single(plugin.Told);
     }
 
+    /// <summary>
+    /// Two curves turn knobs, something is clicked, then it may come late, or not, and the window closes a while after that: saved if it came, and
+    /// nothing is if it did not. Also with a knob that is not written down where its curve is on its default.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_window_that_closes_saves_what_came_late_and_never_a_curves_own_move(bool leavesOut)
+    {
+        var wrong = new List<string>();
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            bool text = leavesOut || seed % 2 == 0, two = seed % 4 < 2;
+            double slow = 1 + random.NextDouble() * 9, slower = 1 + random.NextDouble() * 19;
+            float knob = 0.5f;
+            var plugin = new Plugin();
+            double One() => 0.5 + (leavesOut ? Math.Max(0, 0.45 * Math.Sin(plugin.Now / 1000.0 / slow)) : 0.45 * Math.Sin(plugin.Now / 1000.0 / slow));
+            double Two() => two ? 0.5 + 0.3 * Math.Cos(plugin.Now / 1000.0 / slower) : 0.25;
+            plugin.Turned = () => two ? [(1, One()), (2, Two())] : [(1, One())];
+            plugin.Large = () => text
+                ? Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"{(leavesOut && One() == 0.5 ? "" : FormattableString.Invariant($"own={One()} "))}knob={knob} other={Two()}")), [])
+                : Bundle([.. BitConverter.GetBytes((float)One()), .. BitConverter.GetBytes(knob), .. BitConverter.GetBytes((float)Two())], []);
+            var watch = new SettingsWatch(plugin, plugin.Large());
+            void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+            Goes(1000);
+            for (int i = random.Next(1, 4); i > 0; i--) { watch.Done(before: true); Goes(5000 + random.Next(50) * 100); }
+            int told = plugin.Told.Count;
+            bool late = random.Next(2) == 0;
+            if (late) knob = random.NextSingle();
+            Goes(random.Next(5, 200) * 100);
+            watch.Now();
+            int more = plugin.Told.Count - told;
+            string state = more == 0 ? "" : plugin.Told[^1].State;
+            bool has = more > 0 && (text ? Encoding.ASCII.GetString(Convert.FromBase64String(state)).Contains(FormattableString.Invariant($"knob={knob} "), StringComparison.Ordinal) : BitConverter.ToSingle(Convert.FromBase64String(state), 16) == knob);
+            if (told > 0) wrong.Add($"seed {seed}: a click saved the curve {told} times");
+            if (late ? !has : more > 0) wrong.Add($"seed {seed}{(two ? ", two curves" : "")}: {(late ? "came late and was not saved" : "nothing came and it was saved")}");
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(14))}");
+    }
+
+    /// <summary>
+    /// An effect's LFO stands elsewhere each time while notes sound, with a curve on another knob: that is never saved, and what comes late is,
+    /// with the next click or as the window closes.
+    /// </summary>
+    [Fact]
+    public void What_a_plug_in_moves_by_itself_while_notes_sound_is_not_saved()
+    {
+        var wrong = new List<string>();
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            float knob = 0.5f;
+            long lfo = 0, sounds = random.Next(20, 200), quiet = 0;
+            var plugin = new Plugin();
+            double One() => 0.5 + 0.45 * Math.Sin(plugin.Now / 3000.0);
+            plugin.Turned = () => [(1, One())];
+            plugin.Large = () => Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"own={One()} knob={knob} lfo={lfo * 0.37 % 1}")), []);
+            var watch = new SettingsWatch(plugin, plugin.Large());
+            void Goes(int ms)
+            {
+                for (int i = 0; i < ms / 100; i++)
+                {
+                    plugin.Now += 100;
+                    if (quiet > 0 && --quiet == 0) sounds = random.Next(40, 120);
+                    else if (sounds > 0) { lfo++; if (--sounds == 0) quiet = random.Next(10, 120); }
+                    watch.Tick();
+                }
+            }
+            Goes(1000);
+            bool late = false;
+            for (int step = 0; step < 8; step++)
+            {
+                int told = plugin.Told.Count;
+                watch.Done(before: true);
+                Goes(random.Next(50, 100) * 100);
+                int more = plugin.Told.Count - told;
+                bool has = more > 0 && Encoding.ASCII.GetString(Convert.FromBase64String(plugin.Told[^1].State)).Contains(FormattableString.Invariant($"knob={knob} "), StringComparison.Ordinal);
+                if (late ? !has : more > 0) wrong.Add($"seed {seed}, step {step}: {(late ? "late, " : "")}told {more} times");
+                late = random.Next(3) == 0;
+                if (late) knob = random.NextSingle();
+                Goes(random.Next(1, 60) * 100);
+            }
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(14))}");
+    }
+
     /// <summary>Two curves turn knobs while hands do something now and then, or nothing, and it comes at once or late: all of it is saved, and the curves never are.</summary>
     [Fact]
     public void Whatever_comes_late_beside_moving_curves_is_saved_and_the_curves_are_not()
