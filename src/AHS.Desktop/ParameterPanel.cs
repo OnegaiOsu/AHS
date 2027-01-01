@@ -59,7 +59,7 @@ public sealed class ParameterPanel : DockPanel
             e.Handled = true;
         };
         _all.Click += (_, _) => { _shelf.All = _all.IsChecked == true; Fill(); };
-        _follow = Rows.Follow;
+        _follow = time => { if (_studio.Project is not null) Rows.Follow(time); };
         double offset = _shelf.Offset;
         Fill();
         if (offset > 0) Avalonia.Threading.Dispatcher.UIThread.Post(() => _scroll.Offset = new Vector(0, offset), Avalonia.Threading.DispatcherPriority.Loaded);
@@ -72,6 +72,7 @@ public sealed class ParameterPanel : DockPanel
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
+        _automation.Forget();
         _studio.Parameters.Changed += OnParameters;
         _studio.ProjectChanged += OnProject;
         _timeline().PlayFrame += _follow;
@@ -86,10 +87,11 @@ public sealed class ParameterPanel : DockPanel
     }
 
     private void OnParameters(string lane, string device) { if (device == _device.Id && string.Equals(lane, _lane, StringComparison.OrdinalIgnoreCase)) Fill(); }
-    private void OnProject() { if (_studio.Project is not null) Fill(); }
+    private void OnProject() { _automation.Forget(); if (_studio.Project is not null) Fill(); }
 
     internal string KeyOf(ParameterInfo x) => $"{_device.Id}:{x.Id}";
-    internal AutomationFile Automation => AutomationEndpoints.Read(_studio.Project!);
+    private readonly HeldAutomation _automation = new();
+    internal AutomationFile Automation => _automation.Of(_studio.Project!);
     internal bool Automated(ParameterInfo x) => Automation.HasDevice(_lane, KeyOf(x));
     internal bool Overridden(ParameterInfo x) => Automation.Overridden.Contains(AutomationFile.DeviceKeyOf(_lane, KeyOf(x)));
     /// <summary>A group has no automation of its own; some parameters allow none.</summary>
@@ -98,7 +100,7 @@ public sealed class ParameterPanel : DockPanel
     internal void Fill()
     {
         var all = _shelf.List;
-        Rows.Items = all is null ? [] : AutomationMenu.Listed(all, _shelf.Search, _shelf.All, Automated, _shelf.Kept);
+        Rows.Items = all is null ? [] : Listed(all, Automation);
         _all.IsVisible = all is not null;
         _shelf.Columns = Math.Max(_shelf.Columns, ColumnsFor(Rows.Items.Count, _room()));
         Width = _shelf.Columns * ParameterRows.ColumnWidth + ParameterRows.BarWidth;
@@ -109,6 +111,9 @@ public sealed class ParameterPanel : DockPanel
         _note.IsVisible = _note.Text.Length > 0;
         Rows.InvalidateVisual();
     }
+
+    private List<ParameterInfo> Listed(List<ParameterInfo> all, AutomationFile automation) =>
+        AutomationMenu.Listed(all, _shelf.Search, _shelf.All, x => automation.HasDevice(_lane, KeyOf(x)), _shelf.Kept);
 
     // ---- What a row does ----------------------------------------------------------------------------
 
@@ -152,8 +157,14 @@ public sealed class ParameterPanel : DockPanel
         if (CanShow(x)) _timeline().ShowKnob(_lane, KeyOf(x), new($"{_device.Name}: {x.Title}", value, x.StepCount) { Drawn = true });
     }
 
-    /// <summary>What the curves play now, by key (overridden ones not among them).</summary>
-    internal SortedDictionary<string, double> Playing(double time) => Automation.DeviceValuesAt(_lane, time);
+    /// <summary>The curves that play on these (overridden ones not among them).</summary>
+    internal List<(uint Id, AutomationCurve Curve, double Default)> Curves(AutomationFile automation, IReadOnlyList<ParameterInfo> items)
+    {
+        var curves = new List<(uint, AutomationCurve, double)>();
+        if (!automation.Devices.ContainsKey(_lane)) return curves;
+        foreach (var x in items) if (automation.PlayingDevice(_lane, KeyOf(x)) is { } curve) curves.Add((x.Id, curve.Curve, curve.Default));
+        return curves;
+    }
 }
 
 /// <summary>
@@ -167,7 +178,11 @@ internal sealed class ParameterRows(ParameterPanel panel) : Control
     private const double NameAt = 16, NameWidth = 142, SliderAt = 164, SliderWidth = 62, ValueAt = 232, ValueWidth = 60, ButtonAt = 294;
 
     private IReadOnlyList<ParameterInfo> _items = [];
-    private Dictionary<uint, double> _playing = [];
+    private Dictionary<uint, double> _playing = [], _next = [];
+    /// <summary>The curves on the rows, and the automation and the rows they were looked up in.</summary>
+    private List<(uint Id, AutomationCurve Curve, double Default)> _curves = [];
+    private AutomationFile? _curvesIn;
+    private IReadOnlyList<ParameterInfo>? _curvesOf;
     private int _hot = -1;
     private (ParameterInfo Item, double DownX, double From, double Value, bool Moved)? _drag;
     private static readonly Cursor Slide = new(StandardCursorType.SizeWestEast), Hand = new(StandardCursorType.Hand);
@@ -230,14 +245,19 @@ internal sealed class ParameterRows(ParameterPanel panel) : Control
     /// <summary>While the song plays: the automated ones move with their curves.</summary>
     public void Follow(double time)
     {
-        var now = new Dictionary<uint, double>();
-        if (_items.Any(panel.Automated))
+        var automation = panel.Automation;
+        if (!ReferenceEquals(automation, _curvesIn) || !ReferenceEquals(_items, _curvesOf))
+            (_curves, _curvesIn, _curvesOf) = (panel.Curves(automation, _items), automation, _items);
+        if (_curves.Count == 0 && _playing.Count == 0) return;
+        _next.Clear();
+        bool moved = false;
+        foreach (var (id, curve, standing) in _curves)
         {
-            var playing = panel.Playing(time);
-            foreach (var x in _items) if (playing.TryGetValue(panel.KeyOf(x), out double v)) now[x.Id] = v;
+            double value = _next[id] = curve.DeviceAt(time, standing);
+            moved |= !_playing.TryGetValue(id, out double was) || was != value;
         }
-        if (now.Count == _playing.Count && now.All(kv => _playing.TryGetValue(kv.Key, out double was) && was == kv.Value)) return;
-        _playing = now;
+        if (!moved && _next.Count == _playing.Count) return;
+        (_playing, _next) = (_next, _playing);
         InvalidateVisual();
     }
 

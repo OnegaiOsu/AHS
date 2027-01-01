@@ -12,6 +12,11 @@ namespace AHS.Desktop;
 /// rather than each edit, so an edit made anywhere is a step; an edit is one step once the files
 /// have stayed still for a moment (a drag is one step, not one per move). What is changed in a
 /// plug-in's own window comes to it by itself (<see cref="Keep"/>).
+///
+/// The looks at the files, and the reading of those that changed, are on a thread of their own (<see cref="Look"/>), and the window waits
+/// for none of them unless an edit or an undo needs the step that is being taken in. A step is the same as if the window's thread had
+/// taken it in: that thread asks for each look, between two of the user's actions; a look counts only what was still at that time; and it
+/// takes files only as all of them were at one moment (<see cref="ReadAtOnce"/>).
 /// </summary>
 public sealed class ProjectHistory
 {
@@ -29,8 +34,12 @@ public sealed class ProjectHistory
     private State? _settled;                      // the files as the last step left them
     private Dictionary<string, FileStamp> _stamps = [], _settledStamps = [];
     private DateTime _changedAt;
-    private bool _pending;
+    private volatile bool _pending;
     private string? _folder;
+    /// <summary>When the window's thread last asked for a look at the files, UTC ticks (0: no look is asked for).</summary>
+    private long _asked;
+    private readonly AutoResetEvent _look = new(false);
+    private volatile bool _stopped;
 
     /// <summary>One step: each file's text (null: no such file).</summary>
     private sealed record State(Dictionary<string, FileText?> Texts);
@@ -154,32 +163,62 @@ public sealed class ProjectHistory
     }
 
     /// <summary>Something to undo (an edit not taken in yet counts), or to redo.</summary>
-    public bool CanUndo { get { lock (_gate) return _undo.Count > 0 || _pending; } }
-    public bool CanRedo { get { lock (_gate) return _redo.Count > 0 && !_pending; } }
+    /// <remarks>Asked without waiting for a look: a step is in the list before the edit stops being a pending one.</remarks>
+    public bool CanUndo => _pending || _undo.Count > 0;
+    public bool CanRedo => !_pending && _redo.Count > 0;
 
     public ProjectHistory(Studio studio)
     {
         _studio = studio;
         _timer.Tick += (_, _) =>
         {
-            // Held while the settings of a plug-in are saved, on another thread: the next look comes soon enough.
-            if (!Monitor.TryEnter(_gate)) return;
-            try { Watch(); }
-            finally { Monitor.Exit(_gate); }
+            Interlocked.Exchange(ref _asked, DateTime.UtcNow.Ticks);
+            _look.Set();
         };
         _timer.Start();
+        new Thread(() => { while (true) { _look.WaitOne(); if (_stopped) return; Look(); } }) { IsBackground = true, Name = "undo watch" }.Start();
     }
 
     /// <summary>AHS closes: the files are not looked at any more. What the plug-ins hand over last is still saved (<see cref="Keep"/>).</summary>
-    public void Stop() => _timer.Stop();
+    public void Stop()
+    {
+        _timer.Stop();
+        // Once this is over no look is under way.
+        lock (_gate) _stopped = true;
+        _look.Set();
+    }
+
+    /// <summary>A look at the files, on the thread for that.</summary>
+    private void Look()
+    {
+        try
+        {
+            lock (_gate)
+            {
+                // Not asked for any more: an edit came first, which looks for itself.
+                if (Interlocked.Exchange(ref _asked, 0) is not (> 0 and var at) || _stopped || _joining) return;
+                Watch(new DateTime(at, DateTimeKind.Utc));
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* the next look comes soon */ }
+        // As any other fault of the window's own work.
+        catch (Exception e) { Dispatcher.UIThread.Post(() => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e)); }
+    }
+
+    /// <summary>
+    /// The history is used for an edit: a look that was asked for before does not come any more. So none runs beside the rest of what the
+    /// window's thread does now, and the next one is asked for when it is done.
+    /// </summary>
+    private void NoLook() => Interlocked.Exchange(ref _asked, 0);
 
     /// <summary>A project opened (or closed): its history starts empty.</summary>
     public void Reset()
     {
-        lock (_gate) ResetNow();
+        lock (_gate) { NoLook(); ResetNow(); }
     }
 
-    private void ResetNow()
+    /// <param name="beside">In a look: see <see cref="Settle_"/>.</param>
+    private void ResetNow(bool beside = false)
     {
         if (_studio.Project is { } open) { open.BeforeEdit -= Commit; open.BeforeEdit += Commit; }
         _undo.Clear(); _redo.Clear();
@@ -188,7 +227,7 @@ public sealed class ProjectHistory
         _folder = _studio.Project?.OutDir;
         _stamps = _folder is null ? [] : Stamps(_folder);
         // Null when a file cannot be read now: the watch starts it then. No file counts as missing for that, or undo would take it away.
-        _settled = _folder is null ? null : Read(_folder, null, Files);
+        _settled = _folder is null ? null : beside ? ReadAtOnce(_folder, null, Files, _stamps) : Read(_folder, null, Files);
         _settledStamps = _stamps;
         Limit();
     }
@@ -196,7 +235,11 @@ public sealed class ProjectHistory
     /// <summary>Takes in an edit just made, at once (the watch would a moment later).</summary>
     public void Commit()
     {
-        lock (_gate) if (!_joining) CommitNow();
+        lock (_gate)
+        {
+            NoLook();
+            if (!_joining) CommitNow();
+        }
     }
 
     private bool _joining;
@@ -216,6 +259,7 @@ public sealed class ProjectHistory
     {
         lock (_gate)
         {
+            NoLook();
             CommitNow();
             try { return change(); }
             finally
@@ -294,6 +338,7 @@ public sealed class ProjectHistory
         edit();
         lock (_gate)
         {
+            NoLook();
             var before = _settled;
             bool joins = Fits(_kept, lane, device, Before);
             CommitNow();
@@ -317,6 +362,7 @@ public sealed class ProjectHistory
 
     private bool Step(List<State> from, List<State> to)
     {
+        NoLook();
         if (_folder is null || _studio.Project?.OutDir != _folder) return false;
         CommitNow();
         if (from.Count == 0 || _settled is null) return false;
@@ -356,14 +402,15 @@ public sealed class ProjectHistory
         foreach (string state in _undo.Concat(_redo).SelectMany(StatesOf).Distinct()) StateStore.Has(state);
     }
 
-    private void Watch()
+    /// <param name="asked">For a look: when the window's thread asked for it. What changed later than that, or not long before, is not still yet.</param>
+    private void Watch(DateTime? asked = null)
     {
         Hold();
         string? folder = _studio.Project?.OutDir;
-        if (folder != _folder) { ResetNow(); return; }
+        if (folder != _folder) { ResetNow(beside: asked is not null); return; }
         if (folder is null) return;
         // The files could not be read as it opened.
-        if (_settled is null) { ResetNow(); return; }
+        if (_settled is null) { ResetNow(beside: asked is not null); return; }
         var now = Stamps(folder);
         if (!Same(now, _stamps))
         {
@@ -372,21 +419,22 @@ public sealed class ProjectHistory
             _pending = true;
             return;
         }
-        if (_pending && DateTime.UtcNow - _changedAt >= Settle) Settle_();
+        if (_pending && (asked ?? DateTime.UtcNow) - _changedAt >= Settle) Settle_(beside: asked is not null);
     }
 
     /// <summary>The files changed and are still: the state before them becomes an undo step.</summary>
-    private void Settle_()
+    /// <param name="beside">The window's thread goes on meanwhile, and may save the next edit.</param>
+    private void Settle_(bool beside = false)
     {
         if (_folder is null || _settled is null) { _pending = false; return; }
         // Only the files whose time, size or count of writes moved are read.
         var stamps = _stamps;
         var changed = Files.Where(n => !_settledStamps.TryGetValue(n, out var was) || was != stamps[n]).ToList();
-        if (Read(_folder, _settled, changed) is not { } now) return;      // being written: the next look takes it
-        _pending = false;
+        if ((beside ? ReadAtOnce(_folder, _settled, changed, stamps) : Read(_folder, _settled, changed)) is not { } now) return;      // being written: the next look takes it
         _settledStamps = stamps;
-        if (Files.All(n => now.Texts.GetValueOrDefault(n) is { } text ? text.Same(_settled.Texts.GetValueOrDefault(n)) : _settled.Texts.GetValueOrDefault(n) is null)) return;   // written, not changed
-        AddStep(now);
+        bool same = Files.All(n => now.Texts.GetValueOrDefault(n) is { } text ? text.Same(_settled.Texts.GetValueOrDefault(n)) : _settled.Texts.GetValueOrDefault(n) is null);
+        if (!same) AddStep(now);          // else written, not changed
+        _pending = false;
     }
 
     private void AddStep(State now)
@@ -445,6 +493,45 @@ public sealed class ProjectHistory
                 texts[name] = text is not null && text.Same(old) ? old : text;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        }
+        return new State(texts);
+    }
+
+    /// <summary>
+    /// The same while another thread may save them: as all the files were at one moment. Those to read are opened first. If no file was
+    /// written until then, they are what they were as the look was asked for, and a save that comes now does not change what is read:
+    /// Windows replaces no file while it is open, and the save tries again (<see cref="AtomicFile"/>). Null when one was written, or
+    /// cannot be opened: the edit is still a pending one then.
+    /// </summary>
+    private static State? ReadAtOnce(string folder, State? earlier, IReadOnlyCollection<string> changed, Dictionary<string, FileStamp> stamps)
+    {
+        if (!Directory.Exists(folder)) return null;
+        var texts = new Dictionary<string, FileText?>(earlier?.Texts ?? []);
+        var open = new Dictionary<string, FileStream>();
+        var read = new Dictionary<string, (byte[] Text, IReadOnlyList<string>? States)?>();
+        try
+        {
+            foreach (string name in changed)
+            {
+                if (name == ChainFile.DefaultName && ChainEndpoints.NamedText(folder) is { } named) read[name] = named;
+                else if (stamps[name].Length == -1) read[name] = null;
+                else open[name] = new FileStream(Path.Combine(folder, name), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            }
+            if (!Same(Stamps(folder), stamps)) return null;
+            foreach (var (name, file) in open)
+            {
+                byte[] all = new byte[file.Length];
+                file.ReadExactly(all);
+                read[name] = (all, null);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+        finally { foreach (var file in open.Values) file.Dispose(); }
+        foreach (var (name, there) in read)
+        {
+            var old = earlier?.Texts.GetValueOrDefault(name);
+            var text = there is { } now ? FileText.Of(now.Text, old, now.States) : null;
+            texts[name] = text is not null && text.Same(old) ? old : text;
         }
         return new State(texts);
     }

@@ -25,7 +25,16 @@ public sealed class ClipViewTests
         OsuEndpoints.SetSettings(desk.Project, OsuEndpoints.SettingsOf(desk.Project) with { TrimLatePeaks = false });
         desk.Timeline.SelectTrack("snare");
         desk.Window.ProjectView!.Detail.Show(device: false);
+        Ui.Until(() => desk.Seen<SampleBox>().Any(b => b.Measured), "the sample");
         return desk;
+    }
+
+    /// <summary>The numbers under a sample, once it is read.</summary>
+    private static (double StartMs, double EndMs, double PeakMs) Readout(string file, SampleTrim trim)
+    {
+        var box = new SampleBox(file, trim);
+        Ui.Until(() => box.Measured, "the sample");
+        return box.Readout();
     }
 
     /// <summary>Regression: the readout was as wide as an icon and showed "0-", so nobody could read that the sound comes late.</summary>
@@ -58,11 +67,11 @@ public sealed class ClipViewTests
             AudioFile.WriteWav(file, new AudioBuffer(rate, [[.. Enumerable.Range(0, 12 * rate).Select(i => i == peak ? 0.9f : 0.01f)]]));
             return file;
         }
-        Assert.Equal((0, 12000, 0), new SampleBox(At(0), new SampleTrim()).Readout());
-        Assert.Equal(4.9, new SampleBox(At(216), new SampleTrim()).Readout().PeakMs, 1);
-        Assert.Equal(1.9, new SampleBox(At(216), new SampleTrim { StartMs = 3 }).Readout().PeakMs, 1);
+        Assert.Equal((0, 12000, 0), Readout(At(0), new SampleTrim()));
+        Assert.Equal(4.9, Readout(At(216), new SampleTrim()).PeakMs, 1);
+        Assert.Equal(1.9, Readout(At(216), new SampleTrim { StartMs = 3 }).PeakMs, 1);
         // Cut off before the peak: what is left is as loud everywhere.
-        Assert.Equal(0, new SampleBox(At(216), new SampleTrim { EndMs = 4 }).Readout().PeakMs);
+        Assert.Equal(0, Readout(At(216), new SampleTrim { EndMs = 4 }).PeakMs);
     });
 
     [Fact]
