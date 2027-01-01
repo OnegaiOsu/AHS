@@ -119,7 +119,7 @@ public static class PluginState
             var (x, y) = (i < one.Numbers.Count ? one.Numbers[i] : default, j < two.Numbers.Count ? two.Numbers[j] : default);
             if (x.Label is not null && x.Label == y.Label)
             {
-                var (from, to) = (a.AsSpan(x.At, x.Length), b.AsSpan(y.At, y.Length));
+                ReadOnlySpan<byte> from = a.AsSpan(x.At, x.Length), to = b.AsSpan(y.At, y.Length);
                 if (!from.SequenceEqual(to) && (!IsNumber(from) || !IsNumber(to) || !places.Add($"{half} {x.Label}"))) return false;
                 i++;
                 j++;
