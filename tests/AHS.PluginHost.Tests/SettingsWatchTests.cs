@@ -757,6 +757,53 @@ public sealed class SettingsWatchTests
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(14))}");
     }
 
+    /// <summary>
+    /// An effect's LFO stands elsewhere each time while notes sound, with a curve on another knob: that is never saved, and what comes late is,
+    /// with the next click. The first notes sound for 6 s or more: an LFO that moved once after a click and then stood still looks like
+    /// something that came late, and is saved as that.
+    /// </summary>
+    [Fact]
+    public void What_a_plug_in_moves_by_itself_while_notes_sound_is_not_saved()
+    {
+        var wrong = new List<string>();
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            float knob = 0.5f;
+            long lfo = 0, sounds = random.Next(60, 240), quiet = 0;
+            var plugin = new Plugin();
+            double One() => 0.5 + 0.45 * Math.Sin(plugin.Now / 3000.0);
+            plugin.Turned = () => [(1, One())];
+            plugin.Large = () => Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"own={One()} knob={knob} lfo={lfo * 0.37 % 1}")), []);
+            var watch = new SettingsWatch(plugin, plugin.Large());
+            void Goes(int ms)
+            {
+                for (int i = 0; i < ms / 100; i++)
+                {
+                    plugin.Now += 100;
+                    if (quiet > 0 && --quiet == 0) sounds = random.Next(40, 120);
+                    else if (sounds > 0) { lfo++; if (--sounds == 0) quiet = random.Next(10, 120); }
+                    watch.Tick();
+                }
+            }
+            Goes(1000);
+            bool late = false;
+            for (int step = 0; step < 8; step++)
+            {
+                int told = plugin.Told.Count;
+                watch.Done(before: true);
+                Goes(random.Next(50, 100) * 100);
+                int more = plugin.Told.Count - told;
+                bool has = more > 0 && Encoding.ASCII.GetString(Convert.FromBase64String(plugin.Told[^1].State)).Contains(FormattableString.Invariant($"knob={knob} "), StringComparison.Ordinal);
+                if (late ? !has : more > 0) wrong.Add($"seed {seed}, step {step}: {(late ? "late, " : "")}told {more} times");
+                late = random.Next(3) == 0;
+                if (late) knob = random.NextSingle();
+                Goes(random.Next(1, 60) * 100);
+            }
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(14))}");
+    }
+
     /// <summary>Two curves turn knobs while hands do something now and then, or nothing, and it comes at once or late: all of it is saved, and the curves never are.</summary>
     [Fact]
     public void Whatever_comes_late_beside_moving_curves_is_saved_and_the_curves_are_not()

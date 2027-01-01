@@ -160,6 +160,41 @@ public sealed class PluginStateTests : IDisposable
         Assert.NotEmpty(PluginState.Places((Saved with { Product = "Other" }).State, (Saved with { Product = "Other", Phasor = 0.8 }).State)!);
     }
 
+    /// <summary>The Hyper/Dimension's four LFOs go on while notes sound, as the chorus's does.</summary>
+    [Fact]
+    public void Where_the_LFOs_of_the_hyper_effect_stand_is_no_change()
+    {
+        string With(string effect, double at, double mix) => (Opened with { Cut = new Dictionary<string, object?> { [effect] = new Dictionary<string, object?>
+            { ["lfo"] = new object?[] { new object?[] { at, 0.2 }, new object?[] { 0.3, at } }, ["mix"] = mix } } }).State;
+        Assert.True(PluginState.Same(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.7, 0.5)));
+        Assert.Empty(PluginState.Places(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.7, 0.5))!);
+        Assert.False(PluginState.Same(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.1, 0.6)));
+        Assert.Equal(["FXRack0/1/kParamCut/FXHyperD/mix"], PluginState.Places(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.7, 0.6))!);
+        // The same name anywhere else may be a knob's.
+        Assert.False(PluginState.Same(With("FXOther", 0.1, 0.5), With("FXOther", 0.7, 0.5)));
+        Assert.Equal(2, PluginState.Places(With("FXOther", 0.1, 0.5), With("FXOther", 0.7, 0.5))!.Count);
+    }
+
+    /// <summary>Serum leaves out a knob that is on its default.</summary>
+    [Fact]
+    public void A_value_that_only_one_of_them_has_is_a_place()
+    {
+        string With(params (string Name, object? Value)[] knobs) => (Opened with { Cut = knobs.ToDictionary(k => k.Name, k => k.Value) }).State;
+        string[] Of(string a, string b) { string[] places = [.. PluginState.Places(a, b)!.Order()]; Assert.Equal(places, PluginState.Places(b, a)!.Order()); return places; }
+        Assert.Equal(["FXRack0/1/kParamCut/pan"], Of(With(("volume", 0.5)), With(("volume", 0.5), ("pan", 0.1))));
+        Assert.Equal(["FXRack0/1/kParamCut/pan"], Of(With(("pan", 0.2), ("volume", 0.5)), With(("pan", 0.1), ("volume", 0.5))));
+        Assert.Equal(["FXRack0/1/kParamCut/pan", "FXRack0/1/kParamCut/volume"], Of(With(("volume", 0.5), ("rate", 1)), With(("pan", 0.1), ("volume", 0.6), ("rate", 1))));
+        Assert.Equal(["FXRack0/1/kParamCut/pan"], Of(With(), With(("pan", 0.1))));
+        Assert.Equal(["FXRack0/1/kParamCut/lfo/0", "FXRack0/1/kParamCut/lfo/1"], Of(With(), With(("lfo", new object?[] { 0.1, 0.2 }))));
+        Assert.Empty(Of(With(), With(("lfophasor", 0.1))));
+        Assert.False(PluginState.Same(With(), With(("pan", 0.1))));
+        // And in a text, where each has its name.
+        string place = Assert.Single(Of(Written("pan=0.1 rate=2"), Written("pan=0.2 rate=2")));
+        Assert.Equal([place], Of(Written("rate=2"), Written("pan=0.2 rate=2")));
+        Assert.Equal([place], Of(Written("volume=1 rate=2"), Written("volume=1 pan=0.2 rate=2")));
+        Assert.Null(PluginState.Places(Written("volume=1 rate=2"), Written("pan=0.2 rate=2")));           // one in place of another
+    }
+
     /// <summary>Settings that are text.</summary>
     internal static string Written(string processor, string controller = "")
     {

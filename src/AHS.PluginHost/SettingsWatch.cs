@@ -84,11 +84,22 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private int _shown, _shownKnown;
     /// <summary>What it handed over last while it is found out what it changes by itself, since when that is waited for, and the places that changed each time (null: asked once so far).</summary>
     private (string Last, long At, HashSet<string>? Moved)? _comparing;
+    /// <summary>What it handed over last, and when, while it is looked whether something goes on changing by itself beside curves, what counts as that for this once, and how often it was asked.</summary>
+    private (string Last, long At, HashSet<string> Itself, int Times)? _checking;
+    /// <summary>That long from one to the next, ms, and so many times: what changed each time is its own doing, and a hand's change stays.</summary>
+    internal const int Between = 400, Checks = 2;
+    /// <summary>The reading after something came late, and when: what goes on changing did not.</summary>
+    private (string Last, long At)? _after;
+    /// <summary>How often places were another again after that, with nothing done in between. So often, and they change by themselves.</summary>
+    private readonly Dictionary<string, int> _often = new(StringComparer.Ordinal);
+    internal const int Often = 2;
     private readonly CurvePlaces _curves = new();
     /// <summary>When it was asked last and how long that took, and when <see cref="_known"/> was asked for.</summary>
     private long _askedAt, _took, _knownAt = long.MinValue / 2;
     /// <summary>To learn which places are the curves' it is asked this often at most while they move, ms.</summary>
     internal const int Study = 600;
+    /// <summary>And this often once those are known: something else may begin to change by itself, or come late.</summary>
+    internal const int Known = 3000;
     /// <summary>And less often after each so many times: some are never learned.</summary>
     internal const int Studies = 20;
     private int _studies;
@@ -151,7 +162,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         (stored, _known, _earlier, _comparing) = (state, null, null, null);
         _open.Clear();
-        _late = false;
+        _often.Clear();
+        (_late, _after, _checking) = (false, null, null);
         _curves.Forget();
         (_turned, _meanwhile, _left, _says, _saysValues) = (false, false, false, false, false);
         _at = plugin.Now;
@@ -176,14 +188,16 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         if (!_done)
         {
             // Before anything was done in the window nothing can come late.
-            if (Handled && !_late && !_refused && !_curves.Blind && !StateStore.IsKept(_known) && plugin.Curves.Count > 0
-                && now - _askedAt >= Math.Max(Study, _took * Patience) * (1 + _studies / Studies) && Moved() is { Count: > 0 } moved && !_curves.Knows(moved))
+            if (Handled && !_refused && !_curves.Blind && !StateStore.IsKept(_known) && plugin.Curves.Count > 0
+                && now - _askedAt >= Math.Max(Study, _took * Patience) * (1 + _studies / Studies) && Moved() is { Count: > 0 } moved
+                && (_late || !_curves.Knows(moved) || now - _askedAt >= Math.Max(Known, _took * Patience * Known / Study)))
             {
                 _studies++;
-                Follow();
+                if (_late) After(); else Follow();
             }
             return;
         }
+        if (_checking is not null) { Check(); return; }
         if (_comparing is not null) { Compare(); return; }
         long over = now - _since - Math.Max(AtMost, _wait);
         // Between two turns there may be time for one look only: what was turned is waited for then.
@@ -222,8 +236,9 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         _known ??= stored;
         _curves.Hand();
+        _often.Clear();
         // What a hand does now is not to be taken for something it does by itself: looked at anew later.
-        _comparing = null;
+        (_comparing, _checking) = (null, null);
         _at = plugin.Now;
         if (!_done) _since = _at;
         // It lets messages in while it hands its settings over: whether this is in them, nobody knows.
@@ -289,6 +304,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
             _late = true;
         }
         Resolve();
+        // From here on, or what came late would count as another twice.
+        if (_late) _after = (now, _askedAt);
     }
 
     /// <summary>Where it is known by now what the curves turned: whether something else was another too.</summary>
@@ -301,13 +318,32 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         if (late.Owed) Mark();
     }
 
+    /// <summary>Something came late, it seems. Unless it goes on changing: then the plug-in moves it by itself, as where an effect's LFO stands.</summary>
+    private void After()
+    {
+        string? now = Ask(surely: false);
+        if (now is null || _known is null || _done || !_late || StateStore.IsKept(now)) return;
+        if (_after is not { } after) { _after = (now, _askedAt); return; }
+        var (last, at) = after;
+        var differ = PluginState.Places(last, now);
+        var moved = _curves.MovedSince(at - Arrives);
+        _curves.Learn(differ, moved, _moving);
+        if (differ is not null && _curves.Knows(moved) && !_curves.Explain(differ, _moving))
+            foreach (string place in differ)
+                if ((_often[place] = _often.GetValueOrDefault(place) + 1) >= Often && !_curves.Explain(new HashSet<string> { place }, _moving)) _moving.Add(place);
+        _after = (now, _askedAt);
+        if (PluginState.Places(_known, now) is not { } places || !_curves.Explain(places, _moving)) return;
+        (_earlier, _known, _shownKnown, _knownAt) = (_known, now, _shown, _askedAt);
+        (_late, _after) = (false, null);
+    }
+
     /// <summary>What is another in these places changes by itself, or curves turned it.</summary>
     private bool Own(IReadOnlySet<string> places, HashSet<string> itself) => places.IsSubsetOf(itself) || Moved().Count > 0 && _curves.Explain(places, itself);
 
     /// <param name="compare">There is time to find out what it changes by itself. Otherwise that is told too: once too often, but nothing is lost.</param>
     private void Look(bool compare)
     {
-        (_left, _comparing) = (false, null);
+        (_left, _comparing, _checking) = (false, null, null);
         if (Ask(_turned) is not { } now) { Again(); return; }
         // Very large ones are asked for once: they cannot be looked into for what moves by itself.
         if (!_turned && !StateStore.IsKept(now) && !PluginState.Same(_known!, now))
@@ -327,6 +363,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
                 if (Moved() is { Count: > 0 } moved && !_curves.Knows(moved))
                     itself = [.. itself, .. (_earlier is null ? null : PluginState.Places(_earlier, _known!)) ?? new HashSet<string>(), .. _open.SelectMany(s => s.Differ ?? new HashSet<string>())];
                 if (Own(places, itself)) { Settle(now); return; }
+                // While the song plays a plug-in moves things by itself, from some moment on.
+                if (compare && plugin.Curves.Count > 0 && Moved().Count > 0) { _checking = (now, _askedAt, itself, 0); return; }
                 // It reports values, and they may be what is another: asked again when it has shown more of them.
                 if (compare && _shown != _shownKnown && !PluginState.Same(stored, now)) { _comparing = (now, plugin.Now, null); return; }
             }
@@ -359,6 +397,24 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         else _comparing = (now, plugin.Now, places);
     }
 
+    private void Check()
+    {
+        var (last, at, itself, times) = _checking!.Value;
+        if (plugin.Now - at < Between) return;
+        string? now = Ask(surely: false);
+        // Something was done while it was asked, or other settings were loaded.
+        if (_checking is null) return;
+        if (now is null) { Again(); return; }
+        _curves.Learn(PluginState.Places(last, now), _curves.MovedSince(at - Arrives), _moving);
+        if (PluginState.Places(_known!, now) is { } places && Own(places, itself)) Settle(now);
+        else if (times + 1 < Checks) _checking = (now, _askedAt, itself, times + 1);
+        else
+        {
+            _checking = null;
+            if (_shown != _shownKnown && !PluginState.Same(stored, now)) _comparing = (now, plugin.Now, null); else End(now);
+        }
+    }
+
     /// <summary>Told, unless the app has it.</summary>
     private void End(string now)
     {
@@ -368,7 +424,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     /// <summary>It did not hand them over: asked again after a while, and in any case at the end.</summary>
     private void Again()
     {
-        _comparing = null;
+        (_comparing, _checking) = (null, null);
         _at = _since = plugin.Now;
         _wait = MostQuiet;
     }
@@ -380,6 +436,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         if (!ReferenceEquals(now, _known)) _knownAt = _askedAt;
         (_known, _earlier, _comparing, _shownKnown) = (now, null, null, _shown);
         (_turned, _meanwhile, _left, _late) = (more, false, false, false);
+        (_after, _checking) = (null, null);
         _since = _at;
         Touched(more);
     }

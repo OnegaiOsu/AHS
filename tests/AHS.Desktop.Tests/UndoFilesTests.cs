@@ -172,6 +172,36 @@ public sealed class UndoFilesTests
         Assert.Equal("AAAA", desk.Saved("snare"));
     });
 
+    /// <summary>The undo is done by then: what shows the project waits for the file.</summary>
+    [Fact]
+    public void An_undo_does_not_look_failed_when_a_file_is_taken_right_after_it() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        string automation = Put(desk, "automation.json");
+        desk.Studio.History.Reset();
+        desk.AddEffect("kick", "Pro-Q 3", "AAAA");
+        desk.Studio.History.Commit();
+        FileStream? held = null;
+        desk.Studio.ProjectChanged += () =>
+        {
+            if (held is not null) return;
+            // Looked at anew, as it has another time.
+            File.SetLastWriteTimeUtc(automation, DateTime.UtcNow.AddSeconds(2));
+            held = Shut(automation);
+        };
+        desk.Said.Clear();
+        int caught = App.Caught;
+        desk.Press(Avalonia.Input.Key.Z, Avalonia.Input.RawInputModifiers.Control);
+        Assert.NotNull(held);
+        Ui.Pump(700);
+        held.Dispose();
+        Ui.Pump(1200);
+        Assert.Equal(caught, App.Caught);
+        Assert.DoesNotContain(desk.Said, s => s.Contains("failed", StringComparison.Ordinal) || s.Contains("wrong", StringComparison.Ordinal));
+        Assert.Empty(ChainFile.Load(Path.Combine(desk.Folder, ChainFile.DefaultName)).Of("kick").Devices);
+        Assert.True(desk.Studio.Redo());
+    });
+
     /// <summary>A virus scanner looks at the files an undo has just written: the app reads them once it is done.</summary>
     [Fact]
     public void An_undo_waits_for_a_file_that_is_held_right_after_it_was_written() => Ui.Run(() =>

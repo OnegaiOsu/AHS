@@ -203,7 +203,7 @@ public sealed class MainWindow : Window
     private void Step(bool undo)
     {
         var view = _content.Content as ProjectView;
-        if (undo ? _studio.Undo() : _studio.Redo()) view?.Refresh();
+        if ((undo ? _studio.Undo() : _studio.Redo()) && view is not null) _studio.History.Show(view.Refresh);
     }
 
     internal TransportBar Transport => _transport;
