@@ -30,11 +30,11 @@ public sealed class TimeSignatureTests : IDisposable
         return file;
     }
 
-    private ProjectSession Open(int beatsPerBar)
+    private ProjectSession Open(int beatsPerBar, BeatGrid? beats = null)
     {
         const int rate = 8000;
         var silence = new AudioBuffer(rate, [new float[rate * 16], new float[rate * 16]]);
-        var grid = new BeatGrid(Enumerable.Range(0, 33).Select(i => i * 0.5).ToList(), beatsPerBar, [new TempoSegment(0, 32, 0.5, true, 0)], 16);
+        var grid = beats ?? new BeatGrid(Enumerable.Range(0, 33).Select(i => i * 0.5).ToList(), beatsPerBar, [new TempoSegment(0, 32, 0.5, true, 0)], 16);
         var result = new DrumPipelineResult
         {
             Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
@@ -124,5 +124,40 @@ public sealed class TimeSignatureTests : IDisposable
         string four = Note(4);
         Assert.Equal(2, four.Count(c => c == '-'));               // its name, note and key, as ever
         Assert.StartsWith(four + "-", Note(3));
+    }
+
+    /// <summary>Red lines at these tempos, each from its second on.</summary>
+    private static BeatGrid Tempos(params (double From, double Bpm)[] lines) =>
+        new TimingMap([.. lines.Select(l => new RedLine(l.From * 1000, 60000 / l.Bpm, 4))], 0, "test").ToBeatGrid(16);
+
+    private List<string> Notes() => [.. StandInLog.Read(_folder).Where(l => l.StartsWith("render", StringComparison.Ordinal))];
+
+    [Fact]
+    public void A_drum_lanes_instrument_plays_its_note_at_the_songs_tempo()
+    {
+        string Name(BeatGrid? beats)
+        {
+            var p = Open(4, beats);
+            Chain(p, "kick", new([]) { Instrument = Plugin("synth"), WarmupMs = 0 });
+            return Path.GetFileName(OsuEndpoints.DrumSounds(p, new SoundNamer(p, null, []), "kick", p.Hits.Where(h => h.Instrument == "kick"), render: false, null, []).First().File);
+        }
+        Assert.NotEqual(Name(null), Name(Tempos((0, 90))));            // what was made at 120 is not taken for it
+        var song = Open(4, Tempos((0, 90)));
+        Chain(song, "kick", new([]) { Instrument = Plugin("synth"), WarmupMs = 0 });
+        Rendered(song);
+        Assert.Equal(["render with 0 loaded at 90"], Notes());
+        Rendered(song);
+        Assert.Single(Notes());                                         // kept
+    }
+
+    [Fact]
+    public void Where_the_tempo_changes_each_hit_has_the_one_there_and_a_hardly_different_one_makes_no_file()
+    {
+        var p = Open(4, Tempos((0, 90), (4, 90.3), (8, 140)));
+        p.AddHits("kick", [5, 9, 10]);
+        Chain(p, "kick", new([]) { Instrument = Plugin("synth"), WarmupMs = 0 });
+        Rendered(p);
+        Assert.Equal(2, Notes().Count);
+        Assert.Contains("render with 0 loaded at 140", Notes());
     }
 }
