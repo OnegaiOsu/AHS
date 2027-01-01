@@ -154,6 +154,31 @@ public sealed class StopFadeTests
         Assert.True(after.All(v => v == 0), $"up to {after.Max()} for {after.Count(v => v != 0)} frames");
     }
 
+    /// <summary>Everything waits for a slow plug-in on another track: the sound of the old place is still on its way at the jump.</summary>
+    [Theory]
+    [InlineData(1000, 1)]
+    [InlineData(5000, 1)]
+    [InlineData(1000, 0.5)]
+    public void With_a_plug_ins_latency_the_new_place_is_as_from_a_fresh_start_and_the_old_one_fades(int late, double speed)
+    {
+        LivePrepared Late() => new()
+        {
+            Rate = Rate, SongSeconds = 10, MaxLatency = late, Song = MixerStateTests.Flat(5 * Rate, 0.1f), Lanes = [Lane("kick", delay: late), Lane("midi:1", MixerStateTests.Flat(5 * Rate, 0.1f), late)],
+            Hits = [MixerStateTests.Hit(0, 0, MixerStateTests.Flat(5 * Rate, 0.1f)), MixerStateTests.Hit(7 * Rate, 0, MixerStateTests.Flat(2000, 0.5f))],
+        };
+        var (jumped, fresh) = (Start(Late(), speed), new LiveMixer(Rate));
+        float last = Read(jumped, 40_000)[^1];
+        Assert.InRange(last, 0.25f, 0.35f);
+        fresh.Load(Late());
+        fresh.SetMix(Mix(speed));
+        jumped.Play(6.9);
+        fresh.Play(6.9);
+        float[] a = Read(jumped, 40_000), b = Read(fresh, 40_000);
+        Assert.Contains(b, v => v > 0.45f);
+        Assert.True(Step([last, .. a[..(4 * Short)]]) < 0.3f / 40, $"a step of {Step([last, .. a[..(4 * Short)]])}");
+        for (int i = 4 * Short; i < a.Length; i++) Assert.Equal(b[i], a[i], 5);
+    }
+
     /// <summary>At other rates and block sizes, at full speed and slowed down: quick jumps, Stops and Plays one after the other.</summary>
     [Fact]
     public void Jumps_and_stops_in_any_order_make_no_step_at_any_rate()
