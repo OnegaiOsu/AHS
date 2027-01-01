@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The plug-in host: loads VST3 plug-ins in its own process, so a plug-in that crashes takes only
+       this process down, never the app. The app talks to it over a named pipe (AHS.Plugins). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- The audio callback runs fully optimised code from its first call (no tier-0 JIT stalls). -->
+    <TieredCompilation>false</TieredCompilation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- One pan law, one reading of an automation curve, one of osu!'s volume line and the same built-in effects for playback and the export; the host does not need the rest of the core. -->
+    <Compile Include="..\AHS.Core\Effects\*.cs" LinkBase="Live\Effects" />
+    <Compile Include="..\AHS.Core\Audio\PanLaw.cs" Link="Live\PanLaw.cs" />
+    <Compile Include="..\AHS.Core\Audio\OsuVolume.cs" Link="Live\OsuVolume.cs" />
+    <Compile Include="..\AHS.Core\Audio\LineBoost.cs" Link="Live\LineBoost.cs" />
+    <Compile Include="..\AHS.Core\Audio\TimeStretch.cs" Link="Live\TimeStretch.cs" />
+    <Compile Include="..\AHS.Core\Audio\CutFade.cs" Link="Live\CutFade.cs" />
+    <Compile Include="..\AHS.Core\Dsp\Fft.cs" Link="Live\Fft.cs" />
+    <Compile Include="..\AHS.Core\Automation\AutomationCurve.cs" Link="Live\AutomationCurve.cs" />
+    <Compile Include="..\AHS.Core\Platform\UserFolders.cs" Link="UserFolders.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AHS.PluginHost.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\AHS.Plugins\AHS.Plugins.csproj" />
+    <ProjectReference Include="..\..\third_party\NAudio.Vst3\NAudio.Vst3.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- NAudio.Vst3 3.3.0, chosen in the V0 spike (docs/vst3-spike.md), built from third_party with a
+         fix for the VST3 Event size (third_party/NAudio.Vst3/README.md). MIT; notice in THIRD-PARTY-NOTICES.md. -->
+    <!-- Live playback's output: WASAPI and ASIO, same NAudio line as NAudio.Vst3. -->
+    <PackageReference Include="NAudio.Wasapi" Version="[3.3.0]" />
+    <PackageReference Include="NAudio.Asio" Version="[3.3.0]" />
+  </ItemGroup>
+
+</Project>

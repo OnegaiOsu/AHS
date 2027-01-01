@@ -61,7 +61,7 @@ public sealed class Vst3Module : IDisposable
 	{
 		ArgumentException.ThrowIfNullOrWhiteSpace(path, "path");
 		string text = ResolveBundleBinary(path);
-		// HSAssist: one native load and one InitDll per binary, however many modules are open on it, and it stays
+		// AHS: one native load and one InitDll per binary, however many modules are open on it, and it stays
 		// until the process ends (ExitAll). Before, disposing any second module on the same .vst3 (a parameter
 		// read, a preset, a scan, one of two lanes with the same plug-in) ran ExitDll under instances that other
 		// modules were still processing (0xC0000005), and what a plug-in had left behind (a thread, a timer, a
@@ -96,14 +96,14 @@ public sealed class Vst3Module : IDisposable
 		}
 	}
 
-	/// <summary>HSAssist: how many modules are open on a binary now. For tests and diagnostics.</summary>
+	/// <summary>AHS: how many modules are open on a binary now. For tests and diagnostics.</summary>
 	public static int OpenCount(string path) => SharedLibrary.Count(ResolveBundleBinary(path));
 
-	/// <summary>HSAssist: the process ends: every binary that no module is open on any more is told so (ExitDll).</summary>
+	/// <summary>AHS: the process ends: every binary that no module is open on any more is told so (ExitDll).</summary>
 	public static void ExitAll() => SharedLibrary.ExitAll();
 
 	/// <summary>
-	/// HSAssist: a loaded binary shared by every <see cref="Vst3Module" /> on it: InitDll with the first, ExitDll
+	/// AHS: a loaded binary shared by every <see cref="Vst3Module" /> on it: InitDll with the first, ExitDll
 	/// once the process ends. It is never freed: Windows does that with the process.
 	/// </summary>
 	internal sealed class SharedLibrary
@@ -294,7 +294,7 @@ public sealed class Vst3Module : IDisposable
 		return CreatePlugin(classInfo, sampleRate, maxBlockSize, null);
 	}
 
-	/// <summary>HSAssist: creates the plug-in with the given <see cref="Vst3PluginOptions"/> (process mode, note ids, contexts).</summary>
+	/// <summary>AHS: creates the plug-in with the given <see cref="Vst3PluginOptions"/> (process mode, note ids, contexts).</summary>
 	public Vst3Plugin CreatePlugin(Vst3ClassInfo classInfo, int sampleRate, int maxBlockSize, Vst3PluginOptions? options)
 	{
 		IPluginFactory? factory = _factory ?? throw new ObjectDisposedException("Vst3Module");
@@ -310,7 +310,7 @@ public sealed class Vst3Module : IDisposable
 			((ComObject)(object)_factory).FinalRelease();
 			_factory = null;
 		}
-		// HSAssist: the binary stays loaded (and initialised).
+		// AHS: the binary stays loaded (and initialised).
 		_library?.Release();
 		_library = null;
 	}

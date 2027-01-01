@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The app's own windows on made-up projects, off the screen, used with the mouse and the keys as a person does.
+       The stand-in host takes the plug-in host's place: nothing is loaded and nothing is heard. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <!-- For the double-click in BuiltInEffectsTests, which must not depend on how fast the computer is; the warning only says that this is on. -->
+    <AvaloniaAccessUnstablePrivateApis>true</AvaloniaAccessUnstablePrivateApis>
+    <NoWarn>$(NoWarn);AVA3001</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Headless" Version="12.2.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.8.0" />
+    <PackageReference Include="xunit" Version="2.5.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.3" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Compile Include="..\AHS.Tests\SoundFiles.cs" Link="SoundFiles.cs" />
+    <Compile Include="..\AHS.Tests\OwnFolder.cs" Link="OwnFolder.cs" />
+    <Compile Include="..\AHS.Tests\MidiFiles.cs" Link="MidiFiles.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AHS.Desktop\AHS.Desktop.csproj" />
+    <ProjectReference Include="..\AHS.StandInHost\AHS.StandInHost.csproj" />
+  </ItemGroup>
+
+</Project>

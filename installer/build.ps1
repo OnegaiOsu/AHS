@@ -1,5 +1,5 @@
 <#
-Builds the two HSAssist installers of a version: publishes the app and the plug-in host self-contained for win-x64
+Builds the two AHS installers of a version: publishes the app and the plug-in host self-contained for win-x64
 (no debug symbols), then runs Inno Setup. Nothing is written inside the repository; the output goes to -Out.
 
   AHS-<version>-setup.exe            the whole one, for a new install and for copies from before there was a small one
@@ -10,13 +10,13 @@ A release gets both, under these names: the updater of a copy looks for the smal
 
 With -Key both are signed (sign.ps1): <installer>.sig beside each, for the same release. It asks for the key's password.
 
-  powershell -ExecutionPolicy Bypass -File installer\build.ps1 [-Out X:\dev\HSAssist-alpha] [-Version 0.1.0-alpha.3] [-Key E:\ahs-key\ahs-update-key.pem]
+  powershell -ExecutionPolicy Bypass -File installer\build.ps1 [-Out X:\dev\AHS-alpha] [-Version 0.1.0-alpha.3] [-Key E:\ahs-key\ahs-update-key.pem]
 
-The version comes from HSAssist.Desktop.csproj unless -Version is given; tag the release v<version>, as the
+The version comes from AHS.Desktop.csproj unless -Version is given; tag the release v<version>, as the
 app's updater compares the two.
 #>
 param(
-    [string]$Out = (Join-Path (Split-Path (& (Join-Path $PSScriptRoot 'checkout.ps1')) -Parent) 'HSAssist-alpha'),
+    [string]$Out = ((& (Join-Path $PSScriptRoot 'checkout.ps1')).TrimEnd('\', '/') + '-alpha'),
     [string]$Version = '',
     [string]$Key = ''
 )
@@ -32,7 +32,7 @@ if ($Key) {
     }
 }
 $publish = Join-Path $Out 'publish'
-if (-not $Version) { $Version = ([xml](Get-Content (Join-Path $repo 'src\HSAssist.Desktop\HSAssist.Desktop.csproj') -Raw)).SelectSingleNode('//Version').InnerText }
+if (-not $Version) { $Version = ([xml](Get-Content (Join-Path $repo 'src\AHS.Desktop\AHS.Desktop.csproj') -Raw)).SelectSingleNode('//Version').InnerText }
 $timer = [Diagnostics.Stopwatch]::StartNew()
 
 # The .NET 10 SDK unpacked under .deps when the machine has none of its own.
@@ -48,9 +48,9 @@ foreach ($needed in 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'models\htdemucs_ft_dru
 
 if (Test-Path $publish) { Remove-Item $publish -Recurse -Force }
 $common = @('-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:DebugType=none', '-p:DebugSymbols=false', "-p:Version=$Version", '--nologo', '-v', 'q')
-& dotnet publish (Join-Path $repo 'src\HSAssist.Desktop\HSAssist.Desktop.csproj') @common -o $publish
+& dotnet publish (Join-Path $repo 'src\AHS.Desktop\AHS.Desktop.csproj') @common -o $publish
 if ($LASTEXITCODE) { throw 'Publishing the app failed.' }
-& dotnet publish (Join-Path $repo 'src\HSAssist.PluginHost\HSAssist.PluginHost.csproj') @common -o (Join-Path $publish 'pluginhost')
+& dotnet publish (Join-Path $repo 'src\AHS.PluginHost\AHS.PluginHost.csproj') @common -o (Join-Path $publish 'pluginhost')
 if ($LASTEXITCODE) { throw 'Publishing the plug-in host failed.' }
 
 # The CUDA provider (195 MB) and the GPU libraries are a download (Settings > Components), not part of Setup.
@@ -71,7 +71,7 @@ $mark = -join ($hash[0..3] | ForEach-Object { $_.ToString('x2') })
 $setupOut = Join-Path $Out 'installer'
 New-Item -ItemType Directory -Force $setupOut | Out-Null
 function Start-Setup([string]$log, [string[]]$more) {
-    $given = @("/DVersion=$Version", "/DPublish=$publish", "/DModels=$models", "/DOut=$setupOut") + $more + (Join-Path $PSScriptRoot 'HSAssist.iss')
+    $given = @("/DVersion=$Version", "/DPublish=$publish", "/DModels=$models", "/DOut=$setupOut") + $more + (Join-Path $PSScriptRoot 'AHS.iss')
     $process = Start-Process $iscc -ArgumentList ($given | ForEach-Object { '"' + $_ + '"' }) -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $Out $log)
     $null = $process.Handle          # without it the exit code is lost
     $process

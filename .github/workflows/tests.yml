@@ -1,0 +1,127 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - '[0-9]+.[0-9]+.[0-9]+*'     # a version's branch: 0.2.4-alpha
+      - 'batch-*'
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  tests:
+    name: ${{ matrix.name }}
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false              # each says what it found
+      matrix:
+        include:
+          - { name: Main tests, project: AHS.Tests }
+          - { name: Plug-in host tests, project: AHS.PluginHost.Tests }
+          # The window tests run one after the other in a process: three parts of about the same length. A new class is in the third by itself.
+          - { name: Window tests 1, project: AHS.Desktop.Tests, part: -1, filter: FullyQualifiedName~.PluginSettingsTests.|FullyQualifiedName~.LaneResizeTests. }
+          - { name: Window tests 2, project: AHS.Desktop.Tests, part: -2, filter: FullyQualifiedName~.CopyAutomationTests.|FullyQualifiedName~.LargeStepsTests.|FullyQualifiedName~.ExportDialogTests.|FullyQualifiedName~.ThemeTests. }
+          - { name: Window tests 3, project: AHS.Desktop.Tests, part: -3, filter: FullyQualifiedName!~.PluginSettingsTests.&FullyQualifiedName!~.LaneResizeTests.&FullyQualifiedName!~.CopyAutomationTests.&FullyQualifiedName!~.LargeStepsTests.&FullyQualifiedName!~.ExportDialogTests.&FullyQualifiedName!~.ThemeTests. }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1             # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73         # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: dotnet build AHS.sln -c Release
+
+      # A test that is still running after 8 minutes is ended with its run, and named below.
+      - name: Test
+        shell: pwsh
+        run: |
+          # What the build above made: the solution puts some projects in bin\x64, some in bin.
+          $dll = Get-ChildItem tests/${{ matrix.project }}/bin -Recurse -Filter ${{ matrix.project }}.dll | Where-Object FullName -match '\\Release\\'
+          if (@($dll).Count -ne 1) { throw "One ${{ matrix.project }}.dll was expected, there are $(@($dll).Count)." }
+          New-Item results -ItemType Directory -Force | Out-Null
+          dotnet test $dll.FullName --list-tests | Out-File results/all.txt -Encoding utf8       # for the check that each of them ran
+          $filter = '${{ matrix.filter }}'
+          $only = @(if ($filter) { '--filter', $filter })
+          dotnet test $dll.FullName @only --logger "console;verbosity=normal" --logger trx --results-directory results `
+            --blame-hang --blame-hang-timeout 8m --blame-hang-dump-type none
+          exit $LASTEXITCODE
+
+      - name: What failed
+        if: always()
+        shell: pwsh
+        run: |
+          $say = @()
+          foreach ($file in Get-ChildItem results -Recurse -Filter *.trx -ErrorAction SilentlyContinue) {
+            $run = ([xml](Get-Content $file.FullName -Raw)).TestRun
+            $n = $run.ResultSummary.Counters
+            $say += "**${{ matrix.name }}**: $($n.passed) of $($n.total) passed, $($n.failed) failed"
+            foreach ($test in @($run.Results.UnitTestResult) | Where-Object outcome -eq 'Failed') {
+              $say += "- failed: ``$($test.testName)``"
+              $say += '  ```', "  $($test.Output.ErrorInfo.Message -replace '\r?\n', "`n  ")", '  ```'
+            }
+          }
+          $open = foreach ($file in Get-ChildItem results -Recurse -Filter Sequence_*.xml -ErrorAction SilentlyContinue) {
+            ([xml](Get-Content $file.FullName -Raw)).SelectNodes('//Test[@Completed="False"]') | ForEach-Object Name
+          }
+          foreach ($name in $open | Sort-Object -Unique) { $say += "- never ended: ``$name``" }
+          if (!$say) { $say = @('**${{ matrix.name }}**: no results, the build or the run itself failed') }
+          $say
+          $say | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9      # v7.0.2
+        if: always()
+        with:
+          name: ${{ matrix.project }}${{ matrix.part }}
+          path: results
+          retention-days: 14
+
+  every-test:
+    name: Every test ran once
+    needs: tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333    # v8.0.2
+        with:
+          path: parts
+
+      - name: Compare what there is with what ran
+        shell: pwsh
+        run: |
+          $wrong = @()
+          $total = 0
+          # A test with several sets of values counts as often as it has them.
+          function Name($test) { ($test -split '\(')[0].Trim() }
+          foreach ($project in 'AHS.Tests', 'AHS.PluginHost.Tests', 'AHS.Desktop.Tests') {
+            $folders = @(Get-ChildItem parts -Directory | Where-Object Name -match "^$([regex]::Escape($project))(-\d+)?$")
+            $all = $folders | ForEach-Object { Join-Path $_.FullName all.txt } | Where-Object { Test-Path $_ } | Select-Object -First 1
+            $there = @(if ($all) { Get-Content $all | Where-Object { $_ -match '^    \S' } | ForEach-Object { Name $_ } })
+            $ran = @(foreach ($file in $folders | Get-ChildItem -Recurse -Filter *.trx) {
+              ([xml](Get-Content $file.FullName -Raw)).TestRun.Results.UnitTestResult | Where-Object outcome -in 'Passed', 'Failed' | ForEach-Object { Name $_.testName }
+            })
+            if (!$there) { $wrong += "- no list of the tests of $project" }
+            $total += $ran.Count
+            "${project}: $($there.Count) there, $($ran.Count) ran, in $($folders.Count) part(s)"
+            $count = @{}
+            foreach ($name in $there) { $count[$name]++ }
+            foreach ($name in $ran) { $count[$name]-- }
+            foreach ($name in $count.Keys | Sort-Object) {
+              if ($count[$name] -gt 0) { $wrong += "- did not run: ``$name``" }
+              if ($count[$name] -lt 0) { $wrong += "- ran more than once: ``$name``" }
+            }
+          }
+          $say = @("**$total tests ran**") + $wrong
+          $say
+          $say | Out-File $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          if ($wrong) { exit 1 }

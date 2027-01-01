@@ -6,7 +6,7 @@ using System.Security;
 using System.Security.Permissions;
 
 [assembly: SupportedOSPlatform("windows")]
-[assembly: InternalsVisibleTo("HSAssist.PluginHost.Tests")]
+[assembly: InternalsVisibleTo("AHS.PluginHost.Tests")]
 [assembly: AssemblyCompany("Mark Heath")]
 [assembly: AssemblyConfiguration("Release")]
 [assembly: AssemblyCopyright("© Mark Heath 2026")]

@@ -42,18 +42,31 @@ public sealed class Vst3PluginView : IDisposable
 
 	private bool _attached;
 
-	private bool _leaving;
+	private volatile bool _leaving;
+
+	// AHS: a size asked for on another thread, until the UI thread gets to it.
+	private readonly SynchronizationContext? _ui;
+
+	private readonly object _askedLock = new();
+
+	private ViewRect? _asked;
+
+	private int _answering;
+
+	/// <summary>How often a plug-in may ask for another size from within the answer to the last one.</summary>
+	private const int MostAnswers = 10;
 
 	/// <summary>
-	/// Raised when the plug-in asks the host to resize its window (<c>IPlugFrame::resizeView</c>).
-	/// The host should resize the parent window to the supplied size; the view is told the new
-	/// size automatically after the event returns. Raised on the UI thread.
+	/// AHS: the plug-in asks for this size (<c>IPlugFrame::resizeView</c>). The host resizes the parent
+	/// window and returns the size the plug-in really has there, which the view is then told.
+	/// Always on the UI thread, whichever thread the plug-in asked on.
 	/// </summary>
-	public event EventHandler<Vst3ViewSize>? Resized;
+	public Func<Vst3ViewSize, Vst3ViewSize>? SizeWanted { get; set; }
 
 	internal Vst3PluginView(nint viewPtr)
 	{
 		_uiThread = Thread.CurrentThread;
+		_ui = SynchronizationContext.Current;
 		_viewPtr = viewPtr;
 		_view = (IPlugView)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(viewPtr, CreateObjectFlags.UniqueInstance);
 		_plugFrame = new Vst3PlugFrame(OnPlugRequestedResize);
@@ -170,6 +183,9 @@ public sealed class Vst3PluginView : IDisposable
 		return new Vst3ViewSize(rect.Width, rect.Height);
 	}
 
+	/// <summary>AHS: the plug-in takes the DPI scale, and sizes its editor by it. Known once it is attached.</summary>
+	public bool TakesContentScale { get; private set; }
+
 	/// <summary>Pushes an updated DPI scale to the view at runtime (e.g. the window moved monitors).</summary>
 	public void SetContentScaleFactor(float factor)
 	{
@@ -188,7 +204,7 @@ public sealed class Vst3PluginView : IDisposable
 		EnsureUiThread();
 		if (_view != null && _attached)
 		{
-			// HSAssist: noted before the call. A plug-in may let messages in meanwhile, and removed() comes once.
+			// AHS: noted before the call. A plug-in may let messages in meanwhile, and removed() comes once.
 			_attached = false;
 			_leaving = true;
 			try
@@ -207,9 +223,67 @@ public sealed class Vst3PluginView : IDisposable
 		{
 			return;
 		}
-		Resized?.Invoke(this, new Vst3ViewSize(rect.Width, rect.Height));
-		ViewRect newSize = rect;
-		_view?.OnSize(ref newSize);
+		if (Thread.CurrentThread != _uiThread)
+		{
+			// Nothing is waited for: this thread may hold what the UI thread waits for. Of several sizes the last one counts.
+			lock (_askedLock)
+			{
+				bool coming = _asked is not null;
+				_asked = rect;
+				if (coming)
+				{
+					return;
+				}
+			}
+			_ui?.Post(_ => AnswerOtherThread(), null);
+			return;
+		}
+		lock (_askedLock)
+		{
+			_asked = null;
+		}
+		Answer(rect);
+	}
+
+	private void AnswerOtherThread()
+	{
+		ViewRect? rect;
+		lock (_askedLock)
+		{
+			rect = _asked;
+			_asked = null;
+		}
+		if (rect is { } wanted && !_leaving)
+		{
+			Answer(wanted);
+		}
+	}
+
+	private void Answer(ViewRect rect)
+	{
+		// A plug-in may ask again as it is told. One that never agrees would go on until the stack is full.
+		if (_answering >= MostAnswers)
+		{
+			return;
+		}
+		_answering++;
+		try
+		{
+			Vst3ViewSize size = new Vst3ViewSize(rect.Width, rect.Height);
+			size = SizeWanted?.Invoke(size) ?? size;
+			if (_leaving)
+			{
+				return;
+			}
+			ViewRect newSize = rect;
+			newSize.Right = rect.Left + size.Width;
+			newSize.Bottom = rect.Top + size.Height;
+			_view?.OnSize(ref newSize);
+		}
+		finally
+		{
+			_answering--;
+		}
 	}
 
 	private void TrySetContentScale(float factor)
@@ -226,7 +300,7 @@ public sealed class Vst3PluginView : IDisposable
 		try
 		{
 			IPlugViewContentScaleSupport plugViewContentScaleSupport = (IPlugViewContentScaleSupport)Vst3ComWrappers.Instance.GetOrCreateObjectForComInstance(ppv, CreateObjectFlags.UniqueInstance);
-			plugViewContentScaleSupport.SetContentScaleFactor(factor);
+			TakesContentScale = plugViewContentScaleSupport.SetContentScaleFactor(factor) == 0;
 			((ComObject)(object)plugViewContentScaleSupport).FinalRelease();
 		}
 		finally
@@ -237,6 +311,10 @@ public sealed class Vst3PluginView : IDisposable
 
 	private void EnsureUiThread()
 	{
+		if (Thread.CurrentThread != _uiThread)
+		{
+			throw new InvalidOperationException("A plug-in's view is used on the thread that made it only.");
+		}
 	}
 
 	/// <inheritdoc />

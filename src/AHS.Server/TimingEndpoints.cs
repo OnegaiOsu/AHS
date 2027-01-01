@@ -1,0 +1,29 @@
+using AHS.Core.Beats;
+using AHS.Osu;
+
+namespace AHS.Server;
+
+/// <summary>
+/// How well a timing fits the song. The project's timing comes from a difficulty of its osu! mapset
+/// (<see cref="TimingUpdate"/>), or follows the detected beats.
+/// </summary>
+public static class TimingEndpoints
+{
+    /// <summary>How well a timing fits the detected beats, and how many of the project's hits land on the mapset's objects.</summary>
+    public static TimingScoreView ScoresOf(ProjectSession p, TimingMap timing) => (TimingScoreView)Scores(p, timing);
+
+    private static object Scores(ProjectSession p, TimingMap timing)
+    {
+        var fit = TimingScores.Fit(timing, p.DetectedGrid, p.Mix.DurationSeconds);
+        string? osuFile = timing.OsuFile ?? p.OsuTimingCandidates().FirstOrDefault()?.Path;
+        double? onObjects = null;
+        if (osuFile is not null && File.Exists(osuFile))
+        {
+            onObjects = TimingScores.OnObjects(p.Hits.Where(h => !h.Silent).Select(h => timing.ToOsuMs(h.OutputTime)).ToList(), OsuTimingSource.ObjectTimes(osuFile));
+        }
+        return new TimingScoreView(fit.Beats, fit.MedianErrorMs, fit.Within10Ms, fit.SuggestedOffsetMs, onObjects, osuFile is null ? null : Path.GetFileName(osuFile));
+    }
+}
+
+/// <summary>A timing's scores: detected beats compared, their median error, the share within 10 ms, a suggested offset, hits on the beatmap's objects.</summary>
+public sealed record TimingScoreView(int Beats, double MedianErrorMs, double Within10Ms, double? SuggestedOffsetMs, double? OnObjects, string? ObjectsFile);

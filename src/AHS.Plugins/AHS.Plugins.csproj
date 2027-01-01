@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The app's side of the plug-in host: the pipe protocol, the client that runs AHS.PluginHost,
+       and the plug-in scan with its cache. No plug-in code is loaded in this process. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- HostRecord: a mapped file, written without a system call. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The app and the host look for the user's folders in one way. -->
+    <Compile Include="..\AHS.Core\Platform\UserFolders.cs" Link="UserFolders.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="AHS.Tests" />
+    <InternalsVisibleTo Include="AHS.Desktop.Tests" />
+    <InternalsVisibleTo Include="AHS.PluginHost.Tests" />
+  </ItemGroup>
+
+</Project>

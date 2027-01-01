@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The checks of the real app, with a real project and real plug-ins, that need no one at the screen (see Program.cs).
+       It is the app itself with a check in charge of it. Never part of the installer, which publishes src\AHS.Desktop.
+       Published into the folder of a published app, it checks those very files:
+         dotnet publish tests\AHS.AppCheck -c Release -r win-x64 -p:SelfContained=true -o &lt;the app's folder&gt; -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ApplicationManifest>..\..\src\AHS.Desktop\app.manifest</ApplicationManifest>
+    <RootNamespace>AHS.Desktop.AppCheck</RootNamespace>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- As the app has it: the check reports its memory. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AHS.Desktop\AHS.Desktop.csproj" />
+  </ItemGroup>
+
+  <!-- The plug-in host beside it, as the app has it. -->
+  <Target Name="CopyPluginHost" AfterTargets="Build">
+    <ItemGroup>
+      <PluginHostFiles Include="..\..\src\AHS.PluginHost\bin\$(Configuration)\net10.0-windows\win-x64\**\*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(PluginHostFiles)" DestinationFiles="@(PluginHostFiles->'$(OutDir)pluginhost\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+</Project>

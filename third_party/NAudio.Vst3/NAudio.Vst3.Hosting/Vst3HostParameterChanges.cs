@@ -33,7 +33,7 @@ internal sealed partial class Vst3HostParameterChanges : IParameterChanges, IDis
 
 	private bool _disposed;
 
-	/// <summary>HSAssist: makes the first queues (and their native pointers) up front, so the audio thread does not.</summary>
+	/// <summary>AHS: makes the first queues (and their native pointers) up front, so the audio thread does not.</summary>
 	public void Reserve(int queues)
 	{
 		_active.EnsureCapacity(queues);
@@ -53,7 +53,7 @@ internal sealed partial class Vst3HostParameterChanges : IParameterChanges, IDis
 	public Vst3HostParamValueQueue AcquireQueue(uint parameterId)
 	{
 		ObjectDisposedException.ThrowIf(_disposed, this);
-		// HSAssist: one queue per parameter and block, as IParameterChanges asks (3.3.0 made one per change).
+		// AHS: one queue per parameter and block, as IParameterChanges asks (3.3.0 made one per change).
 		for (int i = 0; i < _active.Count; i++)
 		{
 			if (_active[i].GetParameterId() == parameterId)
@@ -92,6 +92,14 @@ internal sealed partial class Vst3HostParameterChanges : IParameterChanges, IDis
 	public int GetParameterCount()
 	{
 		return _active.Count;
+	}
+
+	/// <summary>AHS: what the plug-in reported in a block, for the host: the parameter and its last value there. False: it gave no value.</summary>
+	internal bool TryGetLast(int index, out uint id, out double value)
+	{
+		Vst3HostParamValueQueue queue = _active[index];
+		id = queue.GetParameterId();
+		return queue.GetPoint(queue.GetPointCount() - 1, out _, out value) == 0;
 	}
 
 	public nint GetParameterData(int index)
