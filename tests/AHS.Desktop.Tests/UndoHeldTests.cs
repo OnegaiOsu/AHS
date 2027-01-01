@@ -68,16 +68,17 @@ public sealed class UndoHeldTests(Xunit.Abstractions.ITestOutputHelper output)
         var states = new List<string> { Now(d) };
         int at = 0, number = 0, undos = 0, refused = 0, joined = 0;
         using var stop = new CancellationTokenSource();
-        var holder = !held ? Task.CompletedTask : Task.Run(() =>
+        var holder = new Thread(() =>
         {
             var q = new Random(seed + 1);
-            while (!stop.IsCancellationRequested)
+            while (held && !stop.IsCancellationRequested)
             {
                 try { using var file = new FileStream(In(d, ProjectHistory.Files[q.Next(8)]), FileMode.Open, FileAccess.Read, (FileShare)q.Next(0, 8)); Thread.Sleep(q.Next(800)); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* it is being written */ }
                 Thread.Sleep(q.Next(300));
             }
         });
+        holder.Start();
         try
         {
             for (var clock = Stopwatch.StartNew(); clock.Elapsed.TotalSeconds < 25;)
@@ -113,7 +114,7 @@ public sealed class UndoHeldTests(Xunit.Abstractions.ITestOutputHelper output)
                 Ui.Pump(random.Next(3) switch { 0 => 0, 1 => random.Next(100), _ => random.Next(700) });
             }
         }
-        finally { stop.Cancel(); holder.Wait(); }
+        finally { stop.Cancel(); holder.Join(); }
         // Nobody holds anything any more: every step there is can be undone.
         while (history.Undo()) at = at > 0 ? states.FindLastIndex(at - 1, s => s == Now(d)) : -1;
         Assert.Equal(0, at);
