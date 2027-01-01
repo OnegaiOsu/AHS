@@ -160,6 +160,21 @@ public sealed class PluginStateTests : IDisposable
         Assert.NotEmpty(PluginState.Places((Saved with { Product = "Other" }).State, (Saved with { Product = "Other", Phasor = 0.8 }).State)!);
     }
 
+    /// <summary>The Hyper/Dimension's four LFOs go on while notes sound, as the chorus's does.</summary>
+    [Fact]
+    public void Where_the_LFOs_of_the_hyper_effect_stand_is_no_change()
+    {
+        string With(string effect, double at, double mix) => (Opened with { Cut = new Dictionary<string, object?> { [effect] = new Dictionary<string, object?>
+            { ["lfo"] = new object?[] { new object?[] { at, 0.2 }, new object?[] { 0.3, at } }, ["mix"] = mix } } }).State;
+        Assert.True(PluginState.Same(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.7, 0.5)));
+        Assert.Empty(PluginState.Places(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.7, 0.5))!);
+        Assert.False(PluginState.Same(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.1, 0.6)));
+        Assert.Equal(["FXRack0/1/kParamCut/FXHyperD/mix"], PluginState.Places(With("FXHyperD", 0.1, 0.5), With("FXHyperD", 0.7, 0.6))!);
+        // The same name anywhere else may be a knob's.
+        Assert.False(PluginState.Same(With("FXOther", 0.1, 0.5), With("FXOther", 0.7, 0.5)));
+        Assert.Equal(2, PluginState.Places(With("FXOther", 0.1, 0.5), With("FXOther", 0.7, 0.5))!.Count);
+    }
+
     /// <summary>Serum leaves out a knob that is on its default.</summary>
     [Fact]
     public void A_value_that_only_one_of_them_has_is_a_place()

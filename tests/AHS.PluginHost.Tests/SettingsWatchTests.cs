@@ -759,7 +759,8 @@ public sealed class SettingsWatchTests
 
     /// <summary>
     /// An effect's LFO stands elsewhere each time while notes sound, with a curve on another knob: that is never saved, and what comes late is,
-    /// with the next click or as the window closes.
+    /// with the next click. The first notes sound for 6 s or more: an LFO that moved once after a click and then stood still looks like
+    /// something that came late, and is saved as that.
     /// </summary>
     [Fact]
     public void What_a_plug_in_moves_by_itself_while_notes_sound_is_not_saved()
@@ -769,7 +770,7 @@ public sealed class SettingsWatchTests
         {
             var random = new Random(seed);
             float knob = 0.5f;
-            long lfo = 0, sounds = random.Next(20, 200), quiet = 0;
+            long lfo = 0, sounds = random.Next(60, 240), quiet = 0;
             var plugin = new Plugin();
             double One() => 0.5 + 0.45 * Math.Sin(plugin.Now / 3000.0);
             plugin.Turned = () => [(1, One())];

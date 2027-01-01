@@ -259,6 +259,10 @@ public static class PluginState
     private sealed class Pair(byte[] a, byte[] b, HashSet<string>? places)
     {
         private int _a, _b;
+        // Where the chorus's LFO stood as the state was saved, and the Hyper/Dimension's four: they go on by themselves, no knob sets them.
+        private const string Phasor = "lfophasor";
+        private static bool IsPhase(string name, string under) => name == "lfo" && under == "FXHyperD";
+        private bool _phase;
         /// <summary>The names and numbers of what the value read now is in.</summary>
         private readonly Stack<object> _in = new();
         public bool AtEnd => _a == a.Length && _b == b.Length;
@@ -269,8 +273,7 @@ public static class PluginState
             if (depth > 64) throw Unknown();
             var (one, two) = (Next(a, ref _a), Next(b, ref _b));
             if (one.Number is { } x && two.Number is { } y)
-                // Where the chorus's LFO stood as the state was saved: it goes on by itself, no knob sets it.
-                return name == "lfophasor" || Close(x, y) || Noted();
+                return _phase || name == Phasor || Close(x, y) || Noted();
             if (one.Kind != two.Kind) return false;
             switch (one.Kind)
             {
@@ -288,7 +291,7 @@ public static class PluginState
                     for (int i = 0; i < one.Length || i < two.Length; i++)
                     {
                         // The names come in the same order from the same version; in another one it counts as changed.
-                        if (places is not null && (i == one.Length || i == two.Length || !SameName())) return LeftOut(one.Length - i, two.Length - i, depth);
+                        if (places is not null && (i == one.Length || i == two.Length || !SameName())) return LeftOut(one.Length - i, two.Length - i, name, depth);
                         var (key, other) = (Next(a, ref _a), Next(b, ref _b));
                         if (key.Kind != 3 || other.Kind != 3) return false;
                         var text = Text(a, _a, key.Length);
@@ -296,7 +299,7 @@ public static class PluginState
                         _a += key.Length;
                         _b += other.Length;
                         string called = System.Text.Encoding.UTF8.GetString(text);
-                        if (!Within(called, called, depth)) return false;
+                        if (!Named(called, name, depth)) return false;
                     }
                     return true;
                 case 7: return one.Length == two.Length || Noted();            // true, false or null: which one is its length here
@@ -319,17 +322,17 @@ public static class PluginState
         }
 
         /// <summary>What is left of two lists of names and values: Serum leaves out a knob on its default, so a name that only one of them has differs.</summary>
-        private bool LeftOut(int ones, int twos, int depth)
+        private bool LeftOut(int ones, int twos, string under, int depth)
         {
             var (first, second) = (Names(a, ref _a, ones), Names(b, ref _b, twos));
             var (endA, endB) = (_a, _b);
             foreach (var (name, at) in first)
             {
                 _a = at;
-                if (second.Remove(name, out int other)) { _b = other; if (!Within(name, name, depth)) return false; }
-                else if (!Only(a, name, at, depth)) return false;
+                if (second.Remove(name, out int other)) { _b = other; if (!Named(name, under, depth)) return false; }
+                else if (!IsPhase(name, under) && !Only(a, name, at, depth)) return false;
             }
-            foreach (var (name, at) in second) if (!Only(b, name, at, depth)) return false;
+            foreach (var (name, at) in second) if (!IsPhase(name, under) && !Only(b, name, at, depth)) return false;
             (_a, _b) = (endA, endB);
             return true;
         }
@@ -371,11 +374,12 @@ public static class PluginState
                 {
                     from = start;
                     Skip(data, ref from, 0);
-                    return called == "lfophasor" || Noted();
+                    return called == Phasor || Noted();
                 }
                 for (int i = 0; i < length; i++)
                 {
                     string inner = kind == 5 ? Name(data, ref from) : called;
+                    if (kind == 5 && IsPhase(inner, called)) { Skip(data, ref from, 0); continue; }
                     _in.Push(kind == 5 ? inner : i);
                     bool fine = All(ref from, inner, deep + 1);
                     _in.Pop();
@@ -383,6 +387,16 @@ public static class PluginState
                 }
                 return true;
             }
+        }
+
+        /// <summary>The value under a name.</summary>
+        private bool Named(string name, string under, int depth)
+        {
+            bool was = _phase;
+            _phase |= IsPhase(name, under);
+            bool same = Within(name, name, depth);
+            _phase = was;
+            return same;
         }
 
         private bool Within(object at, string name, int depth)
