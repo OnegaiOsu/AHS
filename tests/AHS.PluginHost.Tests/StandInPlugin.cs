@@ -38,6 +38,8 @@ internal static class StandIn
     public static bool Mono;
     /// <summary>It is an instrument.</summary>
     public static bool Instrument;
+    /// <summary>How long it says it rings on, samples.</summary>
+    public static uint Tail;
     /// <summary>Its sound and its knobs are two objects, as most plug-ins have it (<see cref="StandInSound"/>, <see cref="StandInKnobs"/>).</summary>
     public static bool TwoHalves;
     private static int _number;
@@ -47,7 +49,7 @@ internal static class StandIn
     {
         (Log, All) = (new(), new());
         (OnCreate, OnAttach, OnRemove, OnSettings, OnProcess, OnSound, HasWindow) = (null, null, null, null, null, null, true);
-        (_number, Mono, TwoHalves, Instrument) = (0, false, false, false);
+        (_number, Mono, TwoHalves, Instrument, Tail) = (0, false, false, false, 0);
         (WindowSize, Resizes, Allows, OnSized) = (new(300, 200), false, null, null);
         (StandInSound.Refuses, StandInKnobs.Refuses) = (false, false);
         var before = (Vst3Module.SharedLibrary.LoadNative, Vst3Module.SharedLibrary.FactoryNative, Vst3Module.SharedLibrary.ExitNative);
@@ -286,7 +288,7 @@ internal sealed unsafe partial class StandInComponent : IComponent, IAudioProces
         nint values = ((delegate* unmanaged[Stdcall]<nint, uint*, int*, nint>)(*(nint**)changes)[5])(changes, &id, &index);
         if (values != 0) ((delegate* unmanaged[Stdcall]<nint, int, double, int*, int>)(*(nint**)values)[6])(values, 0, value, &index);
     }
-    public uint GetTailSamples() => 0;
+    public uint GetTailSamples() => StandIn.Tail;
 
     int IEditController.SetState(nint state) => 0;
     int IEditController.GetState(nint state) => 0;
