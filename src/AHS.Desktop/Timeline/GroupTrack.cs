@@ -4,19 +4,21 @@ using SkiaSharp;
 namespace AHS.Desktop.Timeline;
 
 /// <summary>A folded group's row: what its tracks hold, small, one line for each track in its own colour.</summary>
-public sealed class GroupTrack(Studio studio, TimelineView view, Editing editing, IReadOnlyList<string> members) : SkiaControl
+public sealed class GroupTrack(Studio studio, TimelineView view, Editing editing, IReadOnlyList<string> members, Func<IReadOnlySet<string>> silenced) : SkiaControl
 {
+    protected override bool Replays => true;
+
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p) return null;
         double start = view.Start, pps = view.PxPerSec, end = start + view.Visible;
         var grid = p.Grid;
         int division = editing.Division(grid);
-        var silent = editing.Silenced();
+        var silent = silenced();
         var lines = new List<(SKColor Colour, float[] Hits, (float X0, float X1)[] Clips)>();
         foreach (string key in members)
         {
-            bool off = silent.Contains(key, StringComparer.OrdinalIgnoreCase);
+            bool off = silent.Contains(key);
             if (Midi.MidiStore.TrackOf(key) is { } id)
             {
                 if (studio.Midi.Track(id) is not { } track) continue;
@@ -26,7 +28,7 @@ public sealed class GroupTrack(Studio studio, TimelineView view, Editing editing
             }
             else if (p.Lanes.FirstOrDefault(l => l.Id.Equals(key, StringComparison.OrdinalIgnoreCase)) is { } lane)
                 lines.Add((Paints.Mark(Paints.Of(lane)).WithAlpha((byte)(off ? 90 : 230)),
-                    [.. p.Hits.Where(h => !h.Silent && h.OutputTime >= start - 0.1 && h.OutputTime <= end && string.Equals(h.Instrument, lane.Id, StringComparison.OrdinalIgnoreCase)).Select(h => (float)((h.OutputTime - start) * pps))], []));
+                    [.. LaneHits.Of(p, lane.Id).Where(h => !h.Silent && h.OutputTime >= start - 0.1 && h.OutputTime <= end).Select(h => (float)((h.OutputTime - start) * pps))], []));
         }
         return (c, w, h) =>
         {

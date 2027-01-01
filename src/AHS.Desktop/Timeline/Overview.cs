@@ -13,13 +13,14 @@ public sealed class Overview : SkiaControl
     private readonly Studio _studio;
     private readonly TimelineView _view;
     private bool _dragging;
+    private static readonly Avalonia.Input.Cursor Hand = new(Avalonia.Input.StandardCursorType.Hand);
 
     public Overview(Studio studio, TimelineView view)
     {
         _studio = studio;
         _view = view;
         Height = StripHeight;
-        Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+        Cursor = Hand;
         Avalonia.Controls.ToolTip.SetTip(this, "Overview (double-click: whole song)");
     }
 
@@ -27,9 +28,25 @@ public sealed class Overview : SkiaControl
     {
         if (_studio.Project is not { } p) return null;
         double duration = Math.Max(0.001, _view.Duration), start = _view.Start, visible = _view.Visible;
+        // The sections, the lanes and their colours are the project's as it is at this version.
+        var song = Keep("song", (p, _studio.Version, p.Hits, duration), () => Song(p, duration));
+        return (c, w, h) =>
+        {
+            song(c);
+            // What the arrangement shows.
+            float v0 = (float)(start / duration * w), v1 = (float)(Math.Min(duration, start + visible) / duration * w);
+            using var fill = new SKPaint { Color = Paints.Ink.WithAlpha(28) };
+            c.DrawRect(v0, 0, Math.Max(2, v1 - v0), h, fill);
+            using var edge = new SKPaint { Color = Paints.Ink.WithAlpha(200), Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+            c.DrawRect(v0 + 0.5f, 0.5f, Math.Max(2, v1 - v0) - 1, h - 1, edge);
+        };
+    }
+
+    /// <summary>The whole song: what stays while the view over it moves.</summary>
+    private static Action<SKCanvas, float, float> Song(AHS.Server.ProjectSession p, double duration)
+    {
         var plan = p.BarPlan();
-        var lanes = p.Lanes.Select(l => (l.Id, Colour: Paints.Mark(Paints.Of(l)))).ToList();
-        var hits = p.Hits.Where(h => !h.Silent).Select(h => (h.Instrument, h.OutputTime)).ToList();
+        var lanes = p.Lanes.Select(l => (Colour: Paints.Mark(Paints.Of(l)), Hits: LaneHits.Of(p, l.Id))).ToList();
         return (c, w, h) =>
         {
             c.Clear(Paints.Sunken);
@@ -48,17 +65,15 @@ public sealed class Overview : SkiaControl
                 {
                     fill.Color = lanes[i].Colour;
                     float y = 2 + i * row;
-                    foreach (var (lane, time) in hits)
-                        if (string.Equals(lane, lanes[i].Id, StringComparison.OrdinalIgnoreCase))
-                            c.DrawRect((float)Math.Floor(time / duration * w), y, 1, Math.Max(1, row - 1), fill);
+                    float last = float.NaN;
+                    foreach (var hit in lanes[i].Hits)
+                    {
+                        float x = (float)Math.Floor(hit.OutputTime / duration * w);
+                        if (hit.Silent || x == last) continue;          // hits close together are one tick
+                        c.DrawRect(last = x, y, 1, Math.Max(1, row - 1), fill);
+                    }
                 }
             }
-            // What the arrangement shows.
-            float v0 = (float)(start / duration * w), v1 = (float)(Math.Min(duration, start + visible) / duration * w);
-            fill.Color = Paints.Ink.WithAlpha(28);
-            c.DrawRect(v0, 0, Math.Max(2, v1 - v0), h, fill);
-            using var edge = new SKPaint { Color = Paints.Ink.WithAlpha(200), Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
-            c.DrawRect(v0 + 0.5f, 0.5f, Math.Max(2, v1 - v0) - 1, h - 1, edge);
         };
     }
 

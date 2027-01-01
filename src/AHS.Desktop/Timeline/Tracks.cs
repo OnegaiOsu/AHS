@@ -121,8 +121,7 @@ public sealed class LaneTrack : SkiaControl
     private readonly Editing _editing;
     private readonly Func<Avalonia.Input.PointerEventArgs, string?> _laneUnder;
     private readonly Action<double> _setStart;
-    private SKPicture? _picture;
-    private (int View, int Project, float W, float H, int Division, int Wave) _key;
+    private readonly Func<IReadOnlySet<string>> _silent;
     private Gesture? _gesture;
 
     private sealed class Gesture
@@ -136,8 +135,10 @@ public sealed class LaneTrack : SkiaControl
         public bool Moved;
     }
 
-    public LaneTrack(Studio studio, TimelineView view, Editing editing, InstrumentEntry lane, Func<Avalonia.Input.PointerEventArgs, string?> laneUnder, Action<double> setStart)
+    /// <param name="silent">The tracks that are left silent now.</param>
+    public LaneTrack(Studio studio, TimelineView view, Editing editing, InstrumentEntry lane, Func<Avalonia.Input.PointerEventArgs, string?> laneUnder, Action<double> setStart, Func<IReadOnlySet<string>> silent)
     {
+        _silent = silent;
         _studio = studio;
         _view = view;
         _editing = editing;
@@ -162,19 +163,18 @@ public sealed class LaneTrack : SkiaControl
 
     private static double BeatSeconds(BeatGrid g) => g.BeatTimes.Count > 1 ? (g.BeatTimes[^1] - g.BeatTimes[0]) / (g.BeatTimes.Count - 1) : 0.5;
 
-    private DrumHit[] Hits() => _studio.Project?.Hits.Where(h => string.Equals(h.Instrument, Lane.Id, StringComparison.OrdinalIgnoreCase)).ToArray() ?? [];
+    private DrumHit[] Hits() => _studio.Project is { } p ? LaneHits.Of(p, Lane.Id) : [];
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (_studio.Project is not { } p) return null;
         var hits = Hits();
-        var plan = p.BarPlan();
         var grid = p.Grid;
         double start = _view.Start, pps = _view.PxPerSec;
-        int division = _editing.Division(grid), viewVersion = _view.Version, projectVersion = _studio.Version;
+        int division = _editing.Division(grid);
         var colour = Paints.Of(Lane);
         float width = HitWidth(division, pps, BeatSeconds(grid));
-        bool muted = _editing.Silenced().Contains(Lane.Id, StringComparer.OrdinalIgnoreCase);
+        bool muted = _silent().Contains(Lane.Id);
         // What changes without a new picture: the selection, a dragged selection or hit.
         var selection = _editing.Covers(Lane.Id) ? _editing.Selection : null;
         var dragging = _editing.Dragging;
@@ -185,28 +185,23 @@ public sealed class LaneTrack : SkiaControl
         bool recording = _editing.Recording && _editing.Armed.Contains(Lane.Id);
         // The stem this lane is heard in, drawn faintly behind its hits (null while hidden or still loading).
         var wave = _editing.Overlay?.For(Lane.Id);
-        int waveVersion = _editing.Overlay is { Shown: true } overlay ? overlay.Version : -1;
+        // The sections are the project's as it is at this version.
+        var lane = Keep("lane", (p, _studio.Version, hits, grid, (start, pps, division), colour, wave), () =>
+        {
+            var plan = p.BarPlan();
+            return (c, w, h) => Draw(c, w, h, hits, plan, grid, start, pps, division, colour, width, wave);
+        });
         return (canvas, w, h) =>
         {
-            var key = (viewVersion, projectVersion, w, h, division, waveVersion);
-            if (_picture is null || key != _key)
-            {
-                _picture?.Dispose();
-                using var recorder = new SKPictureRecorder();
-                var c = recorder.BeginRecording(new SKRect(0, 0, w, h));
-                Draw(c, w, h, hits, plan, grid, start, pps, division, colour, width, wave);
-                _picture = recorder.EndRecording();
-                _key = key;
-            }
             if (muted)
             {
                 // A silenced lane (muted, or not soloed while others are) is drawn faded.
                 using var layer = new SKPaint { Color = Paints.Shine.WithAlpha(110) };
                 canvas.SaveLayer(layer);
-                canvas.DrawPicture(_picture);
+                lane(canvas);
                 canvas.Restore();
             }
-            else canvas.DrawPicture(_picture);
+            else lane(canvas);
             if (selection is { } s)
             {
                 double offset = dragging?.Offset ?? 0;
@@ -216,7 +211,7 @@ public sealed class LaneTrack : SkiaControl
                 {
                     using var preview = new SKPaint { Color = colour.WithAlpha(140) };
                     foreach (var hit in hits)
-                        if (s.Contains(hit.OutputTime + 0.0005))
+                        if (s.Contains(hit.OutputTime + 0.0005) && (hit.OutputTime + d.Offset - start) * pps is var x && x > -width - 1 && x < w + 1)
                             canvas.DrawRect((float)((hit.OutputTime + d.Offset - start) * pps), 4, width, h - 8, preview);
                 }
             }
@@ -477,9 +472,22 @@ public sealed class LaneTrack : SkiaControl
     private void Say(string message) { if (message.Length > 0) _studio.Say(message, info: true); }
 }
 
+/// <summary>The project's hits by their lane, sorted out once for every list of hits there is: an edit makes a new one.</summary>
+internal static class LaneHits
+{
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<List<DrumHit>, Dictionary<string, DrumHit[]>> Known = [];
+
+    /// <summary>A lane's hits, in the project's order: the same array for as long as no hit changes.</summary>
+    public static DrumHit[] Of(AHS.Server.ProjectSession p, string lane) =>
+        Known.GetValue(p.Hits, all => all.Where(h => h.Instrument is not null).GroupBy(h => h.Instrument!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase)).GetValueOrDefault(lane) ?? [];
+}
+
 /// <summary>An audio track (the song, or a stem): its waveform from cached tiles over the grid.</summary>
 public sealed class WaveTrack(Studio studio, TimelineView view, Editing editing, Func<Waveform?> waveform, Color colour) : SkiaControl
 {
+    protected override bool Replays => true;
+
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p || waveform() is not { } wave) return null;
@@ -506,6 +514,8 @@ public sealed class WaveTrack(Studio studio, TimelineView view, Editing editing,
 public sealed class Ruler(Studio studio, TimelineView view, Editing editing, Func<(double Start, double End, bool On)?> loop) : SkiaControl
 {
     public const float SectionsHeight = 20, BraceTop = 20, BraceHeight = 9, TicksHeight = 4;
+
+    protected override bool Replays => true;
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
@@ -571,13 +581,18 @@ public sealed class Ruler(Studio studio, TimelineView view, Editing editing, Fun
 /// </summary>
 public sealed class Playhead(TimelineView view, Func<double> time, Func<bool> playing) : SkiaControl
 {
+    private Avalonia.Rect? _place;
+    /// <summary>Only the strip with the line: the rulers and tracks beside it are not drawn again with it.</summary>
+    protected override Avalonia.Rect? DrawnIn => _place;
+
     protected override Action<SKCanvas, float, float>? Paint()
     {
         float x = (float)view.X(time());
         bool moving = playing();
+        if (x < -1 || x > Bounds.Width + 1) return null;
+        _place = Midi.PlayheadLine.Strip(Math.Round(x), 1.5, Bounds.Height);
         return (c, w, h) =>
         {
-            if (x < -1 || x > w + 1) return;
             using var paint = new SKPaint { Color = moving ? Paints.Playhead : Paints.Muted };
             c.DrawRect((float)Math.Round(x), 0, moving ? 1.5f : 1, h, paint);
         };
