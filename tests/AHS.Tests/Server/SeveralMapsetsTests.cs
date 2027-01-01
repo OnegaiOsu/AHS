@@ -392,9 +392,9 @@ public sealed class SeveralMapsetsTests : IDisposable
     // ---- A copy of the project -----------------------------------------------------------------------------
 
     /// <summary>The project under another name, as File > Save As makes it, or as it was made up to 0.2.3: the last mapset's numbers were any's.</summary>
-    private ProjectSession Copied(ProjectSession p, bool before = false)
+    private ProjectSession Copied(ProjectSession p, bool before = false, string name = "copy")
     {
-        string copy = Path.Combine(_root, "copy");
+        string copy = Path.Combine(_root, name);
         if (before)
         {
             foreach (string file in Directory.GetFiles(Project, "*", SearchOption.AllDirectories).Where(f => !f.Contains(@"\osu\backups\", StringComparison.OrdinalIgnoreCase)))
@@ -407,7 +407,7 @@ public sealed class SeveralMapsetsTests : IDisposable
         }
         AudioFile.WriteWav(Path.Combine(_root, "song.wav"), new AudioBuffer(8000, [new float[8000], new float[8000]]));
         var state = new AppState(AHS.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _root }, []) { Session = p };
-        var job = ProjectFileEndpoints.SaveAs(state, "copy");
+        var job = ProjectFileEndpoints.SaveAs(state, name);
         Assert.True(SpinWait.SpinUntil(() => job.Finished, TimeSpan.FromSeconds(60)));
         return Open(folder: copy);
     }
@@ -459,6 +459,27 @@ public sealed class SeveralMapsetsTests : IDisposable
         if (!before) { Pick(copy, Two); Preview(copy); Export(copy, without: "kick"); Pick(copy, One); }
         Assert.DoesNotContain(Export(copy).Plan.Files, f => f.Action is "new" or "remove");
         Assert.Equal(one, Files(One));
+    }
+
+    /// <summary>The copy was exported to another mapset before it was copied itself.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_copy_of_a_copy_goes_on_with_the_numbers_too(bool exported)
+    {
+        var (p, _) = TwoWithItsOwn(cut: true);
+        var one = Files(One);
+        var copy = Copied(p);
+        if (exported) { Pick(copy, Two); Preview(copy); Export(copy, without: "kick"); }
+        var second = Copied(copy, name: "copy of the copy");
+        string work = OsuEndpoints.WorkFolder(second);
+        string? schema = MapsetApply.SchemaFor(work, One) is { } file ? File.ReadAllText(file) : null;
+        Pick(second, One);
+        Assert.DoesNotContain(Export(second).Plan.Files, f => f.Action is "new" or "remove");
+        Assert.Equal(one, Files(One));
+        // Nothing in it points into the project it was made from.
+        Assert.NotNull(schema);
+        Assert.DoesNotContain(@"\\" + Path.GetFileName(copy.OutDir) + @"\\", schema);
     }
 
     [Fact]
