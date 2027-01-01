@@ -195,6 +195,13 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         // In the middle of handing them over: they are told when it has.
         if (_asking || AtEnd && !surely) return;
         Hear();
+        if (!_done && !AtEnd && surely && Handled && !_refused && !_curves.Blind && _known is { } known && !StateStore.IsKept(known) && (_open.Count > 0 || plugin.Curves.Count > 0))
+        {
+            // Nothing more may be done in the window: what came late is told now.
+            plugin.Settled(wait: true);
+            foreach (var step in _open) step.Owed = true;
+            Follow(owed: true);
+        }
         if (!_done) return;
         plugin.Settled(wait: true);
         Look(compare: false);
@@ -251,7 +258,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     /// Curves have turned knobs and nothing was done since <see cref="_known"/>: what it has now takes its place. Not if something else is
     /// another too: that came late from what was done before, and is told with the next thing done.
     /// </summary>
-    private void Follow()
+    /// <param name="owed">What came late is told now.</param>
+    private void Follow(bool owed = false)
     {
         var (before, at) = (_known!, _knownAt);
         string? now = Ask(surely: false);
@@ -273,6 +281,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
             }
         }
         if (!late) (_earlier, _known, _shownKnown, _knownAt) = (before, now, _shown, _askedAt);
+        else if (owed) { Mark(); return; }
         Resolve();
     }
 

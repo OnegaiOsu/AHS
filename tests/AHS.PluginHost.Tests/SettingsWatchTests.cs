@@ -533,6 +533,39 @@ public sealed class SettingsWatchTests
         Assert.Equal(3, _plugin.Told.Count);
     }
 
+    /// <summary>Nothing more is clicked: the window closes long after a slow preset came.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_comes_late_while_a_curve_moves_is_saved_as_the_window_closes(bool learned)
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        if (learned) for (int i = 0; i < 3; i++) { Click(); Plays(5000); }
+        Assert.Empty(_plugin.Told);
+        Click();
+        Plays(4000);
+        _plugin.Values[1] = 90;
+        Plays(30_000);
+        _watch.Now();
+        Assert.Equal(90, Saved()[1]);
+    }
+
+    [Fact]
+    public void What_a_curve_turned_is_not_saved_as_the_window_closes()
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        Click();
+        Plays(1000);
+        _watch.Now();
+        Plays(700);
+        _watch.Now();
+        Plays(20_000);
+        _watch.Now();
+        Assert.Empty(_plugin.Told);
+    }
+
     [Fact]
     public void What_comes_late_after_the_playhead_was_put_elsewhere_is_saved_with_the_next_click()
     {
@@ -699,6 +732,10 @@ public sealed class SettingsWatchTests
                 if (late) Change();
                 Goes(random.Next(1, 30) * 100);
             }
+            // The window closes.
+            int before = plugin.Told.Count;
+            watch.Now();
+            if (late ? plugin.Told.Count == before || !Has() : plugin.Told.Count > before) wrong.Add($"seed {seed}, closed: {(late ? "late, " : "")}told {plugin.Told.Count - before} times");
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(12))}");
     }
