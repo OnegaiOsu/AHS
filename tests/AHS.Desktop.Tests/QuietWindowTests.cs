@@ -226,6 +226,133 @@ public sealed class QuietWindowTests
         Assert.False(File.Exists(PathOf(d, "automation.json")));
     });
 
+    /// <summary>An edit of two files, one after the other, by its number.</summary>
+    private static void Edit(Desk d, int number, int size = 1000, int between = 0)
+    {
+        AtomicFile.WriteAllText(PathOf(d, "automation.json"), FormattableString.Invariant($"{{\"pans\":{{\"kick\":{number / 1000.0}}},\"filler\":\"{Filler(size)}\"}}"));
+        if (between > 0) Thread.Sleep(between);
+        AtomicFile.WriteAllText(PathOf(d, "clips.json"), $"{{\"kick\":{{\"gainDb\":{number}}}}}");
+    }
+
+    /// <summary>Which edit each of the two files is from (0: from before the first).</summary>
+    private static (int Automation, int Clips) There(Desk d) =>
+        ((int)Math.Round(AutomationFile.Load(PathOf(d, "automation.json")).Pans.GetValueOrDefault("kick") * 1000), (int)(ClipEndpoints.Load(d.Project).GetValueOrDefault("kick")?.GainDb ?? 0));
+
+    private static Desk ReadyForEdits()
+    {
+        var d = new Desk();
+        Edit(d, 0);
+        d.Studio.History.Reset();
+        return d;
+    }
+
+    [Fact]
+    public void Edits_right_after_one_another_are_each_a_step_whatever_the_watch_does_meanwhile() => Ui.Run(() =>
+    {
+        using var d = ReadyForEdits();
+        var (history, random) = (d.Studio.History, new Random(1));
+        const int edits = 60;
+        for (int i = 1; i <= edits; i++)
+        {
+            history.Commit();           // as every edit of the project begins
+            Edit(d, i, size: 300_000);
+            Ui.Pump(i % 7 == 0 ? random.Next(350, 600) : random.Next(0, 40));
+        }
+        for (int i = edits - 1; i >= 0; i--) { Assert.True(history.Undo()); Assert.Equal((i, i), There(d)); }
+        Assert.False(history.Undo());
+        for (int i = 1; i <= edits; i++) { Assert.True(history.Redo()); Assert.Equal((i, i), There(d)); }
+        Assert.False(history.Redo());
+    });
+
+    /// <summary>The window's thread is busy between the two files, for longer than an edit has to be still to count.</summary>
+    [Fact]
+    public void An_edit_that_takes_long_is_one_step() => Ui.Run(() =>
+    {
+        using var d = ReadyForEdits();
+        var (history, random) = (d.Studio.History, new Random(2));
+        const int edits = 5;
+        for (int i = 1; i <= edits; i++)
+        {
+            Edit(d, i, size: 3_000_000, between: 900);
+            Ui.Pump(1500 + random.Next(0, 200));
+        }
+        for (int i = edits - 1; i >= 0; i--) { Assert.True(history.Undo()); Assert.Equal((i, i), There(d)); }
+        Assert.False(history.Undo());
+    });
+
+    /// <summary>Edits that say nothing to the history, at any time, also as it reads the one before: two may be one step, half of one never.</summary>
+    [Fact]
+    public void No_step_has_half_an_edit_in_it() => Ui.Run(() =>
+    {
+        using var d = ReadyForEdits();
+        var (history, random) = (d.Studio.History, new Random(3));
+        const int edits = 40;
+        for (int i = 1; i <= edits; i++)
+        {
+            Edit(d, i, size: 4_000_000, between: i % 3 == 0 ? random.Next(0, 30) : 0);
+            Ui.Pump(random.Next(300, 620));
+        }
+        int last = edits, steps = 0;
+        while (history.Undo())
+        {
+            var (automation, clips) = There(d);
+            Assert.Equal(automation, clips);
+            Assert.InRange(automation, 0, last - 1);
+            (last, steps) = (automation, steps + 1);
+        }
+        Console.WriteLine($"{edits} edits, 300 to 620 ms apart: {steps} steps");
+        Assert.Equal(0, last);
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(350)]
+    [InlineData(420)]
+    [InlineData(470)]
+    [InlineData(520)]
+    [InlineData(600)]
+    public void Undo_right_after_an_edit_takes_that_edit_back_also_while_it_is_read(int later) => Ui.Run(() =>
+    {
+        using var d = ReadyForEdits();
+        var history = d.Studio.History;
+        for (int i = 1; i <= 3; i++)
+        {
+            Edit(d, i, size: 10_000_000);
+            Ui.Pump(later);
+            Assert.True(history.Undo());
+            Assert.Equal((0, 0), There(d));
+            Assert.False(history.CanUndo);
+            Assert.True(history.CanRedo);
+        }
+    });
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(400)]
+    [InlineData(500)]
+    public void Another_project_opened_right_after_an_edit_has_no_step_of_it(int later) => Ui.Run(() =>
+    {
+        using var d = ReadyForEdits();
+        using var other = ReadyForEdits();
+        other.Studio.History.Stop();
+        var history = d.Studio.History;
+        string first = d.Folder;
+        Edit(d, 1, size: 10_000_000);
+        byte[] edited = File.ReadAllBytes(Path.Combine(first, "automation.json"));
+        Ui.Pump(later);
+        d.Studio.State.Session = other.Project;
+        d.Studio.Show(new OpenJob(other.Project.AudioPath) { Finished = true });
+        Ui.Pump(800);
+        Assert.False(history.CanUndo);
+        Edit(other, 5);
+        Ui.Until(() => history.CanUndo, "the edit of the other project");
+        Ui.Pump(800);
+        Assert.True(history.Undo());
+        Assert.Equal((0, 0), There(other));
+        Assert.False(history.Undo());
+        Assert.Equal(edited, File.ReadAllBytes(Path.Combine(first, "automation.json")));
+    });
+
     // ---- The clip view's sample ------------------------------------------------------------------------
 
     private static string Sound(string name, int seconds, float level)
@@ -243,5 +370,45 @@ public sealed class QuietWindowTests
         long made = Made(() => new SampleBox(file, new SampleTrim()));
         Console.WriteLine($"a sample of 120 s: the window's thread made {made >> 10} KB in {clock.Elapsed.TotalMilliseconds:0.0} ms");
         Assert.InRange(made, 0, 1 << 20);
+    });
+
+    [Fact]
+    public void The_sample_of_the_track_clicked_last_shows_also_when_an_earlier_one_is_read_later() => Ui.Run(() =>
+    {
+        string big = Sound("quiet last big.wav", 200, 0.5f), other = Sound("quiet last other.wav", 100, 0.5f), small = Sound("quiet last small.wav", 1, 0.5f);
+        using var d = new Desk(project: r => { r.LaneSamples["kick"] = [big]; r.LaneSamples["snare"] = [other]; r.LaneSamples["hat"] = [small]; });
+        d.Window.ProjectView!.Detail.Show(device: false);
+        SampleBox Box() => d.Seen<SampleBox>().Single();
+        foreach (var (clicks, ms) in new (string[] Clicks, int Ms)[] { (["kick", "snare", "hat"], 1000), (["hat", "kick", "snare"], 100_000), (["snare", "hat", "kick"], 200_000), (["kick", "snare", "kick", "snare", "hat"], 1000) })
+        {
+            foreach (string lane in clicks) { d.Timeline.SelectTrack(lane); Ui.Pump(); }
+            Ui.Until(() => Box().Measured, "the sample clicked last");
+            Assert.Equal(ms, Box().Readout().EndMs, 3);
+            Ui.Pump(600);           // the others are read by now
+            Assert.Equal(ms, Box().Readout().EndMs, 3);
+        }
+    });
+
+    [Fact]
+    public void A_sample_that_changed_on_the_disk_shows_its_new_wave_and_one_that_is_gone_none() => Ui.Run(() =>
+    {
+        static string Says(SampleBox box) => (string)typeof(SampleBox).GetField("_nothing", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(box)!;
+        string file = Sound("quiet changes.wav", 1, 0.5f);
+        var box = new SampleBox(file, new SampleTrim());
+        Ui.Until(() => box.Measured, "the sample");
+        Assert.Equal(1000, box.Readout().EndMs, 3);
+        // Looked at again: there at once.
+        Assert.Equal(1000, new SampleBox(file, new SampleTrim()).Readout().EndMs, 3);
+        Sound("quiet changes.wav", 2, 0.5f);
+        box = new SampleBox(file, new SampleTrim());
+        Ui.Until(() => Math.Abs(box.Readout().EndMs - 2000) < 0.01, "the sample as it is now");
+        File.WriteAllText(file, "no sound");
+        box = new SampleBox(file, new SampleTrim());
+        Ui.Until(() => Says(box) == "Can't be read", "the word that it can't be read");
+        File.Delete(file);
+        box = new SampleBox(file, new SampleTrim());
+        Ui.Until(() => Says(box) == "No sample", "the word that there is none");
+        Assert.Equal((0, 0, 0), box.Readout());
+        Assert.Equal("No sample", Says(new SampleBox(null, new SampleTrim())));
     });
 }

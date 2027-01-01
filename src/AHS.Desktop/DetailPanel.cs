@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using AHS.Core.Audio;
 using AHS.Core.Effects;
+using AHS.Core.IO;
 using AHS.Desktop.Timeline;
 using AHS.Osu;
 using AHS.Osu.Effects;
@@ -206,7 +207,7 @@ public sealed class ClipView : DockPanel
         SetDock(top, Dock.Top);
         Children.Add(top);
 
-        var box = new SampleBox(sample, trim);
+        var box = new SampleBox(sample, trim, work => studio.Start(work));
         // The numbers, and on a click what the peak means.
         var readout = new Button { FontFamily = Look.Mono, FontSize = TextSize.Text, Width = double.NaN, Padding = new Thickness(4, 1), Classes = { "flat" } };       // as wide as its text, not as an icon
         ToolTip.SetTip(readout, "Kept part and peak (click: more)");
@@ -231,10 +232,13 @@ public sealed class ClipView : DockPanel
         Children.Add(foot);
         void ShowReadout()
         {
+            // Nothing as long as a big sample is read.
+            if (!box.Measured) return;
             var (start, end, peak) = box.Readout();
             readout.Content = $"{start:0.#}–{end:0.#} ms   peak +{peak:0.#} ms";
             readout.Foreground = PeakSaid().Late ? Look.ErrorBrush : Look.MutedBrush;
         }
+        box.Measures += ShowReadout;
         ShowReadout();
         Children.Add(new Border { Margin = new Thickness(8, 0, 8, 8), Background = Look.SunkenBrush, Child = box });
         void Save(SampleTrim t)
@@ -242,8 +246,8 @@ public sealed class ClipView : DockPanel
             try { ClipEndpoints.Save(p, lane, t); studio.Changed(); }
             catch (ArgumentException e) { studio.Say(e.Message); }
         }
-        box.Committed += t => { Save(t with { GainDb = Math.Round(gain.Value, 1) }); ShowReadout(); };
-        reset.Click += (_, _) => { var zero = new SampleTrim(); box.SetTrim(zero); gain.Show(0); Save(zero); ShowReadout(); };
+        box.Committed += t => { Save(t with { GainDb = Math.Round(gain.Value, 1) }); };
+        reset.Click += (_, _) => { var zero = new SampleTrim(); box.SetTrim(zero); gain.Show(0); Save(zero); };
         gain.Committed += v => Save(box.Trim with { GainDb = Math.Round(v, 1) });
         play.Click += (_, _) => { if (sample is not null) studio.Preview(sample, box.Trim.StartMs, box.Trim.EndMs, Math.Round(gain.Value, 1)); };
         swap.Click += async (_, _) =>
@@ -266,63 +270,228 @@ public sealed class ClipView : DockPanel
     }
 }
 
-/// <summary>A sample's waveform with its box: drag the start or end handle; Committed fires on release.</summary>
-public sealed class SampleBox : SkiaControl
+/// <summary>A sample as the clip view shows it: its sound, and the wave drawn of it. Read off the window's thread (<see cref="Waves"/>).</summary>
+internal sealed class Wave
 {
-    private readonly AudioBuffer? _audio;
-    private readonly float[]? _peaks;
-    private readonly double _seconds;
-    /// <summary>What stands in the box when there is no wave to show.</summary>
-    private readonly string _nothing = "No sample";
-    private string? _dragging;
+    private const int Columns = 1200;
 
-    public SampleBox(string? path, SampleTrim trim)
+    /// <summary>There is no wave to show.</summary>
+    /// <param name="nothing">What stands in the box then.</param>
+    public Wave(string nothing) => Nothing = nothing;
+
+    public Wave(AudioBuffer audio, FileStamp stamp)
     {
-        Trim = trim;
-        if (path is null || !File.Exists(path)) return;
-        AudioBuffer audio;
-        try { audio = AudioFile.Read(path); }
-        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { _nothing = "Can't be read"; return; }
-        (_audio, _seconds) = (audio, audio.DurationSeconds);
-        const int bins = 1200;
-        _peaks = new float[bins];
+        (Audio, Stamp, Seconds, Nothing) = (audio, stamp, audio.DurationSeconds, "");
+        Peaks = new float[Columns];
         var mono = audio.ToMono();
-        for (int b = 0; b < bins; b++)
+        for (int b = 0; b < Columns; b++)
         {
-            int from = (int)((long)b * mono.Length / bins), to = (int)((long)(b + 1) * mono.Length / bins);
+            int from = (int)((long)b * mono.Length / Columns), to = (int)((long)(b + 1) * mono.Length / Columns);
             float peak = 0;
             for (int i = from; i < to; i++) peak = Math.Max(peak, Math.Abs(mono[i]));
-            _peaks[b] = peak;
+            Peaks[b] = peak;
         }
-        Cursor = new Cursor(StandardCursorType.SizeWestEast);
+    }
+
+    public string Nothing { get; }
+    public AudioBuffer? Audio { get; }
+    public float[]? Peaks { get; }
+    public double Seconds { get; }
+    /// <summary>The file it was read from, as it was then.</summary>
+    public FileStamp Stamp { get; }
+    public long Bytes => Audio is null ? 0 : (long)Audio.Length * Audio.ChannelCount * sizeof(float);
+
+    /// <summary>What is kept of it, in ms, and where that is loudest first after its start.</summary>
+    public sealed record Kept(double StartMs, double EndMs, double PeakMs);
+    private (double Start, double End, Kept Kept)? _last;
+    private readonly object _gate = new();
+
+    public double EndOf(SampleTrim trim) => trim.EndMs > 0 ? trim.EndMs : Seconds * 1000;
+
+    /// <summary>Measured already, or in no time. Null: it takes a while (<see cref="Measure"/>).</summary>
+    public Kept? Quick(SampleTrim trim)
+    {
+        lock (_gate) if (_last is { } last && last.Start == trim.StartMs && last.End == trim.EndMs) return last.Kept;
+        return Bytes <= 1 << 20 ? Measure(trim) : null;
+    }
+
+    public Kept Measure(SampleTrim trim)
+    {
+        if (Audio is not { Length: > 0 } audio) return new(trim.StartMs, trim.EndMs, 0);
+        // In the sound itself, as the export finds it: a column of the wave is some ms of a long sample.
+        double end = EndOf(trim);
+        int from = Math.Clamp((int)(trim.StartMs / 1000 * audio.SampleRate), 0, audio.Length), to = Math.Clamp((int)Math.Ceiling(end / 1000 * audio.SampleRate), from, audio.Length);
+        var kept = new Kept(trim.StartMs, end, SampleChecks.FirstPeakMs(new AudioBuffer(audio.SampleRate, [.. audio.Channels.Select(c => c[from..to])])) ?? 0);
+        lock (_gate) _last = (trim.StartMs, trim.EndMs, kept);
+        return kept;
+    }
+}
+
+/// <summary>
+/// The waves of the samples looked at last, read on other threads, two at a time. A click on a track asks for one; those whose view is
+/// gone by the time it is their turn are not read.
+/// </summary>
+internal static class Waves
+{
+    /// <summary>What is kept of sounds that no view shows, bytes. A bigger one goes with its view.</summary>
+    private const long Most = 32L << 20;
+    private const int Count = 64;
+
+    private static readonly object Gate = new();
+    /// <summary>Those used last come first.</summary>
+    private static readonly List<(string Path, WeakReference<Wave> Wave, Wave? Kept)> Known = [];
+    private static readonly SemaphoreSlim Turns = new(2);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, object> Files = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The wave as it was read last, without a look at the file (null: it was not read, or is forgotten).</summary>
+    public static Wave? Last(string path)
+    {
+        lock (Gate) return Known.FirstOrDefault(k => k.Path.Equals(path, StringComparison.OrdinalIgnoreCase)).Wave?.TryGetTarget(out var wave) == true ? wave : null;
+    }
+
+    /// <summary>The wave as the file is now, on another thread: read only if the file is another than it was.</summary>
+    /// <param name="wanted">Whether anyone still waits for it.</param>
+    public static Task Read(string path, Func<bool> wanted, Action<Wave> done) => Task.Run(async () =>
+    {
+        Wave? wave = null;
+        await Turns.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            // A view built again while its sample is read waits for that one.
+            lock (Files.GetOrAdd(path, static _ => new object())) if (wanted()) wave = Now(path);
+        }
+        finally { Turns.Release(); }
+        if (wave is not null) done(wave);
+    });
+
+    private static Wave Now(string path)
+    {
+        var last = Last(path);
+        Wave? wave = null;
+        string nothing = "No sample";
+        try
+        {
+            if (File.Exists(path))
+            {
+                var stamp = FileStamp.Of(path, AtomicFile.Version(path));
+                wave = last is not null && last.Stamp == stamp ? last : new Wave(AudioFile.Read(path), stamp);
+            }
+        }
+        // Whatever it is: nobody waits for this thread who could be told.
+        catch (Exception) { nothing = "Can't be read"; }
+        lock (Gate)
+        {
+            Known.RemoveAll(k => k.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+            if (wave is not null) Known.Insert(0, (path, new(wave), wave));
+            long all = 0;
+            for (int i = 0; i < Known.Count; i++)
+                if (Known[i].Kept is { } kept && (all += kept.Bytes) > Most) { all -= kept.Bytes; Known[i] = Known[i] with { Kept = null }; }
+            if (Known.Count > Count) Known.RemoveRange(Count, Known.Count - Count);
+        }
+        return wave ?? new Wave(nothing);
+    }
+}
+
+/// <summary>
+/// A sample's waveform with its box: drag the start or end handle; Committed fires on release. The sample is read on another thread: one
+/// that was shown a moment ago is there at once, a big one comes a moment later.
+/// </summary>
+public sealed class SampleBox : SkiaControl
+{
+    private static readonly Cursor Slide = new(StandardCursorType.SizeWestEast);
+    private readonly string? _path;
+    private Wave? _wave;
+    private Wave.Kept? _kept;
+    /// <summary>It is not in the window any more: nobody waits for its wave.</summary>
+    private volatile bool _gone;
+    /// <summary>What stands in the box when there is no wave to show.</summary>
+    private string _nothing = "";
+    private string? _dragging;
+    private readonly Action<Func<Task>> _start;
+
+    /// <param name="start">Starts the work beside the window, and says what goes wrong in it (<see cref="Studio.Start"/>).</param>
+    public SampleBox(string? path, SampleTrim trim, Action<Func<Task>>? start = null)
+    {
+        (_path, Trim, _start) = (path, trim, start ?? (work => work()));
+        if (path is null) { Show(new Wave("No sample")); return; }
+        if (Waves.Last(path) is { } last) Show(last);
+        Read();
+    }
+
+    private void Read()
+    {
+        if (_path is null) return;
+        string path = _path;
+        _start(() => Waves.Read(path, () => !_gone, wave => Dispatcher.UIThread.Post(() => { if (!_gone) Show(wave); })));
+        if (_wave is null) DispatcherTimer.RunOnce(() => { if (_wave is null) { _nothing = "Reading…"; InvalidateVisual(); } }, TimeSpan.FromMilliseconds(300));
+    }
+
+    private void Show(Wave wave)
+    {
+        if (ReferenceEquals(wave, _wave)) return;
+        (_wave, _nothing) = (wave, wave.Nothing);
+        Cursor = wave.Peaks is null ? null : Slide;
+        InvalidateVisual();
+        Measure();
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (!_gone) return;
+        _gone = false;
+        Read();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        _gone = true;
+        base.OnDetachedFromVisualTree(e);
     }
 
     public SampleTrim Trim { get; private set; }
     public event Action<SampleTrim>? Committed;
 
     /// <summary>The box from outside (Reset).</summary>
-    public void SetTrim(SampleTrim trim) { Trim = trim; InvalidateVisual(); }
+    public void SetTrim(SampleTrim trim) { Trim = trim; InvalidateVisual(); Measure(); }
 
-    /// <summary>The box in ms, and where its loudest point is after its start (osu! wants it within 5 ms).</summary>
-    public (double StartMs, double EndMs, double PeakMs) Readout()
+    /// <summary>The numbers of <see cref="Readout"/> are there.</summary>
+    public bool Measured => _kept is not null;
+    /// <summary>They are there, or others than before: the sample was read, or its box was changed.</summary>
+    public event Action? Measures;
+
+    /// <summary>The box in ms, and where its loudest point is after its start (osu! wants it within 5 ms), as it was measured last.</summary>
+    public (double StartMs, double EndMs, double PeakMs) Readout() => _kept is { } kept ? (kept.StartMs, kept.EndMs, kept.PeakMs) : (Trim.StartMs, Trim.EndMs, 0);
+
+    /// <summary>The numbers for the box as it is now: of a big sample on another thread, and the last ones asked for count.</summary>
+    private void Measure()
     {
-        if (_audio is not { Length: > 0 } audio) return (Trim.StartMs, Trim.EndMs, 0);
-        // In the sound itself, as the export finds it: a column of the wave is some ms of a long sample.
-        int from = Math.Clamp((int)(Trim.StartMs / 1000 * audio.SampleRate), 0, audio.Length), to = Math.Clamp((int)Math.Ceiling(EndMs / 1000 * audio.SampleRate), from, audio.Length);
-        return (Trim.StartMs, EndMs, SampleChecks.FirstPeakMs(new AudioBuffer(audio.SampleRate, [.. audio.Channels.Select(c => c[from..to])])) ?? 0);
+        if (_wave is not { } wave) return;
+        var trim = Trim;
+        void Done(Wave.Kept kept) { _kept = kept; Measures?.Invoke(); }
+        if (wave.Quick(trim) is { } quick) { Done(quick); return; }
+        _start(() => Task.Run(() =>
+        {
+            var kept = wave.Measure(trim);
+            Dispatcher.UIThread.Post(() => { if (ReferenceEquals(wave, _wave) && (Trim.StartMs, Trim.EndMs) == (trim.StartMs, trim.EndMs)) Done(kept); });
+        }));
     }
 
-    private double EndMs => Trim.EndMs > 0 ? Trim.EndMs : _seconds * 1000;
+    /// <summary>It was let go of.</summary>
+    private void Commit() { Measure(); Committed?.Invoke(Trim); }
+
+    private double Seconds => _wave?.Seconds ?? 0;
+    private double EndMs => Trim.EndMs > 0 ? Trim.EndMs : Seconds * 1000;
 
     protected override Action<SKCanvas, float, float>? Paint()
     {
-        var peaks = _peaks;
-        double total = _seconds * 1000, start = Trim.StartMs, end = EndMs;
+        var (peaks, nothing) = (_wave?.Peaks, _nothing);
+        double total = Seconds * 1000, start = Trim.StartMs, end = EndMs;
         return (c, w, h) =>
         {
             c.Clear(Paints.Sunken);
             using var text = new SKPaint { Color = Paints.Muted, IsAntialias = true };
-            if (peaks is null) { c.DrawText(_nothing, 10, h / 2, Paints.Text, text); return; }
+            if (peaks is null) { c.DrawText(nothing, 10, h / 2, Paints.Text, text); return; }
             using var wave = new SKPaint { Color = Paints.Muted };
             using var kept = new SKPaint { Color = Paints.Accent };
             float mid = h / 2;
@@ -345,11 +514,11 @@ public sealed class SampleBox : SkiaControl
         };
     }
 
-    private double MsAt(double x) => Math.Clamp(x / Math.Max(1, Bounds.Width) * _seconds * 1000, 0, _seconds * 1000);
+    private double MsAt(double x) => Math.Clamp(x / Math.Max(1, Bounds.Width) * Seconds * 1000, 0, Seconds * 1000);
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
-        if (_peaks is null) return;
+        if (_wave?.Peaks is null) return;
         double ms = MsAt(e.GetPosition(this).X);
         _dragging = Math.Abs(ms - Trim.StartMs) <= Math.Abs(ms - EndMs) ? "start" : "end";
         e.Pointer.Capture(this);
@@ -363,7 +532,7 @@ public sealed class SampleBox : SkiaControl
         if (_dragging is null) return;
         _dragging = null;
         e.Pointer.Capture(null);
-        Committed?.Invoke(Trim);
+        Commit();
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
@@ -371,12 +540,12 @@ public sealed class SampleBox : SkiaControl
         base.OnPointerCaptureLost(e);
         if (_dragging is null) return;
         _dragging = null;
-        Committed?.Invoke(Trim);
+        Commit();
     }
 
     private void Move(double ms)
     {
-        double total = _seconds * 1000;
+        double total = Seconds * 1000;
         if (_dragging == "start") Trim = Trim with { StartMs = Math.Round(Math.Min(ms, EndMs - 1)) };
         else Trim = Trim with { EndMs = ms >= total - 0.5 ? 0 : Math.Round(Math.Max(ms, Trim.StartMs + 1)) };
         InvalidateVisual();
