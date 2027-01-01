@@ -26,20 +26,23 @@ public sealed record CopiedCurve(AutomationParameter? Mixer, string? Key, ChainD
 public sealed record PasteResult(int Curves, IReadOnlyList<string> LeftOut)
 {
     public static readonly PasteResult Nothing = new(0, []);
-    public PasteResult And(PasteResult other) => new(Curves + other.Curves, [.. LeftOut, .. other.LeftOut]);
+    /// <summary>The names of the mixer's that a group does not have.</summary>
+    public IReadOnlyList<string> NotOnGroups { get; init; } = [];
+    public PasteResult And(PasteResult other) => new(Curves + other.Curves, [.. LeftOut, .. other.LeftOut]) { NotOnGroups = [.. NotOnGroups, .. other.NotOnGroups] };
 
     /// <summary>The sentence a message adds for what was left out ("": nothing was).</summary>
     public string Note(string track)
     {
         const int named = 4;
-        if (LeftOut.Count == 0) return "";
+        string mixer = NotOnGroups.Count == 0 ? "" : $" Left out, as groups have none: {string.Join(", ", NotOnGroups)}.";
+        if (LeftOut.Count == 0) return mixer;
         string more = LeftOut.Count > named ? $" and {LeftOut.Count - named} more" : "";
-        return $" Left out, as {track} does not have the plug-in: {string.Join(", ", LeftOut.Take(named))}{more}.";
+        return $"{mixer} Left out, as {track} does not have the plug-in: {string.Join(", ", LeftOut.Take(named))}{more}.";
     }
 }
 
 /// <summary>
-/// Curves copied from a track, to be put on any track of any project. Volume, pan and pitch go onto every track; a device's curve
+/// Curves copied from a track, to be put on any track of any project. Volume, pan and pitch go onto every track (onto a group only the volume); a device's curve
 /// goes to the same plug-in there (two of a kind in their order), and is left out where that is missing.
 /// </summary>
 /// <param name="Project">The folder of the project they are from.</param>
@@ -208,13 +211,14 @@ public sealed record AutomationCopy(string Project, string Track, IReadOnlyList<
     {
         var devices = DevicesOn(project, track, chain);
         int curves = 0;
-        var left = new List<string>();
+        List<string> left = [], notOnGroups = [];
         foreach (var curve in Curves)
         {
+            if (curve.Mixer is { } mixer && !AutomationMenu.Has(track, mixer)) { notOnGroups.Add(curve.Label); continue; }
             string? key = curve.Key is null ? null : KeyOn(devices, curve.Key);
             if (curve.Key is not null && key is null) left.Add(curve.Label);
             else if (put(curve, key)) curves++;
         }
-        return new PasteResult(curves, left);
+        return new PasteResult(curves, left) { NotOnGroups = notOnGroups };
     }
 }

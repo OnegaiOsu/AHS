@@ -33,6 +33,11 @@ public static class AutomationMenu
 {
     public const string Mixer = "mixer";
 
+    public static bool IsGroup(string lane) => lane.StartsWith("group:", StringComparison.Ordinal);
+
+    /// <summary>Whether a track has this control: a group has a volume, and no pan or pitch.</summary>
+    public static bool Has(string lane, AutomationParameter mixer) => mixer == AutomationParameter.Volume || !IsGroup(lane);
+
     /// <summary>The device a curve's key belongs to.</summary>
     public static string DeviceOf(string key) => key.IndexOf(':') is > 0 and var at ? key[..at] : key;
 
@@ -71,7 +76,7 @@ public static class AutomationMenu
     {
         string name = Devices(file, chain, lane).FirstOrDefault(d => d.Id == device)?.Name ?? device;
         if (device == Mixer)
-            return [.. Enum.GetValues<AutomationParameter>().Select(x => new MenuControl(Mixer, name, x.ToString(), x, null, file.Has(lane, x), file.Has(lane, x) && file.IsOverridden(lane, x)))];
+            return [.. Enum.GetValues<AutomationParameter>().Where(x => Has(lane, x)).Select(x => new MenuControl(Mixer, name, x.ToString(), x, null, file.Has(lane, x), file.Has(lane, x) && file.IsOverridden(lane, x)))];
         var curves = file.Devices.GetValueOrDefault(lane) ?? [];
         var list = new List<MenuControl>();
         void Add(string key, string control)

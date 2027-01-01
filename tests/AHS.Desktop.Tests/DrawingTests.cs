@@ -266,6 +266,10 @@ public sealed class DrawingTests
             ("a folded group", () => { TrackGroups.Save(d.Project, [new TrackGroup("g1", "Group", ["kick", "hat"], Folded: true)]); d.Studio.Changed(); d.Timeline.Rebuild(); }),
             ("the group off", () => editing.Toggle(editing.Muted, "group:g1")),
             ("a hit in the folded group", () => editing.AddHit("kick", 5.55)),
+            ("its automation", () => { editing.AutomationShown.Add("group:g1"); d.Timeline.Rebuild(); }),
+            ("its curve", () => { d.PutCurve("group:g1", "Volume", new(3, 30), new(5, 90), new(5, 40)); d.Studio.Changed(); }),
+            ("a hit under its curve", () => editing.AddHit("kick", 6.55)),
+            ("its curve further on", () => { d.PutCurve("group:g1", "Volume", new(3, 30), new(6, 90)); d.Studio.Changed(); }),
             ("the group open", () => { TrackGroups.Save(d.Project, [new TrackGroup("g1", "Group", ["kick", "hat"])]); d.Studio.Changed(); d.Timeline.Rebuild(); }));
     });
 
@@ -528,5 +532,16 @@ public sealed class DrawingTests
         Take("folded group");
         d.Timeline.SetWaveformsShown(false);
         Take("no waveforms");
+        d.Timeline.SetWaveformsShown(true);
+        d.PutChain("group:g1", new AHS.Plugins.LaneChain([new("d1", AHS.Osu.Effects.NativeDevices.UtilityPath, "", "Utility", "AHS", AHS.Osu.Effects.NativeDevices.DefaultState(AHS.Osu.Effects.NativeDevices.UtilityPath))]));
+        d.PutCurve("group:g1", "Volume", new AutomationPoint(2, 100), new AutomationPoint(6, 35), new AutomationPoint(9, 80));
+        d.Editing.AutomationShown.Add("group:g1");
+        d.Timeline.Rebuild();
+        Take("folded group automation");
+        TrackGroups.Save(d.Project, [new TrackGroup("g1", "Group", ["kick", "hat", MidiStore.LaneOf(two)])]);
+        d.Timeline.Rebuild();
+        Take("group automation");
+        d.Timeline.SetRowHeight("group:g1", 28);
+        Take("low group automation");
     });
 }

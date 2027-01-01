@@ -47,6 +47,19 @@ public sealed class AutomationCopyTests
     }
 
     [Fact]
+    public void A_group_takes_no_pan_and_no_pitch_and_both_are_named()
+    {
+        var file = Kick(("a:7", "EQ: Gain"), ("b:1", "Reverb: Size"));
+        file.Set("kick", AutomationParameter.Pan, new AutomationCurve([new(0, -1)], 0.5));
+        file.Set("kick", AutomationParameter.Pitch, new AutomationCurve([new(0, 3)], 1));
+        var done = Paste(file, Chain(Plugin("a", "EQ"), Plugin("b", "Reverb")), Chain(Plugin("x", "EQ")), onto: "group:g1");
+        Assert.Equal(2, done.Curves);
+        Assert.Equal(" Left out, as groups have none: Pan, Pitch. Left out, as Drums does not have the plug-in: Reverb: Size.", done.Note("Drums"));
+        Assert.Equal([AutomationParameter.Volume], file.Lanes["group:g1"].Keys);
+        Assert.Equal(["x:7"], file.Devices["group:g1"].Keys);
+    }
+
+    [Fact]
     public void A_curve_without_its_plugin_there_is_left_out_and_named()
     {
         var file = Kick(("a:7", "EQ: Gain"), ("instrument:3", "Synth: Cutoff"));
