@@ -129,6 +129,8 @@ public sealed class MidiDropTests
         d.Window.ProjectView!.Detail.Show(device: false);
         Ui.Pump(100);
         var roll = d.Seen<PianoRoll>().Single();
+        roll.Fit();         // it still shows the bar of the clip before
+        Ui.Pump(50);
         // All pitches are taller than the view: the middle of what shows of them.
         var shows = d.Seen<ScrollViewer>().Single(v => v.Name == "PianoScroll");
         Assert.True(Takes(d, d.At(shows, roll.X(4.5), shows.Bounds.Height / 2), Riff("roll.mid")));
