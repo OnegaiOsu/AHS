@@ -129,8 +129,9 @@ public sealed class MidiDropTests
         d.Window.ProjectView!.Detail.Show(device: false);
         Ui.Pump(100);
         var roll = d.Seen<PianoRoll>().Single();
-        double x = PianoRoll.KeysWidth + (4.5 - roll.Start) / (roll.End - roll.Start) * (roll.Bounds.Width - PianoRoll.KeysWidth);
-        Assert.True(Takes(d, d.At(roll, x, roll.Bounds.Height / 2), Riff("roll.mid")));
+        // All pitches are taller than the view: the middle of what shows of them.
+        var shows = d.Seen<ScrollViewer>().Single(v => v.Name == "PianoScroll");
+        Assert.True(Takes(d, d.At(shows, roll.X(4.5), shows.Bounds.Height / 2), Riff("roll.mid")));
         Comes(d, 2);
         var clips = Tracks(d)[0].Clips!.OrderBy(c => c.Start).ToList();
         Assert.Equal((2, 2), (Math.Round(clips[0].Start, 5), Math.Round(clips[0].Length, 5)));
