@@ -8,8 +8,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>AHS</AssemblyName>
     <RootNamespace>AHS.Desktop</RootNamespace>
-    <!-- The release: Setup is named after it and the updater compares it with the tags on GitHub (v0.2.3-alpha). -->
-    <Version>0.2.3-alpha</Version>
+    <!-- The release: Setup is named after it and the updater compares it with the tags on GitHub (v0.2.4-alpha). -->
+    <Version>0.2.4-alpha</Version>
   </PropertyGroup>
 
   <ItemGroup>
