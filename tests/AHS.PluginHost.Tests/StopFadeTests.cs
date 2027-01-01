@@ -100,7 +100,8 @@ public sealed class StopFadeTests
     {
         var song = Enumerable.Range(0, 10 * Rate).Select(i => i < 5 * Rate ? (float)(0.4 * Math.Sin(i * 0.02)) : 0).ToArray();
         var mixer = Start(new() { Rate = Rate, Song = [song, song], SongSeconds = 10 }, 0.5);
-        float most = Step(Read(mixer, Rate)), last = 0;
+        Read(mixer, Rate);
+        float most = Step(Read(mixer, 4096)), last = 0;
         for (int i = 0; i < 100 && Math.Abs(last) < 0.3f; i++) last = Read(mixer, 16, 16)[^1];       // not where it passes zero
         Assert.True(Math.Abs(last) >= 0.3f);
         if (stop) mixer.Stop(); else mixer.Play(7);

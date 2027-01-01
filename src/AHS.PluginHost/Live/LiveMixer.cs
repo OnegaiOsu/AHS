@@ -478,27 +478,27 @@ internal sealed class LiveMixer : ISampleProvider
         private float[] _now = new float[2 * frames], _next = new float[2 * frames];
         private int _at = frames;
 
-        public int Frames => frames;
+        public int Frames { get; } = frames;
         /// <summary>Where the frames to fade go, left and right in turn, before <see cref="Begin"/>.</summary>
         public Span<float> Next => _next;
 
         /// <summary>Starts with what <see cref="Next"/> has, and with what is still to come of the one before.</summary>
         public void Begin()
         {
-            for (int i = 0; i < frames; i++)
+            for (int i = 0; i < Frames; i++)
             {
-                float gain = 1 - (i + 1f) / (frames + 1);
-                bool more = _at + i < frames;
+                float gain = 1 - (i + 1f) / (Frames + 1);
+                bool more = _at + i < Frames;
                 for (int side = 0; side < 2; side++) _next[2 * i + side] = (_next[2 * i + side] + (more ? _now[2 * (_at + i) + side] : 0)) * gain;
             }
             (_now, _next, _at) = (_next, _now, 0);
         }
 
-        public void Drop() => _at = frames;
+        public void Drop() => _at = Frames;
 
         public void AddTo(Span<float> output)
         {
-            int n = Math.Min(frames - _at, output.Length / 2);
+            int n = Math.Min(Frames - _at, output.Length / 2);
             if (n <= 0) return;
             for (int i = 0; i < 2 * n; i++) output[i] += _now[2 * _at + i];
             _at += n;
