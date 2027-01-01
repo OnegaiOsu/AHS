@@ -1304,8 +1304,8 @@ internal sealed record OutputDelay(int Frames, int From, long Since, int Rate)
     /// </summary>
     public static int Asio(int reported, int buffer, int rate) => (reported > 0 && reported <= Longest * rate ? reported : buffer) + buffer / 2;
 
-    /// <summary>WASAPI as it opens: what the player says it runs at, or what was asked for.</summary>
-    public static int Opened(int playerMs, int askedMs, int rate) => (int)((playerMs > 0 && playerMs <= Longest * 1000 ? playerMs : askedMs) / 1000.0 * rate);
+    /// <summary>WASAPI as it opens: what was asked for, or what the player says when that is more. In shared mode that is only a part of it.</summary>
+    public static int Opened(int playerMs, int askedMs, int rate) => (int)((playerMs <= Longest * 1000 ? Math.Max(playerMs, askedMs) : askedMs) / 1000.0 * rate);
 
     /// <summary>A measured one, or null when it can't be true.</summary>
     public static int? Measured(double afterCallback, int buffer, int rate) =>
@@ -1348,18 +1348,21 @@ internal sealed class OutputSource(ISampleProvider mixer) : ISampleProvider
 
 /// <summary>
 /// Measures an output's delay: what was given to it, less what Windows' clock of the device says is at the speakers by now. That has every
-/// buffer in between in it, once, whatever the numbers of the driver and of the player include. A few looks, and the middle one counts.
+/// buffer in between in it, once, whatever the numbers of the driver and of the player include. It counts once a few looks in a row agree: with a clock that stands still, jumps or
+/// runs at another speed they don't.
 /// </summary>
 internal sealed class OutputClock(int rate, Func<(double Seconds, long At)> heard, Func<OutputSource.Given?> given)
 {
     private const int Looks = 5, Tries = 20;
-    private readonly List<double> _after = [];
-    private int _tries, _buffer;
+    /// <summary>How far apart they may be, and how long they have to go on for a wrong speed to show (s).</summary>
+    private const double Apart = 0.005, Over = 0.75;
+    private readonly List<(double Delay, long At)> _after = [];
+    private int _tries;
 
-    public bool Done => _after.Count >= Looks || _tries >= Tries;
+    public bool Done => Delay is not null || _tries >= Tries;
 
     /// <summary>What it found (null: nothing that can be true).</summary>
-    public int? Delay => _after.Count >= Looks ? OutputDelay.Measured(_after.Order().ElementAt(Looks / 2), _buffer, rate) : null;
+    public int? Delay { get; private set; }
 
     public void Look()
     {
@@ -1369,8 +1372,11 @@ internal sealed class OutputClock(int rate, Func<(double Seconds, long At)> hear
         var (seconds, at) = heard();
         // Nothing is heard yet, or a callback came in between.
         if (seconds <= 0 || given() != before) return;
-        _buffer = before.Buffer;
-        _after.Add(before.Frames - seconds * rate + (at - before.At) / (double)Stopwatch.Frequency * rate);
+        _after.Add((before.Frames - seconds * rate + (at - before.At) / (double)Stopwatch.Frequency * rate, at));
+        if (_after.Count < Looks) return;
+        var last = _after.TakeLast(Looks).ToList();
+        if ((at - last[0].At) / (double)Stopwatch.Frequency < Over || !(last.Max(l => l.Delay) - last.Min(l => l.Delay) <= Apart * rate)) return;
+        Delay = OutputDelay.Measured(last.Select(l => l.Delay).Order().ElementAt(Looks / 2), before.Buffer, rate);
     }
 }
 
