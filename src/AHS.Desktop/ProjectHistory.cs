@@ -314,7 +314,12 @@ public sealed class ProjectHistory
         const string file = ChainFile.DefaultName;
         Watch();
         // The devices were edited a moment ago: that is a step before this one.
-        if (_pending && _stamps[file] != _settledStamps[file]) Settle_();
+        if (_pending && _stamps[file] != _settledStamps[file])
+        {
+            Settle_();
+            // Another program holds one of its files: then this goes into the same step, or that would be half of the edit.
+            if (_pending) { ChainEndpoints.SetStates(folder, [kept]); return; }
+        }
         ChainEndpoints.SetStates(folder, [kept]);
         var stamp = StampOf(folder, file);
         // Those it has already. Or a file that cannot be read now: the watch takes it in later.
@@ -365,30 +370,49 @@ public sealed class ProjectHistory
         NoLook();
         if (_folder is null || _studio.Project?.OutDir != _folder) return false;
         CommitNow();
+        string what = ReferenceEquals(from, _undo) ? "Undo" : "Redo";
+        // The last edit is no step yet, as another program holds one of its files: an older step put back now would leave a part of it.
+        if (_pending) { _studio.Say($"{what} failed: a project file is in use. Try again."); return false; }
         if (from.Count == 0 || _settled is null) return false;
         var target = from[^1];
         // Its settings' files went (cleared away by hand): the project stays as it is.
         if (!StatesOf(target).All(StateStore.Has)) { from.RemoveAt(from.Count - 1); return false; }
-        try { Write(_folder, target, _settled); }
+        var left = new List<string>();
+        try { Write(_folder, target, _settled, left); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            _stamps = _settledStamps = Stamps(_folder);
-            _studio.Say($"{(ReferenceEquals(from, _undo) ? "Undo" : "Redo")} failed: {e.Message}");
+            var was = _settledStamps;
+            _stamps = Stamps(_folder);
+            // A file that could not be put back counts as changed: undo brings it back.
+            _settledStamps = Files.ToDictionary(n => n, n => left.Contains(n) ? was[n] : _stamps[n]);
+            (_pending, _changedAt) = (left.Count > 0, DateTime.UtcNow);
+            _studio.Say($"{what} failed: {e.Message}");
             return false;
         }
         from.RemoveAt(from.Count - 1);
         to.Add(_settled);
         Steps++;
         // Every in-memory copy of the files reads them again.
-        try { _studio.Project!.ReloadFromDisk(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _studio.Say($"The project could not be saved: {e.Message}"); }
-        _studio.Midi.Reload();
+        foreach (Action reload in new Action[] { _studio.Project!.ReloadFromDisk, _studio.Midi.Reload })
+            try { Patiently(reload); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { _studio.Say($"The project could not be saved: {e.Message}"); }
         _stamps = Stamps(_folder);
         _settled = Read(_folder, target, Files) ?? target;
         _settledStamps = _stamps;
         _studio.Changed();
         _studio.Plugins.GiveSettings(_studio.Project);
         return true;
+    }
+
+    /// <summary>Whoever holds a project's file for a moment (a virus scanner looks at one just written) is waited for.</summary>
+    private static void Patiently(Action work)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (true)
+        {
+            try { work(); return; }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && clock.Elapsed < TimeSpan.FromSeconds(5)) { Thread.Sleep(20); }
+        }
     }
 
     private static IEnumerable<string> StatesOf(State state) => state.Texts.Values.SelectMany(t => t?.States ?? []);
@@ -537,7 +561,8 @@ public sealed class ProjectHistory
     }
 
     /// <summary>Makes the project's files those of a step: all of them, or, when one cannot be written (then it throws), none.</summary>
-    private static void Write(string folder, State state, State now)
+    /// <param name="left">Gets those that could not be put back as they were either.</param>
+    private static void Write(string folder, State state, State now, List<string> left)
     {
         var changed = Files.Where(n => state.Texts.GetValueOrDefault(n) is { } text ? !text.Same(now.Texts.GetValueOrDefault(n)) : now.Texts.GetValueOrDefault(n) is not null).ToList();
         // On the disk first, all of them: when it is full, nothing was touched yet.
@@ -551,6 +576,8 @@ public sealed class ProjectHistory
                     ready[name] = Path.Combine(folder, $"{name}.{Guid.NewGuid():N}.tmp");
                     WriteTo(ready[name], text);
                 }
+            // And all of them free, before the first one changes.
+            if (changed.Count > 1) Patiently(() => RequireFree(changed.Select(n => Path.Combine(folder, n))));
             foreach (string name in changed)
             {
                 PutBack(folder, name, state.Texts.GetValueOrDefault(name), temp => File.Move(ready[name], temp));
@@ -563,7 +590,7 @@ public sealed class ProjectHistory
             {
                 var before = now.Texts.GetValueOrDefault(name);
                 try { PutBack(folder, name, before, temp => WriteTo(temp, before!)); }
-                catch (Exception again) when (again is IOException or UnauthorizedAccessException) { /* the reason is told already */ }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException) { left.Add(name); /* the reason is told already */ }
             }
             throw;
         }
@@ -573,6 +600,14 @@ public sealed class ProjectHistory
                 try { File.Delete(left); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind, never read */ }
         }
+    }
+
+    /// <summary>Throws when any of these files is open somewhere: Windows would not replace it.</summary>
+    private static void RequireFree(IEnumerable<string> files)
+    {
+        var open = new List<FileStream>();
+        try { foreach (string file in files.Where(File.Exists)) open.Add(new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None)); }
+        finally { foreach (var file in open) file.Dispose(); }
     }
 
     private static void WriteTo(string path, FileText text) { using var to = File.Create(path); text.WriteTo(to); }
