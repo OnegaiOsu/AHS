@@ -499,6 +499,7 @@ public sealed class Editing(Studio studio, TimelineView view)
     public void ForgetSwitches(IReadOnlySet<string>? before, IReadOnlySet<string> now, bool undone)
     {
         foreach (var set in new[] { Muted, Soloed, Armed }) set.RemoveWhere(k => TrackSwitches.Forget(k, before, now, undone));
+        AutomationShown.RemoveWhere(k => k.StartsWith("group:", StringComparison.Ordinal) && TrackSwitches.Forget(k, before, now, undone));
     }
 
     /// <summary>What the export leaves out: what is switched off, not what a solo silences.</summary>

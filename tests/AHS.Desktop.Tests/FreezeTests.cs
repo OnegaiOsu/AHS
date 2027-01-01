@@ -1,3 +1,6 @@
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using AHS.Desktop.Timeline;
 using AHS.Plugins;
 using AHS.Server;
 
@@ -90,5 +93,71 @@ public sealed class FreezeTests
         Assert.True(Finish(freeze, held));
         Assert.True(desk.Studio.Midi.Track("m1")!.Frozen);
         Assert.True(Saved(desk.Project).Frozen);
+    });
+
+    private static void OpenNext(Desk desk, ProjectSession next)
+    {
+        desk.Studio.State.Session = next;
+        desk.Studio.Show(new OpenJob(next.AudioPath) { Finished = true });
+    }
+
+    /// <summary>Longer than a view waits before it is saved.</summary>
+    private static void Settle() => Ui.Pump(1000);
+
+    /// <summary>Frozen with the head's own button: the view it was pressed in is closed once the track is frozen.</summary>
+    [Fact]
+    public void A_view_closed_meanwhile_leaves_the_loop_the_stems_and_the_saved_view_of_the_next_project_alone() => Ui.Run(() =>
+    {
+        var (desk, held) = Open();
+        using var _ = desk;
+        using var other = new Desk(midiTracks: 1);
+        var (first, next) = (desk.Project, other.Project);
+        desk.Editing.SetLoop(new Span(4, 8), on: true);
+        desk.Editing.Toggle(desk.Editing.Muted, "snare");
+        Settle();
+        var freeze = desk.Row(Lane).Head.GetVisualDescendants().OfType<Control>().First(c => ToolTip.GetTip(c) is string tip && tip.StartsWith("Freeze", StringComparison.Ordinal));
+        desk.Click(freeze, freeze.Bounds.Width / 2, freeze.Bounds.Height / 2);
+        Ui.Until(() => desk.Studio.Job is not null, "the freeze to start");
+        OpenNext(desk, next);
+        Settle();
+        // Heard another way than the project was saved, and its view not saved yet when the freeze ends.
+        desk.Studio.Stems["drums"] = 0.5;
+        desk.Studio.SongMuted = true;
+        desk.Editing.SetLoop(new Span(10, 12), on: true);
+        desk.Editing.Toggle(desk.Editing.Muted, "kick");
+        File.Delete(held);
+        Ui.Until(() => Saved(first).Frozen, "the freeze", 30);
+        Settle();
+        Assert.Equal(new double[] { 10, 12 }, desk.Studio.Loop);
+        Assert.Equal(0.5, desk.Studio.Stems.GetValueOrDefault("drums"));
+        Assert.True(desk.Studio.SongMuted);
+        Assert.Contains("kick", desk.Studio.Silenced);
+        Assert.DoesNotContain("snare", desk.Studio.Silenced);
+        var saved = new RowHeights(next.OutDir);
+        Assert.Equal(["kick"], saved.Muted);
+        Assert.Equal(["drums"], saved.StemsOn);
+        Assert.True(saved.SongMuted);
+        Assert.Equal(["snare"], new RowHeights(first.OutDir).Muted);
+    });
+
+    /// <summary>The view is saved a moment after a change; another project may be open by then.</summary>
+    [Fact]
+    public void A_change_just_before_another_project_opens_is_saved_with_its_own_projects_stems() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        using var other = new Desk();
+        var (first, next) = (desk.Project, other.Project);
+        other.Studio.Stems["drums"] = 1;
+        other.Editing.Toggle(other.Editing.Muted, "hat");
+        Settle();
+        Assert.Equal(["drums"], new RowHeights(next.OutDir).StemsOn);
+        desk.Studio.Stems["kit_kick"] = 1;
+        desk.Editing.Toggle(desk.Editing.Muted, "kick");
+        OpenNext(desk, next);
+        Settle();
+        var saved = new RowHeights(first.OutDir);
+        Assert.Equal(["kick"], saved.Muted);
+        Assert.Equal(["kit_kick"], saved.StemsOn);
+        Assert.Equal("drums", Assert.Single(desk.Studio.Stems.Keys));
     });
 }

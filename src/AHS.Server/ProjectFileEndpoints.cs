@@ -1,4 +1,5 @@
 using AHS.Core.Refinement;
+using AHS.Osu;
 
 namespace AHS.Server;
 
@@ -47,6 +48,8 @@ public static class ProjectFileEndpoints
                 Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
                 File.Copy(file, copy);
             }
+            MapsetApply.CopyNumbers(Path.Combine(source, "osu"), Path.Combine(made, "osu"),
+                file => file.StartsWith(source + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? Path.Combine(target, Path.GetRelativePath(source, file)) : file);
             // Last: a folder without it is no project, so half a copy is never listed as one, not even after a crash.
             refine.Save(Path.Combine(made, RefineFile.DefaultName));
             Patiently(() => Directory.Move(made, target), () => !Directory.Exists(target));

@@ -59,14 +59,14 @@ public sealed partial class ExportDialog
             mapsets.SelectedIndex = typed ? -1 : found.FindIndex(f => string.Equals(f, mapset, StringComparison.OrdinalIgnoreCase));
             if (typed && search.IsFocused) mapsets.IsDropDownOpen = found.Count > 0;
         }
-        async void Find()
+        void Find() => _studio.Start(async () =>
         {
             searchTimer.Stop();
             string query = search.Text ?? "";
             int mine = ++searches;
             var found = await Task.Run(() => OsuEndpoints.Mapsets(p, query));
             if (mine == searches) Show(found, query.Trim().Length > 0);
-        }
+        });
         Find();
         searchTimer.Tick += (_, _) => Find();
         search.TextChanged += (_, _) => { searchTimer.Stop(); searchTimer.Start(); };

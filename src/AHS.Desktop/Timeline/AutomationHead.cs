@@ -309,7 +309,7 @@ public sealed class AutomationHead : Panel
         yield return Item("Delete automation", control?.Automated == true, () => Clear(f => AutomationMenu.Clear(f, _lane, control!) ? 1 : 0, control!.FullName));
         if (device is not null)
             yield return Item($"Delete all automation of {device.Name}", device.Automated, () => Clear(f => AutomationMenu.ClearDevice(f, _lane, device.Id), device.Name));
-        yield return Item("Delete all automation of this track", AutomationMenu.Devices(file, Chain, _lane).Any(d => d.Automated), () => Clear(f => AutomationMenu.ClearTrack(f, _lane), _studio.NameOf(_lane)));
+        yield return Item($"Delete all automation of this {(AutomationMenu.IsGroup(_lane) ? "group" : "track")}", AutomationMenu.Devices(file, Chain, _lane).Any(d => d.Automated), () => Clear(f => AutomationMenu.ClearTrack(f, _lane), _studio.NameOf(_lane)));
     }
 
     private static MenuItem Item(string header, bool enabled, Action act)

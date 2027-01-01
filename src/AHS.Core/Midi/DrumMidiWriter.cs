@@ -83,7 +83,8 @@ public static class DrumMidiWriter
         for (int i = 0; i < beats; i++)
         {
             double seconds = grid.BeatTimes[first + i + 1] - grid.BeatTimes[first + i];
-            long microsecondsPerQuarter = Math.Min(SlowestQuarter, (long)Math.Round(seconds * 1_000_000 / quarters[i]));
+            // At least one: two red lines may be closer together than that.
+            long microsecondsPerQuarter = Math.Clamp((long)Math.Round(seconds * 1_000_000 / quarters[i]), 1, SlowestQuarter);
             if (microsecondsPerQuarter == lastTempo) continue;
             conductor.Add((begins[i] * TicksPerQuarter, new SetTempoEvent(microsecondsPerQuarter)));
             lastTempo = microsecondsPerQuarter;

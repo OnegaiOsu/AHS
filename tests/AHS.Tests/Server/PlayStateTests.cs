@@ -140,6 +140,25 @@ public sealed class PlayStateTests
         Assert.Equal(0, _state.Position);
         _state.Rendered();
         Assert.Equal(Held.Nothing, _state.Held);
+    }
+
+    /// <summary>The render may have had an engine of its own, and the output is still open then: it is let go as after a Stop.</summary>
+    [Fact]
+    public void After_a_render_the_output_counts_as_open_until_it_is_let_go()
+    {
+        Load();
+        Answer(playing: false, rate: 44100);                    // it runs at another rate by itself
+        After(60);
+        _state.Render();
+        _state.Rendered();
+        Assert.True(_state.OutputOpen);
+        Assert.Equal(0, _state.QuietFor?.TotalSeconds);
+        After(21);
+        Assert.Equal(21, _state.QuietFor?.TotalSeconds);
+        _state.Released();
+        Assert.False(_state.OutputOpen);
+        _state.Render();
+        _state.Rendered();
         Assert.False(_state.OutputOpen);
     }
 

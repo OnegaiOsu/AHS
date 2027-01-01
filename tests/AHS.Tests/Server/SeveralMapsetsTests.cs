@@ -68,7 +68,7 @@ public sealed class SeveralMapsetsTests : IDisposable
         return new AudioBuffer(Rate, [x, (float[])x.Clone()]);
     }
 
-    private ProjectSession Open(RefineFile? made = null)
+    private ProjectSession Open(RefineFile? made = null, string? folder = null)
     {
         var silence = new AudioBuffer(Rate, [new float[Rate * 16], new float[Rate * 16]]);
         var grid = new BeatGrid(Enumerable.Range(0, 33).Select(i => i * 0.5).ToList(), 4, [new TempoSegment(0, 32, 0.5, true, 0)], 16);
@@ -77,8 +77,9 @@ public sealed class SeveralMapsetsTests : IDisposable
             Mix = silence, Beats = null!, MemberDrumStems = new Dictionary<string, AudioBuffer>(), DrumStem = silence,
             Kit = new StemSet([new("kick", silence)]), Alignment = new GridAlignment(grid, 0, 0, "test"), TranscribedHits = [], Timings = [],
         };
-        Directory.CreateDirectory(Project);
-        return ProjectSession.FromResult(Path.Combine(_root, "song.wav"), Project, result, made ?? RefineFile.Load(Path.Combine(Project, "refine.json")), new StemCache(Path.Combine(_root, "stems")));
+        folder ??= Project;
+        Directory.CreateDirectory(folder);
+        return ProjectSession.FromResult(Path.Combine(_root, "song.wav"), folder, result, made ?? RefineFile.Load(Path.Combine(folder, "refine.json")), new StemCache(Path.Combine(_root, "stems")));
     }
 
     /// <summary>A project with a kick on every second half beat, a snare on the others and a hat on some, at places where the maps have objects.</summary>
@@ -386,6 +387,117 @@ public sealed class SeveralMapsetsTests : IDisposable
         Snare(OsuHitsound.Finish);
         Assert.DoesNotContain(OsuEndpoints.DryRun(p, _plugins).Plan.Files, f => f.Action == "new");
         void Snare(OsuHitsound sound) => OsuEndpoints.SetSettings(p, Of(p) with { Slots = new() { ["snare"] = new(OsuSampleSet.Soft, sound) } });
+    }
+
+    // ---- A copy of the project -----------------------------------------------------------------------------
+
+    /// <summary>The project under another name, as File > Save As makes it, or as it was made up to 0.2.3: the last mapset's numbers were any's.</summary>
+    private ProjectSession Copied(ProjectSession p, bool before = false, string name = "copy")
+    {
+        string copy = Path.Combine(_root, name);
+        if (before)
+        {
+            foreach (string file in Directory.GetFiles(Project, "*", SearchOption.AllDirectories).Where(f => !f.Contains(@"\osu\backups\", StringComparison.OrdinalIgnoreCase)))
+            {
+                string to = Path.Combine(copy, Path.GetRelativePath(Project, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                File.Copy(file, to);
+            }
+            return Open(folder: copy);
+        }
+        AudioFile.WriteWav(Path.Combine(_root, "song.wav"), new AudioBuffer(8000, [new float[8000], new float[8000]]));
+        var state = new AppState(AHS.Core.Platform.AppPaths.ForRepository(_root) with { ProjectsDir = _root }, []) { Session = p };
+        var job = ProjectFileEndpoints.SaveAs(state, name);
+        Assert.True(SpinWait.SpinUntil(() => job.Finished, TimeSpan.FromSeconds(60)));
+        return Open(folder: copy);
+    }
+
+    /// <summary>
+    /// The first mapset is exported to: the drum set's hitnormal is the kick in one number, the hat in another. The second has sounds of its
+    /// own under every number but the first, and its maps play them.
+    /// </summary>
+    private (ProjectSession Project, Dictionary<string, string> Own) TwoWithItsOwn(bool cut = false)
+    {
+        var p = Made();
+        Pick(p, One); Tick(p, "Normal", "Insane"); Preview(p);
+        OsuEndpoints.SetSettings(p, Of(p) with { Slots = new() { ["hat"] = new(OsuSampleSet.Drum, OsuHitsound.Normal) } });
+        // A sound that is made for the export lies in the project's own folder.
+        if (cut) OsuEndpoints.SetSettings(p, Of(p) with { Limits = new() { ["hat"] = 0.05 } });
+        p.DeleteHits(["hat"], 0, 1.2);
+        Export(p);
+        var names = Files(One, "*.wav").Keys.Where(n => char.IsAsciiDigit(Path.GetFileNameWithoutExtension(n)[^1])).ToList();
+        Assert.NotEmpty(names);
+        foreach (string name in names) AudioFile.WriteWav(Path.Combine(Two, name), Burst(2000));
+        var numbers = names.Select(n => string.Concat(Path.GetFileNameWithoutExtension(n).Where(char.IsAsciiDigit))).Distinct().ToList();
+        Map(Two, "Extra", 20, string.Join('\n', numbers.Select((n, i) => i == 0 ? $"0,500,4,2,{n},100,1,0" : $"{i * 500},-100,4,2,{n},100,0,0")));
+        return (p, Files(Two, "*.wav"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_copys_first_export_to_another_mapset_leaves_that_ones_own_sounds_alone(bool before)
+    {
+        var (p, own) = TwoWithItsOwn();
+        var copy = Copied(p, before);
+        Pick(copy, Two); Preview(copy);
+        // The hat has the first number here; in the other mapset it has a later one.
+        Export(copy, without: "kick");
+        var two = Files(Two);
+        Assert.All(own, f => Assert.Equal(f.Value, two[f.Key]));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_copys_export_to_the_same_mapset_goes_on_with_its_numbers(bool before)
+    {
+        var (p, _) = TwoWithItsOwn(cut: !before);
+        var one = Files(One);
+        var copy = Copied(p, before);
+        // Also after one to another mapset.
+        if (!before) { Pick(copy, Two); Preview(copy); Export(copy, without: "kick"); Pick(copy, One); }
+        Assert.DoesNotContain(Export(copy).Plan.Files, f => f.Action is "new" or "remove");
+        Assert.Equal(one, Files(One));
+    }
+
+    /// <summary>The copy was exported to another mapset before it was copied itself.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_copy_of_a_copy_goes_on_with_the_numbers_too(bool exported)
+    {
+        var (p, _) = TwoWithItsOwn(cut: true);
+        var one = Files(One);
+        var copy = Copied(p);
+        if (exported) { Pick(copy, Two); Preview(copy); Export(copy, without: "kick"); }
+        var second = Copied(copy, name: "copy of the copy");
+        string work = OsuEndpoints.WorkFolder(second);
+        string? schema = MapsetApply.SchemaFor(work, One) is { } file ? File.ReadAllText(file) : null;
+        Pick(second, One);
+        Assert.DoesNotContain(Export(second).Plan.Files, f => f.Action is "new" or "remove");
+        Assert.Equal(one, Files(One));
+        // Nothing in it points into the project it was made from.
+        Assert.NotNull(schema);
+        Assert.DoesNotContain(@"\\" + Path.GetFileName(copy.OutDir) + @"\\", schema);
+    }
+
+    [Fact]
+    public void A_copy_has_the_numbers_of_every_mapset_the_project_was_exported_to()
+    {
+        var p = Made();
+        Pick(p, One); Tick(p, "Normal"); Export(p);
+        Pick(p, Two); Preview(p); Export(p, without: "kick");
+        // Written and undone: it has none.
+        Pick(p, Three); Preview(p); OsuEndpoints.Restore(p, Export(p).Written.BackupFolder);
+        string from = OsuEndpoints.WorkFolder(p);
+        var was = new[] { One, Two, Three }.Select(m => MapsetApply.SchemaFor(from, m) is { } file ? File.ReadAllText(file) : null).ToList();
+        Assert.Equal([true, true, false], was.Select(x => x is not null));
+        string to = OsuEndpoints.WorkFolder(Copied(p));
+        Assert.Equal(was, new[] { One, Two, Three }.Select(m => MapsetApply.SchemaFor(to, m) is { } file ? File.ReadAllText(file) : null));
+        Assert.Null(MapsetApply.SchemaFor(to, Path.Combine(_root, "Songs", "4 Fourth")));
+        // The project's own are as they were.
+        Assert.Equal(was, new[] { One, Two, Three }.Select(m => MapsetApply.SchemaFor(from, m) is { } file ? File.ReadAllText(file) : null));
     }
 
     [Fact]

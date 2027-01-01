@@ -1,7 +1,9 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using AHS.Desktop.Midi;
+using AHS.Plugins;
 using AHS.Server;
 
 namespace AHS.Desktop.Tests;
@@ -33,6 +35,21 @@ public sealed class PianoRollTests
         d.Studio.History.Reset();
         return d;
     }
+
+    [Fact]
+    public void An_instrument_whose_window_does_not_open_says_why() => Ui.Run(() =>
+    {
+        using var d = Open(Low);
+        string lane = MidiStore.LaneOf(d.Studio.Midi.Tracks[0].Id);
+        d.PutChain(lane, new LaneChain([]) { Instrument = d.Plugin("instrument", "Windowless") });
+        d.Window.ProjectView!.Detail.Show(device: false);
+        Ui.Pump(100);
+        d.Said.Clear();
+        var open = d.Seen<PianoRollView>().Single().GetVisualDescendants().OfType<Button>().Single(b => b.Content is TextBlock { Text: "Windowless" });
+        d.Click(open, 10, open.Bounds.Height / 2);
+        Ui.Until(() => d.Said.Count > 0, "the reason", 30);
+        Assert.Matches("^Windowless · .+ has no editor window\\.$", Assert.Single(d.Said));
+    });
 
     /// <summary>The roll that shows now: an undo opens the clip anew.</summary>
     private static PianoRoll Roll(Desk d) => d.Seen<PianoRoll>().Single();

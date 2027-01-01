@@ -18,6 +18,29 @@ public sealed class LicenceNoticesTests
         Assert.StartsWith("MIT License", File.ReadAllText(Path.Combine(Repo, "LICENSE")));
     }
 
+    /// <summary>The libraries inside libsndfile_x64.dll, by what stands in the file itself.</summary>
+    [Fact]
+    public void What_the_sound_library_contains_is_in_the_notices_file_with_its_licence()
+    {
+        string notices = File.ReadAllText(Path.Combine(Repo, "THIRD-PARTY-NOTICES.md")), about = File.ReadAllText(Path.Combine(Repo, "src", "AHS.Desktop", "AboutPage.cs"));
+        string dll = System.Text.Encoding.Latin1.GetString(File.ReadAllBytes(Path.Combine(Repo, "third_party", "libsndfile", "libsndfile_x64.dll")));
+        foreach (var (inside, name, licence) in new[]
+        {
+            ("libsndfile-1.2.2", "libsndfile 1.2.2", "GNU LESSER GENERAL PUBLIC LICENSE"),
+            ("reference libFLAC 1.4.3", "FLAC 1.4.3", "Copyright (C) 2011-2023  Xiph.Org Foundation"),
+            ("libopus 1.5.2", "Opus 1.5.2", "Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic,"),
+            ("Xiph.Org libVorbis 1.3.7", "libvorbis 1.3.7", "Copyright (c) 2002-2020 Xiph.org Foundation"),
+            ("mpg123", "mpg123 1.32.9", "Copyright (c) 1995-2020 by Michael Hipp and others,"),
+            ("LAME3.100", "LAME 3.100", "GNU LIBRARY GENERAL PUBLIC LICENSE"),
+        })
+        {
+            Assert.Contains(inside, dll);
+            Assert.Contains(name, notices);
+            Assert.Contains(licence, notices);
+            Assert.Contains(name.Split(' ')[0], about);
+        }
+    }
+
     [Fact]
     public void Every_package_the_app_is_built_with_is_in_the_notices_file_in_its_version()
     {

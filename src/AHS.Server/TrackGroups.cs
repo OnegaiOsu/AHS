@@ -33,16 +33,16 @@ public static class TrackGroups
     {
         var before = Load(p);
         AHS.Core.IO.AtomicFile.WriteAllText(PathOf(p), JsonSerializer.Serialize(groups.Where(g => g.Members.Count > 0).ToList(), Json));
-        // The devices of a group that is gone go with it (a later group of the same id starts empty). Not those of groups that only
-        // their damaged file knows: made again, they have them back.
+        // The devices and the automation of a group that is gone go with it (a later group of the same id starts empty). Not those of
+        // groups that only their damaged file knows: made again, they have them back.
+        var gone = before.Select(g => g.Key).Where(k => !groups.Any(g => g.Members.Count > 0 && g.Key == k)).ToList();
+        if (gone.Count == 0) return;
         lock (ChainEndpoints.Gate)
         {
             var chains = ChainEndpoints.Load(p);
-            var gone = before.Select(g => g.Key).Where(k => chains.Lanes.ContainsKey(k) && !groups.Any(g => g.Members.Count > 0 && g.Key == k)).ToList();
-            if (gone.Count == 0) return;
-            foreach (string k in gone) chains.Lanes.Remove(k);
-            ChainEndpoints.Save(p, chains);
+            if (gone.Count(chains.Lanes.Remove) > 0) ChainEndpoints.Save(p, chains);
         }
+        AutomationEndpoints.Change(p, file => gone.Sum(k => AutomationMenu.ClearTrack(file, k)) > 0);
     }
 
     /// <summary>The group a lane ("kick", "midi:m1") is in, or null.</summary>
@@ -121,7 +121,7 @@ public static class TrackGroups
     /// <param name="groups">The groups now.</param>
     /// <param name="order">The tracks from the top.</param>
     /// <param name="picked">Tracks, and groups by their key (they stand for their tracks).</param>
-    /// <param name="hasDevices">Whether a group (its key) has devices of its own.</param>
+    /// <param name="hasDevices">Whether a group (its key) has devices or automation of its own.</param>
     public static (List<TrackGroup> Groups, List<string> Order, TrackGroup Group)? Together(List<TrackGroup> groups, IReadOnlyList<string> order, IReadOnlyCollection<string> picked,
                                                                                              Func<string, bool> hasDevices, out string? why)
     {
@@ -130,7 +130,7 @@ public static class TrackGroups
         var whole = groups.Where(g => g.Members.All(tracks.Contains)).ToList();
         var withDevices = whole.Where(g => hasDevices(g.Key)).ToList();
         why = members.Count == 0 ? "Select tracks first (Ctrl+click)."
-            : withDevices.Count > 1 ? $"{withDevices[0].Name} and {withDevices[1].Name} both have devices. Ungroup one first."
+            : withDevices.Count > 1 ? $"{withDevices[0].Name} and {withDevices[1].Name} both have devices or automation. Ungroup one first."
             : whole.Count == 1 && whole[0].Members.Count == members.Count ? $"These are {whole[0].Name} already."
             : null;
         if (why is not null) return null;

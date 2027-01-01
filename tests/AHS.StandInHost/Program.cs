@@ -19,6 +19,7 @@ using AHS.Plugins;
 // A copy of this program called …-silent-… does not answer hello (it says "asked" then), one called …-refuses-… answers it with an error.
 // A plug-in loaded for a moment is an instrument when it is called Synth…. One called Fleeting… takes the process down as it is asked for its settings.
 // One called Mono… has one input. While a file with .falls or .hangs after a plug-in's name is there, loading it for a moment does that.
+// One called Windowless… has no window to open.
 // The request "rate" is an output that runs at another rate by itself.
 string name = args[Array.IndexOf(args, "--pipe") + 1];
 using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -188,6 +189,7 @@ object? Do(string op, JsonNode? sent, int id)
         case Ops.LiveState: return new LiveState(true, playing, Place(), 0, 0, rate, 0, 0, "stand-in", null, Stopwatch.GetTimestamp() < previewed, []);
         case Ops.OpenEditor:
             var open = Of<OpenEditorArgs>();
+            if (open.Title.StartsWith("Windowless", StringComparison.Ordinal)) throw new InvalidOperationException($"{open.Title} has no editor window.");
             if (open.Title.StartsWith("Falls", StringComparison.Ordinal) && open.Back is not null) Environment.Exit(4);
             windows[open.Key] = new(open, open.State, null);
             if (recorded.TryGetValue($"{open.Lane}/{open.Device}", out int shown)) record.Window(shown, true);
@@ -234,7 +236,7 @@ object? Do(string op, JsonNode? sent, int id)
             return new DeviceParametersResult([], windows.ContainsKey(set.Key) ? null : to, 0, 0, 2, 2, windows.ContainsKey(set.Key));
         case Ops.RenderNote:
             var note = Of<RenderNoteArgs>();
-            Log($"render with {Holds().Count()} loaded{In(note.BeatsPerBar)}", note.Instrument.Path);
+            Log($"render with {Holds().Count()} loaded{In(note.BeatsPerBar)}{(note.Bpm == 120 ? "" : FormattableString.Invariant($" at {note.Bpm}"))}", note.Instrument.Path);
             string kind = Path.GetFileNameWithoutExtension(note.Instrument.Path), renders = Path.Combine(Path.GetDirectoryName(note.Instrument.Path)!, "renders.log");
             using (var only = kind.StartsWith("one-", StringComparison.Ordinal) ? Only(note.Instrument.Path) : null)
             {

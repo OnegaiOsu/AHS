@@ -27,9 +27,11 @@ public sealed class SettingsWatchTests
         public long Now { get; set; } = 1000;
         public bool Busy { get => field || Pressed; set; }
         public bool Pressed { get; set; }
-        public bool Automated { get; set; }
+        public bool Automated;
         /// <summary>Its curve, if it has one, is on the last number.</summary>
-        public string CurvesAt => Automated ? $"{Values[3]}" : "";
+        public IReadOnlyList<(uint Id, double Value)> Curves => Turned?.Invoke() ?? (Automated ? [(7, Values[3])] : []);
+        /// <summary>Other curves in place of that.</summary>
+        public Func<IReadOnlyList<(uint Id, double Value)>>? Turned;
         /// <summary>It reports values all the time, whether they are in its settings or not.</summary>
         public bool Reports;
         public int ReportsShown { get; set; }
@@ -500,6 +502,354 @@ public sealed class SettingsWatchTests
         Click(() => _plugin.Values[1] = 92);
         Wait(3000);
         Assert.Equal(State(10, 92, 30, 71), _plugin.Told[^1].State);
+    }
+
+    /// <summary>The song plays, and the curve turns the last number.</summary>
+    private void Plays(int ms) { for (int i = 0; i < ms / 100; i++) { _plugin.Values[3]++; Wait(100); } }
+    private byte[] Saved() => Convert.FromBase64String(_plugin.Told[^1].State)[12..16];
+
+    [Fact]
+    public void What_comes_late_while_a_curve_moves_is_saved_with_the_next_click()
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        for (int i = 0; i < 3; i++) { Click(); Plays(5000); }
+        Assert.Empty(_plugin.Told);
+        // At the same place each time, and at the one beside the curve's.
+        foreach (byte value in new byte[] { 90, 91, 92 })
+        {
+            Click();
+            Plays(4000);
+            (_plugin.Values[1], _plugin.Values[2]) = (value, (byte)(value + 50));
+            Plays(1000);
+            Assert.Equal(value - 90, _plugin.Told.Count);
+            Click();
+            Plays(3000);
+            Assert.Equal(value - 89, _plugin.Told.Count);
+            Assert.Equal([10, value, (byte)(value + 50)], Saved()[..3]);
+        }
+        // And the curve alone is no change after that.
+        for (int i = 0; i < 5; i++) { Click(); Plays(4000); }
+        Assert.Equal(3, _plugin.Told.Count);
+    }
+
+    /// <summary>Nothing more is clicked: the window closes long after a slow preset came.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_comes_late_while_a_curve_moves_is_saved_as_the_window_closes(bool learned)
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        if (learned) for (int i = 0; i < 3; i++) { Click(); Plays(5000); }
+        Assert.Empty(_plugin.Told);
+        Click();
+        Plays(4000);
+        _plugin.Values[1] = 90;
+        Plays(30_000);
+        _watch.Now();
+        Assert.Equal(90, Saved()[1]);
+    }
+
+    /// <summary>It is known that it came late, and then a curve moves that was not seen before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_came_late_is_not_forgotten_when_another_curve_begins_to_move(bool closes)
+    {
+        string preset = "Pad", other = "50";
+        var plugin = new Plugin();
+        long One() => 10 + plugin.Now / 100 % 79;
+        plugin.Turned = () => [(1, One()), (2, int.Parse(other))];
+        plugin.Large = () => Bundle(Encoding.ASCII.GetBytes($"preset={preset} own={One()} other={other}"), []);
+        var watch = new SettingsWatch(plugin, plugin.Large());
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(3000);
+        preset = "Lead";
+        Goes(8000);
+        other = "60";
+        Goes(3000);
+        if (closes) watch.Now(); else { watch.Done(before: true); Goes(3000); }
+        Assert.Contains("preset=Lead", Encoding.ASCII.GetString(Convert.FromBase64String(Assert.Single(plugin.Told).State)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void What_a_curve_turned_is_not_saved_as_the_window_closes()
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        Click();
+        Plays(1000);
+        _watch.Now();
+        Plays(700);
+        _watch.Now();
+        Plays(20_000);
+        _watch.Now();
+        Assert.Empty(_plugin.Told);
+    }
+
+    [Fact]
+    public void What_comes_late_after_the_playhead_was_put_elsewhere_is_saved_with_the_next_click()
+    {
+        _plugin.Automated = true;
+        Wait(1000);
+        Click();
+        Wait(3000);
+        _plugin.Values[3] = 70;
+        Wait(1000);
+        _plugin.Values[1] = 90;
+        Wait(1000);
+        Assert.Empty(_plugin.Told);
+        Click();
+        Wait(3000);
+        Assert.Equal(State(10, 90, 30, 70), Assert.Single(_plugin.Told).State);
+    }
+
+    [Theory]
+    [InlineData(100)]
+    [InlineData(300)]
+    [InlineData(1000)]
+    public void What_came_late_as_the_song_had_just_begun_is_saved_once_it_is_known_what_the_curve_turns(int click)
+    {
+        _plugin.Automated = true;
+        Wait(1000);
+        Click();
+        Wait(3000);
+        _plugin.Values[1] = 90;
+        Plays(click);
+        Click();
+        Plays(8000);
+        Assert.Equal(90, Saved()[1]);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void A_curve_that_is_not_in_the_settings_hides_nothing()
+    {
+        double turned = 0;
+        _plugin.Turned = () => [(7, turned)];
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { turned += 0.001; Wait(100); } }
+        Goes(1000);
+        Click();
+        Goes(12_000);
+        _plugin.Values[1] = 90;
+        Goes(1000);
+        Click();
+        Goes(3000);
+        Assert.Equal(State(10, 90, 30, 40), Assert.Single(_plugin.Told).State);
+    }
+
+    [Fact]
+    public void Settings_that_say_nothing_of_where_they_changed_are_not_asked_for_on_and_on()
+    {
+        // Packed: another curve's value makes all of it another.
+        _plugin.Automated = true;
+        _plugin.Large = () => { var all = new byte[600]; new Random(_plugin.Values[3] * 256 + _plugin.Values[1]).NextBytes(all); return Bundle(all, []); };
+        _watch = new(_plugin, _plugin.Large());
+        Wait(1000);
+        Click();
+        Wait(3000);
+        int reads = _plugin.Reads;
+        Plays(10_000);
+        Assert.InRange(_plugin.Reads - reads, 1, CurvePlaces.Unread);
+        // The song stopped: a click that changes nothing is none, and one that does is.
+        Wait(1000);
+        Click();
+        Wait(3000);
+        Assert.Empty(_plugin.Told);
+        Click(() => _plugin.Values[1] = 90);
+        Wait(3000);
+        Assert.Single(_plugin.Told);
+    }
+
+    [Fact]
+    public void A_preset_whose_text_is_as_long_as_the_last_ones_does_not_get_the_curve_saved()
+    {
+        string preset = "Pad", knob = "0.25";
+        var plugin = new Plugin();
+        long One() => 10 + plugin.Now / 100 % 79;
+        plugin.Turned = () => [(1, One())];
+        plugin.Large = () => Bundle(Encoding.ASCII.GetBytes($"preset={preset} own={One()} knob={knob}"), []);
+        var watch = new SettingsWatch(plugin, plugin.Large());
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Empty(plugin.Told);
+        watch.Done(before: true);
+        (preset, knob) = ("Pads", "0.5");
+        Goes(8000);
+        Assert.Single(plugin.Told);
+        // A click that changes nothing.
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Single(plugin.Told);
+    }
+
+    [Fact]
+    public void A_curve_that_moved_for_a_moment_only_does_not_keep_what_comes_late_from_being_saved()
+    {
+        string preset = "Pad", other = "50";
+        var plugin = new Plugin();
+        long One() => 10 + plugin.Now / 100 % 79;
+        plugin.Turned = () => [(1, One()), (2, int.Parse(other))];
+        plugin.Large = () => Bundle(Encoding.ASCII.GetBytes($"preset={preset} own={One()} other={other}"), []);
+        var watch = new SettingsWatch(plugin, plugin.Large());
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(4000);
+        other = "60";
+        Goes(4000);
+        Assert.Empty(plugin.Told);
+        preset = "Lead";
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Contains("preset=Lead", Encoding.ASCII.GetString(Convert.FromBase64String(Assert.Single(plugin.Told).State)), StringComparison.Ordinal);
+        // And its place is still not taken for a change.
+        other = "70";
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Single(plugin.Told);
+    }
+
+    /// <summary>
+    /// Two curves turn knobs, something is clicked, then it may come late, or not, and the window closes a while after that: saved if it came, and
+    /// nothing is if it did not. Also with a knob that is not written down where its curve is on its default.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_window_that_closes_saves_what_came_late_and_never_a_curves_own_move(bool leavesOut)
+    {
+        var wrong = new List<string>();
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            bool text = leavesOut || seed % 2 == 0, two = seed % 4 < 2;
+            double slow = 1 + random.NextDouble() * 9, slower = 1 + random.NextDouble() * 19;
+            float knob = 0.5f;
+            var plugin = new Plugin();
+            double One() => 0.5 + (leavesOut ? Math.Max(0, 0.45 * Math.Sin(plugin.Now / 1000.0 / slow)) : 0.45 * Math.Sin(plugin.Now / 1000.0 / slow));
+            double Two() => two ? 0.5 + 0.3 * Math.Cos(plugin.Now / 1000.0 / slower) : 0.25;
+            plugin.Turned = () => two ? [(1, One()), (2, Two())] : [(1, One())];
+            plugin.Large = () => text
+                ? Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"{(leavesOut && One() == 0.5 ? "" : FormattableString.Invariant($"own={One()} "))}knob={knob} other={Two()}")), [])
+                : Bundle([.. BitConverter.GetBytes((float)One()), .. BitConverter.GetBytes(knob), .. BitConverter.GetBytes((float)Two())], []);
+            var watch = new SettingsWatch(plugin, plugin.Large());
+            void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+            Goes(1000);
+            for (int i = random.Next(1, 4); i > 0; i--) { watch.Done(before: true); Goes(5000 + random.Next(50) * 100); }
+            int told = plugin.Told.Count;
+            bool late = random.Next(2) == 0;
+            if (late) knob = random.NextSingle();
+            Goes(random.Next(5, 200) * 100);
+            watch.Now();
+            int more = plugin.Told.Count - told;
+            string state = more == 0 ? "" : plugin.Told[^1].State;
+            bool has = more > 0 && (text ? Encoding.ASCII.GetString(Convert.FromBase64String(state)).Contains(FormattableString.Invariant($"knob={knob} "), StringComparison.Ordinal) : BitConverter.ToSingle(Convert.FromBase64String(state), 16) == knob);
+            if (told > 0) wrong.Add($"seed {seed}: a click saved the curve {told} times");
+            if (late ? !has : more > 0) wrong.Add($"seed {seed}{(two ? ", two curves" : "")}: {(late ? "came late and was not saved" : "nothing came and it was saved")}");
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(14))}");
+    }
+
+    /// <summary>
+    /// An effect's LFO stands elsewhere each time while notes sound, with a curve on another knob: that is never saved, and what comes late is,
+    /// with the next click. The first notes sound for 6 s or more: an LFO that moved once after a click and then stood still looks like
+    /// something that came late, and is saved as that.
+    /// </summary>
+    [Fact]
+    public void What_a_plug_in_moves_by_itself_while_notes_sound_is_not_saved()
+    {
+        var wrong = new List<string>();
+        for (int seed = 0; seed < 300; seed++)
+        {
+            var random = new Random(seed);
+            float knob = 0.5f;
+            long lfo = 0, sounds = random.Next(60, 240), quiet = 0;
+            var plugin = new Plugin();
+            double One() => 0.5 + 0.45 * Math.Sin(plugin.Now / 3000.0);
+            plugin.Turned = () => [(1, One())];
+            plugin.Large = () => Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"own={One()} knob={knob} lfo={lfo * 0.37 % 1}")), []);
+            var watch = new SettingsWatch(plugin, plugin.Large());
+            void Goes(int ms)
+            {
+                for (int i = 0; i < ms / 100; i++)
+                {
+                    plugin.Now += 100;
+                    if (quiet > 0 && --quiet == 0) sounds = random.Next(40, 120);
+                    else if (sounds > 0) { lfo++; if (--sounds == 0) quiet = random.Next(10, 120); }
+                    watch.Tick();
+                }
+            }
+            Goes(1000);
+            bool late = false;
+            for (int step = 0; step < 8; step++)
+            {
+                int told = plugin.Told.Count;
+                watch.Done(before: true);
+                Goes(random.Next(50, 100) * 100);
+                int more = plugin.Told.Count - told;
+                bool has = more > 0 && Encoding.ASCII.GetString(Convert.FromBase64String(plugin.Told[^1].State)).Contains(FormattableString.Invariant($"knob={knob} "), StringComparison.Ordinal);
+                if (late ? !has : more > 0) wrong.Add($"seed {seed}, step {step}: {(late ? "late, " : "")}told {more} times");
+                late = random.Next(3) == 0;
+                if (late) knob = random.NextSingle();
+                Goes(random.Next(1, 60) * 100);
+            }
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(14))}");
+    }
+
+    /// <summary>Two curves turn knobs while hands do something now and then, or nothing, and it comes at once or late: all of it is saved, and the curves never are.</summary>
+    [Fact]
+    public void Whatever_comes_late_beside_moving_curves_is_saved_and_the_curves_are_not()
+    {
+        var wrong = new List<string>();
+        for (int seed = 0; seed < 200; seed++)
+        {
+            var random = new Random(seed);
+            bool text = seed % 2 == 0, two = seed % 4 < 2;
+            double slow = 1 + random.NextDouble() * 9, slower = 1 + random.NextDouble() * 19;
+            float knob = 0.5f;
+            string preset = "Pad";
+            var plugin = new Plugin();
+            double One() => 0.5 + 0.45 * Math.Sin(plugin.Now / 1000.0 / slow);
+            double Two() => two ? 0.5 + 0.3 * Math.Cos(plugin.Now / 1000.0 / slower) : 0.25;
+            plugin.Turned = () => two ? [(1, One()), (2, Two())] : [(1, One())];
+            plugin.Large = () => text
+                ? Bundle(Encoding.ASCII.GetBytes(FormattableString.Invariant($"preset={preset} own={One()} knob={knob} other={Two()}")), [])
+                : Bundle([.. BitConverter.GetBytes(preset.Length), .. BitConverter.GetBytes((float)One()), .. BitConverter.GetBytes(knob), .. BitConverter.GetBytes((float)Two())], []);
+            var watch = new SettingsWatch(plugin, plugin.Large());
+            void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+            bool Has() => text
+                ? Encoding.ASCII.GetString(Convert.FromBase64String(plugin.Told[^1].State)) is var said && said.Contains($"preset={preset} ", StringComparison.Ordinal) && said.Contains(FormattableString.Invariant($" knob={knob} "), StringComparison.Ordinal)
+                : Convert.FromBase64String(plugin.Told[^1].State) is var all && BitConverter.ToInt32(all, 12) == preset.Length && BitConverter.ToSingle(all, 20) == knob;
+            void Change() { if (random.Next(3) == 0) preset += "s"; else knob = random.NextSingle(); }
+            Goes(1000);
+            bool late = false;
+            for (int step = 0; step < 12; step++)
+            {
+                int told = plugin.Told.Count;
+                watch.Done(before: true);
+                bool now = random.Next(3) == 0;
+                if (now) Change();
+                Goes(8000);
+                int more = plugin.Told.Count - told;
+                if (late || now ? more == 0 || !Has() : more > 0) wrong.Add($"seed {seed}, step {step}: {(late ? "late, " : "")}{(now ? "now, " : "")}told {more} times");
+                late = random.Next(2) == 0;
+                if (late) Change();
+                Goes(random.Next(1, 30) * 100);
+            }
+            // The window closes.
+            int before = plugin.Told.Count;
+            watch.Now();
+            if (late ? plugin.Told.Count == before || !Has() : plugin.Told.Count > before) wrong.Add($"seed {seed}, closed: {(late ? "late, " : "")}told {plugin.Told.Count - before} times");
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(12))}");
     }
 
     [Theory]

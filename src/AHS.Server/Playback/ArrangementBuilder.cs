@@ -29,7 +29,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
     /// <summary>What the chains have of the settings plug-ins handed over (<see cref="LiveArrangement.Settings"/>).</summary>
     public long Settings { get; init; }
 
-    /// <summary>A note a drum lane's pitched hits play that is not rendered yet: its file, and the hit's time when automation makes it that hit's own.</summary>
+    /// <summary>A note a drum lane's pitched hits play that is not rendered yet: its file, and the time of a hit it is for.</summary>
     public sealed record MissingNote(string Lane, double? Time, string File);
     /// <summary>The notes missing (the instrument's own pitch plays until they are there).</summary>
     public List<MissingNote> MissingNotes { get; } = [];
@@ -165,8 +165,11 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         return curves.Count > 0 ? curves : null;
     }
 
-    /// <summary>A hit's level: the lane's and Main's volume automation (as the export's green lines carry it).</summary>
-    internal static float Amplitude(double laneVolume, double mainVolume) => (float)Math.Clamp(laneVolume / 100 * mainVolume / 100, 0, 1);
+    /// <summary>A hit's level: the lane's, Main's and its group's volume automation (as the export's green lines carry it).</summary>
+    internal static float Amplitude(double laneVolume, double mainVolume, double groupVolume = 100) => (float)Math.Clamp(laneVolume / 100 * mainVolume / 100 * (groupVolume / 100), 0, 1);
+
+    /// <summary>The volume automation of a lane's group at a hit (100: no curve, or no group). As Main's, it turns down what goes into the group.</summary>
+    private double GroupVolume(Lane lane, double time) => lane.Bus is { } bus ? automation.At(bus, time).Volume : 100;
 
     private void Drums(List<LiveLane> lanes, List<LiveHit> hits, Dictionary<string, SampleTrim> clips, OsuEndpoints.OsuSettings settings)
     {
@@ -194,7 +197,7 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
             double time = hit.OutputTime;
             AutomationValues own = automation.At(id, time), main = automation.At(MainTrack.Id, time);
             var values = MainTrack.Combine(own, main);
-            float volume = Amplitude(own.Volume, main.Volume);
+            float volume = Amplitude(own.Volume, main.Volume, GroupVolume(lane, time));
             // With devices on the lane, the pan and the volume come after them, as osu! plays the finished file (a limiter must
             // not undo the volume, a stereo reverb is panned whole). Without, each hit carries its own: one ringing keeps it.
             var (left, right) = AHS.Core.Audio.PanLaw.Gains(values.Pan);
@@ -266,20 +269,21 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
         return _pitched.TryGetValue((file, box, pitch), out var known) ? known : _pitched[(file, box, pitch)] = LiveAudioCache.Pitched(file, box, pitch, rate);
     }
 
-    private readonly Dictionary<string, string?> _notes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(string Lane, double Tempo), string?> _notes = [];
 
-    /// <summary>A drum lane's instrument note as the export renders it (null: not rendered yet), one for the lane, or one a hit when its parameters are automated.</summary>
+    /// <summary>A drum lane's instrument note as the export renders it (null: not rendered yet), one for each tempo of the song, or one a hit when its parameters are automated.</summary>
     private string? RenderedNote(string lane, double time)
     {
         bool automated = ChainEndpoints.NoteAutomated(automation, chains, lane);
-        if (!automated && _notes.TryGetValue(lane, out var known)) return known;
-        string? file = ChainEndpoints.NoteFile(p, null, lane, render: false, time: automated ? time : null, automation: automated ? automation : null);
+        var key = (lane, automated ? 0 : ChainEndpoints.NoteTempo(p.Grid, time));
+        if (!automated && _notes.TryGetValue(key, out var known)) return known;
+        string? file = ChainEndpoints.NoteFile(p, null, lane, render: false, time: time, automation: automated ? automation : null);
         if (file is not null && !PackedSound.Exists(file))
         {
-            if (MissingNotes.Count < 200) MissingNotes.Add(new(lane, automated ? time : null, file));
+            if (MissingNotes.Count < 200) MissingNotes.Add(new(lane, time, file));
             file = null;
         }
-        if (!automated) _notes[lane] = file;
+        if (!automated) _notes[key] = file;
         return file;
     }
 
@@ -317,30 +321,30 @@ internal sealed class ArrangementBuilder(ProjectSession p, MixState mix, int rat
                 var (left, right) = AHS.Core.Audio.PanLaw.Gains(Solo is null ? values.Pan : own.Pan);
                 int pitch = Math.Clamp(n.Pitch + (int)Math.Round(values.Pitch), 0, 127);
                 hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, (float)n.Velocity, pitch, n.Length,
-                             PostGain: Amplitude(own.Volume, Solo is null ? main.Volume : 100), PanL: left, PanR: right));
-                if (Fills) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume)));
+                             PostGain: Amplitude(own.Volume, Solo is null ? main.Volume : 100, GroupVolume(lane, n.Time)), PanL: left, PanR: right));
+                if (Fills) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume, GroupVolume(lane, n.Time))));
             }
         }
     }
 
     /// <summary>
     /// A frozen track: its audio on its lane, so its fader, its group's devices and Main work on it as on the instrument.
-    /// Main's volume and pan automation still follow its notes, and the devices' curves are told of them.
+    /// Main's volume and pan automation and its group's volume still follow its notes, and the devices' curves are told of them.
     /// </summary>
     private void Frozen(MidiTrack track, string file, List<LiveLane> lanes, List<LiveHit> hits, OsuEndpoints.OsuSettings settings)
     {
         var lane = Describe(track.Lane, lanes.Count);
         lanes.Add(new LiveLane(track.Lane, [], Group: lane.Bus, Audio: track.Muted ? null : Decoded(file, 1), Level: SlotLevel(settings, track.Lane)));
         bool moves = automation.Lanes.ContainsKey(MainTrack.Id) || automation.Pans.ContainsKey(MainTrack.Id)
-                     || automation.Devices.ContainsKey(MainTrack.Id) || lane.Bus is { } bus && automation.Devices.ContainsKey(bus);
+                     || automation.Devices.ContainsKey(MainTrack.Id) || lane.Bus is { } bus && (automation.Devices.ContainsKey(bus) || automation.Has(bus, AutomationParameter.Volume));
         if (track.Muted || !moves && !Fills) return;
         foreach (var n in MidiTracks.Played(track))
         {
             AutomationValues own = automation.At(track.Lane, n.Time), main = automation.At(MainTrack.Id, n.Time);
-            if (Fills) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume)));
+            if (Fills) _sounds.Add((n.Time, lane.Index, Amplitude(own.Volume, main.Volume, GroupVolume(lane, n.Time))));
             if (!moves) continue;
             var (left, right) = AHS.Core.Audio.PanLaw.Gains(main.Pan);
-            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, NoteSeconds: n.Length, PostGain: Amplitude(100, main.Volume), PanL: left, PanR: right));
+            hits.Add(new(n.Time, lane.Index, null, 0, 0, 1, 1, 1, 0, NoteSeconds: n.Length, PostGain: Amplitude(100, main.Volume, GroupVolume(lane, n.Time)), PanL: left, PanR: right));
         }
     }
 
