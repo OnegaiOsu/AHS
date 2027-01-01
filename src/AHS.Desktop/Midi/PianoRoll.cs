@@ -776,7 +776,9 @@ public sealed class PianoRoll : SkiaControl
                 int r = _roll._rowOf[n.Pitch];
                 float x0 = (float)_roll.X(clip.Start + n.Time), x1 = (float)_roll.X(clip.Start + n.Time + n.Length);
                 if (r < 0 || x1 < Keys || x0 > w) continue;
-                areas.Add(Out(Math.Max(Keys, x0 - 2), r * row - 1, Math.Min(w, Math.Max(x1 + 4, Math.Max(x0, Keys) + NameRoom)), (r + 1) * row + 1));
+                // Just the note, so that none beside it is cut through; with a name on it, as far as that reaches.
+                bool named = row >= 12 && x1 - 1 - x0 >= 24;
+                areas.Add(Out(Math.Max(Keys, x0), r * row, Math.Min(w, Math.Max(Math.Max(x0 + 3, x1 - 1), named ? Math.Max(x0, Keys) + NameRoom : 0)), (r + 1) * row));
             }
             // A white key shows beside the black ones next to it too.
             for (int pitch = 0; pitch < 128; pitch++)
