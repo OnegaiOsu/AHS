@@ -22,7 +22,7 @@ public sealed class OutputDelayTests
         return new(Rate, () =>
         {
             long now = at + Second * (look * 37 % 100) / 100 * buffer / Rate;
-            double error = look % 4 == 3 ? offMs / 1000 : 0;
+            double error = look == 3 ? offMs / 1000 : 0;
             return ((frames - afterCallback) / Rate + (now - at) / (double)Second + error, now);
         }, () =>
         {
@@ -49,6 +49,48 @@ public sealed class OutputDelayTests
     [InlineData(-500), InlineData(0), InlineData(100000)]
     public void A_clock_that_says_nonsense_is_not_believed(int afterCallback) => Assert.Null(Found(Clock(afterCallback, 480)));
 
+    /// <summary>What is found with a clock that says this, by the look and the time (s). 40 ms are on the way after a callback in truth.</summary>
+    private static int? Told(Func<int, double, double> clock)
+    {
+        const int buffer = 480;
+        int look = 0;
+        OutputSource.Given? given = null;
+        double Now() => look * 0.25;
+        return Found(new(Rate, () => (clock(look, Now()), (long)(Now() * Second)), () =>
+        {
+            if (given is { } same) { given = null; return same; }
+            look++;
+            long blocks = (long)(Now() * Rate / buffer);
+            return given = new(blocks * buffer, buffer, blocks * buffer * Second / Rate);
+        }));
+    }
+
+    [Fact]
+    public void A_clock_that_runs_wrong_is_not_believed()
+    {
+        Assert.InRange(Told((_, t) => t - 0.04)!.Value, 1678, 1682);
+        var random = new Random(1);
+        (string, Func<int, double, double>)[] wrong =
+        [
+            ("stands still", (_, _) => 0.01), ("stands still from the second look on", (_, t) => Math.Min(t, 0.25) - 0.04),
+            ("44.1 taken for 48 kHz", (_, t) => (t - 0.04) * 44.1 / 48), ("48 taken for 44.1 kHz", (_, t) => (t - 0.04) * 48 / 44.1),
+            ("half as fast", (_, t) => (t - 0.04) / 2), ("twice as fast", (_, t) => (t - 0.04) * 2),
+            ("steps of 100 ms", (_, t) => Math.Floor((t - 0.04) / 0.1) * 0.1),
+            ("no number", (_, _) => double.NaN), ("jumps", (_, t) => t - 0.04 - random.NextDouble() * 0.3),
+        ];
+        foreach (var (what, clock) in wrong) Assert.True(Told(clock) is null, $"{what}: {Told(clock) * 1000 / Rate} ms");
+    }
+
+    [Fact]
+    public void Looks_that_come_all_at_once_prove_nothing()
+    {
+        // A busy window: a clock that stands still agrees with itself for a moment.
+        int look = 0;
+        var clock = new OutputClock(Rate, () => (0.5, Second + look++ * Second / 1000), () => new(Rate, 480, Second));
+        for (int i = 0; i < 20; i++) clock.Look();
+        Assert.Null(clock.Delay);
+    }
+
     [Fact]
     public void A_device_that_never_starts_is_not_asked_for_ever()
     {
@@ -61,9 +103,11 @@ public sealed class OutputDelayTests
     }
 
     [Fact]
-    public void Until_it_is_measured_it_is_what_the_player_runs_at_or_what_was_asked_for()
+    public void Until_it_is_measured_it_is_what_was_asked_for_or_more()
     {
-        Assert.Equal(480, OutputDelay.Opened(10, 200, Rate));
+        // The player names one period of the 10 ms it runs at, and there is more on the way.
+        Assert.Equal(1440, OutputDelay.Opened(10, 30, Rate));
+        Assert.Equal(480, OutputDelay.Opened(10, 3, Rate));
         Assert.Equal(9600, OutputDelay.Opened(0, 200, Rate));
         Assert.Equal(9600, OutputDelay.Opened(-3, 200, Rate));
         Assert.Equal(1440, OutputDelay.Opened(5000, 30, Rate));
