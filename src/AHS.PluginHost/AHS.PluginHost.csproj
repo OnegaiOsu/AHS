@@ -21,6 +21,7 @@
     <Compile Include="..\AHS.Core\Audio\OsuVolume.cs" Link="Live\OsuVolume.cs" />
     <Compile Include="..\AHS.Core\Audio\LineBoost.cs" Link="Live\LineBoost.cs" />
     <Compile Include="..\AHS.Core\Audio\TimeStretch.cs" Link="Live\TimeStretch.cs" />
+    <Compile Include="..\AHS.Core\Audio\CutFade.cs" Link="Live\CutFade.cs" />
     <Compile Include="..\AHS.Core\Dsp\Fft.cs" Link="Live\Fft.cs" />
     <Compile Include="..\AHS.Core\Automation\AutomationCurve.cs" Link="Live\AutomationCurve.cs" />
     <Compile Include="..\AHS.Core\Platform\UserFolders.cs" Link="UserFolders.cs" />

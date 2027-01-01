@@ -87,7 +87,7 @@ public sealed class ParityTests : IDisposable
             {
                 int k = (int)position;
                 float fade = 1;
-                if (h.FadeIn > 0 && i < h.FadeIn) fade *= (float)i / h.FadeIn;
+                if (h.FadeIn > 0 && position - h.Start < h.FadeIn) fade *= (float)((position - h.Start) / h.FadeIn);
                 if (h.FadeOut > 0 && end - position <= h.FadeOut) fade *= (float)((end - 1 - position) / h.FadeOut);
                 sum[0][at + i] += audio.Channels[0][k] * fade * h.Left * h.PostGain * h.PanL;
                 sum[1][at + i] += audio.Channels[1][k] * fade * h.Right * h.PostGain * h.PanR;
@@ -212,6 +212,40 @@ public sealed class ParityTests : IDisposable
         Automate(p, "kick", AutomationParameter.Pitch, (0, 12));
         Assert.Equal(2, Live(p, dragging: true).Arrangement.Hits[0].Step, 6);
         Assert.Equal(1, Live(p).Arrangement.Hits[0].Step, 6);
+    }
+
+    [Theory]
+    [InlineData(0, false), InlineData(4, false), InlineData(-5, true), InlineData(4, true)]
+    public void A_cut_start_begins_the_same_live_and_exported(double pitch, bool dragging)
+    {
+        // A low tone, cut on a crest (15 ms) and between two (17 ms).
+        AudioFile.WriteWav(_kick, new AudioBuffer(Rate, [[.. Enumerable.Range(0, Rate / 2).Select(i => (float)(0.7 * Math.Cos(2 * Math.PI * 200 * i / Rate) * Math.Exp(-i / 8000.0)))]]));
+        foreach (double start in new[] { 15.0, 17 })
+        {
+            var p = Open();
+            p.AddHits("kick", [1]);
+            if (pitch != 0) Automate(p, "kick", AutomationParameter.Pitch, (0, pitch));
+            ClipEndpoints.Save(p, "kick", new SampleTrim(start, 200));
+            float[] live = Play(Live(p, dragging).Arrangement, "kick", 2)[0][Rate..], export = Export(p, "kick", 2)[0][Rate..];
+            Assert.InRange(live.Take(3).Max(Math.Abs), 0, 0.15);
+            Assert.InRange(export.Take(3).Max(Math.Abs), 0, 0.15);
+            // The player of these tests takes the nearest frame.
+            Assert.InRange(live.Zip(export).Take(48).Max(x => Math.Abs(x.First - x.Second)), 0, dragging ? 0.06 : 0.02);
+        }
+    }
+
+    [Theory]
+    [InlineData(-7), InlineData(7)]
+    public void A_late_peak_is_cut_as_in_the_export_while_the_pitch_is_dragged_too(double pitch)
+    {
+        AudioFile.WriteWav(_hat, Burst(3000, 0.15, 0.5, silence: 0.03));
+        var p = Open();
+        p.AddHits("hat", [1]);
+        Automate(p, "hat", AutomationParameter.Pitch, (0, pitch));
+        double Begins(float[][] sum) => Array.FindIndex(sum[0], x => Math.Abs(x) > 0.1) / (double)Rate - 1;
+        double export = Begins(Export(p, "hat", 2));
+        Assert.InRange(export, 0, 0.002);
+        Assert.InRange(Begins(Play(Live(p, dragging: true).Arrangement, "hat", 2)) - export, -0.0002, 0.0002);
     }
 
     [Fact]
@@ -454,6 +488,11 @@ public sealed class ParityTests : IDisposable
         Assert.Equal("group:g1", frozen.Lanes[^1].Group);
         Assert.Empty(frozen.Stems);
         Assert.DoesNotContain(NativeEngine.LiveMixOf(p, Pattern).Stems.Keys, k => k.StartsWith("frozen:", StringComparison.Ordinal));
+        // A curve on its group: its devices are told when the notes start and how long they are held.
+        Assert.Empty(frozen.Hits);
+        AutomationEndpoints.Change(p, f => { f.SetDevice("group:g1", "u1:0", new DeviceCurve([new(0, 0.2)], 0, "Gain", 0.5)); return true; });
+        Assert.Equal([0.5, 0.5], Live(p).Arrangement.Hits.Select(h => h.NoteSeconds!.Value));
+        Assert.All(Live(p).Arrangement.Hits, h => Assert.Equal((null, 1f), (h.Sample, h.PostGain)));
     }
 
     /// <summary>MIDI notes 0.3 s apart, each held 0.3 s and ringing for a second, exported at the track's box and Main's.</summary>

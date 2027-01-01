@@ -40,7 +40,11 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     private volatile LiveMixer? _mixer;
     private LiveOutput? _outputChoice;
     private volatile string _outputName = "";
-    private volatile int _outputLatency;
+    private volatile OutputDelay _delay = OutputDelay.None;
+    /// <summary>Measures the open output's delay (null: its driver says it, or it is known by now).</summary>
+    private OutputClock? _clock;
+    /// <summary>The last one that was measured, and on what: the same output has it from the start when it opens again.</summary>
+    private (LiveOutput Choice, string Name, int Rate, int Frames)? _measured;
     private volatile string? _error;
     // Output recovery: a driver reset request, a device that stopped by itself, or callbacks that stopped for
     // over a second reopen the output (bounded), falling back to the driver's preferred buffer, and say so.
@@ -86,7 +90,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     private volatile LiveCurveState[] _letGo = [];
 
     /// <summary>The song time heard now, or null while stopped.</summary>
-    public double? Heard => _mixer is { IsPlaying: true } mixer ? mixer.Position(_outputLatency) : null;
+    public double? Heard => _mixer is { IsPlaying: true } mixer ? mixer.Position(_delay.Now) : null;
 
     /// <summary>
     /// Called on the UI thread just before a live plug-in instance is disposed, so a window showing it closes
@@ -246,7 +250,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
     public LiveOpenResult Open(LiveOutput choice)
     {
         if (_mixer is not null && choice == _outputChoice && (choice.Driver == "offline" || _output?.PlaybackState == PlaybackState.Playing))
-            return new(_mixer.Rate, _outputLatency, _outputName);
+            return new(_mixer.Rate, _delay.Frames, _outputName);
         // The audio callback allocates nothing in its steady state; the collector stays out of its way.
         GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
         _error = null;
@@ -255,7 +259,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             Close();
             int at = choice.SampleRate > 0 ? choice.SampleRate : 48000;
             _mixer = new LiveMixer(at) { Offline = true };
-            _outputLatency = 0;
+            _delay = OutputDelay.None;
             _outputName = "offline";
             _outputChoice = choice;
             return new(at, 0, _outputName);
@@ -288,7 +292,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
                 : devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).FirstOrDefault(d => d.FriendlyName == choice.Device)
                   ?? devices.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
             bool exclusive = choice.Driver == "wasapi-exclusive";
-            using (var client = device.CreateAudioClient()) rate = exclusive ? ExclusiveRate(client) : client.MixFormat.SampleRate;
+            using (var client = device.CreateAudioClient()) rate = exclusive ? ExclusiveRate(client, choice.SampleRate) : client.MixFormat.SampleRate;
             wasapiMs = Math.Clamp(choice.BufferFrames > 0 ? (int)Math.Ceiling(choice.BufferFrames * 1000.0 / rate) : choice.LatencyMs, 3, 200);
             var builder = new WasapiPlayerBuilder().WithDevice(device).WithEventSync().WithLatency(wasapiMs)
                 .WithMmcssThreadPriority("Pro Audio");
@@ -306,27 +310,50 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         _mixer.CountDropouts = true;
         // Without this the watchdog could take the time the output was let go for a device that died, and reopen it at once.
         _mixer.Reopened();
-        player.Init(_mixer);
-        _outputLatency = player is AsioPlayer a ? a.LatencyFrames : (int)(wasapiMs / 1000.0 * rate);
+        var asked = new OutputSource(_mixer);
+        player.Init(asked);
+        // WASAPI: until it is measured, what it was opened with.
+        _clock = player is WasapiPlayer wasapi ? new OutputClock(rate, () => (wasapi.GetPosition() / (double)wasapi.OutputWaveFormat.AverageBytesPerSecond, Stopwatch.GetTimestamp()), () => asked.Last) : null;
+        SetDelay(player is AsioPlayer a ? AsioDelay(a, rate) : _measured is { } m && m.Choice == choice && m.Name == _outputName && m.Rate == rate ? m.Frames : OutputDelay.Opened((player as WasapiPlayer)?.LatencyMilliseconds ?? 0, wasapiMs, rate));
         _output = player;
         _output.PlaybackStopped += (_, e) => { if (ReferenceEquals(player, _output) && e.Exception is not null) _error = e.Exception.Message; };
         if (player is AsioPlayer asioPlayer)
         {
             asioPlayer.ResetRequested += () => Trouble(player, "the ASIO driver asked for a reset", byDriver: true);
             asioPlayer.StoppedByDriver += () => Trouble(player, "the ASIO driver stopped");
+            asioPlayer.Device.LatenciesChanged += (_, _) => thread?.Post(() => { if (ReferenceEquals(player, _output)) SetDelay(AsioDelay(asioPlayer, rate)); }, Touches.Nothing);
         }
         _openedAt = Stopwatch.GetTimestamp();
         _output.Play();
         _outputChoice = choice;
         _watchdog ??= StartWatchdog();
-        return new(rate, _outputLatency, _outputName);
+        return new(rate, _delay.Frames, _outputName);
     }
 
-    /// <summary>A rate the device takes alone (48 kHz when it does; some take only 44.1 or 96).</summary>
-    private static int ExclusiveRate(AudioClient client)
+    /// <summary>Another delay. While the song plays the playhead gets there without going back.</summary>
+    private void SetDelay(int frames) => _delay = _delay.To(frames, _mixer!.Rate, _mixer.IsPlaying, Stopwatch.GetTimestamp());
+
+    private static int AsioDelay(AsioPlayer player, int rate) => OutputDelay.Asio(player.LatencyFrames, player.Device.FramesPerBuffer, rate);
+
+    /// <summary>One more look at the clock of the open output, until its delay is known.</summary>
+    private void Measure()
+    {
+        if (_clock is not { } clock || _output is null || _mixer is null) return;
+        try { clock.Look(); }
+        catch (Exception e) when (e is not OutOfMemoryException) { HostLog.Line($"the output's clock could not be read: {e.Message}"); _clock = null; return; }
+        // A playhead that rests stays where it is: it is taken once the song plays.
+        if (!clock.Done || !_mixer.IsPlaying) return;
+        _clock = null;
+        if (clock.Delay is not { } frames) return;
+        SetDelay(frames);
+        if (_outputChoice is { } choice) _measured = (choice, _outputName, _mixer.Rate, frames);
+    }
+
+    /// <summary>A rate the device takes alone: the chosen one (0: none is), else 48 kHz when it does; some take only 44.1 or 96.</summary>
+    private static int ExclusiveRate(AudioClient client, int chosen)
     {
         int own = client.MixFormat.SampleRate;
-        foreach (int rate in new[] { 48000, own, 44100, 96000, 88200, 192000, 176400 }.Distinct())
+        foreach (int rate in RatesToTry(chosen, own))
             foreach (var format in (WaveFormat[])[WaveFormat.CreateIeeeFloatWaveFormat(rate, 2), new WaveFormatExtensible(rate, 32, 2), new WaveFormatExtensible(rate, 24, 2),
                                                   new WaveFormatExtensible(rate, 16, 2), new WaveFormat(rate, 24, 2), new WaveFormat(rate, 16, 2)])
                 try { if (client.IsFormatSupported(AudioClientShareMode.Exclusive, format)) return rate; }
@@ -334,10 +361,12 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         return own;
     }
 
+    internal static IEnumerable<int> RatesToTry(int chosen, int own) => new[] { chosen, 48000, own, 44100, 96000, 88200, 192000, 176400 }.Where(r => r > 0).Distinct();
+
     private System.Windows.Forms.Timer StartWatchdog()
     {
         var timer = new System.Windows.Forms.Timer { Interval = 250 };
-        timer.Tick += (_, _) => { if (Silent() is not null) Once(ref _checking, () => { _checking = false; if (Silent() is { } silent) Recover("the audio callbacks stopped for " + silent.ToString("0.0") + " s"); }); };
+        timer.Tick += (_, _) => { Measure(); if (Silent() is not null) Once(ref _checking, () => { _checking = false; if (Silent() is { } silent) Recover("the audio callbacks stopped for " + silent.ToString("0.0") + " s"); }); };
         timer.Start();
         return timer;
     }
@@ -803,14 +832,16 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         }
         // Each automated parameter with the latency before its device (its sound arrives that much later) and the hits it is heard on.
         var curves = new List<LiveCurveState>();
+        var heard = new Dictionary<(float[][], int, int), int>();
+        LiveCurveState.Sound SoundOf(LiveHitState h) => new(h.Frame, h.Frame + LengthOf(h, lanes[h.Lane], heard), h.Lane);
         void AddCurves(string owner, List<LiveCurve>? own, IReadOnlyList<LiveChainDevice> chain, int behind, Func<LiveHitState, bool> hears)
         {
-            var starts = new Lazy<long[]>(() => [.. hits.Where(hears).Select(h => h.Frame)]);
+            var sounds = new Lazy<LiveCurveState.Sound[]>(() => [.. hits.Where(h => h.Lane >= 0 && h.Lane < lanes.Count && hears(h)).Select(SoundOf)]);
             foreach (var c in own ?? [])
             {
                 int at = chain.ToList().FindIndex(d => d.Id == c.Device);
                 if (at < 0) continue;
-                curves.Add(new(owner, c, rate, () => starts.Value, chain[at].Plugin is null ? 0 : (long)(LiveMixer.ParameterLead * rate))
+                curves.Add(new(owner, c, rate, () => sounds.Value, chain[at].Plugin is null ? 0 : (long)(LiveMixer.ParameterLead * rate))
                 {
                     Plugin = chain[at].Plugin, Native = chain[at].Native, Behind = behind + chain.Take(at).Sum(d => d.Latency), Bypassed = chain[at].Bypass,
                 });
@@ -824,7 +855,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         for (int gi = 0; gi < groups.Count; gi++)
         {
             int index = gi;
-            AddCurves(groups[gi].Id, a.Groups![gi].Curves, groups[gi].Devices, memberMax[gi], h => h.Lane >= 0 && h.Lane < lanes.Count && lanes[h.Lane].Group == index);
+            AddCurves(groups[gi].Id, a.Groups![gi].Curves, groups[gi].Devices, memberMax[gi], h => lanes[h.Lane].Group == index);
         }
         AddCurves(MainLane, a.Main?.Curves, main.Devices, pathMax, _ => true);
         foreach (var old in before?.Curves ?? [])
@@ -853,6 +884,25 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
             Clicks = a.Beats.Select((t, i) => ((long)Math.Round(t * rate), i % perBar == 0)).ToArray(),
             SongSeconds = a.SongSeconds, MaxLatency = maxLatency, Tempo = LiveTempo.From(a.Beats, perBar),
         };
+    }
+
+    /// <summary>
+    /// How long a hit is held, frames: a note until it is let go, a sample until all that comes is 30 dB under its peak (a long
+    /// quiet end would keep every jump waiting).
+    /// </summary>
+    /// <param name="heard">The samples looked at before.</param>
+    internal static long LengthOf(LiveHitState h, LiveLaneState? lane, Dictionary<(float[][], int, int), int> heard)
+    {
+        if (h.Data is not { } data) return lane is null or { Instrument: null, Source: null } ? 0 : h.NoteFrames > 0 ? h.NoteFrames : lane.Instrument is null ? 0 : lane.NoteFrames;
+        if (!heard.TryGetValue((data, h.Start, h.End), out int length))
+        {
+            int start = Math.Max(0, h.Start), end = Math.Min(h.End, data[0].Length);
+            float peak = 0;
+            for (int i = start; i < end; i++) peak = Math.Max(peak, Math.Max(Math.Abs(data[0][i]), Math.Abs(data[1][i])));
+            while (end > start && Math.Max(Math.Abs(data[0][end - 1]), Math.Abs(data[1][end - 1])) <= peak * 0.0316f) end--;
+            heard[(data, h.Start, h.End)] = length = Math.Max(0, end - start);
+        }
+        return (long)(length / h.Step);
     }
 
     /// <summary>
@@ -1222,12 +1272,112 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
                     if (d.Native is { } native && native.TakeReductionDb() is > 0 and var reduction) meters[$"gr:{owner}/{d.Id}"] = Math.Round(reduction, 1);
         }
         var (cpu, peak) = mixer?.TakeCpu() ?? (0, 0);
-        return new(mixer is not null, mixer?.IsPlaying == true, mixer?.Position(_outputLatency) ?? 0, Math.Round(cpu, 1), Math.Round(peak, 1),
-                   mixer?.Rate ?? 0, _outputLatency, arranged?.MaxLatency ?? 0, _outputName, _error ?? (_notice is { } notice && DateTime.UtcNow - notice.At < TimeSpan.FromSeconds(20) ? notice.Text : null), mixer?.Previewing == true, deviceCpu, meters,
+        return new(mixer is not null, mixer?.IsPlaying == true, mixer?.Position(_delay.Now) ?? 0, Math.Round(cpu, 1), Math.Round(peak, 1),
+                   mixer?.Rate ?? 0, _delay.Frames, arranged?.MaxLatency ?? 0, _outputName, _error ?? (_notice is { } notice && DateTime.UtcNow - notice.At < TimeSpan.FromSeconds(20) ? notice.Text : null), mixer?.Previewing == true, deviceCpu, meters,
                    mixer?.Late ?? 0, mixer?.Overrun ?? 0, Math.Round(mixer?.MaxGapMs ?? 0, 1), GC.CollectionCount(0), GC.CollectionCount(2));
     }
 
     public void Dispose() => Close();
+}
+
+/// <summary>
+/// How long what was mixed last takes until it is heard, frames. The playhead is asked for at any time between two callbacks, so this is
+/// the middle: half a buffer less than right after one.
+/// </summary>
+internal sealed record OutputDelay(int Frames, int From, long Since, int Rate)
+{
+    public static readonly OutputDelay None = new(0, 0, 0, 0);
+
+    /// <summary>Longer than this no output says it is in earnest (s).</summary>
+    private const double Longest = 1;
+
+    /// <summary>What to go by now. A longer one is reached at half the song's speed, so that the playhead slows down and does not go back.</summary>
+    public int Now => At(Stopwatch.GetTimestamp());
+
+    internal int At(long time) => From >= Frames ? Frames : (int)Math.Min(Frames, From + Math.Max(0, (time - Since) / (double)Stopwatch.Frequency) * Rate / 2);
+
+    public OutputDelay To(int frames, int rate, bool playing, long time) => new(frames, playing && rate == Rate ? At(time) : frames, time, rate);
+
+    /// <summary>
+    /// ASIO: the driver says how long after a callback the first frame of its buffer is heard; the last one is a buffer later. A driver that
+    /// says nothing, or nonsense, has one buffer before it.
+    /// </summary>
+    public static int Asio(int reported, int buffer, int rate) => (reported > 0 && reported <= Longest * rate ? reported : buffer) + buffer / 2;
+
+    /// <summary>WASAPI as it opens: what was asked for, or what the player says when that is more. In shared mode that is only a part of it.</summary>
+    public static int Opened(int playerMs, int askedMs, int rate) => (int)((playerMs <= Longest * 1000 ? Math.Max(playerMs, askedMs) : askedMs) / 1000.0 * rate);
+
+    /// <summary>A measured one, or null when it can't be true.</summary>
+    public static int? Measured(double afterCallback, int buffer, int rate) =>
+        afterCallback > 0 && afterCallback <= Longest * rate ? (int)Math.Max(0, afterCallback - buffer / 2.0) : null;
+}
+
+/// <summary>The mixer as an output asks it, and what the output got so far.</summary>
+internal sealed class OutputSource(ISampleProvider mixer) : ISampleProvider
+{
+    /// <summary>Frames given in all, those of the last callback, and when that was over.</summary>
+    public readonly record struct Given(long Frames, int Buffer, long At);
+
+    private long _frames, _at;
+    private int _buffer, _turn;          // odd while they change
+
+    public WaveFormat WaveFormat => mixer.WaveFormat;
+
+    public int Read(Span<float> buffer)
+    {
+        int read = mixer.Read(buffer);
+        Interlocked.Increment(ref _turn);
+        Volatile.Write(ref _frames, _frames + read / 2);
+        Volatile.Write(ref _buffer, read / 2);
+        Volatile.Write(ref _at, Stopwatch.GetTimestamp());
+        Interlocked.Increment(ref _turn);
+        return read;
+    }
+
+    /// <summary>The last callback (null: one ends right now).</summary>
+    public Given? Last
+    {
+        get
+        {
+            int turn = Volatile.Read(ref _turn);
+            var given = new Given(Volatile.Read(ref _frames), Volatile.Read(ref _buffer), Volatile.Read(ref _at));
+            return (turn & 1) == 0 && Interlocked.CompareExchange(ref _turn, 0, 0) == turn ? given : null;
+        }
+    }
+}
+
+/// <summary>
+/// Measures an output's delay: what was given to it, less what Windows' clock of the device says is at the speakers by now. That has every
+/// buffer in between in it, once, whatever the numbers of the driver and of the player include. It counts once a few looks in a row agree: with a clock that stands still, jumps or
+/// runs at another speed they don't.
+/// </summary>
+internal sealed class OutputClock(int rate, Func<(double Seconds, long At)> heard, Func<OutputSource.Given?> given)
+{
+    private const int Looks = 5, Tries = 20;
+    /// <summary>How far apart they may be, and how long they have to go on for a wrong speed to show (s).</summary>
+    private const double Apart = 0.005, Over = 0.75;
+    private readonly List<(double Delay, long At)> _after = [];
+    private int _tries;
+
+    public bool Done => Delay is not null || _tries >= Tries;
+
+    /// <summary>What it found (null: nothing that can be true).</summary>
+    public int? Delay { get; private set; }
+
+    public void Look()
+    {
+        if (Done) return;
+        _tries++;
+        if (given() is not { Buffer: > 0 } before) return;
+        var (seconds, at) = heard();
+        // Nothing is heard yet, or a callback came in between.
+        if (seconds <= 0 || given() != before) return;
+        _after.Add((before.Frames - seconds * rate + (at - before.At) / (double)Stopwatch.Frequency * rate, at));
+        if (_after.Count < Looks) return;
+        var last = _after.TakeLast(Looks).ToList();
+        if ((at - last[0].At) / (double)Stopwatch.Frequency < Over || !(last.Max(l => l.Delay) - last.Min(l => l.Delay) <= Apart * rate)) return;
+        Delay = OutputDelay.Measured(last.Select(l => l.Delay).Order().ElementAt(Looks / 2), before.Buffer, rate);
+    }
 }
 
 /// <summary>What to do when the output has trouble: reopen as it was, take the driver's preferred buffer, or stop trying.</summary>

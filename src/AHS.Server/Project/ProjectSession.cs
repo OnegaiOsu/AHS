@@ -18,7 +18,7 @@ public sealed partial class ProjectSession
 {
     private readonly object _gate = new();
     private readonly StemCache _cache;
-    private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine, StemCache cache, string hash)
+    private ProjectSession(string audioPath, string outDir, DrumPipelineResult result, RefineFile refine, StemCache cache, string hash, bool unsaved = false)
     {
         Damaged = ProjectFormat.DamagedParts(outDir);      // before anything is written
         _cache = cache;
@@ -29,7 +29,9 @@ public sealed partial class ProjectSession
         DetectedGrid = result.Alignment.Grid;
         // The stems stay in the shared cache and are read when a feature needs one (a project without
         // stems has none: the song stands in for the drums).
-        bool cached = cache.Has(hash);
+        // Stems that could not be saved stay in memory; what the cache has is from before.
+        bool cached = !unsaved && cache.Has(hash);
+        _unsavedDrums = unsaved ? result.DrumStem : null;
         var drums = new WeakReference<AudioBuffer>(result.DrumStem);
         _drums = () =>
         {
@@ -84,6 +86,8 @@ public sealed partial class ProjectSession
     internal const string TimingName = "timing.json";
     public string TimingPath => Path.Combine(OutDir, TimingName);
     private readonly Func<AudioBuffer> _drums;
+    /// <summary>The drum stem when it could not be saved: it is nowhere else.</summary>
+    private readonly AudioBuffer? _unsavedDrums;
     /// <summary>The drum stem, decoded when read (see <see cref="LazyStems"/>).</summary>
     public AudioBuffer Drums => _drums();
     public LazyStems Kit { get; }
@@ -99,7 +103,12 @@ public sealed partial class ProjectSession
 
     /// <summary>Runs the pipeline (reusing saved stems when they exist) and opens the result.</summary>
     public static ProjectSession Open(string audioPath, string outDir, DrumPipeline pipeline, IProgress<PipelineProgress> progress,
-                                      StemCache cache, CancellationToken ct)
+                                      StemCache cache, CancellationToken ct) =>
+        Open(audioPath, outDir, pipeline.SplitsKit, (mix, stems, separate, grid) => pipeline.Run(mix, progress, stems, ct, separate: separate, knownGrid: grid), progress, cache);
+
+    /// <param name="run">The pipeline: the song, its saved stems, whether to separate it without them, its known grid.</param>
+    internal static ProjectSession Open(string audioPath, string outDir, bool splitsKit, Func<AudioBuffer, PrecomputedStems?, bool, BeatGrid?, DrumPipelineResult> run,
+                                        IProgress<PipelineProgress> progress, StemCache cache)
     {
         Directory.CreateDirectory(outDir);
         progress.Report(new PipelineProgress("Read the song", 0));
@@ -115,21 +124,32 @@ public sealed partial class ProjectSession
         progress.Report(new PipelineProgress("Read the stems", 0));
         // Names only when the transcription and grid are saved too (nothing to work out again): the
         // stems are decoded later, one at a time, when something reads them.
-        var stems = cache.TryLoadNames(hash, needKit: pipeline.SplitsKit) ?? cache.TryLoad(hash, needKit: pipeline.SplitsKit);
+        var stems = cache.TryLoadNames(hash, needKit: splitsKit) ?? cache.TryLoad(hash, needKit: splitsKit);
         progress.Report(new PipelineProgress("Read the stems", 1, stems is null ? "not separated yet" : null));
         // A project imported without stems separates nothing (stems already in the shared cache are
         // still used: they cost nothing), and leaves the cache without stems; its grid is kept.
-        var result = pipeline.Run(mix, progress, stems, ct, separate: !refine.NoStems, knownGrid: stems is null ? cache.LoadGrid(hash) : null);
-        if (stems is null && !refine.NoStems) cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits);
-        if (stems?.Grid is null) cache.SaveGrid(hash, result.Alignment.Grid);
-        else if (stems.TranscribedHits is null)
-            TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
+        var result = run(mix, stems, !refine.NoStems, stems is null ? cache.LoadGrid(hash) : null);
+        // What can't be saved there is made again the next time: the song opens all the same.
+        string? unsaved = null;
+        if (stems is null && !refine.NoStems)
+            try { cache.Save(hash, result.DrumStem, result.Kit, result.TranscribedHits); }
+            catch (Exception e)
+            {
+                unsaved = $"Stems not saved{(e is IOException or UnauthorizedAccessException ? $" ({e.Message.TrimEnd('.', ' ')})" : "")}. The song is separated again next time.";
+            }
+        try
+        {
+            if (stems?.Grid is null) cache.SaveGrid(hash, result.Alignment.Grid);
+            else if (stems.TranscribedHits is null)
+                TranscribedHitsFile.Write(Path.Combine(cache.Folder(hash), TranscribedHitsFile.Name), result.TranscribedHits);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* worked out again the next time */ }
         progress.Report(new PipelineProgress("Project", 0));
-        var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash);
+        var session = new ProjectSession(audioPath, outDir, result, refine, cache, hash, unsaved is not null);
         if (moved) session.NeedsFormat(ProjectFormat.WithOsuStart);
         if (existed) session.KeepSamples();
         string? missing = existed ? ProjectFormat.MissingSamples(outDir, session.Refine) : null;
-        session.OpenNotes = [.. new[] { missing, session.Carried?.Note, session.CarriedVolumes?.Note }.OfType<string>()];
+        session.OpenNotes = [.. new[] { unsaved, missing, session.Carried?.Note, session.CarriedVolumes?.Note }.OfType<string>()];
         session.SaveFiles();
         progress.Report(new PipelineProgress("Project", 1));
         return session;
@@ -187,7 +207,7 @@ public sealed partial class ProjectSession
     private const int StemRate = 44100;
 
     /// <summary>The song has a drum stem (separated with or without the kit split).</summary>
-    public bool HasDrums => Kit.Names.Count > 0 || StemFile("drums") is not null;
+    public bool HasDrums => Kit.Names.Count > 0 || _unsavedDrums is not null || StemFile("drums") is not null;
 
     /// <summary>
     /// What the engine plays as the song ("song", or "nodrums" without its drums), made from what is in memory:

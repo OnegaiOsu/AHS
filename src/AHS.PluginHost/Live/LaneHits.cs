@@ -25,7 +25,7 @@ internal sealed class LaneHits(LiveArrangement arrangement, int rate, IReadOnlyS
     public LiveHitState[] All(Func<string, float[][]?> audio)
     {
         var all = new List<LiveHitState>(arrangement.Hits.Count);
-        // Hits in no lane still sound, straight to the mix.
+        // Hits in no lane stay in the list, but the mixer plays nothing for them.
         foreach (var group in _hits.Where(g => g.Key < 0 || g.Key >= arrangement.Lanes.Count))
             all.AddRange(group.Select(h => State(h, h.Sample is { } path ? audio(path) : null)));
         for (int l = 0; l < arrangement.Lanes.Count; l++)

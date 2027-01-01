@@ -41,7 +41,7 @@ internal static class LiveAudioCache
 
     /// <summary>A sample cut to its box and pitched as the export does it (the same filter, in the same order), at the output's rate.</summary>
     public static string Pitched(string path, SampleTrim? box, double pitch, int rate) =>
-        Made(FormattableString.Invariant($"{SourceKey(path)}|{rate}|pitched|{pitch:R}|{box?.StartMs ?? 0:R}|{box?.EndMs ?? 0:R}"),
+        Made(FormattableString.Invariant($"{SourceKey(path)}|{rate}|pitched|{pitch:R}|{box?.StartMs ?? 0:R}|{box?.EndMs ?? 0:R}{(box is { StartMs: > 0 } ? "|in" : "")}"),
              () => AtRate(SampleBouncer.Render(SampleBouncer.Trim(AudioFile.Read(path), new SampleTrim(box?.StartMs ?? 0, box?.EndMs ?? 0)), 0, pitch), rate));
 
     private static AudioBuffer AtRate(AudioBuffer audio, int rate) => audio.SampleRate == rate ? audio : Resampler.Resample(audio, rate);
@@ -118,16 +118,27 @@ internal static class LiveAudioCache
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    private static readonly ConcurrentDictionary<(string File, int Start, int End), int> LateCuts = new();
+    private static readonly ConcurrentDictionary<(string File, int Start, int End), (double? PeakMs, int Rate, int FadeIn)> Starts = new();
 
     /// <summary>
     /// How many frames the export cuts from the front of a sound whose first peak comes too late (0: it does not):
-    /// see <see cref="SampleChecks.TrimToPeak"/>. For a decoded file's part from <paramref name="start"/> to <paramref name="end"/> (0: its end).
+    /// see <see cref="SampleChecks.TrimToPeak"/>. For a decoded file's part from <paramref name="start"/> to <paramref name="end"/> (0: its end),
+    /// played <paramref name="step"/> times as fast.
     /// </summary>
-    public static int LateCut(string decoded, int start, int end) => LateCuts.GetOrAdd((decoded, start, end), static key =>
+    public static int LateCut(string decoded, int start, int end, double step = 1) =>
+        StartOf(decoded, start, end) is { PeakMs: { } ms } sound ? SampleChecks.LateCut(ms / step, sound.Rate * step) : 0;
+
+    /// <summary>How many frames such a part fades in over: none when it begins with the file (<see cref="CutFade"/>).</summary>
+    public static int FadeIn(string decoded, int start, int end) => start > 0 ? StartOf(decoded, start, end).FadeIn : 0;
+
+    private static (double? PeakMs, int Rate, int FadeIn) StartOf(string decoded, int start, int end) => Starts.GetOrAdd((decoded, start, end), static key =>
     {
         var audio = AudioFile.Read(key.File);
         int from = Math.Clamp(key.Start, 0, audio.Length), to = key.End > 0 ? Math.Clamp(key.End, from, audio.Length) : audio.Length;
-        return SampleChecks.LateCut(new AudioBuffer(audio.SampleRate, [.. audio.Channels.Select(c => c[from..to])]));
+        var part = new AudioBuffer(audio.SampleRate, [.. audio.Channels.Select(c => c[from..to])]);
+        int fade = from > 0 && from < to ? CutFade.In([.. part.Channels], 0, to - from, audio.SampleRate) : 0;
+        // The export looks for the peak in what is cut and faded.
+        foreach (var data in part.Channels) for (int i = 0; i < fade; i++) data[i] *= (float)i / fade;
+        return (SampleChecks.FirstPeakMs(part), audio.SampleRate, fade);
     });
 }

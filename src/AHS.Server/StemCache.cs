@@ -70,6 +70,8 @@ public sealed class StemCache(string root)
     private void SaveGain(string hash, string name, double gain)
     {
         var manifest = Load(hash);
+        // A stem its save did not have is from another separation, whose own save failed: the two don't belong together.
+        if (IsStem(name) && !manifest.Gains.ContainsKey(name)) manifest = manifest with { Whole = false };
         manifest.Gains[name] = gain;
         AHS.Core.IO.AtomicFile.WriteAllText(ManifestPath(hash), JsonSerializer.Serialize(manifest));
     }

@@ -162,6 +162,21 @@ public sealed class LiveMixerTests
     }
 
     [Fact]
+    public void A_hit_on_no_track_plays_nothing_and_stops_nothing()
+    {
+        var sample = Impulse(10);
+        foreach (int lane in new[] { -1, -4, 1, 99, int.MinValue })
+        {
+            LiveHitState[] hits = [Hit(100, sample), new(200, lane, sample, 0, 10, 1, 1, 1, 1), new(210, lane, null, 0, 0, 1, 1, 1, 1, PostGain: 0.1f), Hit(300, sample), Hit(2000, sample)];
+            var mixer = Start(new LivePrepared { Rate = Rate, Lanes = [Lane()], Hits = hits, SongSeconds = 10 }, Mix());
+            var output = Read(mixer, 4800);
+            Assert.Equal([100, 300, 2000], Enumerable.Range(0, 4800).Where(i => output[2 * i] != 0));
+            Assert.Equal(0.5f, output[2 * 2000], 5);
+            Assert.True(mixer.IsPlaying);
+        }
+    }
+
+    [Fact]
     public void The_loop_wraps_and_plays_its_hits_again()
     {
         var sample = Impulse(10);

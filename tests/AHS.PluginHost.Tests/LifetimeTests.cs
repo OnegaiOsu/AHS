@@ -245,7 +245,7 @@ public sealed class EditAndStopTests
     [Fact]
     public void A_lane_keeps_its_level_and_delay_line_through_an_edit_that_keeps_its_delay()
     {
-        var old = new LaneCarry { PostGain = 0.3f, PostTarget = 0.3f, PanL = 0.5f, DelayLine = new float[200] };
+        var old = new LaneCarry { PostGain = 0.3f, PanL = 0.5f, DelayLine = new float[200] };
         Assert.Same(old, LiveEngine.Carried((old, 100), 100));
         var moved = LiveEngine.Carried((old, 100), 150);         // the slowest chain changed: a new line, the glides go on
         Assert.NotSame(old, moved);
