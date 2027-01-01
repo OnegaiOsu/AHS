@@ -461,7 +461,7 @@ public static class MapsetApply
     internal const string SchemaName = "sample-schema.json";
 
     // Whose numbers count. Every mapset has numbers of its own, or none:
-    //   - before its first export it has none, and the export starts afresh, clear of the numbers its maps use already;
+    //   - before its first export it has none, and the export starts afresh, from the first number;
     //   - after an export that went through it has those of that export, and the next one goes on from them;
     //   - after a restore it has what it had before the write that was undone, also none. (Backups of 0.2.3 and earlier do not say
     //     what that was: it keeps those it has.)
@@ -475,7 +475,9 @@ public static class MapsetApply
     //     another mapset was cut off, and nobody knows whose the file in the osu folder is, those aside are right.
     //   - Those the written mapset had aside go only when its list says that the write is done.
     //   - Up to 0.2.2 the file in the osu folder was the only one, for all mapsets together. One written by such a version, with none
-    //     aside, still goes by it. In a project without backups (a copy of one) nobody knows whose it is, and that is so for any.
+    //     aside, still goes by it.
+    //   - A copy of a project has no backups, so every mapset has its own aside there (CopyNumbers). In one made up to 0.2.3 nobody knows
+    //     whose the file in the osu folder is: a mapset's that has a sound for every entry in it.
 
     /// <summary>The file with the numbers the sounds of this mapset have (null: it has none).</summary>
     internal static string? SchemaFor(string workFolder, string mapset)
@@ -497,8 +499,43 @@ public static class MapsetApply
         var lists = Backups(workFolder).Select(b => b.Manifest).ToList();
         int last = lists.FindIndex(m => m.Complete);
         // No write went through yet: the one that was cut off may have come as far as the numbers.
-        if (last < 0) return !aside && (lists.Count == 0 || Mine(lists[0]));
+        if (last < 0) return !aside && (lists.Count == 0 ? HasItsSounds(Path.Combine(workFolder, SchemaName), mapset) : Mine(lists[0]));
         return Mine(lists[last]) && !(aside && lists.Take(last).Any(m => !Mine(m)));
+    }
+
+    /// <summary>The mapset has a sound under every name the file has numbers for (or there is no such file).</summary>
+    private static bool HasItsSounds(string schema, string mapset) =>
+        !File.Exists(schema) || SchemaFile.Read(schema).Where(entry => !SchemaFile.IsSkin(entry.Value))
+            .All(entry => OsuFiles.SampleFormats.Any(extension => File.Exists(Path.Combine(mapset, entry.Key + extension))));
+
+    /// <summary>
+    /// The numbers in a copy of a project, which gets none of its backups: each mapset the project was exported to has its own aside, and
+    /// any other one starts afresh.
+    /// </summary>
+    /// <param name="workFolder">The project's osu folder.</param>
+    /// <param name="copy">The copy's, with the project's files in it.</param>
+    /// <param name="moved">Where a file of the project is in the copy.</param>
+    public static void CopyNumbers(string workFolder, string copy, Func<string, string> moved)
+    {
+        void PutIn(string from, string to)
+        {
+            var schema = new SampleSchema();
+            try
+            {
+                foreach (var (key, sources) in SchemaFile.Read(from))
+                    schema[key] = [.. sources.Select(s => s.Path == StandardExport.SkinHitnormal ? s : new SampleGeneratingArgs(moved(s.Path)) { Volume = s.Volume })];
+            }
+            // A damaged one is no reason to have no copy: it is as damaged there.
+            catch (Exception e) when (e is JsonException or InvalidDataException) { if (from != to) { Directory.CreateDirectory(Path.GetDirectoryName(to)!); AtomicFile.Copy(from, to, overwrite: true); } return; }
+            SchemaFile.Write(to, schema);
+        }
+        string shared = Path.Combine(copy, SchemaName);
+        var mapsets = Backups(workFolder).Select(b => b.Manifest.MapsetFolder).DistinctBy(m => PerMapset.FolderOf(m, workFolder), StringComparer.OrdinalIgnoreCase).ToList();
+        foreach (string mapset in mapsets)
+            if (SchemaFor(workFolder, mapset) is { } file) PutIn(file, PerMapset.PathOf(copy, mapset, SchemaName)); else PutNoneAside(copy, mapset);
+        if (mapsets.Count > 0) File.Delete(shared);
+        // A copy itself, and not exported yet.
+        else foreach (string file in Directory.Exists(copy) ? Directory.GetFiles(copy, SchemaName, SearchOption.AllDirectories) : []) if (new FileInfo(file).Length > None.Length) PutIn(file, file);
     }
 
     /// <summary>The file in the osu folder is about to become this mapset's: every other one gets what it has now aside, if it is not there yet.</summary>
