@@ -123,6 +123,55 @@ public sealed class StopFadeTests
         Assert.All(Read(mixer, 1000), v => Assert.Equal(0f, v));
     }
 
+    /// <summary>The output was let go, a file was made on playback's own mixer (to its end, or stopped), and the output opens again.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Nothing_of_a_file_that_was_rendered_is_heard_after_it(bool play)
+    {
+        var mixer = Start(Steady());
+        Read(mixer, 5000);
+        mixer.Stop();
+        Read(mixer, 5000);
+        mixer.Rendering = true;
+        mixer.Play(0);
+        Read(mixer, 5000);
+        mixer.Stop();
+        mixer.Rendering = false;
+        mixer.Reopened();
+        if (play) mixer.Play(7);
+        float[] after = Read(mixer, 1000);
+        Assert.True(after.All(v => v == 0), $"up to {after.Max()} for {after.Count(v => v != 0)} frames");
+    }
+
+    /// <summary>The same with a song that waits for a slow plug-in's track, and with one that was stopped while slowed down as the output was let go.</summary>
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(1, false)]
+    [InlineData(0.5, true)]
+    [InlineData(0.5, false)]
+    public void Nothing_that_was_on_its_way_is_heard_when_the_output_opens_again(double speed, bool render)
+    {
+        var song = MixerStateTests.Flat(5 * Rate, 0.1f);
+        var mixer = Start(new() { Rate = Rate, SongSeconds = 10, MaxLatency = 1000, Song = song, Lanes = [Lane("midi:1", song, 1000)], Hits = [] }, speed);
+        Assert.InRange(Read(mixer, 40_000)[^1], 0.17f, 0.23f);
+        mixer.Stop();
+        if (render)
+        {
+            mixer.SetMix(Mix());
+            mixer.Rendering = true;
+            mixer.Play(0);
+            Read(mixer, 5000);
+            mixer.Stop();
+            mixer.Rendering = false;
+        }
+        mixer.Reopened();
+        Assert.All(Read(mixer, 5000), v => Assert.Equal(0f, v));
+        // And it plays as ever.
+        mixer.Play(0);
+        Assert.InRange(Read(mixer, 40_000)[^1], 0.17f, 0.23f);
+    }
+
     [Fact]
     public void A_stop_before_anything_played_is_silent()
     {
