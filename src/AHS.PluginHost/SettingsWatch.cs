@@ -66,6 +66,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         public bool Owed { get; set; }
     }
     private readonly List<Step> _open = [];
+    /// <summary>Something came late: it is another in <see cref="_known"/>, which stays as it is until that is told.</summary>
+    private bool _late;
     /// <summary>Not more of them than this are kept: some curves are never known, they moved for a moment only.</summary>
     internal const int MostOpen = 16;
     /// <summary>The same for the settings it had at first: back at them, the project has what it had.</summary>
@@ -107,7 +109,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
             else if (!_done && plugin.Curves is { Count: > 0 } curves)
             {
                 _curves.See(curves, plugin.Now);
-                if (Moved().Count > 0) Follow();
+                if (!_late && Moved().Count > 0) Follow();
                 foreach (var step in _open) step.Owed = true;
             }
         }
@@ -149,6 +151,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         (stored, _known, _earlier, _comparing) = (state, null, null, null);
         _open.Clear();
+        _late = false;
         _curves.Forget();
         (_turned, _meanwhile, _left, _says, _saysValues) = (false, false, false, false, false);
         _at = plugin.Now;
@@ -173,7 +176,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         if (!_done)
         {
             // Before anything was done in the window nothing can come late.
-            if (Handled && !_refused && !_curves.Blind && !StateStore.IsKept(_known) && plugin.Curves.Count > 0
+            if (Handled && !_late && !_refused && !_curves.Blind && !StateStore.IsKept(_known) && plugin.Curves.Count > 0
                 && now - _askedAt >= Math.Max(Study, _took * Patience) * (1 + _studies / Studies) && Moved() is { Count: > 0 } moved && !_curves.Knows(moved))
             {
                 _studies++;
@@ -195,12 +198,12 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         // In the middle of handing them over: they are told when it has.
         if (_asking || AtEnd && !surely) return;
         Hear();
-        if (!_done && !AtEnd && surely && Handled && !_refused && !_curves.Blind && _known is { } known && !StateStore.IsKept(known) && (_open.Count > 0 || plugin.Curves.Count > 0))
+        if (!_done && !AtEnd && surely && Handled && !_refused && !_curves.Blind && _known is { } known && !StateStore.IsKept(known) && (_late || _open.Count > 0 || plugin.Curves.Count > 0))
         {
             // Nothing more may be done in the window: what came late is told now.
             plugin.Settled(wait: true);
-            foreach (var step in _open) step.Owed = true;
-            Follow(owed: true);
+            if (!_late) Follow();
+            if (_late && !_done) Mark();
         }
         if (!_done) return;
         plugin.Settled(wait: true);
@@ -258,8 +261,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     /// Curves have turned knobs and nothing was done since <see cref="_known"/>: what it has now takes its place. Not if something else is
     /// another too: that came late from what was done before, and is told with the next thing done.
     /// </summary>
-    /// <param name="owed">What came late is told now.</param>
-    private void Follow(bool owed = false)
+    private void Follow()
     {
         var (before, at) = (_known!, _knownAt);
         string? now = Ask(surely: false);
@@ -281,7 +283,11 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
             }
         }
         if (!late) (_earlier, _known, _shownKnown, _knownAt) = (before, now, _shown, _askedAt);
-        else if (owed) { Mark(); return; }
+        else
+        {
+            _open.Clear();
+            _late = true;
+        }
         Resolve();
     }
 
@@ -291,7 +297,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         _open.RemoveAll(s => s.Differ is { } differ && _curves.Explain(differ, _moving));
         if (_open.Find(s => _curves.Knows(s.Moved)) is not { } late) return;
         _open.Clear();
-        (_known, _knownAt, _earlier) = (late.Before, late.At, null);
+        (_known, _knownAt, _earlier, _late) = (late.Before, late.At, null, true);
         if (late.Owed) Mark();
     }
 
@@ -373,7 +379,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         bool more = _meanwhile;
         if (!ReferenceEquals(now, _known)) _knownAt = _askedAt;
         (_known, _earlier, _comparing, _shownKnown) = (now, null, null, _shown);
-        (_turned, _meanwhile, _left) = (more, false, false);
+        (_turned, _meanwhile, _left, _late) = (more, false, false, false);
         _since = _at;
         Touched(more);
     }

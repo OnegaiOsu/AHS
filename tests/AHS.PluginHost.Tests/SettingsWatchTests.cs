@@ -551,6 +551,30 @@ public sealed class SettingsWatchTests
         Assert.Equal(90, Saved()[1]);
     }
 
+    /// <summary>It is known that it came late, and then a curve moves that was not seen before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_came_late_is_not_forgotten_when_another_curve_begins_to_move(bool closes)
+    {
+        string preset = "Pad", other = "50";
+        var plugin = new Plugin();
+        long One() => 10 + plugin.Now / 100 % 79;
+        plugin.Turned = () => [(1, One()), (2, int.Parse(other))];
+        plugin.Large = () => Bundle(Encoding.ASCII.GetBytes($"preset={preset} own={One()} other={other}"), []);
+        var watch = new SettingsWatch(plugin, plugin.Large());
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(3000);
+        preset = "Lead";
+        Goes(8000);
+        other = "60";
+        Goes(3000);
+        if (closes) watch.Now(); else { watch.Done(before: true); Goes(3000); }
+        Assert.Contains("preset=Lead", Encoding.ASCII.GetString(Convert.FromBase64String(Assert.Single(plugin.Told).State)), StringComparison.Ordinal);
+    }
+
     [Fact]
     public void What_a_curve_turned_is_not_saved_as_the_window_closes()
     {
