@@ -85,6 +85,131 @@ public sealed class UndoFilesTests
         Assert.False(history.Undo());
     });
 
+    // ---- Another program holds a file ---------------------------------------------------------------
+
+    private static FileStream Shut(string path) => File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+    /// <summary>Two edits, each of the automation and the sample trims: (empty), 1, 2.</summary>
+    private static (ProjectHistory History, Func<string> Now, string Held) TwoEdits(Desk desk)
+    {
+        string automation = Put(desk, "automation.json"), clips = Put(desk, "clips.json");
+        var history = desk.Studio.History;
+        history.Reset();
+        for (int i = 1; i <= 2; i++)
+        {
+            string text = "{" + new string(' ', i) + "}";
+            history.Join(() => { AtomicFile.WriteAllText(automation, text); AtomicFile.WriteAllText(clips, text); });
+        }
+        return (history, () => $"{File.ReadAllText(automation).Length - 2} {File.ReadAllText(clips).Length - 2}", clips);
+    }
+
+    [Theory]
+    [InlineData("automation.json")]
+    [InlineData("clips.json")]
+    public void An_undo_while_the_last_edit_cannot_be_read_changes_nothing_and_works_once_it_can(string held) => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        var (history, now, _) = TwoEdits(desk);
+        string third = "{   }";
+        foreach (string name in new[] { "automation.json", "clips.json" }) AtomicFile.WriteAllText(Path.Combine(desk.Folder, name), third);
+        using (Shut(Path.Combine(desk.Folder, held)))
+        {
+            Ui.Pump();
+            int said = desk.Said.Count;
+            Assert.False(history.Undo());
+            Assert.False(history.Redo());
+            Ui.Pump();
+            Assert.Equal(said + 2, desk.Said.Count);
+            Assert.True(history.CanUndo);
+        }
+        Assert.Equal("3 3", now());
+        foreach (string step in new[] { "2 2", "1 1", "0 0" }) { Assert.True(history.Undo()); Assert.Equal(step, now()); }
+        Assert.False(history.Undo());
+        foreach (string step in new[] { "1 1", "2 2", "3 3" }) { Assert.True(history.Redo()); Assert.Equal(step, now()); }
+    });
+
+    [Fact]
+    public void An_undo_or_redo_that_cannot_write_one_file_touches_none_and_its_step_stays() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        var (history, now, held) = TwoEdits(desk);
+        string first = Path.Combine(desk.Folder, "automation.json");
+        Assert.True(history.Undo());
+        long writes = AtomicFile.Version(first);
+        // Others may read it, and nobody may replace it.
+        using (File.Open(held, FileMode.Open, FileAccess.Read, FileShare.Read)) Assert.False(history.Redo());
+        using (File.Open(held, FileMode.Open, FileAccess.Read, FileShare.Read)) Assert.False(history.Undo());
+        Assert.Equal(writes, AtomicFile.Version(first));
+        Assert.Equal("1 1", now());
+        Assert.True(history.Redo());
+        Assert.Equal("2 2", now());
+        Assert.True(history.Undo());
+        Assert.True(history.Undo());
+        Assert.Equal("0 0", now());
+    });
+
+    /// <summary>What a plug-in's window hands over is a step of its own, but never one with half of the edit before it.</summary>
+    [Fact]
+    public void Settings_handed_over_while_an_edit_cannot_be_read_do_not_split_it() => Ui.Run(() =>
+    {
+        using var desk = new Desk();
+        string automation = Put(desk, "automation.json");
+        desk.AddEffect("snare", "Pro-Q 3", "AAAA");
+        desk.Studio.History.Reset();
+        desk.AddEffect("kick", "Pro-C 3", "AAAA");
+        AtomicFile.WriteAllText(automation, "{ }");
+        using (Shut(automation)) desk.Studio.History.Keep(desk.Folder, [new("snare", "d1", null, "BBBB")]);
+        bool Edited() => ChainFile.Load(Path.Combine(desk.Folder, ChainFile.DefaultName)).Of("kick").Devices.Count > 0;
+        Assert.Equal("BBBB", desk.Saved("snare"));
+        int steps = 0;
+        while (desk.Studio.History.Undo())
+        {
+            steps++;
+            Assert.Equal(Edited(), File.ReadAllText(automation) == "{ }");
+        }
+        Assert.InRange(steps, 1, 2);
+        Assert.False(Edited());
+        Assert.Equal("AAAA", desk.Saved("snare"));
+    });
+
+    /// <summary>A virus scanner looks at the files an undo has just written: the app reads them once it is done.</summary>
+    [Fact]
+    public void An_undo_waits_for_a_file_that_is_held_right_after_it_was_written() => Ui.Run(() =>
+    {
+        using var desk = new Desk(midiTracks: 1);
+        string midi = Path.Combine(desk.Folder, "midi.json");
+        var history = desk.Studio.History;
+        history.Reset();
+        string before = File.ReadAllText(midi);
+        desk.Studio.Midi.Add();
+        history.Commit();
+        Assert.Equal(2, desk.Studio.Midi.Tracks.Count);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var ready = new ManualResetEventSlim();
+        var holder = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                ready.Set();
+                try
+                {
+                    using var file = Shut(midi);
+                    if (file.Length != before.Length) continue;
+                    Thread.Sleep(1500);
+                    return;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        });
+        ready.Wait();
+        // While it looks, the edit may be one that cannot be read or written just then: it is tried again, as a user would.
+        Ui.Until(history.Undo, "the undo", 20);
+        stop.Cancel();
+        Assert.True(holder.Wait(TimeSpan.FromSeconds(10)));
+        Assert.Single(desk.Studio.Midi.Tracks);
+        Assert.Equal(before, File.ReadAllText(midi));
+    });
+
     [Fact]
     public void A_project_on_a_drive_that_is_gone_for_a_moment_has_no_step_without_its_files() => Ui.Run(() =>
     {

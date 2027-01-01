@@ -86,6 +86,18 @@ public class DrumMidiWriterTests
         AreAt([0, 4 * secondsPerBeat, 8 * secondsPerBeat, 12 * secondsPerBeat], written.Bars);
     }
 
+    /// <summary>Less than half a microsecond apart: the shortest beat a MIDI file can have is one.</summary>
+    [Theory]
+    [InlineData(0.0003)]
+    [InlineData(0.00001)]
+    public void Two_red_lines_almost_on_top_of_each_other_are_written(double apartMs)
+    {
+        var grid = new TimingMap([new RedLine(0, 500), new RedLine(2000, 500), new RedLine(2000 + apartMs, 400)], 0, TimingSources.Osu).ToBeatGrid(8);
+        Assert.Contains(grid.BeatTimes.Zip(grid.BeatTimes.Skip(1)), b => b.Second - b.First < 0.5e-6);
+        double[] at = [0.5, 2.4, 6];
+        AreAt(at, Written(grid, at).Notes);
+    }
+
     [Fact]
     public void One_slow_beat_in_a_song_leaves_the_other_bars_as_they_are()
     {
