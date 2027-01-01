@@ -596,8 +596,8 @@ public sealed class ProjectHistory
         }
         finally
         {
-            foreach (string left in ready.Values.Where(File.Exists))
-                try { File.Delete(left); }
+            foreach (string temp in ready.Values.Where(File.Exists))
+                try { File.Delete(temp); }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* left behind, never read */ }
         }
     }
