@@ -107,8 +107,8 @@ internal sealed class BusSums
         var parts = new List<Part>();
         foreach (var x in moment.OrderBy(x => x.Lane, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.OwnFile, StringComparer.OrdinalIgnoreCase))
         {
-            double amplitude = OsuEndpoints.LaneAmplitude(_p, _sounds.Automation, x.Lane, x.Time), slot = x.Slot.Sound.Level() / OsuVolume.Normal;
             string? group = TrackGroups.Of(_groups, x.Lane)?.Key;
+            double amplitude = OsuEndpoints.LaneAmplitude(_p, _sounds.Automation, x.Lane, x.Time, group), slot = x.Slot.Sound.Level() / OsuVolume.Normal;
             double groupGain = group is null ? 1 : OsuEndpoints.Fader(_p, group);
             loudest = Math.Max(loudest, amplitude * slot * groupGain);
             if (amplitude <= 1e-5) continue;

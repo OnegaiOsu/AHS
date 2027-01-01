@@ -314,11 +314,45 @@ public static class ChainEndpoints
     /// <summary>Within 16-bit rounding (what the exported file has): the same file to osu!.</summary>
     internal const float SameToOsu = 2f / 32768;
 
+    /// <summary>Tempos closer than this to one that more of the song has count as that one: not heard in a one-shot, and each would be a file.</summary>
+    private const double SameTempo = 0.01;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<AHS.Core.Beats.BeatGrid, double[]> Tempos = [];
+
+    /// <summary>The tempo a drum lane's instrument plays its note at for a hit: the song's there (null: the one most of it has), 120 without a grid.</summary>
+    internal static double NoteTempo(AHS.Core.Beats.BeatGrid? grid, double? time)
+    {
+        if (grid is not { Segments.Count: > 0, BeatTimes.Count: >= 2 }) return MusicalAt(grid, time ?? 0).Bpm;
+        var segments = grid.Segments;
+        double[] tempos = Tempos.GetValue(grid, static grid =>
+        {
+            var all = grid.Segments;
+            var (own, kept) = (new double[all.Count], new List<double>());
+            foreach (int i in Enumerable.Range(0, all.Count).OrderByDescending(i => all[i].BeatCount * all[i].SecondsPerBeat))
+            {
+                double bpm = all[i].SecondsPerBeat > 1e-3 ? Math.Round(all[i].Bpm, 2) : 120;
+                int near = kept.FindIndex(x => Math.Abs(x - bpm) <= SameTempo * x);
+                if (near < 0) kept.Add(bpm);
+                own[i] = near < 0 ? bpm : kept[near];
+            }
+            return own;
+        });
+        int at = 0;
+        if (time is { } t)
+        {
+            int beat = (int)Math.Floor(Math.Clamp(grid.BeatPosition(t) + 1e-9, 0, grid.BeatTimes.Count - 1));
+            while (at + 1 < segments.Count && segments[at + 1].FirstBeat <= beat) at++;
+        }
+        else for (int i = 1; i < segments.Count; i++) if (Lasts(i) > Lasts(at)) at = i;
+        return tempos[at];
+
+        double Lasts(int i) => segments[i].BeatCount * segments[i].SecondsPerBeat;
+    }
+
     /// <summary>
     /// The lane's instrument note as a one-shot file (rendered in the host when missing
-    /// and <paramref name="render"/>), or null when the lane plays its sample. With <paramref name="time"/> (a hit's)
-    /// and <paramref name="automation"/>: the instrument's automated parameters at that hit, and their changes while
-    /// the note sounds, are rendered into it, on a transport at the song's tempo there.
+    /// and <paramref name="render"/>), or null when the lane plays its sample. It is played at the song's tempo at
+    /// <paramref name="time"/> (a hit's; <see cref="NoteTempo"/>). When <paramref name="automation"/> moves the instrument's
+    /// parameters, they are rendered into it as they are at that hit and change while the note sounds.
     /// </summary>
     public static string? NoteFile(ProjectSession p, PluginService? plugins, string lane, bool render, List<ApplyWarning>? notes = null,
                                    double? time = null, AutomationFile? automation = null)
@@ -330,17 +364,18 @@ public static class ChainEndpoints
         if (chain.NoteKey(rules) is not { } key || chain.Instrument is not { } instrument) return null;
         string name = string.Concat(instrument.Name.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_').Take(20));
         // A drum lane's note is one sound for every hit: the transport runs at the song's tempo and time signature from the hit,
-        // but not from its place in the bar (that would make a file per place); only automation makes variants.
+        // but not from its place in the bar (that would make a file per place); only another tempo and automation make variants.
         var (bpm, _, perBar) = MusicalAt(p, time ?? 0);
-        if (time is null) bpm = 120;
+        bool automated = time is not null && automation is not null && NoteAutomated(automation, Read(p), lane);
+        if (!automated) bpm = NoteTempo(p.Grid, time);
         Dictionary<uint, double>? parameters = null;
         List<ParameterRamp>? ramps = null;
-        if (time is { } t && automation is not null)
+        if (automated && time is { } t)
         {
-            (parameters, ramps) = InstrumentAutomation(automation, lane, instrument, t, chain.LengthSeconds + Math.Min(2, rules.CapSeconds));
+            (parameters, ramps) = InstrumentAutomation(automation!, lane, instrument, t, chain.LengthSeconds + Math.Min(2, rules.CapSeconds));
             if (parameters.Count == 0) parameters = null;
         }
-        string variant = time is null && perBar == 4 ? "" : "-" + Hash(MotionKey(bpm, 0, perBar, ramps) +
+        string variant = !automated && perBar == 4 && bpm == 120 ? "" : "-" + Hash(MotionKey(bpm, 0, perBar, ramps) +
             (parameters is null ? "" : "|s" + string.Join(';', parameters.OrderBy(kv => kv.Key).Select(kv => FormattableString.Invariant($"{kv.Key}={kv.Value}")))), 8);
         string path = RenderCache.Ask(Path.Combine(OsuEndpoints.WorkFolder(p), SampleBouncer.Folder, "notes", $"{name}-n{chain.Note}-{key}{variant}.wav"));
         if (SameAs(path) is { } same) { BrokenMark.Tell(same, notes, () => TrackNames.Of(p, lane)); return same; }

@@ -92,6 +92,7 @@ public static class AutomationEndpoints
         var automation = Read(p);
         var settings = OsuEndpoints.SettingsOf(p);
         var sounds = new SoundNamer(p, null, []);
+        var groups = TrackGroups.Load(p);
         var lanes = p.Lanes.Select(l =>
         {
             var hits = p.Hits.Where(h => !h.Silent && string.Equals(h.Instrument ?? LaneTypes.SampleLaneOf(h.Lane), l.Id, StringComparison.OrdinalIgnoreCase)).ToList();
@@ -101,8 +102,9 @@ public static class AutomationEndpoints
             double seconds = !automation.Devices.ContainsKey(l.Id) ? 0 : chain.Instrument is null ? p.LaneSamples(l.Id).Files.Select(f => sounds.Length(f)).DefaultIfEmpty(0).Max() : chain.LengthSeconds;
             var deviceValues = hits.Select(h => string.Join(';', automation.DeviceMotionAt(l.Id, h.OutputTime, seconds).Select(m => $"{m.Key}={m.Start}:{string.Join(',', m.Moves)}"))).ToList();
             int files = Math.Max(1, p.LaneSamples(l.Id).Files.Count);
+            string? group = TrackGroups.Of(groups, l.Id)?.Key;
             return new LaneBudget(l.Id, hits.Count, values.Zip(deviceValues, (v, d) => (v.Pan, v.Pitch, d)).Distinct().Count() * files,
-                                  values.Select(v => v.Volume).Distinct().Count());
+                                  values.Zip(hits, (v, h) => group is null ? v.Volume : v.Volume * (automation.At(group, h.OutputTime).Volume / 100)).Distinct().Count());
         }).ToList();
 
         var layers = OsuEndpoints.Layers(p, settings, render: false, mutes: mutes);
