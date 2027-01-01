@@ -150,10 +150,10 @@ public sealed partial class ExportDialog
         var name = new TextBlock { Text = file is null ? "Pick a sample…" : Path.GetFileName(file), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 220 };
         var pick = new Button { Content = name };
         ToolTip.SetTip(pick, "Plays under hits without a hitnormal, instead of the player's skin");
-        pick.Click += async (_, _) =>
+        pick.Click += (_, _) => _studio.Start(async () =>
         {
             if (await SamplePicking.Pick(this, _studio, "Default hitnormal") is { } path && !_busy) Update(OsuEndpoints.WithHitnormal(P, Settings, path));
-        };
+        });
         if (file is null) return pick;
         var remove = new Button { Content = "Remove" };
         remove.Click += (_, _) => Update(OsuEndpoints.WithHitnormal(P, Settings, null));

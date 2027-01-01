@@ -66,11 +66,8 @@ public sealed class PianoRollView : DockPanel
         var instrument = Chains.Read(p).Of(MidiStore.LaneOf(trackId)).Instrument;
         Control plays = instrument is null
             ? new TextBlock { Text = "No instrument", FontSize = TextSize.Text, Foreground = Look.MutedBrush, VerticalAlignment = VerticalAlignment.Center, [ToolTip.TipProperty] = "Double-click an instrument in Plug-ins" }
-            : Small(instrument.Name, $"{instrument.Name}: open its window", async () =>
-            {
-                try { await Chains.OpenEditor(p, studio.Plugins, studio.Engine, MidiStore.LaneOf(trackId), instrument.Id); }
-                catch (Exception e) when (e is InvalidOperationException or IOException or TimeoutException) { studio.Say(e.Message); }
-            });
+            : Small(instrument.Name, $"{instrument.Name}: open its window",
+                () => studio.Start(() => Task.Run(() => Chains.OpenEditor(p, studio.Plugins, studio.Engine, MidiStore.LaneOf(trackId), instrument.Id))));
         if (clip is null)
         {
             _column.Width = Column;
