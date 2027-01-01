@@ -44,16 +44,12 @@ public sealed class UnsavedStemsTests : IDisposable
             };
         }, new Progress<PipelineProgress>(), cache);
 
-    public static TheoryData<Exception, string> Failures => new()
-    {
-        { new ArgumentException("Value does not fall within the expected range."), "Stems not saved. The song is separated again next time." },
-        { new IOException("There is not enough space on the disk."), "Stems not saved (There is not enough space on the disk). The song is separated again next time." },
-    };
-
     [Theory]
-    [MemberData(nameof(Failures))]
-    public void A_song_opens_without_saved_stems_and_is_separated_again(Exception fails, string note)
+    [InlineData(false, "Stems not saved. The song is separated again next time.")]
+    [InlineData(true, "Stems not saved (There is not enough space on the disk). The song is separated again next time.")]
+    public void A_song_opens_without_saved_stems_and_is_separated_again(bool full, string note)
     {
+        Exception fails = full ? new IOException("There is not enough space on the disk.") : new ArgumentException("Value does not fall within the expected range.");
         var cache = Cache(fails);
         var p = Open(cache);
         Assert.Equal([note], p.OpenNotes);
