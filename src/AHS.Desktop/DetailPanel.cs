@@ -659,7 +659,7 @@ public sealed class DeviceView : ScrollViewer
             };
             if (file.HasDevice(_lane, key))
                 _links.Bind(box, _lane, AHS.Core.Automation.AutomationFile.DeviceKeyOf(_lane, key), $"{d.Name} {x.Title.ToLowerInvariant()}",
-                            (f, t) => f.DeviceValuesAt(_lane, t).TryGetValue(key, out double n) ? Place(x.Value(n)) : null, show);
+                            (f, t) => f.DeviceValueAt(_lane, key, t) is { } n ? Place(x.Value(n)) : null, show);
             else if (!_lane.StartsWith("group:", StringComparison.Ordinal)) box.ContextMenu = new ContextMenu { ItemsSource = new[] { show } };      // a group has no automation row
             boxes.Add(box);
         }
