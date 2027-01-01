@@ -826,8 +826,31 @@ internal sealed class LiveMixer : ISampleProvider
         d.Clock += n;
     }
 
-    /// <summary>The output starts again: the time since its last callback is no gap.</summary>
-    public void Reopened() => Volatile.Write(ref _lastRead, 0);
+    /// <summary>
+    /// The output is about to start again (no audio thread runs yet): the time since its last callback is no gap, and nothing that was
+    /// on its way when it was let go is heard, nor the end of a file rendered since.
+    /// </summary>
+    public void Reopened()
+    {
+        Volatile.Write(ref _lastRead, 0);
+        for (int i = 0; i < _voiceTop; i++) _voices[i].Active = false;
+        _voiceTop = 0;
+        (_played, _sang, _back) = (null, false, int.MaxValue);
+        _leaving.Drop();
+        _master.Reset();
+        _slowMaster.Reset();
+        if (_speed < 1) { _stretch!.Start(_speed); _putIn = 0; _began = _made; }
+        Empty(_cursorsFor);
+        if (!ReferenceEquals(Prepared, _cursorsFor)) Empty(Prepared);
+
+        static void Empty(LivePrepared? p)
+        {
+            if (p is null) return;
+            foreach (var lane in p.Lanes) { Array.Clear(lane.Carry.DelayLine); foreach (var d in lane.Devices) d.Native?.Reset(); }
+            foreach (var group in p.Groups) { Array.Clear(group.Carry.DelayLine); foreach (var d in group.Devices) d.Native?.Reset(); }
+            if (p.Main is { } main) foreach (var d in main.Devices) d.Native?.Reset();
+        }
+    }
 
     public void Play(double from)
     {
