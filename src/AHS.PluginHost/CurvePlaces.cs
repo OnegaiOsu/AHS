@@ -12,7 +12,7 @@ internal sealed class CurvePlaces
     /// <summary>A place counts once it changed twice in a row, and a curve is known after so many such pairs.</summary>
     internal const int Pairs = 2;
     /// <summary>A curve that moved so many times with nothing else changing is not in the settings at all.</summary>
-    internal const int Nowhere = 12;
+    internal const int Nowhere = 6;
     /// <summary>After so many readings in a row that differ in more than values, nothing can be learned (settings that are packed or locked).</summary>
     internal const int Unread = 3;
 

@@ -533,6 +533,63 @@ public sealed class SettingsWatchTests
         Assert.Equal(3, _plugin.Told.Count);
     }
 
+    /// <summary>Nothing more is clicked: the window closes long after a slow preset came.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_comes_late_while_a_curve_moves_is_saved_as_the_window_closes(bool learned)
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        if (learned) for (int i = 0; i < 3; i++) { Click(); Plays(5000); }
+        Assert.Empty(_plugin.Told);
+        Click();
+        Plays(4000);
+        _plugin.Values[1] = 90;
+        Plays(30_000);
+        _watch.Now();
+        Assert.Equal(90, Saved()[1]);
+    }
+
+    /// <summary>It is known that it came late, and then a curve moves that was not seen before.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_came_late_is_not_forgotten_when_another_curve_begins_to_move(bool closes)
+    {
+        string preset = "Pad", other = "50";
+        var plugin = new Plugin();
+        long One() => 10 + plugin.Now / 100 % 79;
+        plugin.Turned = () => [(1, One()), (2, int.Parse(other))];
+        plugin.Large = () => Bundle(Encoding.ASCII.GetBytes($"preset={preset} own={One()} other={other}"), []);
+        var watch = new SettingsWatch(plugin, plugin.Large());
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(3000);
+        preset = "Lead";
+        Goes(8000);
+        other = "60";
+        Goes(3000);
+        if (closes) watch.Now(); else { watch.Done(before: true); Goes(3000); }
+        Assert.Contains("preset=Lead", Encoding.ASCII.GetString(Convert.FromBase64String(Assert.Single(plugin.Told).State)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void What_a_curve_turned_is_not_saved_as_the_window_closes()
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        Click();
+        Plays(1000);
+        _watch.Now();
+        Plays(700);
+        _watch.Now();
+        Plays(20_000);
+        _watch.Now();
+        Assert.Empty(_plugin.Told);
+    }
+
     [Fact]
     public void What_comes_late_after_the_playhead_was_put_elsewhere_is_saved_with_the_next_click()
     {
@@ -631,6 +688,34 @@ public sealed class SettingsWatchTests
         Assert.Single(plugin.Told);
     }
 
+    [Fact]
+    public void A_curve_that_moved_for_a_moment_only_does_not_keep_what_comes_late_from_being_saved()
+    {
+        string preset = "Pad", other = "50";
+        var plugin = new Plugin();
+        long One() => 10 + plugin.Now / 100 % 79;
+        plugin.Turned = () => [(1, One()), (2, int.Parse(other))];
+        plugin.Large = () => Bundle(Encoding.ASCII.GetBytes($"preset={preset} own={One()} other={other}"), []);
+        var watch = new SettingsWatch(plugin, plugin.Large());
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(4000);
+        other = "60";
+        Goes(4000);
+        Assert.Empty(plugin.Told);
+        preset = "Lead";
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Contains("preset=Lead", Encoding.ASCII.GetString(Convert.FromBase64String(Assert.Single(plugin.Told).State)), StringComparison.Ordinal);
+        // And its place is still not taken for a change.
+        other = "70";
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Single(plugin.Told);
+    }
+
     /// <summary>Two curves turn knobs while hands do something now and then, or nothing, and it comes at once or late: all of it is saved, and the curves never are.</summary>
     [Fact]
     public void Whatever_comes_late_beside_moving_curves_is_saved_and_the_curves_are_not()
@@ -671,6 +756,10 @@ public sealed class SettingsWatchTests
                 if (late) Change();
                 Goes(random.Next(1, 30) * 100);
             }
+            // The window closes.
+            int before = plugin.Told.Count;
+            watch.Now();
+            if (late ? plugin.Told.Count == before || !Has() : plugin.Told.Count > before) wrong.Add($"seed {seed}, closed: {(late ? "late, " : "")}told {plugin.Told.Count - before} times");
         }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(12))}");
     }
