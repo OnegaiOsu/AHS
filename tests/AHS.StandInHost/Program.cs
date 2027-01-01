@@ -236,7 +236,7 @@ object? Do(string op, JsonNode? sent, int id)
             return new DeviceParametersResult([], windows.ContainsKey(set.Key) ? null : to, 0, 0, 2, 2, windows.ContainsKey(set.Key));
         case Ops.RenderNote:
             var note = Of<RenderNoteArgs>();
-            Log($"render with {Holds().Count()} loaded{In(note.BeatsPerBar)}", note.Instrument.Path);
+            Log($"render with {Holds().Count()} loaded{In(note.BeatsPerBar)}{(note.Bpm == 120 ? "" : FormattableString.Invariant($" at {note.Bpm}"))}", note.Instrument.Path);
             string kind = Path.GetFileNameWithoutExtension(note.Instrument.Path), renders = Path.Combine(Path.GetDirectoryName(note.Instrument.Path)!, "renders.log");
             using (var only = kind.StartsWith("one-", StringComparison.Ordinal) ? Only(note.Instrument.Path) : null)
             {

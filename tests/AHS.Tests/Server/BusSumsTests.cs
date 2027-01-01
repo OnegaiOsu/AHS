@@ -128,6 +128,26 @@ public sealed class BusSumsTests : IDisposable
         Assert.True(BusSums.Difference(Expected(0, 1), Heard(layers, 3000)) < 1e-4);
     }
 
+    [Theory]
+    [InlineData("group:g1")]
+    [InlineData(MainTrack.Id)]
+    public void A_groups_volume_curve_goes_into_the_limiter_and_another_curve_makes_another_file(string bus)
+    {
+        var p = Open();
+        TrackGroups.Save(p, [new("g1", "Drums", ["kick", "hat"])]);
+        Chain(p, bus, Limiter(-6));
+        string plain = Assert.Single(At(Layers(p), 1000)).SamplePath;
+        void Curve(double volume) => AutomationEndpoints.Change(p, f => { f.Set("group:g1", AutomationParameter.Volume, new([new(0, volume)], 0)); return true; });
+        Curve(70);
+        var layers = Layers(p);
+        var together = Assert.Single(At(layers, 1000));
+        Assert.NotEqual(plain, together.SamplePath);
+        // The levels go into the limiter in the export's level steps.
+        Assert.True(BusSums.Difference(new Limiter(new(-6)).Process(Sum(0.7, 0.7)), Heard(layers, 1000)) < 5e-3);
+        Curve(100);
+        Assert.Equal(plain, Assert.Single(At(Layers(p), 1000)).SamplePath);
+    }
+
     [Fact]
     public void Devices_that_treat_each_sound_alone_the_same_cost_no_file()
     {

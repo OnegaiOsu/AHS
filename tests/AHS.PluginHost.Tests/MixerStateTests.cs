@@ -63,7 +63,7 @@ public sealed class MixerStateTests
         mixer.Play(0);
         Assert.Contains(Read(mixer, 1024), v => v > 0.1f);
         mixer.Play(5);
-        Assert.All(Read(mixer, 1024), v => Assert.Equal(0f, v));
+        Assert.All(Read(mixer, 1024)[(2 * mixer.Lookahead)..], v => Assert.Equal(0f, v));          // but for a short fade
     }
 
     [Fact]

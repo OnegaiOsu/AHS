@@ -495,6 +495,54 @@ public sealed class ParityTests : IDisposable
         Assert.All(Live(p).Arrangement.Hits, h => Assert.Equal((null, 1f), (h.Sample, h.PostGain)));
     }
 
+    [Fact]
+    public void A_groups_volume_curve_sounds_the_same_live_and_exported_on_top_of_the_tracks_and_Mains()
+    {
+        var p = Open();
+        p.AddHits("kick", [1, 2, 3, 4]);
+        p.AddHits("hat", [1, 2, 3, 4]);
+        TrackGroups.Save(p, [new("g1", "Drums", ["kick"])]);
+        var hats = Live(p).Arrangement.Hits.Where(h => h.Lane == 1).ToList();
+        Automate(p, "kick", AutomationParameter.Volume, (0, 80));
+        Automate(p, MainTrack.Id, AutomationParameter.Volume, (0, 90));
+        Automate(p, "group:g1", AutomationParameter.Volume, (0, 100), (5, 50));
+        var a = Live(p).Arrangement;
+        var kicks = a.Hits.Where(h => h.Lane == 0).ToList();
+        Assert.Equal([0.9, 0.8, 0.7, 0.6], kicks.Select(h => Math.Round(h.Left / 0.72, 4)));
+        Assert.All(a.Hits.Where(h => h.Lane == 1), h => Assert.Equal(0.9f, h.Left, 5));       // not in the group
+        Assert.All(hats, h => Assert.Equal(1f, h.Left));
+        foreach (var hit in kicks) Assert.Equal(hit.Left, OsuEndpoints.GreenLineVolume(p, AutomationEndpoints.Read(p), "kick", hit.Time), 3);
+        Assert.InRange(Residual(Play(a, "kick", 5), Export(p, "kick", 5)), -200, -50);
+        // A hand on the group's volume.
+        AutomationEndpoints.SetOverride(p, "group:g1", AutomationParameter.Volume, true);
+        Assert.All(Live(p).Arrangement.Hits.Where(h => h.Lane == 0), h => Assert.Equal(0.72f, h.Left, 5));
+        Assert.Equal(0.72, OsuEndpoints.GreenLineVolume(p, AutomationEndpoints.Read(p), "kick", 4), 4);
+    }
+
+    [Fact]
+    public void A_groups_volume_curve_counts_for_MIDI_and_frozen_tracks()
+    {
+        var p = Open();
+        var track = new MidiTrack("m1", "MIDI 1", [new("c1", 0, 4, [new(0, 0.5, 60, 0.8), new(1, 0.5, 64, 0.8)])]);
+        MidiTracks.SaveAll(p, [track]);
+        TrackGroups.Save(p, [new("g1", "Keys", [track.Lane])]);
+        var chains = ChainEndpoints.Load(p);
+        chains.Lanes[track.Lane] = new LaneChain([]) { Instrument = Instrument() };
+        chains.Save(ChainEndpoints.PathOf(p));
+        Automate(p, "group:g1", AutomationParameter.Volume, (0, 100), (2, 50));
+        Assert.Equal([1f, 0.75f], Live(p).Arrangement.Hits.Select(h => h.PostGain));
+        Assert.Equal([1, 0.75], OsuEndpoints.Layers(p, OsuEndpoints.SettingsOf(p), render: false).OrderBy(l => l.TimesMs[0]).Select(l => Math.Round(l.Volume, 4)));
+        // What is frozen does not hold it: the audio is made without, and turned down as it plays.
+        var alone = new ArrangementBuilder(p, Pattern, Rate, ChainEndpoints.Read(p), AutomationEndpoints.Read(p)) { Solo = track.Id }.Build();
+        Assert.All(alone.Hits, h => Assert.Equal(1f, h.PostGain));
+        MidiTracks.SaveAll(p, [track with { Frozen = true }]);
+        Directory.CreateDirectory(Path.GetDirectoryName(MidiTracks.FrozenPath(p, "m1"))!);
+        AudioFile.WriteWav(MidiTracks.FrozenPath(p, "m1"), Burst(200, 1, 0.5));
+        var frozen = Live(p).Arrangement;
+        Assert.NotNull(frozen.Lanes[^1].Audio);
+        Assert.Equal([1f, 0.75f], frozen.Hits.Select(h => h.PostGain));
+    }
+
     /// <summary>MIDI notes 0.3 s apart, each held 0.3 s and ringing for a second, exported at the track's box and Main's.</summary>
     private (ProjectSession P, List<OsuLayer> Layers, string Note) Notes(string voices)
     {
