@@ -25,6 +25,25 @@ public static class MidiImportDialog
         if (options is not null) Put(studio, track, path, at, options, timeline);
     }
 
+    /// <summary>
+    /// A .mid that was dropped, at the bar it was dropped on. With one track in it nothing is asked: its notes go together on
+    /// <paramref name="track"/>, or on a new MIDI track, whatever channels they are on (a guitar has one for each string).
+    /// </summary>
+    internal static async Task Dropped(Window owner, Studio studio, string? track, string path, double at, Timeline.TimelinePanel? timeline)
+    {
+        if (studio.Project is not { } p || await Read(studio, path) is not { } parts) return;
+        if (parts.Parts.Count == 0) { studio.Say("The MIDI file has no notes.", info: true); return; }
+        if (studio.Project != p) return;
+        MidiImportOptions? options = null;
+        if (parts.Parts.DistinctBy(x => x.Track).Count() == 1 && (track is not null || !parts.Parts.Any(x => x.Drums))) options = new(Split: false, Drums: new HashSet<int>());
+        else
+        {
+            owner.Activate();
+            await Ask(Path.GetFileName(path), parts, p.Lanes.Select(l => l.Type).ToHashSet(StringComparer.OrdinalIgnoreCase), o => options = o, "the drop point").Scaled(owner).ShowDialog(owner);
+        }
+        if (options is not null && studio.Project == p) Put(studio, track, path, at, options, timeline);
+    }
+
     /// <summary>Reads a .mid beside the window. Null: it can't be read, and that was said.</summary>
     internal static async Task<MidiFileParts?> Read(Studio studio, string path)
     {
@@ -56,7 +75,7 @@ public static class MidiImportDialog
     }
 
     /// <summary>The window that asks; <paramref name="import"/> gets the answer when it is not cancelled.</summary>
-    internal static Window Ask(string file, MidiFileParts parts, IReadOnlySet<string> laneTypes, Action<MidiImportOptions> import)
+    internal static Window Ask(string file, MidiFileParts parts, IReadOnlySet<string> laneTypes, Action<MidiImportOptions> import, string place = "the start point")
     {
         var dialog = new Window
         {
@@ -134,8 +153,8 @@ public static class MidiImportDialog
 
         var beats = new RadioButton { GroupName = "time", Content = "Beats on the song's grid", IsChecked = true };
         var seconds = new RadioButton { GroupName = "time", Content = "The file's tempo" };
-        var barOne = new RadioButton { GroupName = "start", Content = "Bar 1 at the start point's bar", IsChecked = true };
-        var firstNote = new RadioButton { GroupName = "start", Content = "First note at the start point" };
+        var barOne = new RadioButton { GroupName = "start", Content = $"Bar 1 at {place}'s bar", IsChecked = true };
+        var firstNote = new RadioButton { GroupName = "start", Content = $"First note at {place}" };
         ok.Click += (_, _) =>
         {
             import(new MidiImportOptions(split.IsChecked == true, Chosen(_ => true), Chosen(t => t.Drums.IsChecked == true), beats.IsChecked == true, firstNote.IsChecked == true));

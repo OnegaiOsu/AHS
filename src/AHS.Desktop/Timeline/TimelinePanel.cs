@@ -153,7 +153,17 @@ public sealed class TimelinePanel : Grid, IDisposable
         _ruler.PointerReleased += OnRulerReleased;
         _ruler.PointerCaptureLost += (_, _) => _rulerGesture = null;      // a loop being dragged stays where it is
         Knobs = new KnobMoves(studio, this);
+        Midi.MidiDrop.Accept(this, studio, WhereDropped, () => this);
         Rebuild();
+    }
+
+    /// <summary>What is dropped here is for the MIDI track under the pointer (null: a new one), at the time there; over the heads, at the start point.</summary>
+    private (string? Track, double At) WhereDropped(DragEventArgs e)
+    {
+        // Over the ruler, a track scrolled up behind it is not meant.
+        bool onRows = e.GetPosition(_vertical).Y >= 0;
+        double x = e.GetPosition(_tracks).X;
+        return (onRows ? Midi.MidiStore.TrackOf(RowAt(e.GetPosition)?.Key) : null, x < 0 ? StartPoint() : Math.Clamp(_view.Time(x), 0, _view.Duration));
     }
 
     private readonly TextBlock _start = new()
@@ -718,11 +728,12 @@ public sealed class TimelinePanel : Grid, IDisposable
     }
 
     /// <summary>The row under the pointer (the scrolling tracks, or the pinned ones under them).</summary>
-    private Row? RowAt(PointerEventArgs e)
+    private Row? RowAt(PointerEventArgs e) => RowAt(e.GetPosition);
+    private Row? RowAt(Func<Visual, Point> at)
     {
-        double py = e.GetPosition(_pinnedTracks).Y;
+        double py = at(_pinnedTracks).Y;
         bool pinned = py >= 0 && py < _pinnedTracks.Bounds.Height;
-        double y = pinned ? py : e.GetPosition(_tracks).Y, top = 0;
+        double y = pinned ? py : at(_tracks).Y, top = 0;
         foreach (var row in _rows.Where(r => r.Pinned == pinned))
         {
             double h = row.Track.Bounds.Height;
@@ -1414,8 +1425,12 @@ public sealed class TimelinePanel : Grid, IDisposable
             }.Concat(GroupItems(lane.Id)).ToArray(),
         };
         DragDrop.SetAllowDrop(head, true);
+        // A MIDI file is none for the lane: the timeline takes it.
+        head.AddHandler(DragDrop.DragOverEvent, (_, e) => e.Handled = Midi.MidiDrop.Files(e).Count == 0);
         head.AddHandler(DragDrop.DropEvent, (_, e) =>
         {
+            if (Midi.MidiDrop.Files(e).Count > 0) return;
+            e.Handled = true;
             if (SamplePicking.Sound(_studio, e.DataTransfer.TryGetFiles()) is { } path) Run(p2 => p2.SetLaneSamples(lane.Id, [path]));
         });
         return head;

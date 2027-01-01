@@ -52,6 +52,7 @@ public sealed class PianoRollView : DockPanel
         var p = studio.Project!;
         var track = store.Track(trackId)!;
         ClipId = clip?.Id;
+        MidiDrop.Accept(this, studio, e => (trackId, Roll is { } on && e.GetPosition(on).X >= PianoRoll.KeysWidth ? Math.Max(0, on.T(e.GetPosition(on).X)) : startPoint()), () => timeline);
         var scroll = new ScrollViewer { Content = _sections, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         _column = new Border { BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 1, 0), Child = scroll };
         SetDock(_column, Dock.Left);
