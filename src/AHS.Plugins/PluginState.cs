@@ -112,7 +112,7 @@ public static class PluginState
     /// <summary>The same where one text has numbers that the other has not.</summary>
     private static bool LeftOut(byte[] a, byte[] b, string half, HashSet<string> places)
     {
-        if (Labelled(a) is not { } one || Labelled(b) is not { } two || one.Rest != two.Rest) return false;
+        if (Labelled(a) is not { } one || Labelled(b) is not { } two || one.After != two.After) return false;
         HashSet<string> here = [.. one.Numbers.Select(n => n.Label)], there = [.. two.Numbers.Select(n => n.Label)];
         for (int i = 0, j = 0; i < one.Numbers.Count || j < two.Numbers.Count;)
         {
@@ -138,7 +138,7 @@ public static class PluginState
     }
 
     /// <summary>A text's numbers, each with what stands before it, and what stands after the last. Null if that is no name for each of them.</summary>
-    private static (List<(string Label, int At, int Length)> Numbers, string Rest)? Labelled(byte[] text)
+    private static (List<(string Label, int At, int Length)> Numbers, string After)? Labelled(byte[] text)
     {
         const int longest = 80;
         var numbers = new List<(string Label, int At, int Length)>();
