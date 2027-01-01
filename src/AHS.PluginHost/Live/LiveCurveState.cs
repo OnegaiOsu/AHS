@@ -11,24 +11,27 @@ namespace AHS.PluginHost.Live;
 /// </summary>
 internal sealed class LiveCurveState
 {
-    /// <summary>A sound that meets the device: the frame it starts on, and the one it is over at (a note where it is let go, whatever still rings).</summary>
-    internal readonly record struct Sound(long Start, long End);
+    /// <summary>A sound that meets the device: the frame it starts on, the one it is over at (a note where it is let go, whatever still rings), and its lane.</summary>
+    internal readonly record struct Sound(long Start, long End, int Lane = 0);
 
-    /// <summary>A value that jumps for a hit goes out before the jump: the frames it does so in, and the value.</summary>
-    /// <param name="Waits">The sounds before it that it waits for, the latest start first, each with a later frame it can go out from (null: none).</param>
-    internal readonly record struct Lead(long From, long To, double Value, Sound[]? Waits = null)
+    /// <summary>A value that jumps for a hit goes out before the jump: the frames it does so in at most, and the value.</summary>
+    /// <param name="Ahead">How long before the hit it goes out.</param>
+    /// <param name="Next">The hits it can be for: each lane's first from the jump on, in order.</param>
+    /// <param name="Waits">The sounds before the jump that it waits for, each with the first frame it can go out on after it.</param>
+    internal readonly record struct Lead(long From, long To, double Value, long Ahead, Sound[] Next, Sound[] Waits)
     {
-        /// <summary>When it goes out, played from a frame on: what started before that is not heard.</summary>
-        public long After(long since)
+        /// <summary>When it goes out, played from a frame on: what started before that is not heard, nor is what a muted lane has.</summary>
+        public long After(long since, LiveLaneState[]? lanes)
         {
-            long from = From;
-            foreach (var sound in Waits ?? [])
-            {
-                if (sound.Start < since) break;
-                from = sound.End;
-            }
+            long from = long.MaxValue;
+            foreach (var sound in Next)
+                if (Heard(sound, lanes)) { from = Math.Max(From, sound.Start - Ahead); break; }
+            foreach (var sound in Waits)
+                if (sound.End > from && sound.Start >= since && Heard(sound, lanes)) from = sound.End;
             return from;
         }
+
+        private static bool Heard(Sound sound, LiveLaneState[]? lanes) => lanes is null || sound.Lane >= lanes.Length || !lanes[sound.Lane].MutedAt(sound.Start);
     }
 
     private readonly AutomationCurve _curve;
@@ -80,10 +83,14 @@ internal sealed class LiveCurveState
             long from = at[next].Start - lead;
             if (leads.Count > 0) from = Math.Max(from, leads[^1].To);
             if (from >= jump) continue;
+            // Lanes are muted while it plays: each one's hit, and every sound held, is kept.
+            var first = new List<Sound>();
+            for (int i = next; i < at.Length && at[i].Start - lead < jump; i++)
+                if (!first.Exists(x => x.Lane == at[i].Lane)) first.Add(at[i]);
             var waits = new List<Sound>();
-            for (int i = next - 1; i >= 0 && held[i] > (waits.Count > 0 ? waits[^1].End : from); i--)
-                if (at[i].End + LiveMixer.Chunk - 1 is var until && until > (waits.Count > 0 ? waits[^1].End : from)) waits.Add(new(at[i].Start, until));
-            leads.Add(new(from, jump, curve.DeviceAt((jump + 0.5) / rate, 0), waits.Count > 0 ? [.. waits] : null));
+            for (int i = next - 1; i >= 0 && held[i] > from; i--)
+                if (at[i].End + LiveMixer.Chunk - 1 is var until && until > from) waits.Add(at[i] with { End = until });
+            leads.Add(new(from, jump, curve.DeviceAt((jump + 0.5) / rate, 0), lead, [.. first], [.. waits]));
         }
         return [.. leads];
     }
@@ -91,11 +98,12 @@ internal sealed class LiveCurveState
     /// <summary>The value at a frame of the song.</summary>
     /// <param name="end">The loop's end: what jumps from there on is not heard, so nothing goes out ahead of it.</param>
     /// <param name="since">Where the song was last sent to: what starts before that is not heard.</param>
-    internal double At(long frame, long end = long.MaxValue, long since = 0)
+    /// <param name="lanes">The lanes the sounds are on, which know when they were muted (null: none was).</param>
+    internal double At(long frame, long end = long.MaxValue, long since = 0, LiveLaneState[]? lanes = null)
     {
         int lo = 0, hi = _leads.Length;
         while (lo < hi) { int mid = (lo + hi) / 2; if (_leads[mid].To <= frame) lo = mid + 1; else hi = mid; }
-        if (lo < _leads.Length && _leads[lo] is var lead && lead.From <= frame && lead.To < end && lead.After(since) <= frame) return lead.Value;
+        if (lo < _leads.Length && _leads[lo] is var lead && lead.From <= frame && lead.To < end && lead.After(since, lanes) <= frame) return lead.Value;
         // Half a frame on, so a jump counts from the very frame its hit starts on.
         return _curve.DeviceAt((frame + 0.5) / _rate, 0);
     }
@@ -116,12 +124,12 @@ internal sealed class LiveCurveState
     public bool Held { get => Volatile.Read(ref _held) != 0; set => Volatile.Write(ref _held, value ? 1 : 0); }
 
     /// <summary>On the audio thread, before the devices run: the value at a frame, if it is another one than the device has.</summary>
-    public void Play(long frame, long end, long since)
+    public void Play(long frame, long end, long since, LiveLaneState[] lanes)
     {
         _rest = -1;
         if (Interlocked.Exchange(ref _again, 0) != 0) _sent = double.NaN;
         if (Held) { LetGo(); return; }
-        Say(At(frame, end, since));
+        Say(At(frame, end, since, lanes));
     }
 
     /// <summary>

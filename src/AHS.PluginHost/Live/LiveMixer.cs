@@ -113,6 +113,7 @@ internal sealed class LaneCarry
     public float PostGain = 1, PanL = 1, PanR = 1;
     public float[] DelayLine = [];
     public int DelayAt;
+    public MuteLog Mutes { get; private init; } = new();
     /// <summary>The chain's latency the levels to come count with, frames.</summary>
     private int _behind;
 
@@ -176,7 +177,7 @@ internal sealed class LaneCarry
     public LaneCarry Resized(int delay, int now) => new()
     {
         DelayLine = new float[Math.Max(1, now) * 2], _from = (this, delay, now),
-        PostGain = PostGain, PanL = PanL, PanR = PanR,
+        PostGain = PostGain, PanL = PanL, PanR = PanR, Mutes = Mutes,
     };
 
     /// <summary>
@@ -200,6 +201,38 @@ internal sealed class LaneCarry
     }
 }
 
+/// <summary>
+/// When a lane was muted, as far back as the song was last sent somewhere: a note that started before goes on sounding, and one
+/// that was passed over is not heard afterwards. Audio thread.
+/// </summary>
+internal sealed class MuteLog
+{
+    // The frames it was switched at, in order. With more than this since the song was sent somewhere the oldest give way.
+    private readonly long[] _switched = new long[32];
+    private int _count;
+
+    public bool Now { get; private set; }
+
+    /// <summary>How the lane is from a frame on.</summary>
+    public void Say(bool muted, long frame)
+    {
+        if (muted == Now) return;
+        Now = muted;
+        if (_count == _switched.Length) Array.Copy(_switched, 1, _switched, 0, --_count);
+        _switched[_count++] = frame;
+    }
+
+    /// <summary>The song is sent somewhere: nothing from before is heard there.</summary>
+    public void Forget() => _count = 0;
+
+    public bool At(long frame)
+    {
+        bool muted = Now;
+        for (int i = _count - 1; i >= 0 && frame < _switched[i]; i--) muted = !muted;
+        return muted;
+    }
+}
+
 /// <summary>A lane on the audio thread: its chain, its buffers and the delay that lines it up with the slowest lane.</summary>
 internal sealed class LiveLaneState
 {
@@ -217,6 +250,8 @@ internal sealed class LiveLaneState
     public float Level { get; init; } = 1;
     /// <summary>The lane's sound as one long file (a frozen MIDI track), played at the transport in place of an instrument.</summary>
     public float[][]? Source { get; init; }
+    /// <summary>Whether what starts at a frame is not heard. A note goes on when its lane is muted under it, a file is silent at once.</summary>
+    public bool MutedAt(long frame) => Source is null ? Carry.Mutes.At(frame) : Carry.Mutes.Now;
     /// <summary>The lane's loudest sample since the status last read it (its meter), linear.</summary>
     public float Meter;
     /// <summary>Delay line (stereo, interleaved) of <see cref="Delay"/> frames.</summary>
@@ -889,6 +924,7 @@ internal sealed class LiveMixer : ISampleProvider
         {
             _jumped = true;
             _since = seek;
+            foreach (var lane in p.Lanes) lane.Carry.Mutes.Forget();
             _master.Reset();
             _sent[_made & (_sent.Length - 1)] = seek;
             Volatile.Write(ref _places[_made & (_places.Length - 1)], seek);
@@ -937,6 +973,7 @@ internal sealed class LiveMixer : ISampleProvider
             float songMeter = 0;
             long position = _position, next = _heard, made = _made, sentAt = _sentAt;
             int mask = _places.Length - 1, late = Math.Min(p.MaxLatency, _sent.Length - Chunk);
+            for (int l = 0; l < p.Lanes.Length; l++) p.Lanes[l].Carry.Mutes.Say(l < g.Muted.Length && g.Muted[l], position);
             Announce(p, g, position, n);
             // Notes still held where the loop ends end there: after it, their note-offs cut the ones that start again.
             if (g.Loop is [_, var seam] && position + n > seam)
@@ -947,6 +984,7 @@ internal sealed class LiveMixer : ISampleProvider
                 if (g.Loop is [var loopStart, var loopEnd] && position >= loopEnd)
                 {
                     position = _since = loopStart;
+                    foreach (var lane in p.Lanes) lane.Carry.Mutes.Forget();
                     _hitCursor = FirstHit(p.Hits, position);
                 }
                 _sent[made & mask] = position;
@@ -1214,7 +1252,7 @@ internal sealed class LiveMixer : ISampleProvider
     {
         long end = loop is [_, var stop] ? stop : long.MaxValue;
         foreach (var curve in p.Curves)
-            curve.Play(_sent[Math.Max(last - Math.Min(curve.Behind, _sent.Length - Chunk), _sentAt) & (_sent.Length - 1)], end, _since);
+            curve.Play(_sent[Math.Max(last - Math.Min(curve.Behind, _sent.Length - Chunk), _sentAt) & (_sent.Length - 1)], end, _since, p.Lanes);
     }
 
     /// <summary>Whether a hit the transport comes to is played: not one long past (a jump), outside the loop, on a muted lane or on none.</summary>

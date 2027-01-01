@@ -833,10 +833,10 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         // Each automated parameter with the latency before its device (its sound arrives that much later) and the hits it is heard on.
         var curves = new List<LiveCurveState>();
         var heard = new Dictionary<(float[][], int, int), int>();
-        LiveCurveState.Sound SoundOf(LiveHitState h) => new(h.Frame, h.Frame + LengthOf(h, h.Lane >= 0 && h.Lane < lanes.Count ? lanes[h.Lane] : null, heard));
+        LiveCurveState.Sound SoundOf(LiveHitState h) => new(h.Frame, h.Frame + LengthOf(h, lanes[h.Lane], heard), h.Lane);
         void AddCurves(string owner, List<LiveCurve>? own, IReadOnlyList<LiveChainDevice> chain, int behind, Func<LiveHitState, bool> hears)
         {
-            var sounds = new Lazy<LiveCurveState.Sound[]>(() => [.. hits.Where(hears).Select(SoundOf)]);
+            var sounds = new Lazy<LiveCurveState.Sound[]>(() => [.. hits.Where(h => h.Lane >= 0 && h.Lane < lanes.Count && hears(h)).Select(SoundOf)]);
             foreach (var c in own ?? [])
             {
                 int at = chain.ToList().FindIndex(d => d.Id == c.Device);
@@ -855,7 +855,7 @@ internal sealed class LiveEngine(HostThread? thread) : IDisposable
         for (int gi = 0; gi < groups.Count; gi++)
         {
             int index = gi;
-            AddCurves(groups[gi].Id, a.Groups![gi].Curves, groups[gi].Devices, memberMax[gi], h => h.Lane >= 0 && h.Lane < lanes.Count && lanes[h.Lane].Group == index);
+            AddCurves(groups[gi].Id, a.Groups![gi].Curves, groups[gi].Devices, memberMax[gi], h => lanes[h.Lane].Group == index);
         }
         AddCurves(MainLane, a.Main?.Curves, main.Devices, pathMax, _ => true);
         foreach (var old in before?.Curves ?? [])

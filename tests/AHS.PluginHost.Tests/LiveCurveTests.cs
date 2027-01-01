@@ -134,7 +134,7 @@ public sealed class LiveCurveTests
     public void Two_jumps_before_one_hit_keep_their_order()
     {
         var leads = LiveCurveState.Leads(new AutomationCurve([new(0, 0, true), new(4900.0 / Rate, 0.5, true), new(5000.0 / Rate, 1)], 0), Rate, () => Sounds((5000, 100)), 300);
-        Assert.Equal([new(4700, 4900, 0.5), new(4900, 5000, 1)], leads);
+        Assert.Equal([(4700, 4900, 0.5), (4900, 5000, 1)], leads.Select(x => (x.From, x.To, x.Value)));
     }
 
     [Fact]
