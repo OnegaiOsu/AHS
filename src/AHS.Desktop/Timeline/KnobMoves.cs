@@ -53,7 +53,7 @@ public sealed class KnobMoves : IDisposable
     /// <summary>The lane goes to the control, at the value it has.</summary>
     private void Show(KnobFocus.Pick pick)
     {
-        if (_studio.Project is not { } p || ChainEndpoints.Find(Chains.Read(p).Of(pick.Lane), pick.Move.Device) is not { } device || pick.Lane.StartsWith("group:", StringComparison.Ordinal)) return;
+        if (_studio.Project is not { } p || ChainEndpoints.Find(Chains.Read(p).Of(pick.Lane), pick.Move.Device) is not { } device) return;
         _timeline.ShowKnob(pick.Lane, pick.Key, new($"{device.Name}: {pick.Move.Title}", pick.Move.Points.Count > 0 ? pick.Move.Points[^1].Value : pick.Move.From, pick.Move.Steps));
     }
 

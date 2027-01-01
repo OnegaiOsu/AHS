@@ -50,6 +50,17 @@ public sealed class AutomationMenuTests
     }
 
     [Fact]
+    public void A_groups_mixer_has_the_volume_alone_and_its_devices_all_of_theirs()
+    {
+        var file = new AutomationFile();
+        file.Set("group:g1", AutomationParameter.Volume, new([new(0, 50)], 0));
+        Assert.Equal([("Volume", true)], AutomationMenu.Controls(file, Chain(), "group:g1", AutomationMenu.Mixer).Select(c => (c.Name, c.Automated)));
+        Assert.Equal(["Mixer: Volume"], AutomationMenu.Automated(file, Chain(), "group:g1").Select(c => c.FullName));
+        Assert.Equal(AutomationMenu.Controls(file, Chain(), "kick", "u1").Select(c => c.Name), AutomationMenu.Controls(file, Chain(), "group:g1", "u1").Select(c => c.Name));
+        Assert.Equal(3, AutomationMenu.Controls(file, Chain(), "main", AutomationMenu.Mixer).Count);
+    }
+
+    [Fact]
     public void A_plug_ins_controls_are_those_it_lets_automate_and_before_they_are_read_the_ones_with_a_curve_or_a_hand_on_them()
     {
         Assert.Equal([("Band 1 Gain", false), ("Band 1 Q", true)], AutomationMenu.Controls(File(), Chain(), "kick", "q", Known).Select(c => (c.Name, c.Automated)));

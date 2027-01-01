@@ -168,6 +168,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>The project's view closed: the studio outlives it, so nothing of the studio may keep it (and its song) in memory.</summary>
     public void Dispose()
     {
+        _closed = true;
+        if (_saveHeights is { IsEnabled: true }) { _saveHeights.Stop(); _heights.Save(); }
         _studio.StatusChanged -= OnStatus;
         _studio.TrialChanged -= ShowTrial;
         _studio.Midi.Changed -= Redraw;
@@ -177,6 +179,9 @@ public sealed class TimelinePanel : Grid, IDisposable
         Knobs.Dispose();
         Editing.Overlay!.Reset(null);
     }
+
+    /// <summary>What was begun in this view (a freeze) may end after it: by then the studio's loop, stems and mutes are another project's.</summary>
+    private bool _closed;
 
     public TimelineView View => _view;
     public Editing Editing { get; }
@@ -194,6 +199,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>After opening a project, or an edit that adds or removes lanes.</summary>
     public void Rebuild()
     {
+        if (_closed) return;
         _silent = null;
         _heads.Children.Clear();
         _tracks.Children.Clear();
@@ -242,7 +248,10 @@ public sealed class TimelinePanel : Grid, IDisposable
         bool tracksChanged = _present?.SetEquals(present) != true;
         if (tracksChanged)
         {
-            Editing.ForgetSwitches(_present, present, undone: _studio.History.Steps != _stepsSeen);
+            bool undone = _studio.History.Steps != _stepsSeen;
+            Editing.ForgetSwitches(_present, present, undone);
+            // A new group that got a deleted one's key: what that one's automation stood on is not its.
+            if (_present is not null) foreach (string key in present) if (IsGroup(key) && AHS.Server.TrackSwitches.Forget(key, _present, present, undone)) _automation.Remove(key);
             _studio.Recording = Editing.AnyArmed;
         }
         _present = present;
@@ -252,7 +261,11 @@ public sealed class TimelinePanel : Grid, IDisposable
         bool Grouped(string lane)
         {
             if (AHS.Server.TrackGroups.Of(groups, lane) is not { } g) return false;
-            if (shown.Add(g.Id)) AddRow(g.Key, GroupHead(g), g.Folded ? new GroupTrack(_studio, _view, Editing, g.Members, Silent) : new Border { Background = Look.SurfaceBrush }, 30);
+            if (shown.Add(g.Id))
+            {
+                var (head, body) = WithAutomation(g.Key, () => GroupHead(g), g.Folded ? new GroupTrack(_studio, _view, Editing, g.Members, Silent) : new Border { Background = Look.SurfaceBrush });
+                AddRow(g.Key, head, body, 30);
+            }
             return g.Folded;
         }
         // Lanes and MIDI tracks as they were put, numbered from the top.
@@ -347,7 +360,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     /// <summary>A track's height as shown: with its automation, room for the choosers (side by side on a track made lower than usual).</summary>
     private double Fitted(string? key, double height, double natural) =>
-        key is null || !Editing.AutomationShown.Contains(key) || key.StartsWith("group:", StringComparison.Ordinal) ? height
+        key is null || !Editing.AutomationShown.Contains(key) ? height
         : height < natural ? Math.Max(height, ShortAutomation) : Math.Max(height, TallAutomation);
 
     private void AddRow(string? key, Control head, Control track, double height, bool pinned = false)
@@ -615,7 +628,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     {
         if (_studio.Project is not { } p) return;
         var chains = AHS.Server.Chains.Read(p);
-        if (AHS.Server.TrackGroups.Together(AHS.Server.TrackGroups.Load(p), _studio.TrackOrder(), tracks, k => chains.Of(k).Devices.Count > 0, out string? why) is not var (groups, order, group))
+        var automation = AutomationEndpoints.Read(p);
+        if (AHS.Server.TrackGroups.Together(AHS.Server.TrackGroups.Load(p), _studio.TrackOrder(), tracks, k => AutomationMenu.Devices(automation, chains.Of(k), k) is { } own && (own.Count > 1 || own[0].Automated), out string? why) is not var (groups, order, group))
         {
             Say(why!);
             return;
@@ -656,8 +670,8 @@ public sealed class TimelinePanel : Grid, IDisposable
         double room = _vertical.Bounds.Height;
         if (room <= 0) return;
         var rows = _rows.Where(r => !r.Pinned).ToList();
-        bool Fits(Row r) => r.Key is not null && !r.Key.StartsWith("group:", StringComparison.Ordinal);
-        double Total(double h) => rows.Sum(r => Fits(r) ? Fitted(r.Key, h, r.Natural) : r.Natural);
+        bool Fits(Row r) => r.Key is not null && !IsGroup(r.Key);
+        double Total(double h) => rows.Sum(r => Fitted(r.Key, Fits(r) ? h : r.Natural, r.Natural));
         double? height = AHS.Server.ViewChoices.TrackHeight(room, RowHeights.Min, RowHeights.Max, Total);
         foreach (var r in rows) if (r.Key is not null) _heights.Set(r.Key, Fits(r) ? height ?? RowHeights.Min : r.Natural);
         _unfolded.Clear();
@@ -677,23 +691,30 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void SaveHeightsSoon()
     {
+        if (_closed) return;
         _saveHeights ??= new DispatcherTimer(TimeSpan.FromMilliseconds(600), DispatcherPriority.Background, (_, _) =>
         {
             _saveHeights!.Stop();
-            _heights.Muted = [.. Editing.Muted];
-            _heights.Soloed = [.. Editing.Soloed];
-            _heights.Automation = [.. Editing.AutomationShown];
-            _heights.StemsOn = [.. _studio.Stems.Keys];
-            _heights.SongWithoutDrums = _studio.SongWithoutDrums;
-            _heights.SongMuted = _studio.SongMuted;
-            _heights.ShowWaveforms = Editing.Overlay!.Shown;
-            _heights.Armed = [.. Editing.Armed];
-            _heights.Key = Editing.Key;
-            _heights.RecordKeys = Editing.RecordKeys.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
+            KeepView();
             _heights.Save();
         });
+        KeepView();         // now too: the view may close before it is saved, and the studio's stems are the next project's then
         _saveHeights.Stop();
         _saveHeights.Start();
+    }
+
+    private void KeepView()
+    {
+        _heights.Muted = [.. Editing.Muted];
+        _heights.Soloed = [.. Editing.Soloed];
+        _heights.Automation = [.. Editing.AutomationShown];
+        _heights.StemsOn = [.. _studio.Stems.Keys];
+        _heights.SongWithoutDrums = _studio.SongWithoutDrums;
+        _heights.SongMuted = _studio.SongMuted;
+        _heights.ShowWaveforms = Editing.Overlay!.Shown;
+        _heights.Armed = [.. Editing.Armed];
+        _heights.Key = Editing.Key;
+        _heights.RecordKeys = Editing.RecordKeys.ToDictionary(kv => kv.Key, kv => kv.Value.ToString());
     }
 
     /// <summary>The row under the pointer (the scrolling tracks, or the pinned ones under them).</summary>
@@ -830,7 +851,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             ItemsSource = new[]
             {
                 Item("Show devices", () => { Editing.SelectedLane = MainTrack.Id; Editing.AskDetail(true); }),
-                Item(Editing.AutomationShown.Contains(MainTrack.Id) ? "Hide automation" : "Show automation", () => { Editing.SelectedLane = MainTrack.Id; ToggleAutomation(MainTrack.Id); }),
+                ShowItem(MainTrack.Id),
                 CopyItem(MainTrack.Id), PasteItem(MainTrack.Id),
             },
         };
@@ -922,7 +943,10 @@ public sealed class TimelinePanel : Grid, IDisposable
     // ---- Copying automation from track to track ------------------------------------------------
 
     private bool TakesAutomation(string? track) => track is not null && _studio.Project is { } p
-        && (track == MainTrack.Id || p.Instruments.Contains(track, StringComparer.OrdinalIgnoreCase) || Midi.MidiStore.TrackOf(track) is { } midi && _studio.Midi.Track(midi) is not null);
+        && (track == MainTrack.Id || IsGroup(track) && AHS.Server.TrackGroups.Load(p).Any(g => g.Key == track) || p.Instruments.Contains(track, StringComparer.OrdinalIgnoreCase) || Midi.MidiStore.TrackOf(track) is { } midi && _studio.Midi.Track(midi) is not null);
+
+    private MenuItem ShowItem(string track) =>
+        Item(ShowsAutomation(track) ? "Hide automation" : "Show automation", () => { Editing.SelectedLane = track; ToggleAutomation(track); });
 
     private MenuItem CopyItem(string track)
     {
@@ -974,6 +998,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             var curve = copied.Copy.Curves[0];
             if (curve.Mixer is { } mixer)
             {
+                if (!AutomationMenu.Has(track, mixer)) return $"Nothing pasted.{new PasteResult(0, []) { NotOnGroups = [curve.Label] }.Note(_studio.NameOf(track))}";
                 TargetOf(track).Parameter = mixer;
                 TargetOf(track).DeviceKey = null;
                 ShowTarget(track);
@@ -990,8 +1015,8 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>What a lane's automation row edits (the checks).</summary>
     public AutomationTarget AutomationOf(string lane) => TargetOf(lane);
 
-    /// <summary>Whether a lane, MIDI track or Main shows its automation (a group has no row for it).</summary>
-    public bool ShowsAutomation(string lane) => Editing.AutomationShown.Contains(lane) && !lane.StartsWith("group:", StringComparison.Ordinal);
+    /// <summary>Whether a lane, MIDI track, group or Main shows its automation.</summary>
+    public bool ShowsAutomation(string lane) => Editing.AutomationShown.Contains(lane);
 
     /// <summary>
     /// A hand is on a plug-in's knob or its slider: the lane's automation goes to it. A lane that shows none only remembers it,
@@ -1121,18 +1146,30 @@ public sealed class TimelinePanel : Grid, IDisposable
         DockPanel.SetDock(fold, Dock.Left);
         line.Children.Add(fold);
         var right = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        right.Children.Add(Volume(group.Key, 1));
+        var volume = Volume(group.Key, 1);
+        var choosers = _automationHeads.GetValueOrDefault(group.Key);
+        if (choosers is null) right.Children.Add(volume);
         right.Children.Add(Switches(mute, solo));
         DockPanel.SetDock(right, Dock.Right);
         line.Children.Add(right);
         if (NotHeard(group.Key) is { } mark) { DockPanel.SetDock(mark, Dock.Left); line.Children.Add(mark); }
         line.Children.Add(name);
-        head.Children.Add(line);
+        if (choosers is null) head.Children.Add(line);
+        else
+        {
+            // As on a track: the choosers under the name, the volume beside them, over the step.
+            volume.Width = 78;
+            choosers.Boxes = volume;
+            choosers.Margin = new Thickness(14, 0, 6, 0);
+            line.Margin = new Thickness(3, 2, 3, 0);
+            head.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Top, Children = { line, choosers } });
+            head.SizeChanged += (_, e) => choosers.Stacked = e.NewSize.Height >= TallAutomation - 1.5;       // without the line under the head
+        }
         // A group has no colour of its own: a neutral light grey stands for it.
         Highlighted(group.Key, brush => head.Background = brush, line, name, Look.OriginalBrush, ink => fold.Child = Icons.Get(arrow, 12, ink));
         var ungroup = Item("Ungroup", () => DeleteTracks([group.Key]));
         ungroup.InputGesture = new KeyGesture(Avalonia.Input.Key.G, KeyModifiers.Control | KeyModifiers.Shift);
-        head.ContextMenu = new ContextMenu { ItemsSource = new[] { Item("Rename…", () => _studio.Start(() => Rename(group.Key))), ungroup } };
+        head.ContextMenu = new ContextMenu { ItemsSource = new[] { Item("Rename…", () => _studio.Start(() => Rename(group.Key))), ShowItem(group.Key), CopyItem(group.Key), PasteItem(group.Key), ungroup } };
         return new Border { Child = head, BorderBrush = Look.LineBrush, BorderThickness = new Thickness(0, 0, 0, 1) };
     }
 
@@ -1394,7 +1431,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>A lane edit (one undo step), then the lanes are built again.</summary>
     private void Run(Action<AHS.Server.ProjectSession> change)
     {
-        if (_studio.Project is not { } p) return;
+        if (_closed || _studio.Project is not { } p) return;
         try { change(p); _studio.Changed(); Rebuild(); }
         catch (Exception e) when (e is ArgumentException or IOException) { _studio.Say(e.Message); }
     }
@@ -1494,6 +1531,7 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     private void OnEditingChanged()
     {
+        if (_closed) return;
         if (_studio.Project is not null && _heightsFor is not null) SaveHeightsSoon();
         _studio.Loop = Editing.LoopOn && Editing.Loop is { } l ? [l.Start, l.End] : null;
         var silenced = Editing.Silenced();
@@ -1961,7 +1999,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             {
                 // The focused lane's automation row (as Live's A shows the selected track's).
                 string? focused = Editing.SelectedLane;
-                if (focused is null || (focused != MainTrack.Id && Midi.MidiStore.TrackOf(focused) is null && _studio.Project?.Instruments.Contains(focused, StringComparer.OrdinalIgnoreCase) != true))
+                if (focused is null || !TakesAutomation(focused))
                 {
                     Say("Select a track first.");
                     return true;

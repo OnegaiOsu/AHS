@@ -94,8 +94,8 @@ public sealed class ParameterPanel : DockPanel
     internal AutomationFile Automation => _automation.Of(_studio.Project!);
     internal bool Automated(ParameterInfo x) => Automation.HasDevice(_lane, KeyOf(x));
     internal bool Overridden(ParameterInfo x) => Automation.Overridden.Contains(AutomationFile.DeviceKeyOf(_lane, KeyOf(x)));
-    /// <summary>A group has no automation of its own; some parameters allow none.</summary>
-    internal bool CanShow(ParameterInfo x) => (x.Automatable || Automated(x)) && !_lane.StartsWith("group:", StringComparison.Ordinal);
+    /// <summary>Some parameters allow no automation.</summary>
+    internal bool CanShow(ParameterInfo x) => x.Automatable || Automated(x);
 
     internal void Fill()
     {
