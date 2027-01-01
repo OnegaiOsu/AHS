@@ -112,13 +112,29 @@ public sealed class MidiDropTests
     public void The_piano_roll_takes_it_too() => Ui.Run(() =>
     {
         using var d = Open();
-        d.Timeline.SelectTrack(MidiStore.LaneOf(Tracks(d)[0].Id));
+        string track = Tracks(d)[0].Id;
+        d.Timeline.SelectTrack(MidiStore.LaneOf(track));
         d.StartAt(3);
+        d.Window.ProjectView!.Detail.Show(device: false);
         Ui.Pump(100);
-        var roll = d.Seen<PianoRollView>().Single();
-        Assert.True(Takes(d, d.At(roll, roll.Bounds.Width / 2, roll.Bounds.Height / 2), Riff("roll.mid")));
+        // No clip yet: at the start point.
+        var empty = d.Seen<PianoRollView>().Single();
+        Assert.True(Takes(d, d.At(empty, empty.Bounds.Width / 2, empty.Bounds.Height / 2), Riff("roll.mid")));
         Comes(d, 1);
         IsTheRiff(Assert.Single(Tracks(d)[0].Clips!), 2);
+
+        // Over the second bar of the clip that shows: there, and the clip ends before it.
+        d.Studio.Midi.SetClips(track, [new MidiClip("c1", 2, 4, [new MidiNote(0.5, 0.25, 60, 0.8)])]);
+        d.Studio.Midi.Selected = (track, "c1");
+        d.Window.ProjectView!.Detail.Show(device: false);
+        Ui.Pump(100);
+        var roll = d.Seen<PianoRoll>().Single();
+        double x = PianoRoll.KeysWidth + (4.5 - roll.Start) / (roll.End - roll.Start) * (roll.Bounds.Width - PianoRoll.KeysWidth);
+        Assert.True(Takes(d, d.At(roll, x, roll.Bounds.Height / 2), Riff("roll.mid")));
+        Comes(d, 2);
+        var clips = Tracks(d)[0].Clips!.OrderBy(c => c.Start).ToList();
+        Assert.Equal((2, 2), (Math.Round(clips[0].Start, 5), Math.Round(clips[0].Length, 5)));
+        IsTheRiff(clips[1], 4);
     });
 
     [Fact]
