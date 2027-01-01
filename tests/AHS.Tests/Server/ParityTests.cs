@@ -520,6 +520,34 @@ public sealed class ParityTests : IDisposable
     }
 
     [Fact]
+    public void Any_curves_of_a_track_its_group_and_Main_give_each_hit_the_same_level_live_and_exported()
+    {
+        var p = Open();
+        double[] times = [.. Enumerable.Range(1, 24).Select(i => i * 0.5)];
+        p.AddHits("kick", times);
+        p.AddHits("hat", times);
+        var wrong = new List<string>();
+        for (int seed = 0; seed < 60; seed++)
+        {
+            var random = new Random(seed);
+            TrackGroups.Save(p, [new("g1", "Drums", random.Next(3) == 0 ? ["kick", "hat"] : ["kick"], Folded: random.Next(2) == 0)]);
+            AutomationEndpoints.Change(p, f => { foreach (string lane in new[] { "kick", "hat", "group:g1", MainTrack.Id }) AutomationMenu.ClearTrack(f, lane); return true; });
+            foreach (string lane in new[] { "kick", "hat", "group:g1", MainTrack.Id })
+                if (random.Next(4) > 0)
+                    Automate(p, lane, AutomationParameter.Volume, [.. Enumerable.Range(0, random.Next(1, 6)).Select(_ => (random.NextDouble() * 13, (double)random.Next(0, 101))).OrderBy(x => x.Item1)]);
+            var a = Live(p).Arrangement;
+            var file = AutomationEndpoints.Read(p);
+            foreach (var hit in a.Hits)
+            {
+                string lane = a.Lanes[hit.Lane].Id;
+                double heard = hit.Left * hit.PostGain, written = OsuEndpoints.GreenLineVolume(p, file, lane, hit.Time);
+                if (Math.Abs(heard - written) > 2e-3) wrong.Add($"seed {seed}, {lane} at {hit.Time}: {heard:0.####} live, {written:0.####} exported");
+            }
+        }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(10))}");
+    }
+
+    [Fact]
     public void A_groups_volume_curve_counts_for_MIDI_and_frozen_tracks()
     {
         var p = Open();

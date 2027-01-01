@@ -533,6 +533,24 @@ public sealed class SettingsWatchTests
         Assert.Equal(3, _plugin.Told.Count);
     }
 
+    /// <summary>Nothing more is clicked: the window closes long after a slow preset came.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void What_comes_late_while_a_curve_moves_is_saved_as_the_window_closes(bool learned)
+    {
+        _plugin.Automated = true;
+        Plays(1000);
+        if (learned) for (int i = 0; i < 3; i++) { Click(); Plays(5000); }
+        Assert.Empty(_plugin.Told);
+        Click();
+        Plays(4000);
+        _plugin.Values[1] = 90;
+        Plays(30_000);
+        _watch.Now();
+        Assert.Equal(90, Saved()[1]);
+    }
+
     [Fact]
     public void What_comes_late_after_the_playhead_was_put_elsewhere_is_saved_with_the_next_click()
     {

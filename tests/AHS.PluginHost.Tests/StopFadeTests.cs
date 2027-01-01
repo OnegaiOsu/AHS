@@ -133,6 +133,58 @@ public sealed class StopFadeTests
         Assert.All(Read(mixer, 1000), v => Assert.Equal(0f, v));
     }
 
+    /// <summary>The output was let go, a file was made on playback's own mixer (to its end, or stopped), and the output opens again.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Nothing_of_a_file_that_was_rendered_is_heard_after_it(bool play)
+    {
+        var mixer = Start(Steady());
+        Read(mixer, 5000);
+        mixer.Stop();
+        Read(mixer, 5000);
+        mixer.Rendering = true;
+        mixer.Play(0);
+        Read(mixer, 5000);
+        mixer.Stop();
+        mixer.Rendering = false;
+        mixer.Reopened();
+        if (play) mixer.Play(7);
+        float[] after = Read(mixer, 1000);
+        Assert.True(after.All(v => v == 0), $"up to {after.Max()} for {after.Count(v => v != 0)} frames");
+    }
+
+    /// <summary>At other rates and block sizes, at full speed and slowed down: quick jumps, Stops and Plays one after the other.</summary>
+    [Fact]
+    public void Jumps_and_stops_in_any_order_make_no_step_at_any_rate()
+    {
+        var wrong = new List<string>();
+        foreach (int rate in new[] { 44100, 48000, 96000, 192000 })
+            foreach (double speed in new[] { 1, 0.5 })
+                for (int seed = 0; seed < 12; seed++)
+                {
+                    var random = new Random(seed);
+                    // Slow enough by itself that a step stands out, and never at the same height.
+                    float[][] sound = [new float[10 * rate], new float[10 * rate]];
+                    for (int i = 0; i < sound[0].Length; i++) sound[0][i] = sound[1][i] = (float)(0.3 * Math.Cos(2 * Math.PI * 20 * i / rate));
+                    var mixer = new LiveMixer(rate);
+                    mixer.Load(new() { Rate = rate, Song = sound, SongSeconds = 10, Lanes = [], Hits = [] });
+                    mixer.SetMix(Mix(speed));
+                    int block = new[] { 64, 128, 441, 480, 1024 }[random.Next(5)];
+                    var all = new List<float>();
+                    for (int i = 0; i < 30; i++)
+                    {
+                        // A new place begins with what stands there: one where the song is silent, so that only the end is looked at.
+                        if (random.Next(2) == 0) mixer.Stop(); else mixer.Play((random.Next(1, 150) * 2 + 1) / 80.0);
+                        all.AddRange(Read(mixer, block * random.Next(1, 12), block));
+                    }
+                    float step = Step([.. all]);
+                    if (step > 0.3f / (rate / 1000f) * 1.5f) wrong.Add($"{rate} Hz, speed {speed}, seed {seed}, blocks of {block}: a step of {step:0.000}");
+                    if (all.Any(v => !float.IsFinite(v) || Math.Abs(v) > 0.7f)) wrong.Add($"{rate} Hz, speed {speed}, seed {seed}: too loud, {all.Max()}");
+                }
+        Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(12))}");
+    }
+
     [Fact]
     public void A_file_that_is_rendered_gets_nothing_of_what_played_before()
     {
