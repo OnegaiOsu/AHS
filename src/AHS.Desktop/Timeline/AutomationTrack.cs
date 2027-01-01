@@ -83,24 +83,43 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     /// <summary>The value shown beside the pointer now (the checks).</summary>
     internal string? Label => _label is { } p && studio.Project is { } open ? $"{TextOf(p.Value)}   {ViewChoices.BarText(open.Grid, p.Time)}" : null;
 
+    /// <summary>The playhead moves over it.</summary>
+    protected override bool Replays => true;
+
+    private readonly HeldAutomation _held = new();
+    private int _heldAt = -1;
+    /// <summary>The project's automation, for what is drawn or asked at every move of the pointer: no file is looked at while nothing changed.</summary>
+    private AutomationFile Held()
+    {
+        if (_heldAt != studio.Version) { _held.Forget(); _heldAt = studio.Version; }
+        return _held.Of(studio.Project!);
+    }
+
     private HashSet<int> Picked(List<AutomationPoint> points) => editing.PickedPoints?.In(lane, target.Id, points) ?? [];
     /// <summary>The automation while a point is dragged: kept in memory, handed to the engine, written once on release.</summary>
     private AutomationFile? _dragFile;
 
     private string FilePath => AutomationEndpoints.PathOf(studio.Project!);
 
-    /// <summary>The curve edited, its range and its default.</summary>
+    /// <summary>The curve edited, its range and its default; the points are a copy, to change.</summary>
     private (List<AutomationPoint> Points, double Step, double Min, double Max, double Default) Curve(AutomationFile file)
+    {
+        var (points, step, min, max, def) = Shown(file);
+        return ([.. points], step, min, max, def);
+    }
+
+    /// <summary>The same to read: the points are the file's own.</summary>
+    private (IReadOnlyList<AutomationPoint> Points, double Step, double Min, double Max, double Default) Shown(AutomationFile file)
     {
         if (target.DeviceKey is { } key)
         {
             var c = file.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(key);
             var knob = target.Knobs.GetValueOrDefault(key);
-            return ([.. c?.Points ?? []], c?.Step ?? (target.Steps.TryGetValue(key, out double own) ? own : knob?.Step ?? AutomationFile.DefaultDeviceStep), 0, 1, c?.Default ?? knob?.Value ?? 0.5);
+            return (c?.Points ?? [], c?.Step ?? (target.Steps.TryGetValue(key, out double own) ? own : knob?.Step ?? AutomationFile.DefaultDeviceStep), 0, 1, c?.Default ?? knob?.Value ?? 0.5);
         }
         var (min, max, def, step) = AutomationFile.Range(target.Parameter);
         var curve = file.Lanes.GetValueOrDefault(lane)?.GetValueOrDefault(target.Parameter);
-        return ([.. curve?.Points ?? []], curve?.Step ?? (target.Steps.TryGetValue(target.Id, out double set) ? set : step), min, max, def);
+        return (curve?.Points ?? [], curve?.Step ?? (target.Steps.TryGetValue(target.Id, out double set) ? set : step), min, max, def);
     }
 
     /// <summary>Puts this track's curve into a file (points in time order).</summary>
@@ -158,7 +177,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     public bool Editing => _drag >= 0;
 
     /// <summary>The step the shown curve's values are rounded to (0: none).</summary>
-    public double Step => Curve(AutomationFile.Shared(FilePath)).Step;
+    public double Step => Shown(AutomationFile.Shared(FilePath)).Step;
 
     public void SetStep(double step)
     {
@@ -172,21 +191,27 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (studio.Project is not { } p || !target.Shows) return null;
-        var (points, step, min, max, def) = Curve(_dragFile ?? AutomationFile.Shared(FilePath));
+        var automation = Held();
+        var (all, step, min, max, def) = Shown(_dragFile ?? automation);
         bool recording = target.Recording is { } take && take.Key == target.DeviceKey;
-        if (recording) points = target.Recording!.Value.Points;
+        if (recording) all = target.Recording!.Value.Points;
         var grid = p.Grid;
-        double start = view.Start, pps = view.PxPerSec;
-        var hits = p.Hits.Where(h => string.Equals(h.Instrument, lane, StringComparison.OrdinalIgnoreCase) && !h.Silent).Select(h => h.OutputTime).ToArray();
-        var curve = new AutomationCurve(points, step);
-        bool device = target.DeviceKey is not null;
+        double start = view.Start, pps = view.PxPerSec, reach = 24 / pps, seenFrom = start - reach, seenTo = start + Bounds.Width / pps + reach;
+        // What shows of the curve: the points in view, and one more on either side, where the line comes from and goes to.
+        int first = Math.Max(0, FirstAt(all, seenFrom) - 1), last = Math.Min(all.Count, FirstAt(all, seenTo) + 1);
+        bool begins = first == 0, ends = last == all.Count;
+        var points = new AutomationPoint[last - first];
+        for (int i = 0; i < points.Length; i++) points[i] = all[first + i];
+        // The value each hit in view takes.
+        var curve = new AutomationCurve(all, step);
+        var values = LaneHits.Of(p, lane).Where(h => !h.Silent && h.OutputTime >= seenFrom && h.OutputTime <= seenTo)
+            .Select(h => (Time: h.OutputTime, Value: target.DeviceKey is not null ? curve.DeviceAt(h.OutputTime, def) : AutomationFile.Quantise(curve.At(h.OutputTime, def), step, target.Parameter))).ToArray();
         // Which knob it is (the box on the head is too narrow for a plug-in's and a parameter's name), and where it stands while it is turned.
-        string? name = target.DeviceKey is not { } shown ? null : AutomationEndpoints.Read(p).Devices.GetValueOrDefault(lane)?.GetValueOrDefault(shown)?.Label ?? target.Knobs.GetValueOrDefault(shown)?.Label;
-        if (name is not null && target.Knobs.GetValueOrDefault(target.DeviceKey!) is { } turned && (recording || points.Count == 0))
+        string? name = target.DeviceKey is not { } shown ? null : automation.Devices.GetValueOrDefault(lane)?.GetValueOrDefault(shown)?.Label ?? target.Knobs.GetValueOrDefault(shown)?.Label;
+        if (name is not null && target.Knobs.GetValueOrDefault(target.DeviceKey!) is { } turned && (recording || all.Count == 0))
             name += $"  {AutomationMenu.Text(target.Parameter, AutomationMenu.NativeOf(Chains.Read(p).Of(lane), target.DeviceKey), true, turned.Value)}";
-        var parameter = target.Parameter;
         var choices = Native?.Choices;
-        var picked = Picked(points);
+        var picked = editing.PickedPoints?.In(lane, target.Id, points) ?? [];
         var band = _band;
         string? label = recording ? null : Label;
         var at = _label;
@@ -217,26 +242,26 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
             for (int i = 0; i < choices?.Count; i++) c.DrawRect(0, HeightOf(i), w, 1, line);
             using var stroke = new SKPaint { Color = recording ? Paints.Record : Paints.Accent, Style = SKPaintStyle.Stroke, StrokeWidth = 1.5f, IsAntialias = true };
             using var path = new SKPath();
-            if (points.Count == 0) { path.MoveTo(0, Y(def)); path.LineTo(w, Y(def)); }
+            if (points.Length == 0) { path.MoveTo(0, Y(def)); path.LineTo(w, Y(def)); }
             else
             {
-                path.MoveTo(0, Y(points[0].Value));
-                for (int i = 0; i < points.Count; i++)
+                path.MoveTo(begins ? 0 : X(points[0].Time), Y(points[0].Value));
+                for (int i = begins ? 0 : 1; i < points.Length; i++)
                 {
                     path.LineTo(X(points[i].Time), Y(i > 0 && points[i - 1].Hold ? points[i - 1].Value : points[i].Value));
                     path.LineTo(X(points[i].Time), Y(points[i].Value));
                 }
-                path.LineTo(w, Y(points[^1].Value));
+                if (ends) path.LineTo(w, Y(points[^1].Value));
             }
             c.DrawPath(path, stroke);
             using var dot = new SKPaint { Color = Paints.Accent, IsAntialias = true };
-            for (int i = 0; i < points.Count && !recording; i++)
+            for (int i = 0; i < points.Length && !recording; i++)
             {
                 var pt = points[i];
                 float x = X(pt.Time);
                 if (x < -8 || x > w + 8) continue;
                 // A recorded curve's points lie close together: small, or they hide the line.
-                bool close = i > 0 && x - X(points[i - 1].Time) is > 0 and < 10 || i < points.Count - 1 && X(points[i + 1].Time) - x is > 0 and < 10;
+                bool close = i > 0 && x - X(points[i - 1].Time) is > 0 and < 10 || i < points.Length - 1 && X(points[i + 1].Time) - x is > 0 and < 10;
                 float r = close ? 2 : 4;
                 bool own = picked.Contains(i);
                 if (own) r += 1.5f;
@@ -261,11 +286,10 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
                 c.DrawText(choices[i], w - wide + 2, y + 11, Paints.Small, ink);
             }
             using var value = new SKPaint { Color = Paints.Ink };
-            foreach (double t in hits)
+            foreach (var (t, v) in values)
             {
                 float x = X(t);
                 if (x < -2 || x > w + 2) continue;
-                double v = device ? curve.DeviceAt(t, def) : AutomationFile.Quantise(curve.At(t, def), step, parameter);
                 c.DrawRect((float)Math.Round(x) - 1, (float)Math.Round(Y(v)) - 1, 3, 3, value);
             }
             if (band is { } b)
@@ -305,10 +329,24 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
     /// <summary>Where a point is drawn.</summary>
     private Point Spot(AutomationPoint p, double min, double max) => new(view.X(p.Time), Level(p.Value, min, max, Bounds.Height));
 
-    private int PointAt(List<AutomationPoint> points, Point at, double min, double max)
+    private int PointAt(IReadOnlyList<AutomationPoint> points, Point at, double min, double max)
     {
         double h = Bounds.Height;
-        return points.FindIndex(pt => Math.Abs(view.X(pt.Time) - at.X) <= 6 && Math.Abs(Level(pt.Value, min, max, h) - at.Y) <= 6);
+        for (int i = FirstAt(points, view.Time(at.X - 7)); i < points.Count && view.X(points[i].Time) <= at.X + 7; i++)
+            if (Math.Abs(view.X(points[i].Time) - at.X) <= 6 && Math.Abs(Level(points[i].Value, min, max, h) - at.Y) <= 6) return i;
+        return -1;
+    }
+
+    /// <summary>The first point at a time or after it (they are in time order); how many there are, when there is none.</summary>
+    private static int FirstAt(IReadOnlyList<AutomationPoint> points, double time)
+    {
+        int low = 0, high = points.Count;
+        while (low < high)
+        {
+            int middle = (low + high) / 2;
+            if (points[middle].Time < time) low = middle + 1; else high = middle;
+        }
+        return low;
     }
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
@@ -583,7 +621,7 @@ public sealed class AutomationTrack(Studio studio, TimelineView view, Editing ed
         if (_band is { } b) { _band = (b.From, at.X); InvalidateVisual(); return; }
         if (_drag < 0)
         {
-            var (now, _, low, high, _) = Curve(AutomationFile.Shared(FilePath));
+            var (now, _, low, high, _) = Shown(Held());
             int over = target.Shows ? PointAt(now, at, low, high) : -1;
             Point(over < 0 ? null : now[over]);
             return;
