@@ -9,7 +9,7 @@ namespace AHS.PluginHost.Tests;
 /// </summary>
 public sealed class SlowPlaybackTests
 {
-    private const int Rate = 48000;
+    internal const int Rate = 48000;
     private static readonly double[] Speeds = [0.9, 0.75, 0.6, 0.5];
 
     /// <summary>A short click: a burst that dies away.</summary>
@@ -21,7 +21,7 @@ public sealed class SlowPlaybackTests
     }
 
     /// <summary>Clicks in the song (left) and hits on a lane (right) at the same frames.</summary>
-    private static LivePrepared Clicks(long[] at, double seconds = 8, LiveGroupState? main = null)
+    internal static LivePrepared Clicks(long[] at, double seconds = 8, LiveGroupState? main = null)
     {
         float[] burst = Burst();
         var song = new float[(int)(seconds * Rate)];
@@ -34,9 +34,9 @@ public sealed class SlowPlaybackTests
         };
     }
 
-    private static LiveMix Mix(double speed, double[]? loop = null) => new(1, 1, 1, [], new() { ["kick"] = 1 }, [], loop, false, Speed: speed);
+    internal static LiveMix Mix(double speed, double[]? loop = null) => new(1, 1, 1, [], new() { ["kick"] = 1 }, [], loop, false, Speed: speed);
 
-    private static LiveMixer Start(LivePrepared prepared, LiveMix mix, double from = 0)
+    internal static LiveMixer Start(LivePrepared prepared, LiveMix mix, double from = 0)
     {
         var mixer = new LiveMixer(Rate);
         mixer.Load(prepared);
@@ -247,13 +247,19 @@ public sealed class SlowPlaybackTests
                 Assert.InRange((count.Frames - from) / (double)callbacks / frames, speed - 0.02, speed + 0.02);
             }
     }
+}
 
+/// <summary>What slowed down playback allocates on the audio thread (<see cref="Alone"/>, as <see cref="MixerAllocationTests"/>).</summary>
+[Collection("Alone")]
+public sealed class SlowPlaybackAllocationTests
+{
     [Fact]
     public void Nothing_is_allocated_in_the_callback()
     {
-        var mixer = Start(Clicks([.. Enumerable.Range(1, 20).Select(i => (long)(i * 0.1 * Rate))]), Mix(0.5));
+        var mixer = SlowPlaybackTests.Start(SlowPlaybackTests.Clicks([.. Enumerable.Range(1, 20).Select(i => (long)(i * 0.1 * SlowPlaybackTests.Rate))]), SlowPlaybackTests.Mix(0.5));
         var buffer = new float[960];
         for (int i = 0; i < 40; i++) mixer.Read(buffer);
+        GC.Collect();                                               // one still running in the background ends too
         long before = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 200; i++) mixer.Read(buffer);
         Assert.Equal(0, GC.GetAllocatedBytesForCurrentThread() - before);
