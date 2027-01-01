@@ -189,9 +189,13 @@ public sealed class StopFadeTests
                 for (int seed = 0; seed < 12; seed++)
                 {
                     var random = new Random(seed);
-                    // Slow enough by itself that a step stands out, and never at the same height.
+                    // Slow enough by itself that a step stands out, and silent for a moment every 0.1 s: the song starts there, so that only ends are looked at.
                     float[][] sound = [new float[10 * rate], new float[10 * rate]];
-                    for (int i = 0; i < sound[0].Length; i++) sound[0][i] = sound[1][i] = (float)(0.3 * Math.Cos(2 * Math.PI * 20 * i / rate));
+                    for (int i = 0; i < sound[0].Length; i++)
+                    {
+                        double rises = Math.Max(0, i / (double)rate % 0.1 - 0.03) / 0.07;
+                        sound[0][i] = sound[1][i] = (float)(0.3 * Math.Pow(Math.Sin(Math.PI * rises), 2) * Math.Cos(2 * Math.PI * 30 * i / rate));
+                    }
                     var mixer = new LiveMixer(rate);
                     mixer.Load(new() { Rate = rate, Song = sound, SongSeconds = 10, Lanes = [], Hits = [] });
                     mixer.SetMix(Mix(speed));
@@ -199,12 +203,12 @@ public sealed class StopFadeTests
                     var all = new List<float>();
                     for (int i = 0; i < 30; i++)
                     {
-                        // A new place begins with what stands there: one where the song is silent, so that only the end is looked at.
-                        if (random.Next(2) == 0) mixer.Stop(); else mixer.Play((random.Next(1, 150) * 2 + 1) / 80.0);
+                        if (random.Next(2) == 0) mixer.Stop(); else mixer.Play(random.Next(1, 40) / 10.0 + 0.001);
                         all.AddRange(Read(mixer, block * random.Next(1, 12), block));
                     }
                     float step = Step([.. all]);
-                    if (step > 0.3f / (rate / 1000f) * 1.5f) wrong.Add($"{rate} Hz, speed {speed}, seed {seed}, blocks of {block}: a step of {step:0.000}");
+                    int where = Enumerable.Range(1, all.Count - 1).MaxBy(i => Math.Abs(all[i] - all[i - 1]));
+                    if (step > 0.3f / (rate / 1000f) * 1.5f) wrong.Add($"{rate} Hz, speed {speed}, seed {seed}, blocks of {block}: a step of {step:0.000} at {where}, from {all[where - 1]:0.000}");
                     if (all.Any(v => !float.IsFinite(v) || Math.Abs(v) > 0.7f)) wrong.Add($"{rate} Hz, speed {speed}, seed {seed}: too loud, {all.Max()}");
                 }
         Assert.True(wrong.Count == 0, $"{wrong.Count} wrong: {string.Join("; ", wrong.Take(12))}");

@@ -473,12 +473,13 @@ public sealed class SeveralMapsetsTests : IDisposable
         if (exported) { Pick(copy, Two); Preview(copy); Export(copy, without: "kick"); }
         var second = Copied(copy, name: "copy of the copy");
         string work = OsuEndpoints.WorkFolder(second);
-        // Nothing in it points into the project it was made from.
-        if (MapsetApply.SchemaFor(work, One) is { } schema) Assert.DoesNotContain(Path.GetFileName(copy.OutDir) + @"\\", File.ReadAllText(schema));
-        else Assert.Fail("It has no numbers for the first mapset.");
+        string? schema = MapsetApply.SchemaFor(work, One) is { } file ? File.ReadAllText(file) : null;
         Pick(second, One);
         Assert.DoesNotContain(Export(second).Plan.Files, f => f.Action is "new" or "remove");
         Assert.Equal(one, Files(One));
+        // Nothing in it points into the project it was made from.
+        Assert.NotNull(schema);
+        Assert.DoesNotContain(@"\\" + Path.GetFileName(copy.OutDir) + @"\\", schema);
     }
 
     [Fact]

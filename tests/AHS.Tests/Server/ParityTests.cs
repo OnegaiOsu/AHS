@@ -540,7 +540,8 @@ public sealed class ParityTests : IDisposable
             foreach (var hit in a.Hits)
             {
                 string lane = a.Lanes[hit.Lane].Id;
-                double heard = hit.Left * hit.PostGain, written = OsuEndpoints.GreenLineVolume(p, file, lane, hit.Time);
+                // osu! has no quieter green line.
+                double heard = Math.Max(0.005, hit.Left * hit.PostGain), written = OsuEndpoints.GreenLineVolume(p, file, lane, hit.Time);
                 if (Math.Abs(heard - written) > 2e-3) wrong.Add($"seed {seed}, {lane} at {hit.Time}: {heard:0.####} live, {written:0.####} exported");
             }
         }
