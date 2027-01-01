@@ -582,8 +582,10 @@ internal sealed class LiveMixer : ISampleProvider
     private readonly float[] _asideL = new float[Chunk], _asideR = new float[Chunk];
     private readonly MasterLimiter _master;
     private readonly Leaving _leaving;
-    /// <summary>The transport ran in the last chunk, and the song was heard in it (it comes later than the lanes start, by the slowest chain).</summary>
-    private bool _played, _sang;
+    /// <summary>What the last chunk played, at which levels (null: the transport stood still).</summary>
+    private Playing? _played;
+    /// <summary>The song was heard in it (it comes later than the lanes start, by the slowest chain).</summary>
+    private bool _sang;
     /// <summary>It was stopped while slowed down: what sounds in the mix is ahead of what is heard, and just ends.</summary>
     private bool _cut;
     /// <summary>Frames since the jump, while what rings on in the plug-ins comes back in over the first 2 ms (<see cref="ComeBack"/>).</summary>
@@ -952,7 +954,7 @@ internal sealed class LiveMixer : ISampleProvider
             Interlocked.Exchange(ref _made, HeardAt(0) + Lookahead);
         }
         Leave(_speed < 1);
-        if (!playing) (_cut, _played) = (true, false);            // the mix was ahead of what is heard
+        if (!playing) (_cut, _played) = (true, null);            // the mix was ahead of what is heard
         _master.Reset();
         _slowMaster.Reset();
         if (speed < 1) { _stretch!.Start(speed); _putIn = 0; _began = _made; _jumped = false; }
@@ -1022,7 +1024,7 @@ internal sealed class LiveMixer : ISampleProvider
     private void End(float[][] sound, long from, float left, float right, int lane)
     {
         int length = sound[0].Length;
-        if (from < 0 || from >= length) return;
+        if (from < 0 || from >= length || left == 0 && right == 0) return;
         for (int i = MaxVoices; i < Places; i++)
             if (!_voices[i].Active)
             {
@@ -1170,13 +1172,13 @@ internal sealed class LiveMixer : ISampleProvider
             WakeAll(p);
         }
 
-        if (_played && !playing && !Exact)
+        if (!playing && !Exact && _played is { Prepared: { } old } was)
         {
-            if (_sang) EndSong(p, g);
-            for (int l = 0; l < p.Lanes.Length; l++)
-                if (p.Lanes[l].Source is { } source && !(l < g.Muted.Length && g.Muted[l])) End(source, _position, 1, 1, l);
+            if (_sang) EndSong(old, was.Gains);
+            for (int l = 0; l < old.Lanes.Length; l++)
+                if (old.Lanes[l].Source is { } source && !(l < was.Gains.Muted.Length && was.Gains.Muted[l]) && LaneIndex(p, old.Lanes[l].Id, l) is >= 0 and var at) End(source, _position, 1, 1, at);
         }
-        (_played, _sang) = (playing, false);
+        (_played, _sang) = (playing ? now : null, false);
         _firstHit = n;
         _stopped = !playing;
         SetPlace(p, g.Loop, playing, n);

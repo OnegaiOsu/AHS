@@ -111,6 +111,19 @@ public sealed class StopFadeTests
     }
 
     [Fact]
+    public void What_was_not_heard_is_not_heard_when_its_level_changes_with_the_stop()
+    {
+        var mixer = Start(Steady());
+        mixer.SetMix(new(1, 0, 1, [], [], ["kick", "midi:1"], null, false));
+        Read(mixer, 480);
+        mixer.Play(0.5);
+        Read(mixer, 5000);
+        mixer.SetMix(Mix());
+        mixer.Stop();
+        Assert.All(Read(mixer, 1000), v => Assert.Equal(0f, v));
+    }
+
+    [Fact]
     public void A_stop_before_anything_played_is_silent()
     {
         var mixer = new LiveMixer(Rate);
