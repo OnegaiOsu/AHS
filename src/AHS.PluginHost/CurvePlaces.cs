@@ -45,6 +45,12 @@ internal sealed class CurvePlaces
     /// <summary>A hand is on the plug-in: what changes now is not to be taken for a curve's.</summary>
     public void Hand() => _last = null;
 
+    /// <summary>
+    /// Other settings than before, by where they differ: its places have other names in them. Texts that differ in more than numbers and
+    /// happen to be equally long differ in bytes.
+    /// </summary>
+    public bool Elsewhere(IReadOnlySet<string>? differ) => differ is null || differ.Any(p => Byte(p) is not null) && _places.Any(p => Byte(p) is null);
+
     /// <summary>Other settings: the places may be others too.</summary>
     public void Forget()
     {

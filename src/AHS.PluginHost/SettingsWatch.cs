@@ -362,7 +362,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private void Tell(string now, bool byApp)
     {
         // Another kind of preset may have everything elsewhere.
-        if (_known is { } known && !StateStore.IsKept(now) && PluginState.Places(known, now) is null) _curves.Forget();
+        if (_known is { } known && !StateStore.IsKept(now) && _curves.Elsewhere(PluginState.Places(known, now))) _curves.Forget();
         (_open, _owed) = (null, false);
         stored = _first is { } first && PluginState.Same(first.Known, now) ? first.Stored : now;
         plugin.Tell(stored, byApp);

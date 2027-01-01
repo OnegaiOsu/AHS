@@ -607,6 +607,30 @@ public sealed class SettingsWatchTests
         Assert.Single(_plugin.Told);
     }
 
+    [Fact]
+    public void A_preset_whose_text_is_as_long_as_the_last_ones_does_not_get_the_curve_saved()
+    {
+        string preset = "Pad", knob = "0.25";
+        var plugin = new Plugin();
+        long One() => 10 + plugin.Now / 100 % 79;
+        plugin.Turned = () => [(1, One())];
+        plugin.Large = () => Bundle(Encoding.ASCII.GetBytes($"preset={preset} own={One()} knob={knob}"), []);
+        var watch = new SettingsWatch(plugin, plugin.Large());
+        void Goes(int ms) { for (int i = 0; i < ms / 100; i++) { plugin.Now += 100; watch.Tick(); } }
+        Goes(1000);
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Empty(plugin.Told);
+        watch.Done(before: true);
+        (preset, knob) = ("Pads", "0.5");
+        Goes(8000);
+        Assert.Single(plugin.Told);
+        // A click that changes nothing.
+        watch.Done(before: true);
+        Goes(8000);
+        Assert.Single(plugin.Told);
+    }
+
     /// <summary>Two curves turn knobs while hands do something now and then, or nothing, and it comes at once or late: all of it is saved, and the curves never are.</summary>
     [Fact]
     public void Whatever_comes_late_beside_moving_curves_is_saved_and_the_curves_are_not()
