@@ -7,6 +7,7 @@ using AHS.Desktop.Timeline;
 using AHS.Osu.Effects;
 using AHS.Plugins;
 using AHS.Server;
+using AHS.Server.Playback;
 using Dot = AHS.Core.Automation.AutomationPoint;
 
 namespace AHS.Desktop.Tests;
@@ -115,6 +116,52 @@ public sealed class GroupAutomationTests
         clear.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         Ui.Pump(600);
         Assert.Empty(d.Curve(Group, "Volume"));
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_drawn_curve_is_heard_in_playback_and_in_the_export(bool folded) => Ui.Run(() =>
+    {
+        using var d = Open(folded, device: false);
+        // Each hit's level, by its lane and its time in milliseconds.
+        Dictionary<(string Lane, int Ms), double> Played()
+        {
+            var mix = new MixState("pattern", null, false, 1, 0, 1, [], [], [], null);
+            var a = new ArrangementBuilder(d.Project, mix, 44100, ChainEndpoints.Read(d.Project), AutomationEndpoints.Read(d.Project)).Build();
+            return a.Hits.ToDictionary(h => (a.Lanes[h.Lane].Id, (int)Math.Round(h.Time * 1000)), h => (double)h.Left * h.PostGain);
+        }
+        Dictionary<(string Lane, int Ms), double> Exported() => OsuEndpoints.Layers(d.Project, OsuEndpoints.SettingsOf(d.Project), render: false)
+            .SelectMany(l => l.TimesMs.Select(t => ((Assert.Single(l.Tracks), (int)Math.Round(t)), l.Volume))).ToDictionary(x => x.Item1, x => x.Volume);
+        var (played, exported) = (Played(), Exported());
+        Assert.Equal(360, played.Count);
+        Assert.Equal(played.Keys.Order(), exported.Keys.Order());
+
+        Show(d);
+        var track = d.Row(Group).Track;
+        foreach (var (time, y) in new[] { (4.0, 16.0), (12.0, 48.0) })
+        {
+            Desk.Apart();
+            d.Click(d.At(track, d.Timeline.View.X(time), y));
+            Ui.Pump(600);
+        }
+        var points = d.Curve(Group, "Volume");
+        Assert.Equal(2, points.Count);
+        var (from, to) = (points[0], points[1]);
+        Assert.True(from.Value - to.Value > 20, $"{from} to {to}");
+        double Drawn(string lane, int ms) => lane == "hat" ? 1
+            : (from.Value + (to.Value - from.Value) * Math.Clamp((ms / 1000.0 - from.Time) / (to.Time - from.Time), 0, 1)) / 100;
+        void Heard(Dictionary<(string Lane, int Ms), double> before, Dictionary<(string Lane, int Ms), double> now, Func<string, int, double> level)
+        {
+            Assert.Equal(before.Count, now.Count);
+            foreach (var (hit, was) in before) Assert.Equal(was * level(hit.Lane, hit.Ms), now[hit], 2e-4);
+        }
+        Heard(played, Played(), Drawn);
+        Heard(exported, Exported(), Drawn);
+        Step(d, undo: true);
+        Step(d, undo: true);
+        Heard(played, Played(), (_, _) => 1);
+        Heard(exported, Exported(), (_, _) => 1);
     });
 
     [Fact]
