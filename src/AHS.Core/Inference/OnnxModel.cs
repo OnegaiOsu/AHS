@@ -14,6 +14,13 @@ public sealed record Tensor(float[] Data, long[] Shape)
     }
 }
 
+/// <summary>A float32 output of a model, read in the memory the model wrote it to.</summary>
+public readonly struct TensorView(OrtValue value)
+{
+    public ReadOnlySpan<float> Data => value.GetTensorDataAsSpan<float>();
+    public long[] Shape => value.GetTensorTypeAndShape().Shape;
+}
+
 /// <summary>
 /// Thin wrapper over an ONNX Runtime session that takes and returns plain float arrays,
 /// so model classes deal with shapes and meaning rather than runtime plumbing.
@@ -39,7 +46,12 @@ public sealed class OnnxModel : IDisposable
     public IReadOnlyDictionary<string, NodeMetadata> Inputs => _session.InputMetadata;
     public IReadOnlyDictionary<string, NodeMetadata> Outputs => _session.OutputMetadata;
 
-    public IReadOnlyDictionary<string, Tensor> Run(IReadOnlyDictionary<string, Tensor> inputs, params string[] outputNames)
+    public IReadOnlyDictionary<string, Tensor> Run(IReadOnlyDictionary<string, Tensor> inputs, params string[] outputNames) =>
+        Run(inputs, outputNames, outputs => outputs.ToDictionary(o => o.Key, o => new Tensor(o.Value.Data.ToArray(), o.Value.Shape)));
+
+    /// <summary>Runs the model and hands its outputs to <paramref name="read"/> where they lie, without a copy.
+    /// They are gone once <paramref name="read"/> returns.</summary>
+    public TResult Run<TResult>(IReadOnlyDictionary<string, Tensor> inputs, string[] outputNames, Func<IReadOnlyDictionary<string, TensorView>, TResult> read)
     {
         var inputValues = new List<OrtValue>(inputs.Count);
         try
@@ -52,13 +64,10 @@ public sealed class OnnxModel : IDisposable
                 runOptions.AddRunConfigEntry("memory.enable_memory_arena_shrinkage", _shrinkArenaAfterRun);
             using var results = _session.Run(runOptions, inputs.Keys.ToArray(), inputValues, outputNames);
 
-            var outputs = new Dictionary<string, Tensor>(outputNames.Length);
+            var outputs = new Dictionary<string, TensorView>(outputNames.Length);
             for (int i = 0; i < outputNames.Length; i++)
-            {
-                var info = results[i].GetTensorTypeAndShape();
-                outputs[outputNames[i]] = new Tensor(results[i].GetTensorDataAsSpan<float>().ToArray(), info.Shape);
-            }
-            return outputs;
+                outputs[outputNames[i]] = new TensorView(results[i]);
+            return read(outputs);
         }
         finally
         {

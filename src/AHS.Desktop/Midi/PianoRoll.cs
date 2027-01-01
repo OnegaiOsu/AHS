@@ -76,6 +76,8 @@ public sealed class PianoRoll : SkiaControl
     public event Action? SelectionChanged;
     /// <summary>The beats shown, the width, the notes or the selection changed: what lines up with the roll draws again.</summary>
     public event Action? ViewMoved;
+    /// <summary>Only the playhead is elsewhere.</summary>
+    public event Action? PlayheadMoved;
     /// <summary>What is under the pointer, or being dragged, in words (empty: nothing).</summary>
     public event Action<string>? Pointed;
 
@@ -91,6 +93,8 @@ public sealed class PianoRoll : SkiaControl
         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
         _edge = new DispatcherTimer(TimeSpan.FromMilliseconds(30), DispatcherPriority.Input, (_, _) => AtEdge());
         _edge.Stop();
+        VisualChildren.Add(_sounding = new SoundingNotes(this));
+        VisualChildren.Add(_line = new PlayheadLine(Keys, LineAt));
         Rows();
         if (Edited is not null)
         {
@@ -131,17 +135,26 @@ public sealed class PianoRoll : SkiaControl
     private void OnStatus(AHS.Server.Playback.EngineStatus s)
     {
         if (!s.Playing) _playing = null;
-        if (Math.Abs(PlayheadTime - _playheadDrawn) > 0.0005) Moved();
+        if (Playing != _shownPlaying || Math.Abs(PlayheadTime - _shownTime) > 0.0005) MovePlayhead();
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
         base.OnSizeChanged(e);
-        if (e.WidthChanged) Moved();
+        if (e.WidthChanged) Moved(); else InvalidateVisual();
     }
 
     /// <summary>The view or the notes changed: the roll and everything lined up with it draw again.</summary>
     private void Moved() { InvalidateVisual(); ViewMoved?.Invoke(); }
+
+    /// <summary>The roll drawn again, with what lies over it.</summary>
+    public new void InvalidateVisual()
+    {
+        _drawing = null;
+        base.InvalidateVisual();
+        _sounding.InvalidateVisual();
+        _line.InvalidateVisual();
+    }
 
     private (string, string, string) SeenKey => (_studio.Project?.OutDir ?? "", _track, _clip);
     private BeatGrid Grid => _studio.Project!.Grid;
@@ -515,14 +528,32 @@ public sealed class PianoRoll : SkiaControl
         return plays ? full : Mix(full, Paints.Bg, 0.6);
     }
 
-    protected override Action<SKCanvas, float, float>? Paint()
+    /// <summary>
+    /// The roll is drawn in three layers: this one, still while the song plays; over it the places of the notes and keys that sound,
+    /// lit, drawn again when others do; and the playhead's line, the only one that is drawn again at every frame.
+    /// </summary>
+    protected override Action<SKCanvas, float, float>? Paint() =>
+        Drawing() is { } draw ? (c, w, h) => draw(c, w, h, new SKRect(0, 0, w, h), [], UInt128.Zero) : null;
+
+    protected override bool Replays => true;
+
+    /// <summary>Draws the part of the roll that is in <paramref name="area"/> (at least), with these notes, by their index, and these keys lit.</summary>
+    private delegate void RollDrawing(SKCanvas canvas, float width, float height, SKRect area, IReadOnlyList<int> lit, UInt128 sounding);
+
+    /// <summary>The roll as it is now, for both layers of it; made again after <see cref="InvalidateVisual"/>.</summary>
+    private RollDrawing? _drawing;
+    private MidiClip? _drawn;
+    private RollDrawing? Drawing() => _drawing is null || Afresh ? _drawing = MakeDrawing() : _drawing;
+
+    private RollDrawing? MakeDrawing()
     {
+        _drawn = Edited;
         if (Edited is not { } clip) return null;
         var grid = Grid;
-        double start = Start, end = End, playhead = _playheadDrawn = PlayheadTime;
+        double start = Start, end = End;
         int division = Division;
         var notes = clip.Notes;
-        var passes = clip.Loop > 0 ? MidiStore.Played(clip).Where(x => x.Pass > 0).Select(x => x.Note).ToList() : [];
+        var passes = clip.Loop > 0 ? MidiStore.Played(clip, start, end).Where(x => x.Pass > 0).Select(x => x.Note).ToList() : [];
         var selected = _selected.ToHashSet();
         var marker = _marker;
         var band = _band is { } bd ? (A: new Point(X(bd.Time), bd.Y), B: bd.To) : ((Point A, Point B)?)null;
@@ -531,19 +562,16 @@ public sealed class PianoRoll : SkiaControl
         float row = Row;
         var colour = Colour;
         string? key = _editing.Key;
-        bool folded = pitches.Length < 128, keyed = Scales.Of(key) is not null, playing = _playing is not null;
+        bool folded = pitches.Length < 128, keyed = Scales.Of(key) is not null;
         int? hover = _hoverPitch, pressed = _pressedKey;
         int hoverNote = _drag is null ? _hoverNote : -1;
-        return (c, w, h) =>
+        return (c, w, h, area, lit, sounding) =>
         {
             float X(double t) => (float)(Keys + (t - start) / (end - start) * (w - Keys));
-            // Only what is scrolled into view is drawn.
-            var clipped = c.LocalClipBounds;
-            int first = Math.Clamp((int)(clipped.Top / row), 0, pitches.Length - 1), last = Math.Clamp((int)(clipped.Bottom / row), 0, pitches.Length - 1);
+            int first = Math.Clamp((int)(area.Top / row) - 1, 0, pitches.Length - 1), last = Math.Clamp((int)(area.Bottom / row) + 1, 0, pitches.Length - 1);
+            // What is wholly beside the area is left out; a name can stand out of its note.
+            bool Beside(float x0, float x1) => x1 < Keys || x0 > w || x1 + NameRoom < area.Left || x0 - 2 > area.Right;
             double playsTo = clip.Loop > 0 ? Math.Min(clip.Loop, clip.Length) : clip.Length;
-            // The keys sounding under the playhead light up.
-            var sounding = new HashSet<int>();
-            if (playing) foreach (var (n, _) in MidiStore.Played(clip)) if (playhead >= n.Time && playhead < n.Time + n.Length) sounding.Add(n.Pitch);
 
             using var white = new SKPaint { Color = Paints.Sk(Look.KeyIn) };
             using var black = new SKPaint { Color = Paints.Sk(Look.KeyInBlack) };
@@ -564,7 +592,7 @@ public sealed class PianoRoll : SkiaControl
             }
 
             c.Save();
-            c.ClipRect(new SKRect(Keys, clipped.Top, w, clipped.Bottom));
+            c.ClipRect(new SKRect(Keys, 0, w, h));
             c.Translate(Keys, 0);
             Paints.Grid(c, grid, start, (w - Keys) / (end - start), w - Keys, h, division);
             c.Translate(-Keys, 0);
@@ -573,11 +601,11 @@ public sealed class PianoRoll : SkiaControl
             using var shade = new SKPaint { Color = Paints.Bg.WithAlpha(165) };
             using var bound = new SKPaint { Color = Paints.Mark(colour).WithAlpha(150) };
             float left = X(clip.Start), right = X(clip.Start + clip.Length), played = X(clip.Start + playsTo);
-            if (left > Keys) c.DrawRect(Keys, clipped.Top, left - Keys, clipped.Height, shade);
-            if (right < w) c.DrawRect(right, clipped.Top, w - right, clipped.Height, shade);
-            if (played < right) { using var again = new SKPaint { Color = Paints.Bg.WithAlpha(90) }; c.DrawRect(played, clipped.Top, right - played, clipped.Height, again); }
-            c.DrawRect((float)Math.Round(left) - 1, clipped.Top, 1, clipped.Height, bound);
-            c.DrawRect((float)Math.Round(right), clipped.Top, 1, clipped.Height, bound);
+            if (left > Keys) c.DrawRect(Keys, 0, left - Keys, h, shade);
+            if (right < w) c.DrawRect(right, 0, w - right, h, shade);
+            if (played < right) { using var again = new SKPaint { Color = Paints.Bg.WithAlpha(90) }; c.DrawRect(played, 0, right - played, h, again); }
+            c.DrawRect((float)Math.Round(left) - 1, 0, 1, h, bound);
+            c.DrawRect((float)Math.Round(right), 0, 1, h, bound);
 
             using var fill = new SKPaint { IsAntialias = true };
             using var rim = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
@@ -587,7 +615,7 @@ public sealed class PianoRoll : SkiaControl
             {
                 int r = rowOf[n.Pitch];
                 float x0 = X(n.Time), x1 = X(n.Time + n.Length);
-                if (r < first || r > last || x1 < Keys || x0 > w) continue;
+                if (r < first || r > last || Beside(x0, x1)) continue;
                 fill.Color = Paints.Mark(colour).WithAlpha(56);
                 c.DrawRoundRect(x0, r * row + 1, Math.Max(3, x1 - x0 - 1), row - 2, round, round, fill);
             }
@@ -596,12 +624,11 @@ public sealed class PianoRoll : SkiaControl
                 var n = notes[i];
                 int r = rowOf[n.Pitch];
                 float x0 = X(clip.Start + n.Time), x1 = X(clip.Start + n.Time + n.Length);
-                if (r < first || r > last || x1 < Keys || x0 > w) return;
-                bool plays = n.Time >= 0 && n.Time < playsTo, picked = selected.Contains(i);
-                bool lit = playing && plays && clip.Loop <= 0 && playhead >= clip.Start + n.Time && playhead < clip.Start + n.Time + n.Length;
+                if (r < first || r > last || Beside(x0, x1)) return;
+                bool plays = n.Time >= 0 && n.Time < playsTo, picked = selected.Contains(i), sounds = lit.Contains(i);
                 var box = new SKRect(x0, r * row + 0.5f, Math.Max(x0 + 3, x1 - 1), (r + 1) * row - 0.5f);
                 var body = Fill(colour, n.Velocity, picked, plays);
-                fill.Color = lit || i == hoverNote ? Mix(body, Paints.Shine, lit ? 0.35 : 0.14) : body;
+                fill.Color = sounds || i == hoverNote ? Mix(body, Paints.Shine, sounds ? 0.35 : 0.14) : body;
                 c.DrawRoundRect(box, round, round, fill);
                 if (box.Width > 5)
                 {
@@ -620,7 +647,7 @@ public sealed class PianoRoll : SkiaControl
             if (marker is { } m)
             {
                 using var mk = new SKPaint { Color = Paints.Accent.WithAlpha(200) };
-                c.DrawRect((float)Math.Round(X(clip.Start + m)), clipped.Top, 1, clipped.Height, mk);
+                c.DrawRect((float)Math.Round(X(clip.Start + m)), 0, 1, h, mk);
             }
             if (band is { } b)
             {
@@ -630,22 +657,22 @@ public sealed class PianoRoll : SkiaControl
                 c.DrawRect(r, wash);
                 c.DrawRect(r, edge);
             }
-            if (playhead >= start && playhead <= end) { using var ph = new SKPaint { Color = playing ? Paints.Playhead : Paints.Muted }; c.DrawRect((float)Math.Round(X(playhead)), clipped.Top, playing ? 1.5f : 1, clipped.Height, ph); }
             c.Restore();
-            Keyboard(c, pitches, row, first, last, folded, key, keyed, colour, hover, pressed, sounding);
+            if (area.Left < Keys) Keyboard(c, pitches, row, first, last, folded, key, keyed, colour, hover, pressed, sounding);
         };
     }
 
     /// <summary>The keys: white ones across, black ones short of the edge; every C named (folded: every key), the root of the key marked.</summary>
-    private static void Keyboard(SKCanvas c, int[] pitches, float row, int first, int last, bool folded, string? key, bool keyed, SKColor colour, int? hover, int? pressed, HashSet<int> sounding)
+    private static void Keyboard(SKCanvas c, int[] pitches, float row, int first, int last, bool folded, string? key, bool keyed, SKColor colour, int? hover, int? pressed, UInt128 sounding)
     {
         const float edge = Keys - 1, blackTo = 26;
         SKColor white = Paints.Sk(Look.KeyboardWhite), black = Paints.Sk(Look.KeyboardBlack);
         using var fill = new SKPaint();
         using var line = new SKPaint { Color = Mix(white, Paints.Black, 0.35) };
         using var text = new SKPaint { IsAntialias = true };
+        bool Sounds(int pitch) => (sounding & UInt128.One << pitch) != UInt128.Zero;
         SKColor Of(int pitch, SKColor plain) =>
-            pressed == pitch ? Paints.Accent : sounding.Contains(pitch) ? colour : hover == pitch ? Mix(plain, Paints.Accent, 0.4)
+            pressed == pitch ? Paints.Accent : Sounds(pitch) ? colour : hover == pitch ? Mix(plain, Paints.Accent, 0.4)
             : keyed && !Scales.InKey(key, pitch) ? Mix(plain, Paints.Bg, 0.5) : plain;
         for (int i = first; i <= last; i++)
         {
@@ -657,7 +684,7 @@ public sealed class PianoRoll : SkiaControl
                 // Keys next to each other are not neighbours here: each its own cell, with its name.
                 fill.Color = Of(pitch, dark ? black : white);
                 c.DrawRect(0, y, edge, row - 1, fill);
-                text.Color = dark && pressed != pitch && !sounding.Contains(pitch) ? white : Paints.TextOn(fill.Color);
+                text.Color = dark && pressed != pitch && !Sounds(pitch) ? white : Paints.TextOn(fill.Color);
             }
             else if (dark)
             {
@@ -689,10 +716,121 @@ public sealed class PianoRoll : SkiaControl
         c.DrawRect(edge, first * row, 1, (last - first + 1) * row, fill);
     }
 
+    // ---- What sounds ---------------------------------------------------------------------------
+
+    /// <summary>A note's name can stand this far out of it.</summary>
+    private const float NameRoom = 44;
+    private readonly SoundingNotes _sounding;
+
+    /// <summary>The notes and keys under the playhead while it plays. What is drawn is the roll itself, where they are, with them lit.</summary>
+    private sealed class SoundingNotes : SkiaControl
+    {
+        private readonly PianoRoll _roll;
+        private List<int> _lit = [], _next = [];
+        private UInt128 _keys;
+        private Rect? _place;
+
+        public SoundingNotes(PianoRoll roll)
+        {
+            _roll = roll;
+            IsHitTestVisible = false;
+        }
+
+        /// <summary>The playhead moved: drawn again if other notes sound now.</summary>
+        public void Follow() { if (Changed()) InvalidateVisual(); }
+
+        /// <summary>Takes what sounds now; whether that is something else.</summary>
+        private bool Changed()
+        {
+            _next.Clear();
+            var keys = UInt128.Zero;
+            if (_roll._playing is { } time && _roll.Edited is { } clip)
+            {
+                keys = MidiStore.SoundingAt(clip, time);
+                // A note of a loop stands there once and sounds again and again: only its key lights up.
+                for (int i = 0; clip.Loop <= 0 && i < clip.Notes.Count; i++)
+                {
+                    var n = clip.Notes[i];
+                    if (n.Time >= 0 && n.Time < clip.Length && time >= clip.Start + n.Time && time < clip.Start + n.Time + n.Length) _next.Add(i);
+                }
+            }
+            if (keys == _keys && _next.SequenceEqual(_lit)) return false;
+            _keys = keys;
+            (_lit, _next) = (_next, _lit);
+            return true;
+        }
+
+        protected override Rect? DrawnIn => _place;
+        /// <summary>The playhead is over what sounds.</summary>
+        protected override bool Replays => true;
+
+        protected override Action<SKCanvas, float, float>? Paint()
+        {
+            Changed();
+            if (_lit.Count == 0 && _keys == UInt128.Zero || _roll.Edited is not { } clip || _roll.Drawing() is not { } draw) return null;
+            var areas = new List<SKRect>();
+            float row = _roll.Row, w = (float)Bounds.Width;
+            foreach (int i in _lit)
+            {
+                var n = clip.Notes[i];
+                int r = _roll._rowOf[n.Pitch];
+                float x0 = (float)_roll.X(clip.Start + n.Time), x1 = (float)_roll.X(clip.Start + n.Time + n.Length);
+                if (r < 0 || x1 < Keys || x0 > w) continue;
+                // Just the note, so that none beside it is cut through; with a name on it, as far as that reaches.
+                bool named = row >= 12 && x1 - 1 - x0 >= 24;
+                areas.Add(Out(Math.Max(Keys, x0), r * row, Math.Min(w, Math.Max(Math.Max(x0 + 3, x1 - 1), named ? Math.Max(x0, Keys) + NameRoom : 0)), (r + 1) * row));
+            }
+            // A white key shows beside the black ones next to it too.
+            for (int pitch = 0; pitch < 128; pitch++)
+                if ((_keys & UInt128.One << pitch) != UInt128.Zero && _roll._rowOf[pitch] is >= 0 and var at) areas.Add(Out(0, (at - 1) * row - 1, Keys, (at + 2) * row + 1));
+            if (areas.Count == 0) return null;
+            var all = areas.Aggregate(SKRect.Union);
+            _place = new Rect(all.Left, all.Top, all.Width, all.Height);
+            int[] lit = [.. _lit];
+            var keys = _keys;
+            return (c, width, height) =>
+            {
+                foreach (var area in areas)
+                {
+                    c.Save();
+                    c.ClipRect(area);
+                    draw(c, width, height, area, lit, keys);
+                    c.Restore();
+                }
+            };
+        }
+
+        private static SKRect Out(float left, float top, float right, float bottom) => new((float)Math.Floor(left), (float)Math.Floor(Math.Max(0, top)), (float)Math.Ceiling(right), (float)Math.Ceiling(bottom));
+    }
+
     // ---- The playhead --------------------------------------------------------------------------
 
+    private readonly PlayheadLine _line;
     private double? _playing;
-    private double _playheadDrawn;
+    /// <summary>What the line shows.</summary>
+    private double _shownTime;
+    private bool _shownPlaying;
+
+    private (float X, float Width, float Height, SKColor Colour)? LineAt(float w, float h)
+    {
+        if (Edited is null) return null;
+        double start = Start, end = End, playhead = _shownTime = PlayheadTime;
+        bool playing = _shownPlaying = Playing;
+        if (playhead < start || playhead > end) return null;
+        return ((float)Math.Round((float)(Keys + (playhead - start) / (end - start) * (w - Keys))), playing ? 1.5f : 1, h, playing ? Paints.Playhead : Paints.Muted);
+    }
+
+    private void MovePlayhead()
+    {
+        if (!ReferenceEquals(_drawn, Edited)) { Moved(); return; }
+        _sounding.Follow();
+        _line.InvalidateVisual();
+        PlayheadMoved?.Invoke();
+    }
+
+    /// <summary>The start point was put elsewhere.</summary>
+    internal void ShowStart() => MovePlayhead();
+
     /// <summary>Where the playhead is: the song's place while playing, else where Play starts.</summary>
     public double PlayheadTime => _playing ?? _timeline?.StartPoint() ?? _studio.Status?.Position ?? 0;
     public bool Playing => _playing is not null;
@@ -709,7 +847,7 @@ public sealed class PianoRoll : SkiaControl
             bool jumped = was is not { } w || Math.Abs(time - w) > 0.5, crossed = was < edge && was >= Start && time >= edge;
             if (time >= c.Start && (crossed || jumped && (time < Start || time >= edge))) { Show(Grid.BeatPosition(time) - _span * 0.03, _span); return; }
         }
-        if (time >= Start - 0.5 && time <= End + 0.5) Moved();
+        MovePlayhead();
     }
 
     // ---- Pointer -------------------------------------------------------------------------------

@@ -30,6 +30,7 @@ public sealed class StemOverlay(Studio studio, Action changed)
         if (ReferenceEquals(project, _project)) return;
         _project = project;
         _generation++;
+        foreach (var (_, plain, normalised) in _sources.Values) { plain?.Dispose(); normalised?.Dispose(); }
         _sources.Clear();
         Version++;
     }

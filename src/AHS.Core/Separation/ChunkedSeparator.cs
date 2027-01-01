@@ -1,3 +1,4 @@
+using System.Numerics;
 using AHS.Core.Audio;
 using AHS.Core.Models;
 
@@ -50,7 +51,7 @@ public sealed class ChunkedSeparator : IStemSeparator
             track = Map(track, s => (s - mean) / (1e-5f + std));
         }
 
-        var sum = NewOutput(length);
+        float[][][]? sum = null;
         var random = new Random(_options.Seed);
         int maxShift = SampleRate / 2;
 
@@ -62,7 +63,7 @@ public sealed class ChunkedSeparator : IStemSeparator
 
             if (_options.Shifts == 1)
             {
-                Accumulate(sum, Process(track, 0, length, passProgress, cancellationToken), 0);
+                sum = Process(track, 0, length, passProgress, cancellationToken);   // a second output as long as the song isn't needed
                 continue;
             }
 
@@ -70,14 +71,14 @@ public sealed class ChunkedSeparator : IStemSeparator
             // first output sample of interest lands at index (maxShift - offset).
             int offset = random.Next(0, maxShift + 1);
             var shifted = Process(track, offset - maxShift, length + maxShift - offset, passProgress, cancellationToken);
-            Accumulate(sum, shifted, maxShift - offset);
+            Accumulate(sum ??= NewOutput(length), shifted, maxShift - offset);
         }
 
         float scale = 1f / _options.Shifts;
         var stems = new Dictionary<string, AudioBuffer>();
         for (int s = 0; s < Stems.Count; s++)
         {
-            var channels = sum[s];
+            var channels = sum![s];
             foreach (var channel in channels)
                 for (int i = 0; i < channel.Length; i++)
                     channel[i] = _options.NormalizeTrack ? channel[i] * scale * std + mean : channel[i] * scale;
@@ -116,8 +117,7 @@ public sealed class ChunkedSeparator : IStemSeparator
                 {
                     var src = result[s][c];
                     var dst = output[s][c];
-                    for (int i = 0; i < chunkLength; i++)
-                        dst[offset + i] += src[delta / 2 + i] * _weights[i];
+                    AddWeighted(dst.AsSpan(offset, chunkLength), src.AsSpan(delta / 2, chunkLength), _weights);
                 }
             for (int i = 0; i < chunkLength; i++)
                 weightSum[offset + i] += _weights[i];
@@ -130,6 +130,15 @@ public sealed class ChunkedSeparator : IStemSeparator
                 for (int i = 0; i < length; i++)
                     channel[i] /= weightSum[i];
         return output;
+    }
+
+    private static void AddWeighted(Span<float> to, ReadOnlySpan<float> from, ReadOnlySpan<float> weights)
+    {
+        int i = 0, wide = Vector<float>.Count;
+        for (; i + wide <= to.Length; i += wide)
+            (new Vector<float>(to[i..]) + new Vector<float>(from[i..]) * new Vector<float>(weights[i..])).CopyTo(to[i..]);
+        for (; i < to.Length; i++)
+            to[i] += from[i] * weights[i];
     }
 
     private float[][][] NewOutput(int length)
@@ -180,14 +189,13 @@ public sealed class ChunkedSeparator : IStemSeparator
 
     private static (float Mean, float Std) MeanAndStd(float[] x)
     {
-        double mean = x.Average(v => (double)v);
-        double variance = x.Sum(v => (v - mean) * (v - mean)) / Math.Max(1, x.Length - 1);
-        return ((float)mean, (float)Math.Sqrt(variance));
+        double sum = 0, squares = 0;
+        foreach (float v in x) sum += v;
+        double mean = sum / x.Length;
+        foreach (float v in x) squares += (v - mean) * (v - mean);
+        return ((float)mean, (float)Math.Sqrt(squares / Math.Max(1, x.Length - 1)));
     }
 
-    private static AudioBuffer Map(AudioBuffer audio, Func<float, float> f)
-    {
-        var channels = audio.Channels.Select(ch => ch.Select(f).ToArray()).ToArray();
-        return new AudioBuffer(audio.SampleRate, channels);
-    }
+    private static AudioBuffer Map(AudioBuffer audio, Func<float, float> f) =>
+        new(audio.SampleRate, [.. audio.Channels.Select(ch => Array.ConvertAll(ch, v => f(v)))]);
 }

@@ -416,19 +416,42 @@ public sealed class MidiStore(Studio studio)
     }
 
     /// <summary>The notes a clip plays in song time, with which loop pass each is (0: the first).</summary>
-    public static IEnumerable<(MidiNote Note, int Pass)> Played(MidiClip c)
+    public static IEnumerable<(MidiNote Note, int Pass)> Played(MidiClip c) => Played(c, double.NegativeInfinity, double.PositiveInfinity);
+
+    /// <summary>Of those, the ones that sound somewhere from one song time to another (or touch it): only these are made.</summary>
+    public static IEnumerable<(MidiNote Note, int Pass)> Played(MidiClip c, double from, double to)
     {
-        double span = c.Loop > 0 ? Math.Min(c.Loop, c.Length) : c.Length;
-        var notes = c.Notes.Where(n => n.Time >= 0 && n.Time < span).ToList();
-        for (int pass = 0; ; pass++)
-        {
-            double offset = pass * (c.Loop > 0 ? c.Loop : 0);
-            if (offset >= c.Length - 1e-9 || (pass > 0 && c.Loop <= 0)) yield break;
-            foreach (var n in notes)
+        double span = Span(c);
+        for (int pass = 0; Offset(c, pass) is { } offset && c.Start + offset <= to; pass++)
+            foreach (var n in c.Notes)
             {
                 double at = offset + n.Time;
-                if (at < c.Length - 1e-6) yield return (n with { Time = c.Start + at, Length = Math.Max(0.01, Math.Min(n.Length, c.Length - at)) }, pass);
+                if (!(n.Time >= 0 && n.Time < span && at < c.Length - 1e-6) || c.Start + at > to) continue;
+                double length = LengthAt(c, n, at);
+                if (c.Start + at + length >= from) yield return (n with { Time = c.Start + at, Length = length }, pass);
             }
-        }
     }
+
+    /// <summary>The pitches a clip sounds at a song time, each a bit. Asked many times a second: no note is made for it.</summary>
+    public static UInt128 SoundingAt(MidiClip c, double time)
+    {
+        var pitches = UInt128.Zero;
+        double span = Span(c);
+        for (int pass = 0; Offset(c, pass) is { } offset && c.Start + offset <= time; pass++)
+            foreach (var n in c.Notes)
+            {
+                double at = offset + n.Time;
+                if (n.Time >= 0 && n.Time < span && at < c.Length - 1e-6 && time >= c.Start + at && time < c.Start + at + LengthAt(c, n, at)) pitches |= UInt128.One << n.Pitch;
+            }
+        return pitches;
+    }
+
+    /// <summary>What of a clip plays in one pass, where a pass begins (null: the clip has none so late), and how long a note that begins there sounds.</summary>
+    private static double Span(MidiClip c) => c.Loop > 0 ? Math.Min(c.Loop, c.Length) : c.Length;
+    private static double? Offset(MidiClip c, int pass)
+    {
+        double offset = pass * (c.Loop > 0 ? c.Loop : 0);
+        return offset >= c.Length - 1e-9 || (pass > 0 && c.Loop <= 0) ? null : offset;
+    }
+    private static double LengthAt(MidiClip c, MidiNote n, double at) => Math.Max(0.01, Math.Min(n.Length, c.Length - at));
 }

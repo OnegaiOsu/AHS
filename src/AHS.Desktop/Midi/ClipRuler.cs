@@ -23,13 +23,25 @@ public sealed class ClipRuler : SkiaControl
     private readonly Action<string> _say;
     private (string Kind, Point Down, double From, double Span, double Anchor, bool Moved)? _drag;
     private static readonly Cursor Ends = new(StandardCursorType.SizeWestEast), Move = new(StandardCursorType.Hand);
+    private readonly PlayheadLine _line;
 
     public ClipRuler(Studio studio, PianoRoll roll, Action<double> seek, Action<string> say)
     {
         (_studio, _roll, _seek, _say) = (studio, roll, seek, say);
         Height = RulerHeight;
-        roll.ViewMoved += InvalidateVisual;
+        VisualChildren.Add(_line = new PlayheadLine(PianoRoll.KeysWidth, (w, h) =>
+        {
+            if (_roll.Edited is null || _studio.Project is null) return null;
+            double start = _roll.Start, end = _roll.End, playhead = _roll.PlayheadTime, pps = (w - PianoRoll.KeysWidth) / (end - start);
+            if (playhead < start || playhead > end) return null;
+            return ((float)Math.Round(PianoRoll.KeysWidth + (float)((playhead - start) * pps)), _roll.Playing ? 1.5f : 1, h, _roll.Playing ? Paints.Playhead : Paints.Muted);
+        }));
+        roll.ViewMoved += () => { InvalidateVisual(); _line.InvalidateVisual(); };
+        roll.PlayheadMoved += _line.InvalidateVisual;
     }
+
+    /// <summary>The playhead moves over it.</summary>
+    protected override bool Replays => true;
 
     private static float LoopLength(MidiClip c) => (float)(c.Loop > 0 ? Math.Min(c.Loop, c.Length) : c.Length);
 
@@ -37,9 +49,8 @@ public sealed class ClipRuler : SkiaControl
     {
         if (_roll.Edited is not { } clip || _studio.Project is not { } p) return null;
         var grid = p.Grid;
-        double start = _roll.Start, end = _roll.End, playhead = _roll.PlayheadTime;
+        double start = _roll.Start, end = _roll.End;
         int division = _roll.Division;
-        bool playing = _roll.Playing;
         var colour = _roll.Colour;
         return (c, w, h) =>
         {
@@ -82,7 +93,6 @@ public sealed class ClipRuler : SkiaControl
             fill.Color = Paints.Mark(colour);
             c.DrawRect(x1 - 2, bottom - 4, 2, Strip + 4, fill);
             if (clip.Loop > 0 && loop < x1 - 2) { fill.Color = Paints.Accent; c.DrawRect(loop - 2, bottom - 4, 2, Strip + 4, fill); }
-            if (playhead >= start && playhead <= end) { fill.Color = playing ? Paints.Playhead : Paints.Muted; c.DrawRect((float)Math.Round(X(playhead)), 0, playing ? 1.5f : 1, h, fill); }
         };
     }
 
@@ -154,7 +164,7 @@ public sealed class ClipRuler : SkiaControl
         if (_drag is not { } d) return;
         _drag = null;
         e.Pointer.Capture(null);
-        if (!d.Moved) { if (d.Kind == "view") _seek(Math.Max(0, _roll.Snap(_roll.T(d.Down.X), e.KeyModifiers.HasFlag(KeyModifiers.Alt)))); InvalidateVisual(); }
+        if (!d.Moved) { if (d.Kind == "view") _seek(Math.Max(0, _roll.Snap(_roll.T(d.Down.X), e.KeyModifiers.HasFlag(KeyModifiers.Alt)))); _roll.ShowStart(); }
         else if (d.Kind != "view") Resize(d.Kind, 0, false, done: true);
     }
 
@@ -180,25 +190,52 @@ public sealed class ClipOverview : SkiaControl
     private readonly PianoRoll _roll;
     private readonly Studio _studio;
     private double? _grab;
+    private static readonly Cursor Whole = new(StandardCursorType.Hand);
+    private readonly PlayheadLine _line;
 
     public ClipOverview(Studio studio, PianoRoll roll)
     {
         (_studio, _roll) = (studio, roll);
         Height = StripHeight;
-        Cursor = new Cursor(StandardCursorType.Hand);
-        roll.ViewMoved += InvalidateVisual;
+        Cursor = Whole;
+        VisualChildren.Add(_line = new PlayheadLine(PianoRoll.KeysWidth, (w, h) =>
+        {
+            double playhead = _roll.PlayheadTime;
+            if (!_roll.Playing || Covers() is not { } all || playhead < all.Start || playhead > all.Start + all.Length) return null;
+            return (X(playhead, all, w), 1, h - 1, Paints.Playhead);
+        }));
+        roll.ViewMoved += () => { InvalidateVisual(); _line.InvalidateVisual(); };
+        roll.PlayheadMoved += _line.InvalidateVisual;
         ToolTip.SetTip(this, "Overview (double-click: whole clip)");
     }
 
     /// <summary>The song time and the length the strip covers: the clip, and what the roll shows beside it.</summary>
     private (double Start, double Length)? Covers() => _roll.Edited is { } c ? (c.Start, Math.Max(0.05, c.Length)) : null;
 
+    private static float X(double t, (double Start, double Length) all, float w) => PianoRoll.KeysWidth + (float)Math.Clamp((t - all.Start) / all.Length, 0, 1) * (w - PianoRoll.KeysWidth);
+
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (_roll.Edited is not { } clip || Covers() is not { } all || _studio.Project is null) return null;
-        double from = _roll.Start, to = _roll.End, playhead = _roll.PlayheadTime;
+        double from = _roll.Start, to = _roll.End;
         var colour = _roll.Colour;
-        bool playing = _roll.Playing;
+        // The notes stay while the view over them moves.
+        var notes = Keep("notes", (clip, colour), () => Notes(clip, all, colour));
+        return (c, w, h) =>
+        {
+            const float keys = PianoRoll.KeysWidth;
+            notes(c);
+            float v0 = X(from, all, w), v1 = Math.Max(v0 + 3, X(to, all, w));
+            using var fill = new SKPaint { Color = Paints.Bg.WithAlpha(130) };
+            c.DrawRect(keys, 0, v0 - keys, h - 1, fill);
+            c.DrawRect(v1, 0, w - v1, h - 1, fill);
+            using var edge = new SKPaint { Color = Paints.Ink.WithAlpha(170), Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+            c.DrawRect(v0 + 0.5f, 0.5f, v1 - v0 - 1, h - 2, edge);
+        };
+    }
+
+    private static Action<SKCanvas, float, float> Notes(MidiClip clip, (double Start, double Length) all, SKColor colour)
+    {
         return (c, w, h) =>
         {
             const float keys = PianoRoll.KeysWidth;
@@ -206,7 +243,7 @@ public sealed class ClipOverview : SkiaControl
             float room = w - keys;
             using var fill = new SKPaint { Color = Paints.Sunken };
             c.DrawRect(keys, 0, room, h - 1, fill);
-            float X(double t) => keys + (float)Math.Clamp((t - all.Start) / all.Length, 0, 1) * room;
+            float X(double t) => ClipOverview.X(t, all, w);
             var played = MidiStore.Played(clip).ToList();
             if (played.Count > 0)
             {
@@ -219,13 +256,6 @@ public sealed class ClipOverview : SkiaControl
                     c.DrawRect(x, top + (high - n.Pitch) * row, Math.Max(1, X(n.Time + n.Length) - x), Math.Max(1.2f, row), fill);
                 }
             }
-            float v0 = X(from), v1 = Math.Max(v0 + 3, X(to));
-            fill.Color = Paints.Bg.WithAlpha(130);
-            c.DrawRect(keys, 0, v0 - keys, h - 1, fill);
-            c.DrawRect(v1, 0, w - v1, h - 1, fill);
-            using var edge = new SKPaint { Color = Paints.Ink.WithAlpha(170), Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
-            c.DrawRect(v0 + 0.5f, 0.5f, v1 - v0 - 1, h - 2, edge);
-            if (playing && playhead >= all.Start && playhead <= all.Start + all.Length) { fill.Color = Paints.Playhead; c.DrawRect(X(playhead), 0, 1, h - 1, fill); }
         };
     }
 
@@ -270,4 +300,40 @@ public sealed class ClipOverview : SkiaControl
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e) { base.OnPointerCaptureLost(e); _grab = null; }
+}
+
+/// <summary>
+/// The playhead's line over a part of the piano roll, a layer of its own: as it moves, only the strip it leaves and the one it gets to
+/// are drawn again.
+/// </summary>
+internal sealed class PlayheadLine : SkiaControl
+{
+    private readonly float _left;
+    private readonly Func<float, float, (float X, float Width, float Height, SKColor Colour)?> _at;
+    private Rect? _place;
+
+    /// <param name="left">Nothing is drawn left of this (the keyboard's place).</param>
+    /// <param name="at">Where the line is now in a control of this width and height, or null for none.</param>
+    public PlayheadLine(float left, Func<float, float, (float X, float Width, float Height, SKColor Colour)?> at)
+    {
+        (_left, _at) = (left, at);
+        IsHitTestVisible = false;
+    }
+
+    protected override Rect? DrawnIn => _place;
+
+    protected override Action<SKCanvas, float, float>? Paint()
+    {
+        if (_at((float)Bounds.Width, (float)Bounds.Height) is not { } line) return null;
+        _place = Strip(line.X, line.Width, line.Height);
+        return (c, w, h) =>
+        {
+            c.ClipRect(new SKRect(_left, 0, w, h));
+            using var paint = new SKPaint { Color = line.Colour };
+            c.DrawRect(line.X, 0, line.Width, line.Height, paint);
+        };
+    }
+
+    /// <summary>The place of an upright line, with a pixel to spare on both sides.</summary>
+    internal static Rect Strip(double x, double width, double height) => new(Math.Floor(x) - 1, 0, Math.Ceiling(width) + 3, Math.Ceiling(height));
 }

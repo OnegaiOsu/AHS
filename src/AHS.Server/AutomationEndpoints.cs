@@ -117,6 +117,30 @@ public static class AutomationEndpoints
     }
 }
 
+/// <summary>
+/// The project's automation for what is drawn many times a second. The file is looked at when this program has saved it, and after
+/// <see cref="Forget"/> (after an undo it may be gone), not each time.
+/// </summary>
+public sealed class HeldAutomation
+{
+    private ProjectSession? _project;
+    private string _path = "";
+    private long _writes;
+    private AutomationFile? _file;
+
+    public void Forget() => _file = null;
+
+    /// <summary>To read, as <see cref="AutomationEndpoints.Read"/>'s: the same object for as long as nothing changed.</summary>
+    public AutomationFile Of(ProjectSession p)
+    {
+        if (!ReferenceEquals(p, _project)) (_project, _path, _file) = (p, Path.GetFullPath(AutomationEndpoints.PathOf(p)), null);
+        // Counted before the file is read: what is saved meanwhile is read the next time.
+        long writes = AHS.Core.IO.AtomicFile.Version(_path);
+        if (_file is null || writes != _writes) (_writes, _file) = (writes, AutomationEndpoints.Read(p));
+        return _file;
+    }
+}
+
 /// <summary>One lane's share of the budget: hits, distinct sounds (files), distinct volumes.</summary>
 public sealed record LaneBudget(string Lane, int Hits, int Sounds, int Volumes);
 /// <summary>What the osu! export would need: hit moments, custom indices, sample files, layers; and what is worth knowing.</summary>

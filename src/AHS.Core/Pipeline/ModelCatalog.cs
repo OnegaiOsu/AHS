@@ -57,7 +57,10 @@ public sealed class ModelCatalog
         File(BeatThis, "mel-filterbank.bin"));
 
     /// <param name="shifts">Random-shift passes (Demucs "shifts"); more passes are slower and cleaner.</param>
-    public IStemSeparator CreateSeparator(string id, int shifts = 1, double overlap = 0.25) => id switch
+    public IStemSeparator CreateSeparator(string id, int shifts = 1, double overlap = 0.25) => Create(id, shifts, overlap, null);
+
+    /// <param name="keepStems">The stems BS-RoFormer works out; null: all six.</param>
+    private ChunkedSeparator Create(string id, int shifts, double overlap, string[]? keepStems) => id switch
     {
         HtDemucsDrums => new ChunkedSeparator(
             new ModelInfo(id, "HTDemucs FT, drums specialist", "MIT (export); weights from Meta's demucs",
@@ -69,7 +72,7 @@ public sealed class ModelCatalog
         BsRoformerSw => new ChunkedSeparator(
             new ModelInfo(id, "BS-RoFormer SW (6 stems)", "No stated license (personal use)",
                 "https://huggingface.co/Ryan5453/unblend"),
-            new SpectrogramSegmentModel(_sessions, File(id, "bs_roformer_sw_fp32.onnx")),
+            new SpectrogramSegmentModel(_sessions, File(id, "bs_roformer_sw_fp32.onnx"), keepStems),
             new ChunkingOptions(overlap, shifts)),
 
         DrumSep6 => new ChunkedSeparator(
@@ -86,7 +89,7 @@ public sealed class ModelCatalog
     public EnsembleSeparator CreateDrumEnsemble(IReadOnlyDictionary<string, double> weights, int shifts = 1, double overlap = 0.25) => new(
         new ModelInfo("drums_ensemble", $"Drum ensemble ({string.Join(" + ", weights.Keys)})", "mixed", "AHS"),
         stems: ["drums"],
-        weights.Select(w => new EnsembleMember(CreateSeparator(w.Key, shifts, overlap), w.Value)));
+        weights.Select(w => new EnsembleMember(Create(w.Key, shifts, overlap, ["drums"]), w.Value)));
 
     private string File(string id, string name)
     {

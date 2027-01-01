@@ -19,20 +19,32 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
     /// <summary>The strip on top of a clip, with its name.</summary>
     internal const float Header = 12;
     private const float Edge = 6;
+    private static readonly Cursor Cross = new(StandardCursorType.Cross), Sides = new(StandardCursorType.SizeWestEast), Hand = new(StandardCursorType.Hand);
     private (string Mode, MidiClip Original, double DownX, double DownTime, bool Moved, MidiClip Draft)? _drag;
 
     private MidiTrack? Track => store.Track(trackId);
 
+    /// <summary>The lowest and the highest pitch of a track's clips, and room around them.</summary>
+    private (int Low, int High) Pitches(MidiTrack track)
+    {
+        if (ReferenceEquals(track, _pitches.Of)) return (_pitches.Low, _pitches.High);
+        int low = 60, high = 72;
+        foreach (var clip in track.Clips ?? [])
+            foreach (var n in clip.Notes) (low, high) = (Math.Min(low, n.Pitch), Math.Max(high, n.Pitch));
+        _pitches = (track, low, high);
+        return (low, high);
+    }
+    private (MidiTrack? Of, int Low, int High) _pitches;
+
     protected override Action<SKCanvas, float, float>? Paint()
     {
         if (Track is not { } track || studio.Project is not { } p) return null;
-        var clips = (track.Clips ?? []).ToList();
+        var clips = track.Clips ?? [];
         var drag = _drag;
         var grid = p.Grid;
         double start = view.Start, pps = view.PxPerSec;
         int division = editing.Division(grid);
-        var notes = clips.SelectMany(c => c.Notes).ToList();
-        int low = Math.Min(60, notes.Count > 0 ? notes.Min(n => n.Pitch) : 60), high = Math.Max(72, notes.Count > 0 ? notes.Max(n => n.Pitch) : 72);
+        var (low, high) = Pitches(track);
         var selected = clips.Where(x => store.IsSelected(trackId, x.Id)).Select(x => x.Id).ToHashSet();
         var moving = store.Dragging;
         // The time selection over this track, and while it is dragged, what it takes along.
@@ -43,7 +55,9 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         var colour = track.Colour is { } own && SKColor.TryParse(Look.Shown(own), out var parsed) ? parsed : Paints.Midi;
         // What the track is heard over, drawn faintly behind its clips: the song without its drums (null while hidden or loading).
         var wave = editing.Overlay?.For(MidiStore.LaneOf(trackId));
-        return (c, w, h) =>
+        // The clips that lie still are kept: those dragged, and the time selection, are drawn over them.
+        var still = clips.Where(x => !(moving is { Copy: false } && selected.Contains(x.Id)) && !(drag is { Moved: true, Mode: "start" or "end" } d && d.Original.Id == x.Id)).ToList();
+        var lane = Keep("lane", (track, grid, (start, pps, division), wave, Marks: string.Join('\n', still.Select(x => selected.Contains(x.Id) ? $"{x.Id}\t" : x.Id))), () => (c, w, h) =>
         {
             c.Clear(Paints.Sunken);
             if (wave is not null)
@@ -54,41 +68,45 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
                 c.Restore();
             }
             Paints.Grid(c, grid, start, pps, w, h, division);
-            float X(double t) => (float)((t - start) * pps);
-            void Draw(MidiClip clip, bool faded)
+            foreach (var clip in still) Draw(c, w, h, clip, false);
+        });
+        float X(double t) => (float)((t - start) * pps);
+        void Draw(SKCanvas c, float w, float h, MidiClip clip, bool faded)
+        {
+            float x0 = X(clip.Start), x1 = X(clip.Start + clip.Length);
+            if (x1 < 0 || x0 > w) return;
+            byte a = faded ? (byte)120 : (byte)255;
+            using var body = new SKPaint { Color = Paints.Raised.WithAlpha(a) };
+            var title = muted ? Paints.LineStrong : colour;
+            using var head = new SKPaint { Color = title.WithAlpha(a) };
+            c.DrawRect(x0, 0, x1 - x0, h, body);
+            c.DrawRect(x0, 0, x1 - x0, Header, head);
+            c.Save();
+            c.ClipRect(new SKRect(x0, 0, x1, h));
+            using var text = new SKPaint { Color = Paints.TextOn(title), IsAntialias = true };
+            c.DrawText($"{clip.Name ?? "Clip"}{(clip.Loop > 0 ? " · loop" : "")}", Math.Max(x0, 0) + 4, 10, Paints.Small, text);      // a clip that began before the view keeps its name in it
+            int rows = Math.Max(1, high - low + 1);
+            float body2 = h - Header - 4;
+            using var note = new SKPaint();
+            // A note is at least 2 px wide.
+            foreach (var (n, pass) in MidiStore.Played(clip, start - 3 / pps, start + (w + 1) / pps))
             {
-                float x0 = X(clip.Start), x1 = X(clip.Start + clip.Length);
-                if (x1 < 0 || x0 > w) return;
-                byte a = faded ? (byte)120 : (byte)255;
-                using var body = new SKPaint { Color = Paints.Raised.WithAlpha(a) };
-                var title = muted ? Paints.LineStrong : colour;
-                using var head = new SKPaint { Color = title.WithAlpha(a) };
-                c.DrawRect(x0, 0, x1 - x0, h, body);
-                c.DrawRect(x0, 0, x1 - x0, Header, head);
-                c.Save();
-                c.ClipRect(new SKRect(x0, 0, x1, h));
-                using var text = new SKPaint { Color = Paints.TextOn(title), IsAntialias = true };
-                c.DrawText($"{clip.Name ?? "Clip"}{(clip.Loop > 0 ? " · loop" : "")}", Math.Max(x0, 0) + 4, 10, Paints.Small, text);      // a clip that began before the view keeps its name in it
-                int rows = Math.Max(1, high - low + 1);
-                float body2 = h - Header - 4;
-                using var note = new SKPaint();
-                foreach (var (n, pass) in MidiStore.Played(clip))
-                {
-                    note.Color = (muted ? Paints.LineStrong : Paints.Mark(colour)).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
-                    c.DrawRect(X(n.Time), Header + 2 + (high - n.Pitch) / (float)rows * (body2 - 2), Math.Max(2, (float)(n.Length * pps)), Math.Max(2, body2 / rows), note);
-                }
-                c.Restore();
-                using var edge = new SKPaint { Color = selected.Contains(clip.Id) && !faded ? Paints.Ink : Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
-                c.DrawRect(x0 + 0.5f, 0.5f, Math.Max(1, x1 - x0 - 1), h - 1, edge);
+                note.Color = (muted ? Paints.LineStrong : Paints.Mark(colour)).WithAlpha((byte)(a * (pass > 0 ? 0.45 : 1) * (0.4 + 0.6 * n.Velocity)));
+                c.DrawRect(X(n.Time), Header + 2 + (high - n.Pitch) / (float)rows * (body2 - 2), Math.Max(2, (float)(n.Length * pps)), Math.Max(2, body2 / rows), note);
             }
-            foreach (var clip in clips)
-                if (!(moving is { Copy: false } && selected.Contains(clip.Id)) && !(drag is { Moved: true, Mode: "start" or "end" } d && d.Original.Id == clip.Id)) Draw(clip, false);
-            if (moving is { } go) foreach (var clip in clips.Where(x => selected.Contains(x.Id))) Draw(clip with { Start = clip.Start + go.By }, true);
-            else if (drag is { Moved: true } dd) Draw(dd.Draft, true);
+            c.Restore();
+            using var edge = new SKPaint { Color = selected.Contains(clip.Id) && !faded ? Paints.Ink : Paints.LineStrong, Style = SKPaintStyle.Stroke, StrokeWidth = 1 };
+            c.DrawRect(x0 + 0.5f, 0.5f, Math.Max(1, x1 - x0 - 1), h - 1, edge);
+        }
+        return (c, w, h) =>
+        {
+            lane(c);
+            if (moving is { } go) foreach (var clip in clips.Where(x => selected.Contains(x.Id))) Draw(c, w, h, clip with { Start = clip.Start + go.By }, true);
+            else if (drag is { Moved: true } dd) Draw(c, w, h, dd.Draft, true);
             if (range is { } s)
             {
                 double by = taking?.Offset ?? 0;
-                foreach (var clip in taken) Draw(clip with { Start = clip.Start + by }, true);
+                foreach (var clip in taken) Draw(c, w, h, clip with { Start = clip.Start + by }, true);
                 Paints.Selection(c, X(s.Start + by), X(s.End + by), h);
             }
         };
@@ -159,7 +177,7 @@ public sealed class MidiLane(Studio studio, TimelineView view, Editing editing, 
         {
             var c = ClipAt(t);
             double x0 = c is null ? 0 : view.X(c.Start), x1 = c is null ? 0 : view.X(c.Start + c.Length);
-            Cursor = new Cursor(c is null ? StandardCursorType.Cross : x1 - x < Edge || x - x0 < Edge ? StandardCursorType.SizeWestEast : StandardCursorType.Hand);
+            Cursor = c is null ? Cross : x1 - x < Edge || x - x0 < Edge ? Sides : Hand;
             return;
         }
         if (!d.Moved && Math.Abs(x - d.DownX) < 4) return;

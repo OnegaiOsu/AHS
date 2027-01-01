@@ -175,6 +175,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _view.Changed -= OnViewChanged;
         Editing.Changed -= OnEditingChanged;
         Knobs.Dispose();
+        Editing.Overlay!.Reset(null);
     }
 
     public TimelineView View => _view;
@@ -193,6 +194,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>After opening a project, or an edit that adds or removes lanes.</summary>
     public void Rebuild()
     {
+        _silent = null;
         _heads.Children.Clear();
         _tracks.Children.Clear();
         _pinnedHeads.Children.Clear();
@@ -250,7 +252,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         bool Grouped(string lane)
         {
             if (AHS.Server.TrackGroups.Of(groups, lane) is not { } g) return false;
-            if (shown.Add(g.Id)) AddRow(g.Key, GroupHead(g), g.Folded ? new GroupTrack(_studio, _view, Editing, g.Members) : new Border { Background = Look.SurfaceBrush }, 30);
+            if (shown.Add(g.Id)) AddRow(g.Key, GroupHead(g), g.Folded ? new GroupTrack(_studio, _view, Editing, g.Members, Silent) : new Border { Background = Look.SurfaceBrush }, 30);
             return g.Folded;
         }
         // Lanes and MIDI tracks as they were put, numbered from the top.
@@ -268,7 +270,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             else
             {
                 if (p.Lanes.FirstOrDefault(l => l.Id.Equals(id, StringComparison.OrdinalIgnoreCase)) is not { } lane) continue;
-                (head, body) = WithAutomation(id, () => LaneHead(lane, number), new LaneTrack(_studio, _view, Editing, lane, e => RowAt(e)?.Key, SeekTo));
+                (head, body) = WithAutomation(id, () => LaneHead(lane, number), new LaneTrack(_studio, _view, Editing, lane, e => RowAt(e)?.Key, SeekTo, Silent));
             }
             AddRow(id, head, body, LaneHeight);
         }
@@ -373,7 +375,7 @@ public sealed class TimelinePanel : Grid, IDisposable
                 else EndResize();       // let go where nobody saw it
                 return;
             }
-            head.Cursor = NearEdge(e) ? new Cursor(StandardCursorType.SizeNorthSouth) : null;
+            head.Cursor = NearEdge(e) ? UpDown : null;
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         head.AddHandler(PointerPressedEvent, (_, e) =>
         {
@@ -519,7 +521,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             if (Math.Abs(y - d.DownY) < 6) return;
             _laneDrag = d with { Dragging = true };
             e.Pointer.Capture(_heads);
-            _heads.Cursor = new Cursor(StandardCursorType.DragMove);
+            _heads.Cursor = Carried;
         }
         DropIndex(y, Dragged(d.Lane), out double lineY);
         _dropLine.Margin = new Thickness(0, Math.Max(0, lineY - 1.5), 0, 0);
@@ -1202,7 +1204,7 @@ public sealed class TimelinePanel : Grid, IDisposable
     /// <summary>Something small to click, in the middle of a target of at least <see cref="TargetSize"/> each way.</summary>
     private static Border Target(Control drawn, string tip, Action click)
     {
-        var target = new Border { MinWidth = TargetSize, Height = TargetSize, Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.Hand), Child = drawn, Classes = { TargetClass } };
+        var target = new Border { MinWidth = TargetSize, Height = TargetSize, Background = Brushes.Transparent, Cursor = Pointing, Child = drawn, Classes = { TargetClass } };
         drawn.HorizontalAlignment = HorizontalAlignment.Center;
         drawn.VerticalAlignment = VerticalAlignment.Center;
         ToolTip.SetTip(target, tip);
@@ -1240,7 +1242,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         var strip = new Border { Width = 6, Background = colour };
         if (pickColour is not null)
         {
-            strip.Cursor = new Cursor(StandardCursorType.Hand);
+            strip.Cursor = Pointing;
             ToolTip.SetTip(strip, "Colour");
             strip.PointerPressed += (_, e) => { pickColour(strip); e.Handled = true; };
         }
@@ -1473,7 +1475,22 @@ public sealed class TimelinePanel : Grid, IDisposable
 
     // ---- View --------------------------------------------------------------------------------
 
+    private static readonly Cursor UpDown = new(StandardCursorType.SizeNorthSouth), Carried = new(StandardCursorType.DragMove), Pointing = new(StandardCursorType.Hand);
+
     private void OnViewChanged() => Redraw();
+
+    /// <summary>
+    /// The tracks left silent, for the rows to draw: worked out again once the project, its tracks, its groups or the switches changed.
+    /// The groups' file is looked at only then.
+    /// </summary>
+    private IReadOnlySet<string> Silent()
+    {
+        var now = (_studio.Project, _studio.Version, _studio.Midi.Version, _studio.Project is { } p ? AHS.Core.IO.AtomicFile.Version(AHS.Server.TrackGroups.PathOf(p)) : 0, Editing.Muted.Count, Editing.Soloed.Count);
+        if (_silent is null || now != _silentAt) (_silentAt, _silent) = (now, Editing.Silenced().ToHashSet(StringComparer.OrdinalIgnoreCase));
+        return _silent;
+    }
+    private HashSet<string>? _silent;
+    private (ProjectSession?, int, int, long, int, int) _silentAt;
 
     private void OnEditingChanged()
     {
@@ -1481,6 +1498,7 @@ public sealed class TimelinePanel : Grid, IDisposable
         _studio.Loop = Editing.LoopOn && Editing.Loop is { } l ? [l.Start, l.End] : null;
         var silenced = Editing.Silenced();
         _studio.Silenced = silenced;
+        _silent = null;
         _studio.Mutes = Editing.Mutes();
         _studio.ApplyMix();
         Redraw();

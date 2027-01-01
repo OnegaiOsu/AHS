@@ -1,4 +1,8 @@
 using System.Diagnostics;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using AHS.Core.Effects;
 using NAudio.Vst3;
 using NAudio.Wave;
@@ -31,9 +35,9 @@ internal sealed class LiveChainDevice
 }
 
 /// <summary>
-/// A plug-in rests while the transport is stopped, nothing goes into it and its tail has died away: synths and effects
-/// calculate their silence at full cost otherwise. Anything that arrives (a note, a sound, a parameter, a new arrangement,
-/// Play) runs it again with that very block. Audio thread only.
+/// A plug-in rests while nothing goes into it and its tail has died away: synths and effects calculate their silence at full
+/// cost otherwise. Anything that arrives (a note, a sound, a parameter, a new arrangement, Play, another place in the song) runs
+/// it again with that very block. Audio thread only.
 /// </summary>
 internal sealed class DeviceRest
 {
@@ -50,8 +54,19 @@ internal sealed class DeviceRest
     /// <summary>Whether the block can be left out; <paramref name="busy"/>: something is going on, so the wait starts again.</summary>
     public bool Skip(bool busy)
     {
+        _playing = false;
         if (busy) _quiet = 0;
         return !busy && _quiet >= After;
+    }
+
+    private bool _playing;
+
+    /// <summary>As <see cref="Skip"/> while the song plays: silent before it did says nothing, and an echo cut off would be heard, so it waits for <see cref="Longest"/> at least.</summary>
+    public bool SkipPlaying(bool busy, uint tailSamples, int rate)
+    {
+        if (busy || !_playing) _quiet = 0;
+        _playing = true;
+        return !busy && _quiet >= Math.Max(After, Math.Max((long)Longest * rate, tailSamples));
     }
 
     /// <summary>After a block that ran while nothing was going on: what came out.</summary>
@@ -59,7 +74,7 @@ internal sealed class DeviceRest
 
     public void Wake() => _quiet = 0;
 
-    /// <summary>A plug-in that never goes quiet (noise, a feedback without end, a pattern of its own) is told of the stop after this long, seconds.</summary>
+    /// <summary>The longest wait, seconds. A plug-in that never goes quiet (noise, a feedback without end, a pattern of its own) is told of the stop after this long.</summary>
     internal const int Longest = 30;
     // What it was told last, and since when (frames) it has had nothing to do and made no sound, and has been told that the song goes on after Stop.
     private bool _plays;
@@ -97,8 +112,68 @@ internal sealed class DeviceRest
 
     public static bool IsSilent(ReadOnlySpan<float> samples)
     {
-        foreach (float x in samples) if (x is > Silence or < -Silence) return false;
+        ref float first = ref MemoryMarshal.GetReference(samples);
+        var (most, least) = (new Vector<float>(Silence), new Vector<float>(-Silence));
+        int i = 0;
+        for (; i <= samples.Length - Vector<float>.Count; i += Vector<float>.Count)
+            if (Vector.LoadUnsafe(ref first, (nuint)i) is var x && (Vector.GreaterThanAny(x, most) || Vector.LessThanAny(x, least))) return false;
+        for (; i < samples.Length; i++) if (samples[i] is > Silence or < -Silence) return false;
         return true;
+    }
+}
+
+/// <summary>The mixer's sums over a chunk, several samples at once, each worked out as it is alone: the same to the last bit.</summary>
+internal static class MixMath
+{
+    public static bool IsEmpty(ReadOnlySpan<float> sound) => !sound.ContainsAnyExcept(0f);
+
+    /// <summary>A sound at a level, added to what is there.</summary>
+    public static void Add(ReadOnlySpan<float> sound, float gain, Span<float> to)
+    {
+        to = to[..sound.Length];
+        ref float a = ref MemoryMarshal.GetReference(sound), b = ref MemoryMarshal.GetReference(to);
+        var gains = new Vector<float>(gain);
+        int i = 0;
+        for (; i <= sound.Length - Vector<float>.Count; i += Vector<float>.Count)
+            (Vector.LoadUnsafe(ref b, (nuint)i) + Vector.LoadUnsafe(ref a, (nuint)i) * gains).StoreUnsafe(ref b, (nuint)i);
+        for (; i < sound.Length; i++) to[i] += sound[i] * gain;
+    }
+
+    /// <summary>The same at two levels, one on the other, and how loud the loudest of it is.</summary>
+    public static float Add(ReadOnlySpan<float> sound, float gain, float pan, Span<float> to)
+    {
+        to = to[..sound.Length];
+        ref float a = ref MemoryMarshal.GetReference(sound), b = ref MemoryMarshal.GetReference(to);
+        Vector<float> gains = new(gain), pans = new(pan), most = Vector<float>.Zero;
+        float loudest = 0;
+        int i = 0;
+        for (; i <= sound.Length - Vector<float>.Count; i += Vector<float>.Count)
+        {
+            var x = Vector.LoadUnsafe(ref a, (nuint)i) * gains * pans;
+            (Vector.LoadUnsafe(ref b, (nuint)i) + x).StoreUnsafe(ref b, (nuint)i);
+            var level = Vector.Abs(x);
+            // What is no number is not louder.
+            most = Vector.ConditionalSelect(Vector.GreaterThan(level, most), level, most);
+        }
+        for (int k = 0; k < Vector<float>.Count; k++) if (most[k] > loudest) loudest = most[k];
+        for (; i < sound.Length; i++)
+        {
+            float x = sound[i] * gain * pan;
+            to[i] += x;
+            if (Math.Abs(x) > loudest) loudest = Math.Abs(x);
+        }
+        return loudest;
+    }
+
+    /// <summary>A sound at three levels, one on the other, in place.</summary>
+    public static void Scale(Span<float> sound, float gain, float post, float pan)
+    {
+        ref float a = ref MemoryMarshal.GetReference(sound);
+        Vector<float> gains = new(gain), posts = new(post), pans = new(pan);
+        int i = 0;
+        for (; i <= sound.Length - Vector<float>.Count; i += Vector<float>.Count)
+            (Vector.LoadUnsafe(ref a, (nuint)i) * gains * posts * pans).StoreUnsafe(ref a, (nuint)i);
+        for (; i < sound.Length; i++) sound[i] = sound[i] * gain * post * pan;
     }
 }
 
@@ -113,6 +188,8 @@ internal sealed class LaneCarry
     public float PostGain = 1, PanL = 1, PanR = 1;
     public float[] DelayLine = [];
     public int DelayAt;
+    /// <summary>For how many frames nothing has gone into a lane's delay line.</summary>
+    public long Empty;
     public MuteLog Mutes { get; private init; } = new();
     /// <summary>The chain's latency the levels to come count with, frames.</summary>
     private int _behind;
@@ -448,9 +525,10 @@ internal sealed class LiveMixer : ISampleProvider
     // With it: the loop in beats (0, 0: none), and the frames mixed before this chunk and with it, playing or not, which no seek or loop turns back.
     private double _loopFrom, _loopTo;
     private long _before, _ran;
-    // This chunk's transport stands: silent devices rest.
     private bool _stopped;
-    /// <summary>Blocks silent plug-ins were not asked for while stopped (the checks).</summary>
+    /// <summary>The loop it went round last without being sent anywhere since (0, 0: none).</summary>
+    private (long From, long To) _round;
+    /// <summary>Blocks silent plug-ins were not asked for (the checks).</summary>
     public long Rested;
     /// <summary>The musical time the plug-ins got with the last chunk (null: their default).</summary>
     internal Vst3MusicalContext? Context => _context;
@@ -947,6 +1025,9 @@ internal sealed class LiveMixer : ISampleProvider
                 foreach (var d in group.Devices) d.Native?.Reset();
             }
             if (p.Main is { } mainNow) foreach (var d in mainNow.Devices) d.Native?.Reset();
+            // A plug-in that plays by itself may do so there.
+            WakeAll(p);
+            _round = default;
         }
         else if (!ReferenceEquals(p, _cursorsFor))
         {
@@ -955,13 +1036,7 @@ internal sealed class LiveMixer : ISampleProvider
             SetHeard(p, _heard);
             _cursorsFor = p;
             // New settings may have come with it.
-            foreach (var lane in p.Lanes)
-            {
-                lane.Instrument?.Rest.Wake();
-                foreach (var d in lane.Devices) d.Rest.Wake();
-            }
-            foreach (var group in p.Groups) foreach (var d in group.Devices) d.Rest.Wake();
-            if (p.Main is { } changed) foreach (var d in changed.Devices) d.Rest.Wake();
+            WakeAll(p);
         }
 
         _stopped = !playing;
@@ -970,7 +1045,6 @@ internal sealed class LiveMixer : ISampleProvider
         foreach (var lane in p.Lanes) lane.Carry.Forget(_before + lane.Behind);
         if (playing)
         {
-            float songMeter = 0;
             long position = _position, next = _heard, made = _made, sentAt = _sentAt;
             int mask = _places.Length - 1, late = Math.Min(p.MaxLatency, _sent.Length - Chunk);
             for (int l = 0; l < p.Lanes.Length; l++) p.Lanes[l].Carry.Mutes.Say(l < g.Muted.Length && g.Muted[l], position);
@@ -979,11 +1053,15 @@ internal sealed class LiveMixer : ISampleProvider
             if (g.Loop is [_, var seam] && position + n > seam)
                 foreach (var lane in p.Lanes)
                     if (lane.Instrument is { Plugin: { } synth } instrument) synth.StopScheduledNotes(instrument.Clock + Math.Max(0, seam - position));
+            long runFrom = 0, sourceFrom = position;
+            int runAt = 0, run = 0, sourceAt = 0, sent = 0;
             for (int i = 0; i < n; i++)
             {
                 if (g.Loop is [var loopStart, var loopEnd] && position >= loopEnd)
                 {
                     position = _since = loopStart;
+                    // What rests has been silent for a whole round of a loop shorter than the wait. Of another place nobody knows.
+                    if (_round != (loopStart, loopEnd) || loopEnd - loopStart > DeviceRest.Longest * (long)Rate) { WakeAll(p); _round = (loopStart, loopEnd); }
                     foreach (var lane in p.Lanes) lane.Carry.Mutes.Forget();
                     _hitCursor = FirstHit(p.Hits, position);
                 }
@@ -1023,34 +1101,12 @@ internal sealed class LiveMixer : ISampleProvider
                     }
                 if (sounds)
                 {
-                    if (p.Song is { } song && heard < song[0].Length)
-                    {
-                        float l = song[0][heard] * g.Song * g.SongL, r = song[1][heard] * g.Song * g.SongR;
-                        _busL[i] += l; _busR[i] += r;
-                        float level = Math.Max(Math.Abs(l), Math.Abs(r));
-                        if (level > songMeter) songMeter = level;
-                    }
-                    var stemMeters = p.StemMeters;
-                    for (int s = 0; s < p.Stems.Length; s++)
-                    {
-                        float gain = s < g.Stems.Length ? g.Stems[s] : 0;
-                        var stem = p.Stems[s].Data;
-                        if (gain > 0 && heard < stem[0].Length)
-                        {
-                            float l = stem[0][heard] * gain * (s < g.StemL.Length ? g.StemL[s] : 1), r = stem[1][heard] * gain * (s < g.StemR.Length ? g.StemR[s] : 1);
-                            _busL[i] += l; _busR[i] += r;
-                            float level = Math.Max(Math.Abs(l), Math.Abs(r));
-                            if (level > stemMeters[s]) Raise(ref stemMeters[s], level);
-                        }
-                    }
+                    // The song and its stems join in runs of frames that follow one another.
+                    if (run > 0 && heard != runFrom + run) { Song(p, g, runFrom, runAt, run); run = 0; }
+                    if (run++ == 0) (runFrom, runAt) = (heard, i);
                 }
-                // A frozen track's audio goes into its lane, at the transport: the lane's delay lines it up as it does the others.
-                for (int l = 0; l < p.Lanes.Length; l++)
-                    if (p.Lanes[l].Source is { } source && position < source[0].Length && !(l < g.Muted.Length && g.Muted[l]))
-                    {
-                        p.Lanes[l].L[i] += source[0][position];
-                        p.Lanes[l].R[i] += source[1][position];
-                    }
+                if (position != sourceFrom + (i - sourceAt)) { Sources(p, g, sourceFrom, sourceAt, i - sourceAt); (sourceFrom, sourceAt) = (position, i); }
+                sent = i + 1;
                 position++;
                 if (g.Loop is null && heard >= p.SongFrames + 2L * Rate)
                 {
@@ -1059,7 +1115,8 @@ internal sealed class LiveMixer : ISampleProvider
                     break;
                 }
             }
-            Raise(ref p.SongMeter, songMeter);
+            if (run > 0) Song(p, g, runFrom, runAt, run);
+            Sources(p, g, sourceFrom, sourceAt, sent - sourceAt);
             Interlocked.Exchange(ref _position, position);
             Interlocked.Exchange(ref _heard, next);
             // What comes next, for as long as nothing does.
@@ -1111,33 +1168,24 @@ internal sealed class LiveMixer : ISampleProvider
             float gain = (l < g.Lanes.Length ? g.Lanes[l] : 1) * lane.Level * (group is { Bus: true } ? 1 : groupGain);
             var toL = group is { Bus: true } ? group.L : _patL;
             var toR = group is { Bus: true } ? group.R : _patR;
-            float meter = 0;
             var carry = lane.Carry;
-            float post = carry.PostGain, panL = carry.PanL, panR = carry.PanR;
-            long moves = _before;
-            float[] delayLine = carry.DelayLine, laneL = lane.L, laneR = lane.R;
-            int delay = lane.Delay, delayAt = carry.DelayAt;
-            for (int i = 0; i < n; i++)
+            Span<float> laneL = lane.L.AsSpan(0, n), laneR = lane.R.AsSpan(0, n);
+            bool empty = MixMath.IsEmpty(laneL) && MixMath.IsEmpty(laneR);
+            for (int i = 0; i < n;)
             {
-                if (_before + i >= moves)
+                int to = (int)Math.Min(n, carry.Move(_before + i, _glide) - _before);
+                if (!empty)
                 {
-                    moves = carry.Move(_before + i, _glide);
-                    (post, panL, panR) = (carry.PostGain, carry.PanL, carry.PanR);
+                    MixMath.Scale(laneL[i..to], gain, carry.PostGain, carry.PanL);
+                    MixMath.Scale(laneR[i..to], gain, carry.PostGain, carry.PanR);
                 }
-                float left = laneL[i] * gain * post * panL, right = laneR[i] * gain * post * panR;
-                if (delay > 0)
-                {
-                    int at = delayAt * 2;
-                    float dl = delayLine[at], dr = delayLine[at + 1];
-                    delayLine[at] = left; delayLine[at + 1] = right;
-                    if (++delayAt == delay) delayAt = 0;
-                    left = dl; right = dr;
-                }
-                toL[i] += left; toR[i] += right;
-                float level = Math.Max(Math.Abs(left), Math.Abs(right));
-                if (level > meter) meter = level;
+                i = to;
             }
-            carry.DelayAt = delayAt;
+            // Nothing in it and nothing left in its delay: there is nothing to add.
+            if (empty && carry.Empty >= lane.Delay) continue;
+            carry.Empty = empty ? carry.Empty + n : 0;
+            Delayed(carry, lane.Delay, lane.L, lane.R, n);
+            float meter = Math.Max(MixMath.Add(laneL, 1, 1, toL), MixMath.Add(laneR, 1, 1, toR));
             Raise(ref lane.Meter, meter);
             if (group is { Bus: false }) Raise(ref group.Meter, meter);      // a group without devices shows its loudest lane
         }
@@ -1148,37 +1196,73 @@ internal sealed class LiveMixer : ISampleProvider
             if (!group.Bus) continue;
             foreach (var device in group.Devices) RunDevice(device, group.L, group.R, n, instrumentOnly: false);
             float gain = b < g.Groups.Length ? g.Groups[b] : 1;
-            float meter = 0;
-            for (int i = 0; i < n; i++)
-            {
-                float left = group.L[i] * gain, right = group.R[i] * gain;
-                if (group.Delay > 0)
-                {
-                    int at = group.DelayAt * 2;
-                    float dl = group.DelayLine[at], dr = group.DelayLine[at + 1];
-                    group.DelayLine[at] = left; group.DelayLine[at + 1] = right;
-                    group.DelayAt = group.DelayAt + 1 == group.Delay ? 0 : group.DelayAt + 1;
-                    left = dl; right = dr;
-                }
-                _patL[i] += left; _patR[i] += right;
-                float level = Math.Max(Math.Abs(left), Math.Abs(right));
-                if (level > meter) meter = level;
-            }
+            MixMath.Scale(group.L.AsSpan(0, n), gain, 1, 1);
+            MixMath.Scale(group.R.AsSpan(0, n), gain, 1, 1);
+            Delayed(group.Carry, group.Delay, group.L, group.R, n);
+            float meter = Math.Max(MixMath.Add(group.L.AsSpan(0, n), 1, 1, _patL), MixMath.Add(group.R.AsSpan(0, n), 1, 1, _patR));
             Raise(ref group.Meter, meter);
         }
         // Main, as in a DAW: its devices on everything summed, then its level (the pattern bus), into the mix.
         if (p.Main is { } main)
             foreach (var device in main.Devices) RunDevice(device, _patL, _patR, n, instrumentOnly: false);
-        float mainMeter = 0, pattern = g.Pattern * p.Level;
-        for (int i = 0; i < n; i++)
-        {
-            float left = _patL[i] * pattern, right = _patR[i] * pattern;
-            _busL[i] += left; _busR[i] += right;
-            float level = Math.Max(Math.Abs(left), Math.Abs(right));
-            if (level > mainMeter) mainMeter = level;
-        }
+        float pattern = g.Pattern * p.Level;
+        float mainMeter = Math.Max(MixMath.Add(_patL.AsSpan(0, n), pattern, 1, _busL), MixMath.Add(_patR.AsSpan(0, n), pattern, 1, _busR));
         if (p.Main is { } m) Raise(ref m.Meter, mainMeter);
         Finish(output, n, g);
+    }
+
+    /// <summary>A run of the song and its stems, from a frame of theirs on, into the mix. Their meters get its loudest sample.</summary>
+    private void Song(LivePrepared p, Gains g, long from, int at, int n)
+    {
+        if (p.Song is { } song) Raise(ref p.SongMeter, Join(song, from, at, n, g.Song, g.SongL, g.SongR));
+        var meters = p.StemMeters;
+        for (int s = 0; s < p.Stems.Length; s++)
+            if (s < g.Stems.Length && g.Stems[s] > 0)
+                Raise(ref meters[s], Join(p.Stems[s].Data, from, at, n, g.Stems[s], s < g.StemL.Length ? g.StemL[s] : 1, s < g.StemR.Length ? g.StemR[s] : 1));
+    }
+
+    private float Join(float[][] sound, long from, int at, int n, float gain, float left, float right)
+    {
+        n = (int)Math.Min(n, sound[0].Length - from);
+        if (n <= 0) return 0;
+        return Math.Max(MixMath.Add(sound[0].AsSpan((int)from, n), gain, left, _busL.AsSpan(at, n)), MixMath.Add(sound[1].AsSpan((int)from, n), gain, right, _busR.AsSpan(at, n)));
+    }
+
+    /// <summary>A frozen track's audio goes into its lane, at the transport: the lane's delay lines it up as it does the others.</summary>
+    private static void Sources(LivePrepared p, Gains g, long from, int at, int n)
+    {
+        for (int l = 0; l < p.Lanes.Length; l++)
+            if (p.Lanes[l] is { Source: { } source } lane && !(l < g.Muted.Length && g.Muted[l]) && (int)Math.Min(n, source[0].Length - from) is > 0 and var count)
+            {
+                MixMath.Add(source[0].AsSpan((int)from, count), 1, lane.L.AsSpan(at, count));
+                MixMath.Add(source[1].AsSpan((int)from, count), 1, lane.R.AsSpan(at, count));
+            }
+    }
+
+    private static void WakeAll(LivePrepared p)
+    {
+        foreach (var lane in p.Lanes)
+        {
+            lane.Instrument?.Rest.Wake();
+            foreach (var d in lane.Devices) d.Rest.Wake();
+        }
+        foreach (var group in p.Groups) foreach (var d in group.Devices) d.Rest.Wake();
+        if (p.Main is { } main) foreach (var d in main.Devices) d.Rest.Wake();
+    }
+
+    /// <summary>A chunk goes into a delay line, and what comes out of that takes its place.</summary>
+    private static void Delayed(LaneCarry carry, int delay, float[] l, float[] r, int n)
+    {
+        if (delay <= 0) return;
+        float[] line = carry.DelayLine;
+        int at = carry.DelayAt;
+        for (int i = 0; i < n; i++)
+        {
+            (line[2 * at], l[i]) = (l[i], line[2 * at]);
+            (line[2 * at + 1], r[i]) = (r[i], line[2 * at + 1]);
+            if (++at == delay) at = 0;
+        }
+        carry.DelayAt = at;
     }
 
     private void Finish(Span<float> output, int n, Gains g)
@@ -1370,11 +1454,10 @@ internal sealed class LiveMixer : ISampleProvider
             if (count > 0)
             {
                 if (from >= v.Start + v.FadeIn && from + count <= end - v.FadeOut)
-                    for (int k = 0; k < count; k++)
-                    {
-                        targetL[i + k] += l[from + k] * v.Left;
-                        targetR[i + k] += r[from + k] * v.Right;
-                    }
+                {
+                    MixMath.Add(l.AsSpan(from, count), v.Left, targetL.AsSpan(i, count));
+                    MixMath.Add(r.AsSpan(from, count), v.Right, targetR.AsSpan(i, count));
+                }
                 else
                     for (int k = 0; k < count; k++)
                     {
@@ -1387,6 +1470,7 @@ internal sealed class LiveMixer : ISampleProvider
             if (v.Start + (int)v.Position >= end) v.Active = false;
             return;
         }
+        i += Inside(v, l, r, end, targetL.AsSpan(i, n - i), targetR.AsSpan(i, n - i));
         for (; i < n; i++)
         {
             double at = v.Start + v.Position;
@@ -1397,6 +1481,48 @@ internal sealed class LiveMixer : ISampleProvider
             targetR[i] += Between(r, index, frac, v.Start, end) * v.Right * fade;
             v.Position += v.Step;
         }
+    }
+
+    /// <summary>
+    /// The part of a voice at another speed that is clear of its ends and fades, four frames at once, each worked out as in
+    /// <see cref="Between"/>: the sound is the same to the last bit. Gives how many frames it did.
+    /// </summary>
+    private static int Inside(Voice v, float[] l, float[] r, int end, Span<float> targetL, Span<float> targetR)
+    {
+        double at = v.Start + v.Position, last = end - 4 - v.FadeOut;
+        if (at < v.Start + Math.Max(1, v.FadeIn) || at >= last) return 0;
+        int count = (int)Math.Min(targetL.Length, (last - at) / v.Step) & ~3;
+        var (left, right) = (Vector128.Create(v.Left), Vector128.Create(v.Right));
+        Span<int> index = stackalloc int[4];
+        Span<float> frac = stackalloc float[4];
+        for (int i = 0; i < count; i += 4)
+        {
+            for (int k = 0; k < 4; k++)
+            {
+                at = v.Start + v.Position;
+                index[k] = (int)at - 1;
+                frac[k] = (float)(at - (int)at);
+                v.Position += v.Step;
+            }
+            var part = Vector128.Create<float>(frac);
+            Span<float> outL = targetL.Slice(i, 4), outR = targetR.Slice(i, 4);
+            (Vector128.Create<float>(outL) + Four(l, index, part) * left).CopyTo(outL);
+            (Vector128.Create<float>(outR) + Four(r, index, part) * right).CopyTo(outR);
+        }
+        return count;
+    }
+
+    /// <summary><see cref="Between"/> for four places, each given by the frame before it.</summary>
+    private static Vector128<float> Four(float[] data, ReadOnlySpan<int> index, Vector128<float> frac)
+    {
+        Vector128<float> a0 = Vector128.Create<float>(data.AsSpan(index[0], 4)), a1 = Vector128.Create<float>(data.AsSpan(index[1], 4)),
+            a2 = Vector128.Create<float>(data.AsSpan(index[2], 4)), a3 = Vector128.Create<float>(data.AsSpan(index[3], 4));
+        Vector128<float> low = Sse.UnpackLow(a0, a1), low2 = Sse.UnpackLow(a2, a3), high = Sse.UnpackHigh(a0, a1), high2 = Sse.UnpackHigh(a2, a3);
+        Vector128<float> before = Sse.MoveLowToHigh(low, low2), from = Sse.MoveHighToLow(low2, low), to = Sse.MoveLowToHigh(high, high2), after = Sse.MoveHighToLow(high2, high);
+        var a = 1.5f * (from - to) + 0.5f * (after - before);
+        var b = before - 2.5f * from + 2f * to - 0.5f * after;
+        var c = 0.5f * (to - before);
+        return ((a * frac + b) * frac + c) * frac + from;
     }
 
     /// <summary>The short fades at a cut start and a cut end, as the export makes them.</summary>
@@ -1436,10 +1562,12 @@ internal sealed class LiveMixer : ISampleProvider
             var plugin = d.Plugin!;
             bool queued = plugin.HasQueued;
             bool sound = !(instrumentOnly || DeviceRest.IsSilent(laneL.AsSpan(0, n)) && DeviceRest.IsSilent(laneR.AsSpan(0, n)));
-            bool busy = !_stopped || queued || plugin.Watched || sound;
+            // A file that is made of it has every block. One whose tail never ends may sound again at any time.
+            bool busy = queued || plugin.Watched || sound || !_stopped && (Offline || _rendering || plugin.TailSamples == uint.MaxValue);
             bool late = d.Rest.Late;
             bool plays = d.Rest.Plays(!_stopped, queued, sound, Rate);
-            if (d.Rest.Skip(busy) && !late)
+            // While the song plays, a sound too quiet to count may be growing.
+            if (_stopped ? d.Rest.Skip(busy) && !late : d.Rest.SkipPlaying(busy, plugin.TailSamples, Rate) && (instrumentOnly || MixMath.IsEmpty(laneL.AsSpan(0, n)) && MixMath.IsEmpty(laneR.AsSpan(0, n))))
             {
                 plugin.RestBlock(n);
                 d.Clock += n;

@@ -6,9 +6,10 @@ namespace AHS.Desktop.Timeline;
 /// <summary>
 /// A recording's waveform for drawing at any zoom, from its <see cref="PeakPyramid"/> (min/max peaks, each level up
 /// half as many as the one below), drawn into 256 px wide tiles that are cached per level and height. A frame draws a
-/// handful of cached tiles scaled to the zoom; only newly shown tiles are drawn.
+/// handful of cached tiles scaled to the zoom; only newly shown tiles are drawn. Its tiles go with <see cref="Dispose"/>; a drawing that
+/// is still on its way by then makes those it needs and keeps none.
 /// </summary>
-public sealed class Waveform
+public sealed class Waveform : IDisposable
 {
     private const int TileWidth = PeakPyramid.TopBins, MaxTiles = 256;
     private readonly IReadOnlyList<(float[] Min, float[] Max)> _levels;
@@ -16,6 +17,22 @@ public sealed class Waveform
     private readonly float _gain;
     private readonly Dictionary<(int Level, int Index, int Height, uint Colour), (SKImage Image, long Used)> _tiles = [];
     private long _clock;
+    private readonly object _gate = new();
+    private bool _gone;
+
+    /// <summary>The tiles of all waveforms there are now (the checks).</summary>
+    internal static int Tiles => Volatile.Read(ref _count);
+    private static int _count;
+
+    /// <summary>On any thread, also while it is drawn. What was drawn or recorded with a tile keeps that itself.</summary>
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _gone = true;
+            foreach (var key in _tiles.Keys.ToList()) Remove(key);
+        }
+    }
 
     /// <param name="normalise">Scaled up so the loudest peak reaches the top (as far as 8 times; quiet stems still show).</param>
     public Waveform(PeakPyramid peaks, bool normalise = false)
@@ -27,8 +44,17 @@ public sealed class Waveform
 
     public Waveform(AudioBuffer audio) : this(PeakPyramid.Build(audio)) { }
 
-    /// <summary>Draws the waveform for [<paramref name="start"/>, start + width / pxPerSec) into a band of the given height. Render thread only.</summary>
+    /// <summary>Draws the waveform for [<paramref name="start"/>, start + width / pxPerSec) into a band of the given height.</summary>
     public void Draw(SKCanvas canvas, double start, double pxPerSec, float width, float height, SKColor colour)
+    {
+        lock (_gate)
+        {
+            DrawTiles(canvas, start, pxPerSec, width, height, colour);
+            if (_gone) foreach (var key in _tiles.Keys.ToList()) Remove(key);
+        }
+    }
+
+    private void DrawTiles(SKCanvas canvas, double start, double pxPerSec, float width, float height, SKColor colour)
     {
         // The coarsest level still at most one bin per pixel (0.5 to 1 px per bin): tiles are only ever shrunk, so they stay sharp.
         int level = 0;
@@ -72,15 +98,19 @@ public sealed class Waveform
         }
         var image = surface.Snapshot();
         _tiles[key] = (image, ++_clock);
+        Interlocked.Increment(ref _count);
         return image;
     }
 
     private void Evict()
     {
-        foreach (var key in _tiles.OrderBy(t => t.Value.Used).Take(_tiles.Count - MaxTiles / 2).Select(t => t.Key).ToList())
-        {
-            _tiles[key].Image.Dispose();
-            _tiles.Remove(key);
-        }
+        foreach (var key in _tiles.OrderBy(t => t.Value.Used).Take(_tiles.Count - MaxTiles / 2).Select(t => t.Key).ToList()) Remove(key);
+    }
+
+    private void Remove((int Level, int Index, int Height, uint Colour) key)
+    {
+        _tiles[key].Image.Dispose();
+        _tiles.Remove(key);
+        Interlocked.Decrement(ref _count);
     }
 }

@@ -337,6 +337,9 @@ public static class TranscribedHitsFile
 /// <summary>hits.json, as the CLI writes it.</summary>
 public static class HitsFile
 {
+    /// <summary>Kept: what they learn of a type is learned once.</summary>
+    private static readonly System.Text.Json.JsonSerializerOptions Json = new() { WriteIndented = true };
+
     public static void Write(string path, IEnumerable<DrumHit> hits) =>
         AHS.Core.IO.AtomicFile.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(hits.Select(h => new
         {
@@ -346,5 +349,5 @@ public static class HitsFile
             velocity = Math.Round(h.Velocity, 3),
             confidence = Math.Round(h.Confidence, 3),
             h.Flag,
-        }), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        }), Json));
 }

@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 
 namespace AHS.Desktop.Timeline;
 
@@ -60,12 +61,14 @@ public sealed class DragBox : Control
     public enum Automated { None, On, Overridden }
 
     private Automated _automated;
-    public Automated Automation { get => _automated; set { _automated = value; InvalidateVisual(); } }
+    public Automated Automation { get => _automated; set { if (value == _automated) return; _automated = value; InvalidateVisual(); } }
 
     /// <summary>The first move of an automated control: from now on the hand wins (the dot goes grey).</summary>
     public event Action? Overriding;
 
     private static readonly IBrush Dot = Look.RecordBrush, GreyDot = Look.FaintBrush;
+    private static readonly ImmutablePen Edge = new((IImmutableBrush)Look.FieldLineBrush, 1), DotEdge = new((IImmutableBrush)Look.FieldLineBrush, 0.8);
+    private static readonly Typeface NameFace = new(Look.Ui);
 
     public double Value => _value;
 
@@ -79,13 +82,13 @@ public sealed class DragBox : Control
         Overriding?.Invoke();
     }
 
-    /// <summary>Shows a value set from outside (no events).</summary>
+    /// <summary>Shows a value set from outside (no events). The one it shows already costs nothing: a curve's comes at every frame.</summary>
     public void Show(double value)
     {
         value = Math.Clamp(value, _min, _max);
-        InvalidateVisual();
         if (value == _value) return;
         _value = value;
+        InvalidateVisual();
         Moved?.Invoke();
     }
 
@@ -97,6 +100,17 @@ public sealed class DragBox : Control
         InvalidateVisual();
         Moved?.Invoke();
         Changed?.Invoke(value);
+    }
+
+    /// <summary>The text drawn last: kept until it says something else or has another colour.</summary>
+    private (string Says, FontFamily Font, IBrush Ink, FormattedText Line)? _line;
+
+    private FormattedText Line(string says, FontFamily font, IBrush ink)
+    {
+        if (_line is { } last && last.Says == says && ReferenceEquals(last.Font, font) && ReferenceEquals(last.Ink, ink)) return last.Line;
+        var line = new FormattedText(says, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(font), TextSize.Small, ink);
+        _line = (says, font, ink, line);
+        return line;
     }
 
     public override void Render(DrawingContext context)
@@ -112,9 +126,9 @@ public sealed class DragBox : Control
             double x0 = r.Width * Math.Min(from, to), x1 = r.Width * Math.Max(from, to);
             context.FillRectangle(_fill, new Rect(x0, 0, Math.Max(x1 - x0, from > 0 ? 1 : 0), r.Height), 2);
         }
-        context.DrawRectangle(new Pen(Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
+        context.DrawRectangle(Edge, r.Deflate(0.5), 1);
         var (says, font) = Face;
-        var text = new FormattedText(says, System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(font), TextSize.Small, IsEnabled ? Look.InkBrush : Look.FaintBrush);
+        var text = Line(says, font, IsEnabled ? Look.InkBrush : Look.FaintBrush);
         context.DrawText(text, new Point((r.Width - text.Width) / 2, (r.Height - text.Height) / 2));
         DrawDot(context);
     }
@@ -122,7 +136,7 @@ public sealed class DragBox : Control
     private void DrawDot(DrawingContext context)
     {
         if (_automated != Automated.None)
-            context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, new Pen(Look.FieldLineBrush, 0.8), new Point(4, 4), 2.6, 2.6);
+            context.DrawEllipse(_automated == Automated.On ? Dot : GreyDot, DotEdge, new Point(4, 4), 2.6, 2.6);
     }
 
     private void Names(DrawingContext context, Rect r, IReadOnlyList<string> names)
@@ -134,11 +148,11 @@ public sealed class DragBox : Control
             var part = new Rect(i * each, 0, each, r.Height);
             bool lit = i == (int)Math.Round(_value);
             if (lit) context.FillRectangle(IsEnabled ? Look.AccentBrush : Look.AccentSoftBrush, part, 1);
-            else if (i > 0 && i - 1 != (int)Math.Round(_value)) context.DrawLine(new Pen(Look.FieldLineBrush, 1), new Point(part.X, 3), new Point(part.X, r.Height - 3));
-            var text = new FormattedText(names[i], System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Look.Ui), TextSize.Small, lit ? Look.OnAccentBrush : Look.InkBrush);
+            else if (i > 0 && i - 1 != (int)Math.Round(_value)) context.DrawLine(Edge, new Point(part.X, 3), new Point(part.X, r.Height - 3));
+            var text = new FormattedText(names[i], System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, NameFace, TextSize.Small, lit ? Look.OnAccentBrush : Look.InkBrush);
             context.DrawText(text, new Point(part.X + (each - text.Width) / 2, (r.Height - text.Height) / 2));
         }
-        context.DrawRectangle(new Pen(Look.FieldLineBrush, 1), r.Deflate(0.5), 1);
+        context.DrawRectangle(Edge, r.Deflate(0.5), 1);
         DrawDot(context);
     }
 
@@ -390,21 +404,19 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
 {
     private sealed record Link(DragBox Box, string Lane, string Key, Func<AutomationFile, double, double?> ValueAt);
     private readonly List<Link> _links = [];
-    private AutomationFile? _file;
+    private readonly HeldAutomation _automation = new();
     private long _checked;
 
     public IReadOnlyList<(string Lane, string Parameter, string State)> Controls =>
         _links.Select(l => (l.Lane, l.Key[(l.Key.IndexOf('/') + 1)..], l.Box.Automation.ToString())).ToList();
 
-    public void Clear() => _links.Clear();
+    public void Clear() { _links.Clear(); _automation.Forget(); }
 
-    /// <summary>The project's automation, read again when the file changed (looked at 4 times a second at most).</summary>
+    /// <summary>The project's automation: an edit is in it at once, and the file is looked at 4 times a second at most.</summary>
     public AutomationFile File()
     {
-        if (_file is not null && Stopwatch.GetElapsedTime(_checked).TotalMilliseconds < 250) return _file;
-        _checked = Stopwatch.GetTimestamp();
-        _file = AutomationFile.Shared(AutomationEndpoints.PathOf(studio.Project!));
-        return _file;
+        if (Stopwatch.GetElapsedTime(_checked).TotalMilliseconds >= 250) { _checked = Stopwatch.GetTimestamp(); _automation.Forget(); }
+        return _automation.Of(studio.Project!);
     }
 
     /// <summary>Links a control to its curve (override key "lane/Volume" or "lane/deviceId:parameterId").</summary>
@@ -416,7 +428,6 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
         box.Overriding += () =>
         {
             AutomationEndpoints.SetOverride(p, key, true);
-            _checked = 0;
             studio.Changed();
             say($"{what}: automation overridden.");
         };
@@ -424,7 +435,6 @@ public sealed class AutomationLinks(Studio studio, Action<string> say)
         reenable.Click += (_, _) =>
         {
             AutomationEndpoints.SetOverride(p, key, false);
-            _checked = 0;
             box.Automation = DragBox.Automated.On;
             studio.Changed();
             say($"{what} follows its automation again.");

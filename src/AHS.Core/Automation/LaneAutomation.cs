@@ -184,6 +184,13 @@ public sealed class AutomationFile
         return values;
     }
 
+    /// <summary>The curve of one device parameter ("deviceId:parameterId") that plays. Null: there is none, or a hand on its control overrides it.</summary>
+    public DeviceCurve? PlayingDevice(string lane, string key) =>
+        Devices.TryGetValue(lane, out var curves) && curves.TryGetValue(key, out var curve) && !Overridden.Contains(DeviceKeyOf(lane, key)) ? curve : null;
+
+    /// <summary>One value of <see cref="DeviceValuesAt"/> (null: it has none), without the lane's other curves.</summary>
+    public double? DeviceValueAt(string lane, string key, double time) => PlayingDevice(lane, key) is { } curve ? curve.Curve.DeviceAt(time, curve.Default) : null;
+
     /// <summary>A parameter that moves by no more than this during one sound stays where it started: not heard, and each hit would need a file of its own.</summary>
     public const double Still = 0.02;
 

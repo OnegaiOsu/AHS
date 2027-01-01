@@ -44,19 +44,13 @@ public sealed class HtDemucsSegmentModel : ISegmentModel
         for (int c = 0; c < Channels; c++)
             Array.Copy(segment[c], 0, input, c * length, length);
 
-        var output = _onnx.Run(new Dictionary<string, Tensor> { [InputName] = Tensor.Of(input, 1, Channels, length) }, OutputName)[OutputName];
-
-        var result = new float[_keptIndices.Length][][];
-        for (int k = 0; k < _keptIndices.Length; k++)
+        // Only the kept stems are copied out of the graph's output.
+        return _onnx.Run(new Dictionary<string, Tensor> { [InputName] = Tensor.Of(input, 1, Channels, length) }, [OutputName], outputs =>
         {
-            result[k] = new float[Channels][];
-            for (int c = 0; c < Channels; c++)
-            {
-                result[k][c] = new float[length];
-                Array.Copy(output.Data, ((long)_keptIndices[k] * Channels + c) * length, result[k][c], 0, length);
-            }
-        }
-        return result;
+            var output = outputs[OutputName];
+            return _keptIndices.Select(stem => Enumerable.Range(0, Channels)
+                .Select(c => output.Data.Slice((stem * Channels + c) * length, length).ToArray()).ToArray()).ToArray();
+        });
     }
 
     public void Dispose() => _onnx.Dispose();
