@@ -20,10 +20,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         bool Busy { get; }
         /// <summary>That is a button: a knob is being turned.</summary>
         bool Pressed { get; }
-        /// <summary>Curves turn some of its knobs: its settings change with nothing done in the window.</summary>
-        bool Automated { get; }
-        /// <summary>Which knobs those are and where the curves have them now.</summary>
-        string CurvesAt { get; }
+        /// <summary>The knobs that curves turn, so that its settings change with nothing done in the window, and where the curves have them now.</summary>
+        IReadOnlyList<(uint Id, double Value)> Curves { get; }
         /// <summary>How many values it has reported by itself and got shown in its window; it may keep them in its settings.</summary>
         int ReportsShown { get; }
         /// <summary>Whether what was changed has reached its processor, and so its settings. Asked again until it has, or with <paramref name="wait"/> once.</summary>
@@ -58,6 +56,12 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private string? _known;
     /// <summary>What that was before it was read again, with nothing done in between.</summary>
     private string? _earlier;
+    /// <summary>
+    /// What it had, and when, before curves turned knobs whose places in the settings are not known yet: what came late may be in what it has
+    /// since (null: nothing is open). And whether something was done since, so that it should have been told.
+    /// </summary>
+    private (string Known, long At)? _open;
+    private bool _owed;
     /// <summary>The same for the settings it had at first: back at them, the project has what it had.</summary>
     private (string Known, string Stored)? _first;
     /// <summary>The places in its settings that change by themselves.</summary>
@@ -72,9 +76,14 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private int _shown, _shownKnown;
     /// <summary>What it handed over last while it is found out what it changes by itself, since when that is waited for, and the places that changed each time (null: asked once so far).</summary>
     private (string Last, long At, HashSet<string>? Moved)? _comparing;
-    /// <summary>Where the curves were last seen, since when, and when <see cref="_known"/> was asked for.</summary>
-    private string _curves = "";
-    private long _curvesSince, _askedAt, _knownAt = long.MinValue / 2;
+    private readonly CurvePlaces _curves = new();
+    /// <summary>When it was asked last and how long that took, and when <see cref="_known"/> was asked for.</summary>
+    private long _askedAt, _took, _knownAt = long.MinValue / 2;
+    /// <summary>To learn which places are the curves' it is asked this often at most while they move, ms.</summary>
+    internal const int Study = 600;
+    /// <summary>And less often after each so many times: some are never learned.</summary>
+    internal const int Studies = 20;
+    private int _studies;
     /// <summary>A curve's value is in the settings by then, ms.</summary>
     internal const int Arrives = 500;
     /// <summary>It is waited this long for the next value it reports, ms.</summary>
@@ -86,18 +95,24 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         // What it has before this reaches it: the first time, and where curves have turned its knobs since.
         // Where they stand as they did then, what is another by now is no curve's.
-        if (before && !AtEnd && !_asking && (_known is null || !_done && plugin.Automated && CurvesMoved())) Begin();
+        if (before && !AtEnd && !_asking)
+        {
+            if (_known is null) Begin();
+            else if (!_done && plugin.Curves is { Count: > 0 } curves)
+            {
+                _curves.See(curves, plugin.Now);
+                if (Moved().Count > 0) Follow();
+                _owed |= _open is not null;
+            }
+        }
         Mark();
         _handAt = _at;
     }
 
-    /// <summary>The curves' knobs may be elsewhere than in <see cref="_known"/>.</summary>
-    private bool CurvesMoved()
-    {
-        string now = plugin.CurvesAt;
-        if (now != _curves) (_curves, _curvesSince) = (now, plugin.Now);
-        return _curvesSince > _knownAt - Arrives;
-    }
+    /// <summary>The curves whose knobs may be elsewhere than in <see cref="_known"/>.</summary>
+    private HashSet<uint> Moved() => _curves.MovedSince(_knownAt - Arrives);
+    /// <summary>Something was done in the window before.</summary>
+    private bool Handled => _handAt > long.MinValue / 2;
 
     /// <summary>A hand turned a knob: the plug-in says so itself.</summary>
     public void Turned()
@@ -127,6 +142,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     public void Loaded(string state)
     {
         (stored, _known, _earlier, _comparing) = (state, null, null, null);
+        (_open, _owed) = (null, false);
+        _curves.Forget();
         (_turned, _meanwhile, _left, _says, _saysValues) = (false, false, false, false, false);
         _at = plugin.Now;
         Touched(false);
@@ -137,7 +154,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         if (_asking) return;
         long now = plugin.Now;
-        CurvesMoved();
+        _curves.See(plugin.Curves, now);
         if (plugin.Busy)
         {
             // The time in a menu or a dialog is not counted: what is picked there may take a while to load.
@@ -146,7 +163,18 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         }
         Hear();
         if (_known is null) { if (!AtEnd && now - _at >= Fresh && plugin.Settled(wait: false)) Begin(); return; }
-        if (!_done || AtEnd) return;
+        if (AtEnd) return;
+        if (!_done)
+        {
+            // Before anything was done in the window nothing can come late.
+            if (Handled && !_refused && !_curves.Blind && !StateStore.IsKept(_known) && plugin.Curves.Count > 0
+                && now - _askedAt >= Math.Max(Study, _took * Patience) * (1 + _studies / Studies) && Moved() is { Count: > 0 } moved && !_curves.Knows(moved))
+            {
+                _studies++;
+                Follow();
+            }
+            return;
+        }
         if (_comparing is not null) { Compare(); return; }
         long over = now - _since - Math.Max(AtMost, _wait);
         // Between two turns there may be time for one look only: what was turned is waited for then.
@@ -177,6 +205,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     private void Mark()
     {
         _known ??= stored;
+        _curves.Hand();
         // What a hand does now is not to be taken for something it does by itself: looked at anew later.
         _comparing = null;
         _at = plugin.Now;
@@ -212,6 +241,44 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         _first ??= (now, stored);
     }
 
+    /// <summary>
+    /// Curves have turned knobs and nothing was done since <see cref="_known"/>: what it has now takes its place. Not if something else is
+    /// another too: that came late from what was done before, and is told with the next thing done.
+    /// </summary>
+    private void Follow()
+    {
+        var (before, at) = (_known!, _knownAt);
+        string? now = Ask(surely: false);
+        // Something was done while it was asked, or other settings were loaded: it may be in there.
+        if (now is null || _known is null || _done) return;
+        bool late = false;
+        if (Handled && !StateStore.IsKept(now))
+        {
+            var moved = _curves.MovedSince(at - Arrives);
+            var differ = PluginState.Places(before, now);
+            _curves.Learn(differ, moved, _moving);
+            if (_curves.Blind) (_open, _owed) = (null, false);
+            else if (_curves.Knows(moved)) late = differ is null || !_curves.Explain(differ, _moving);
+            else _open ??= (before, at);
+        }
+        if (!late) (_earlier, _known, _shownKnown, _knownAt) = (before, now, _shown, _askedAt);
+        Resolve();
+    }
+
+    /// <summary>It is known by now what the curves turned: whether something else was another too.</summary>
+    private void Resolve()
+    {
+        if (_open is not { } open || !_curves.Knows(_curves.MovedSince(open.At - Arrives))) return;
+        bool owed = _owed;
+        (_open, _owed) = (null, false);
+        if (PluginState.Places(open.Known, _known!) is { } differ && _curves.Explain(differ, _moving)) return;
+        (_known, _knownAt, _earlier) = (open.Known, open.At, null);
+        if (owed) Mark();
+    }
+
+    /// <summary>What is another in these places changes by itself, or curves turned it.</summary>
+    private bool Own(IReadOnlySet<string> places, HashSet<string> itself) => places.IsSubsetOf(itself) || Moved().Count > 0 && _curves.Explain(places, itself);
+
     /// <param name="compare">There is time to find out what it changes by itself. Otherwise that is told too: once too often, but nothing is lost.</param>
     private void Look(bool compare)
     {
@@ -221,13 +288,19 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         if (!_turned && !StateStore.IsKept(now) && !PluginState.Same(_known!, now))
         {
             // It said nothing of a value. What is another in two answers one after the other, or was with nothing done, changes by itself.
+            long asked = _askedAt;
             if (Ask(surely: false) is not { } next) { Again(); return; }
-            Learn(now, next);
-            if (_earlier is { } earlier) Learn(earlier, _known!);
+            // Curves move on between the two: what is theirs is learned elsewhere, and goes by itself for this once.
+            HashSet<string> itself = _moving;
+            if (PluginState.Places(now, next) is { Count: > 0 } moving)
+                if (_curves.MovedSince(asked - Arrives).Count > 0) itself = [.. _moving.Union(moving)]; else _moving.UnionWith(moving);
             now = next;
             if (PluginState.Places(_known!, now) is { } places)
             {
-                if (places.IsSubsetOf(_moving)) { Settle(now); return; }
+                // Not known yet which places are the curves': those that were others with nothing done, for this once.
+                if (_earlier is { } earlier && Moved() is { Count: > 0 } moved && !_curves.Knows(moved) && PluginState.Places(earlier, _known!) is { } turned)
+                    itself = [.. itself.Union(turned)];
+                if (Own(places, itself)) { Settle(now); return; }
                 // It reports values, and they may be what is another: asked again when it has shown more of them.
                 if (compare && _shown != _shownKnown && !PluginState.Same(stored, now)) { _comparing = (now, plugin.Now, null); return; }
             }
@@ -254,7 +327,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         bool enough = moved is not null;
         HashSet<string> places = [.. PluginState.Places(last, now) ?? new HashSet<string>()];
         if (moved is not null) places.IntersectWith(moved);
-        bool itself = PluginState.Places(_known!, now) is { } others && others.All(p => places.Contains(p) || _moving.Contains(p));
+        bool itself = PluginState.Places(_known!, now) is { } others && Own(others, [.. places.Union(_moving)]);
         if (!itself) End(now);
         else if (enough) Settle(_known!);
         else _comparing = (now, plugin.Now, places);
@@ -265,8 +338,6 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
     {
         if (PluginState.Same(_known!, now) || PluginState.Same(stored, now)) Settle(now); else Tell(now, byApp: false);
     }
-
-    private void Learn(string one, string two) { if (PluginState.Places(one, two) is { } places) _moving.UnionWith(places); }
 
     /// <summary>It did not hand them over: asked again after a while, and in any case at the end.</summary>
     private void Again()
@@ -289,6 +360,9 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
 
     private void Tell(string now, bool byApp)
     {
+        // Another kind of preset may have everything elsewhere.
+        if (_known is { } known && !StateStore.IsKept(now) && PluginState.Places(known, now) is null) _curves.Forget();
+        (_open, _owed) = (null, false);
         stored = _first is { } first && PluginState.Same(first.Known, now) ? first.Stored : now;
         plugin.Tell(stored, byApp);
         Settle(now);
@@ -302,12 +376,13 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
         long began = plugin.Now;
         _shown = plugin.ReportsShown;
         _askedAt = began;
-        CurvesMoved();
+        _curves.See(plugin.Curves, began);
         _asking = true;
         try { now = plugin.Read(); }
         catch (Exception e) when (e is not OutOfMemoryException) { why = e.Message; }
         finally { _asking = false; }
-        _wait = (int)Math.Clamp((plugin.Now - began) * Patience, Quiet, MostQuiet);
+        _took = plugin.Now - began;
+        _wait = (int)Math.Clamp(_took * Patience, Quiet, MostQuiet);
         // Without the processor's half: for some there never is one.
         bool given = why.Length == 0 && (!PluginState.IsEmpty(now) || PluginState.IsEmpty(_known ?? stored) && !(surely && PluginState.IsEmpty(now, whole: true)));
         if (!given && !_refused) plugin.Refused(why);
