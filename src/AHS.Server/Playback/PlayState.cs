@@ -240,13 +240,15 @@ internal sealed class PlayState(Func<DateTime>? clock = null)
     /// <summary>A render has the host, from here until <see cref="Rendered"/>.</summary>
     public void Render() { lock (_lock) _held = Held.Render; }
 
-    /// <summary>Done or not, the render's arrangement is in the host, and the output was let go.</summary>
+    /// <summary>
+    /// Done or not, the render's arrangement may be in the host. The output may have been let go for it, or not (the host had an engine of its
+    /// own for it, or it was stopped before it began): it counts as open until it is let go, which does nothing to one that is closed.
+    /// </summary>
     public void Rendered()
     {
         lock (_lock)
         {
             Forget();
-            _open = false;
             _quietSince = _now();
         }
     }
