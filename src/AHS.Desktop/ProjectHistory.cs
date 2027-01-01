@@ -399,19 +399,40 @@ public sealed class ProjectHistory
         _stamps = Stamps(_folder);
         _settled = Read(_folder, target, Files) ?? target;
         _settledStamps = _stamps;
-        _studio.Changed();
+        Show(_studio.Changed);
         _studio.Plugins.GiveSettings(_studio.Project);
         return true;
     }
 
+    /// <summary>
+    /// Shows what a step left. The step is done by then, so a file that another program takes now is no error: what reads it is waited
+    /// for a moment, and then tried again until the file is free or the project is closed.
+    /// </summary>
+    internal void Show(Action show)
+    {
+        try { Patiently(show, 1); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _studio.Say("A project file is in use. The window follows once it is free.", info: true);
+            Later(show, _studio.Project);
+        }
+    }
+
+    private void Later(Action show, ProjectSession? project) => DispatcherTimer.RunOnce(() =>
+    {
+        if (_stopped || !ReferenceEquals(_studio.Project, project)) return;
+        try { show(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Later(show, project); }
+    }, TimeSpan.FromMilliseconds(500));
+
     /// <summary>Whoever holds a project's file for a moment (a virus scanner looks at one just written) is waited for.</summary>
-    private static void Patiently(Action work)
+    private static void Patiently(Action work, double seconds = 5)
     {
         var clock = System.Diagnostics.Stopwatch.StartNew();
         while (true)
         {
             try { work(); return; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException && clock.Elapsed < TimeSpan.FromSeconds(5)) { Thread.Sleep(20); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && clock.Elapsed < TimeSpan.FromSeconds(seconds)) { Thread.Sleep(20); }
         }
     }
 
