@@ -205,7 +205,7 @@ public sealed class UndoFilesTests
         // While it looks, the edit may be one that cannot be read or written just then: it is tried again, as a user would.
         Ui.Until(history.Undo, "the undo", 20);
         stop.Cancel();
-        Assert.True(holder.Wait(TimeSpan.FromSeconds(10)));
+        Ui.Until(() => holder.IsCompleted, "the file to be let go of");
         Assert.Single(desk.Studio.Midi.Tracks);
         Assert.Equal(before, File.ReadAllText(midi));
     });
