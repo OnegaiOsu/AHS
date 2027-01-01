@@ -185,6 +185,215 @@ public sealed class DrawingTests
         finally { File.Move(file + ".away", file); }
     });
 
+    // ---- What is kept is never an old one ------------------------------------------------------------------
+
+    /// <summary>The window shows what it would show if nothing were kept. Returns what it shows.</summary>
+    private static byte[] Fresh(Desk d, Control of, string after)
+    {
+        var shown = Shot(d, of);
+        void All() { foreach (var c in d.Seen<SkiaControl>().ToList()) c.InvalidateVisual(); }
+        SkiaControl.Afresh = true;
+        try { All(); Assert.True(shown.AsSpan().SequenceEqual(Shot(d, of)), $"An old drawing shows after: {after}"); }
+        finally { SkiaControl.Afresh = false; All(); }
+        return shown;
+    }
+
+    /// <summary>Each of these changes shows at once, and nothing of before is left.</summary>
+    private static void Each(Desk d, Func<Control> of, params (string What, Action Change)[] changes)
+    {
+        var before = Fresh(d, of(), "nothing");
+        foreach (var (what, change) in changes)
+        {
+            change();
+            var now = Fresh(d, of(), what);
+            Assert.False(before.AsSpan().SequenceEqual(now), $"Nothing shows of: {what}");
+            before = now;
+        }
+    }
+
+    [Fact]
+    public void Every_change_shows_in_the_timeline_at_once() => Ui.Run(() =>
+    {
+        using var d = new Desk(height: 1100, midiTracks: 2, project: p => p.NoStems = true);
+        var (midi, editing, view, history) = (d.Studio.Midi, d.Editing, d.Timeline.View, d.Studio.History);
+        var (one, two) = (midi.Tracks[0].Id, midi.Tracks[1].Id);
+        midi.SetClips(one, [new MidiClip("c1", 2, 8, Scale(80)), new MidiClip("c2", 12, 9, Scale(30), 2.5)]);
+        midi.SetClips(two, [new MidiClip("c1", 1.3, 20, Scale(300, 0.06))]);
+        view.Set(1.9, 90);
+        Ui.Pump(1500);
+        history.Reset();
+        Each(d, () => d.Timeline,
+            ("a scroll", () => view.Set(2.4, 90)),
+            ("a zoom", () => view.Set(2.4, 120)),
+            ("another grid", () => editing.SetGrid(3, triplets: true, snap: true)),
+            ("a hit added", () => editing.AddHit("kick", 3.3)),
+            ("a hit moved", () => editing.MoveHit("snare", 4.5, 4.75, false)),
+            ("a hit in the hand", () => { editing.MovingHit = ("kick", 4, 4.3); d.Timeline.Redraw(); }),
+            ("a hit let go", () => { editing.MovingHit = null; d.Timeline.Redraw(); }),
+            ("a selection", () => editing.Select(new Span(4, 7), ["kick", "snare", MidiStore.LaneOf(one)])),
+            ("a selection dragged", () => editing.Dragging = (0.6, false)),
+            ("a selection dragged on", () => editing.Dragging = (0.9, false)),
+            ("a selection dropped", () => { editing.Dragging = null; editing.Drop(1, false); }),
+            ("undo", () => Assert.True(history.Undo())),
+            ("no selection", () => editing.Select(null, null)),
+            ("a track off", () => editing.Toggle(editing.Muted, "hat")),
+            ("a track solo", () => editing.Toggle(editing.Soloed, "kick")),
+            ("no track solo", () => editing.Toggle(editing.Soloed, "kick")),
+            ("a clip selected", () => midi.Selected = (one, "c1")),
+            ("two clips selected", () => midi.Pick([(one, "c1"), (two, "c1")], (one, "c1"))),
+            ("clips dragged", () => midi.Dragging = (0.7, false)),
+            ("clips copied", () => midi.Dragging = (0.7, true)),
+            ("clips let go", () => midi.Dragging = null),
+            ("a clip's note", () => midi.SetClip(one, midi.Clip(one, "c1")! with { Notes = [new(0.5, 2, 70, 1)] })),
+            ("a clip's name", () => midi.SetClip(one, midi.Clip(one, "c1")! with { Name = "Lead" })),
+            ("a MIDI track's colour", () => { midi.SetColour(one, "#3070F0"); d.Timeline.Rebuild(); }),
+            ("a MIDI track off", () => { midi.Mute(two); d.Timeline.Rebuild(); }),
+            ("a loop", () => editing.SetLoop(new Span(4, 6))),
+            ("the start elsewhere", () => d.StartAt(5)),
+            ("no waveforms", () => d.Timeline.SetWaveformsShown(false)),
+            ("waveforms", () => d.Timeline.SetWaveformsShown(true)),
+            ("a taller window", () => { d.Window.Height += 60; d.Window.Width -= 90; Ui.Pump(50); }),
+            ("a folded group", () => { TrackGroups.Save(d.Project, [new TrackGroup("g1", "Group", ["kick", "hat"], Folded: true)]); d.Studio.Changed(); d.Timeline.Rebuild(); }),
+            ("the group off", () => editing.Toggle(editing.Muted, "group:g1")),
+            ("a hit in the folded group", () => editing.AddHit("kick", 5.55)),
+            ("the group open", () => { TrackGroups.Save(d.Project, [new TrackGroup("g1", "Group", ["kick", "hat"])]); d.Studio.Changed(); d.Timeline.Rebuild(); }));
+    });
+
+    [Fact]
+    public void Every_change_of_a_curve_shows_at_once() => Ui.Run(() =>
+    {
+        var (d, curve) = Curve(2000);
+        using var _ = d;
+        var history = d.Studio.History;
+        history.Reset();
+        AutomationTrack Now() => d.Timeline.CurveOf("kick")!;
+        void Put(params AutomationPoint[] points) { history.Commit(); d.PutCurve("kick", "Volume", points); d.Studio.Changed(); }
+        Each(d, Now,
+            ("a scroll", () => d.Timeline.View.Set(21.03, 400)),
+            ("another curve", () => Put(new(20, 0.2), new(22, 0.9), new(22, 0.4), new(60, 1))),
+            ("a zoom", () => d.Timeline.View.Set(21.03, 300)),
+            ("a point pointed at", () => Point(d, Now(), 22)),
+            ("a point pressed and moved", () => { var at = Spot(d, Now(), 22); Now().Press(at, 1); Now().Drag(at + new Point(40, 9)); }),
+            ("a point let go", () => { Now().Release(); Now().Drag(new Point(3, 3)); }),
+            ("undo", () => Assert.True(history.Undo())),
+            ("no curve", () => Put()),
+            ("undo of that", () => Assert.True(history.Undo())));
+    });
+
+    /// <summary>Where the curve's point at a time is drawn: found by pointing at it.</summary>
+    private static Point Spot(Desk d, AutomationTrack curve, double time)
+    {
+        double x = d.Timeline.View.X(time);
+        curve.Drag(new Point(-50, 0));
+        for (double y = 0; y < curve.Bounds.Height; y++) { curve.Drag(new Point(x, y)); if (curve.Label is not null) return new Point(x, y + 4); }
+        throw new InvalidOperationException($"No point at {time}.");
+    }
+    private static void Point(Desk d, AutomationTrack curve, double time) => curve.Drag(Spot(d, curve, time));
+
+    /// <summary>The playhead goes over the notes and back, leaves nothing behind, and lights what sounds; so after each change too.</summary>
+    [Theory]
+    [InlineData(1, 0)]
+    [InlineData(1.25, 0)]
+    [InlineData(1, 2.5)]
+    public void The_piano_roll_shows_what_sounds_and_every_change_at_once(double scale, double loop) => Ui.Run(() =>
+    {
+        using var d = Open(new MidiClip("c1", 4, 8, [.. Scale(40), new(1, 5, 52, 0.9), new(2, 3, 53, 0.4)], loop), scale);
+        d.Timeline.View.Follow = false;
+        PianoRoll Now() => Roll(d);
+        string track = d.Studio.Midi.Tracks[0].Id;
+        Control All() => d.Seen<PianoRollView>().Single();
+        void Notes(Func<List<MidiNote>, List<MidiNote>> change) { var c = d.Studio.Midi.Clip(track, "c1")!; d.Studio.Midi.SetClip(track, c with { Notes = change([.. c.Notes]) }); }
+        for (double t = 3.9; t < 12.2; t += 0.27) { Now().ShowPlayhead(t); Fresh(d, All(), $"the playhead at {t:0.00}"); }
+        var changes = new (string, Action)[]
+        {
+            ("a jump back", () => Now().ShowPlayhead(5.33)),
+            ("a step", () => Now().ShowPlayhead(5.36)),
+            ("a note under the playhead", () => Notes(n => [.. n, new(0.5, 6, 56, 1)])),
+            ("that note gone", () => Notes(n => n[..^1])),
+            ("a selection", () => Now().SelectNotes([3, 40])),
+            ("a scroll", () => Now().ScrollBy(40)),
+            ("a zoom", () => Now().ZoomBy(0.7, 300)),
+            ("a grid", () => d.Editing.SetGrid(3, triplets: true, snap: true)),
+            ("a key", () => { d.Editing.Key = "D Minor"; Now().InvalidateVisual(); }),
+            ("a colour", () => d.Studio.Midi.SetColour(track, "#E05030")),
+            ("the pointer on a key", () => d.Move(d.At(Now(), 10, (127 - 55 + 0.5) * Now().Bounds.Height / 128))),
+            ("the pointer elsewhere", () => d.Move(d.At(Now(), 300, (127 - 50 + 0.5) * Now().Bounds.Height / 128))),
+            ("a longer clip", () => Now().ChangeClip(c => c with { Length = 9 }, done: true)),
+            ("a narrower window", () => { d.Window.Width -= 120; Ui.Pump(50); }),
+            ("a fold", () => Now().Fold = true),
+            ("no fold", () => Now().Fold = false),
+            ("the end of the song", () => { typeof(PianoRoll).GetField("_playing", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(Now(), null); Now().ShowStart(); }),
+        };
+        try { Each(d, All, changes); } finally { Now().Fold = false; }
+    });
+
+    // ---- What is not shown any more goes ---------------------------------------------------------------------
+
+    [Fact]
+    public void Old_drawings_and_waveforms_go() => Ui.Run(() =>
+    {
+        int drawings = KeptDrawing.Recorded, tiles = Waveform.Tiles;
+        var d = Full();
+        Ui.Pump(1000);
+        Assert.True(KeptDrawing.Recorded > drawings);
+        int shown = KeptDrawing.Recorded;
+        for (int i = 0; i < 40; i++) { d.Timeline.View.Set(10 + i, 400 - i); Ui.Pump(); if (i % 8 == 0) { d.Timeline.Rebuild(); Ui.Pump(); } }
+        Console.WriteLine($"after 40 views and 5 rebuilds: {KeptDrawing.Recorded - drawings} drawings kept ({shown - drawings} before), {Waveform.Tiles - tiles} waveform tiles");
+        Assert.InRange(KeptDrawing.Recorded, 0, shown + 8);
+        Assert.True(Waveform.Tiles > tiles);
+        // Another project in its place: nothing of the first is left.
+        var view = d.Window.ProjectView!;
+        d.Window.Content = null;
+        view.Dispose();
+        Ui.Pump(100);
+        Assert.Equal((drawings, tiles), (KeptDrawing.Recorded, Waveform.Tiles));
+        d.Dispose();
+    });
+
+    [Fact]
+    public void A_waveform_let_go_of_in_the_middle_of_a_drawing_is_still_drawn_whole() => Ui.Run(() =>
+    {
+        int tiles = Waveform.Tiles;
+        var wave = new Waveform(new AHS.Core.Audio.AudioBuffer(8000, [[.. Enumerable.Range(0, 80_000).Select(i => (float)Math.Sin(i * 0.01))]]));
+        byte[] Draw(Action<SKCanvas> draw)
+        {
+            using var bitmap = new SKBitmap(400, 60);
+            using (var canvas = new SKCanvas(bitmap)) { canvas.Clear(SKColors.Black); draw(canvas); }
+            return bitmap.GetPixelSpan().ToArray();
+        }
+        void Wave(SKCanvas c) => wave.Draw(c, 0, 40, 400, 60, SKColors.White);
+        using var recorder = new SKPictureRecorder();
+        Wave(recorder.BeginRecording(new SKRect(0, 0, 400, 60), useRTree: true));
+        using var kept = recorder.EndRecording();
+        var before = Draw(Wave);
+        Assert.True(Waveform.Tiles > tiles);
+        wave.Dispose();
+        Assert.Equal(tiles, Waveform.Tiles);
+        Assert.Equal(before, Draw(c => c.DrawPicture(kept)));
+        Assert.Equal(before, Draw(Wave));
+        Assert.Equal(tiles, Waveform.Tiles);
+    });
+
+    /// <summary>A control that does not ask for it is drawn as ever: nothing of it is kept.</summary>
+    [Fact]
+    public void Nothing_is_kept_of_a_sample_in_the_clip_view() => Ui.Run(() =>
+    {
+        string file = Path.Combine(Ui.Root, "drawing sample.wav");
+        AHS.Core.Audio.AudioFile.WriteWav(file, new AHS.Core.Audio.AudioBuffer(44100, [[.. Enumerable.Range(0, 44100).Select(i => (float)Math.Sin(i * 0.02))]]));
+        int drawings = KeptDrawing.Recorded;
+        var box = new SampleBox(file, new SampleTrim());
+        var window = new Window { Width = 400, Height = 100, Content = box };
+        window.Show();
+        Ui.Until(() => box.Measured, "the sample");
+        int drawn = 0;
+        SkiaControl.DrawTimed = (name, _) => { if (name == nameof(SampleBox)) drawn++; };
+        try { for (int i = 0; i < 5; i++) { box.InvalidateVisual(); Ui.Pump(); } } finally { SkiaControl.DrawTimed = null; }
+        Assert.True(drawn >= 5, $"drawn {drawn} times");
+        Assert.Equal(drawings, KeptDrawing.Recorded);
+        window.Close();
+        Ui.Pump();
+    });
+
     // ---- Pictures ----------------------------------------------------------------------------------------
 
     /// <summary>What a control shows now, as the window has it: its pixels.</summary>
