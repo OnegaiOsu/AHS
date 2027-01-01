@@ -14,10 +14,11 @@ public sealed class SpectrogramSegmentModel : ISegmentModel
 {
     private readonly OnnxModel _onnx;
     private readonly Stft _stft;
-    private readonly int _graphStems;
+    private readonly int[] _kept;
     private readonly bool _outputComplement;
 
-    public SpectrogramSegmentModel(OnnxSessionFactory factory, string path)
+    /// <param name="keepStems">Stems to work out; null: all the model makes. The others cost no time or memory outside the network.</param>
+    public SpectrogramSegmentModel(OnnxSessionFactory factory, string path, IReadOnlyList<string>? keepStems = null)
     {
         _onnx = new OnnxModel(factory, path);
         var meta = _onnx.Metadata;
@@ -30,9 +31,12 @@ public sealed class SpectrogramSegmentModel : ISegmentModel
         Channels = int.Parse(Required(meta, "audio_channels"));
         SegmentLength = int.Parse(Required(meta, "segment_samples"));
         var sources = JsonSerializer.Deserialize<string[]>(Required(meta, "sources"))!;
-        _graphStems = meta.TryGetValue("num_stems", out var n) ? int.Parse(n) : sources.Length;
+        int graphStems = meta.TryGetValue("num_stems", out var n) ? int.Parse(n) : sources.Length;
         _outputComplement = meta.TryGetValue("output_complement", out var oc) && oc == "true";
-        Stems = _outputComplement ? sources.Take(2).ToArray() : sources.Take(_graphStems).ToArray();
+        string[] all = [.. sources.Take(_outputComplement ? 2 : graphStems)];
+        // With a complement the network makes the first stem only, and the second is what is left of the mix.
+        _kept = _outputComplement ? [0] : KeptOf(all, keepStems);
+        Stems = _outputComplement ? all : [.. _kept.Select(i => all[i])];
 
         string window = meta.TryGetValue("stft_window", out var w) ? w : "hann";
         if (window != "hann")
@@ -54,45 +58,46 @@ public sealed class SpectrogramSegmentModel : ISegmentModel
 
     public float[][][] Run(float[][] segment)
     {
-        var specs = new Spectrogram[Channels];
-        Parallel.For(0, Channels, c => specs[c] = _stft.Forward(segment[c]));
-        int bins = specs[0].Bins, frames = specs[0].Frames, plane = bins * frames;
-
+        int bins = _stft.Settings.Bins, frames = _stft.FrameCount(SegmentLength), plane = bins * frames;
         var real = new float[Channels * plane];
         var imag = new float[Channels * plane];
-        for (int c = 0; c < Channels; c++)
-        {
-            Array.Copy(specs[c].Real, 0, real, c * plane, plane);
-            Array.Copy(specs[c].Imag, 0, imag, c * plane, plane);
-        }
+        Parallel.For(0, Channels, c => _stft.Forward(segment[c], real.AsMemory(c * plane, plane), imag.AsMemory(c * plane, plane), bins));
 
-        var outputs = _onnx.Run(new Dictionary<string, Tensor>
+        var result = Stems.Select(_ => new float[Channels][]).ToArray();
+        _onnx.Run(new Dictionary<string, Tensor>
         {
             ["spec_real"] = Tensor.Of(real, 1, Channels, bins, frames),
             ["spec_imag"] = Tensor.Of(imag, 1, Channels, bins, frames),
-        }, "out_spec_real", "out_spec_imag");
-        var outReal = outputs["out_spec_real"].Data;
-        var outImag = outputs["out_spec_imag"].Data;
-
-        // The inverse transforms are independent, so they run in parallel.
-        var result = Enumerable.Range(0, Stems.Count).Select(_ => new float[Channels][]).ToArray();
-        Parallel.For(0, _graphStems * Channels, job =>
+        }, ["out_spec_real", "out_spec_imag"], outputs =>
         {
-            int s = job / Channels, c = job % Channels;
-            long at = ((long)s * Channels + c) * plane;
-            var spec = new Spectrogram(bins, frames, outReal.AsSpan((int)at, plane).ToArray(), outImag.AsSpan((int)at, plane).ToArray());
-            result[s][c] = _stft.Inverse(spec, SegmentLength);
+            // The inverse transforms are independent, so they run in parallel.
+            TensorView outReal = outputs["out_spec_real"], outImag = outputs["out_spec_imag"];
+            Parallel.For(0, _kept.Length * Channels, job =>
+            {
+                int stem = job / Channels, c = job % Channels, at = (_kept[stem] * Channels + c) * plane;
+                result[stem][c] = _stft.Inverse(outReal.Data.Slice(at, plane), outImag.Data.Slice(at, plane), bins, frames, SegmentLength);
+            });
+            return true;
         });
         if (_outputComplement)
         {
-            result[1] = new float[Channels][];
             for (int c = 0; c < Channels; c++)
-                result[1][c] = segment[c].Zip(result[0][c], (mix, stem) => mix - stem).ToArray();
+            {
+                float[] mix = segment[c], stem = result[0][c], rest = result[1][c] = new float[stem.Length];
+                for (int i = 0; i < rest.Length; i++) rest[i] = mix[i] - stem[i];
+            }
         }
         return result;
     }
 
     public void Dispose() => _onnx.Dispose();
+
+    /// <summary>Where the stems to keep lie among all of them, in the order asked for.</summary>
+    internal static int[] KeptOf(string[] all, IReadOnlyList<string>? keep)
+    {
+        int[] kept = keep is null ? [.. Enumerable.Range(0, all.Length)] : [.. keep.Select(k => Array.FindIndex(all, a => a.Equals(k, StringComparison.OrdinalIgnoreCase)))];
+        return kept.Contains(-1) ? throw new ArgumentException($"Requested stems must be among: {string.Join(", ", all)}.", nameof(keep)) : kept;
+    }
 
     private static string Required(IReadOnlyDictionary<string, string> meta, string key) =>
         meta.TryGetValue(key, out var value) ? value
