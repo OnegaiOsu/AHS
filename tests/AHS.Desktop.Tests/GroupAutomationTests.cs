@@ -138,11 +138,10 @@ public sealed class GroupAutomationTests
         Assert.Equal(played.Keys.Order(), exported.Keys.Order());
 
         Show(d);
-        var track = d.Row(Group).Track;
         foreach (var (time, y) in new[] { (4.0, 16.0), (12.0, 48.0) })
         {
             Desk.Apart();
-            d.Click(d.At(track, d.Timeline.View.X(time), y));
+            d.Click(d.At(d.Row(Group).Track, d.Timeline.View.X(time), y));     // a new row after each edit
             Ui.Pump(600);
         }
         var points = d.Curve(Group, "Volume");
