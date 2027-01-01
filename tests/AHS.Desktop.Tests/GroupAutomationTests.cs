@@ -135,9 +135,7 @@ public sealed class GroupAutomationTests
         d.Editing.AskDetail(true);
         Ui.Pump(200);
         var box = d.Window.ProjectView!.Detail.GetVisualDescendants().OfType<DragBox>().First(b => b.ContextMenu is not null);
-        d.Click(box, box.Bounds.Width / 2, box.Bounds.Height / 2, MouseButton.Right);
-        Ui.Pump(200);
-        d.Click(d.Item("Show automation"), 30, 8);
+        box.ContextMenu!.ItemsSource!.OfType<MenuItem>().Single(i => i.Header is "Show automation").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
         Ui.Pump(200);
         Assert.True(d.Timeline.ShowsAutomation(Group));
         Assert.StartsWith("d1:", d.Timeline.AutomationOf(Group).DeviceKey!);

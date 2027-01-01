@@ -1160,7 +1160,7 @@ public sealed class TimelinePanel : Grid, IDisposable
             // As on a track: the choosers under the name, the volume beside them, over the step.
             volume.Width = 78;
             choosers.Boxes = volume;
-            choosers.Margin = new Thickness(8, 0, 6, 0);
+            choosers.Margin = new Thickness(14, 0, 6, 0);
             line.Margin = new Thickness(3, 2, 3, 0);
             head.Children.Add(new StackPanel { VerticalAlignment = VerticalAlignment.Top, Children = { line, choosers } });
             head.SizeChanged += (_, e) => choosers.Stacked = e.NewSize.Height >= TallAutomation - 1.5;       // without the line under the head
