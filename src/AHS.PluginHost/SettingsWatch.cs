@@ -258,7 +258,7 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
             var differ = PluginState.Places(before, now);
             _curves.Learn(differ, moved, _moving);
             if (_curves.Blind) (_open, _owed) = (null, false);
-            else if (_curves.Knows(moved)) late = differ is null || !_curves.Explain(differ, _moving);
+            else if (_curves.Knows(moved)) (_studies, late) = (0, differ is null || !_curves.Explain(differ, _moving));
             else _open ??= (before, at);
         }
         if (!late) (_earlier, _known, _shownKnown, _knownAt) = (before, now, _shown, _askedAt);
@@ -298,7 +298,8 @@ internal sealed class SettingsWatch(SettingsWatch.IPlugin plugin, string stored)
             if (PluginState.Places(_known!, now) is { } places)
             {
                 // Not known yet which places are the curves': those that were others with nothing done, for this once.
-                if (_earlier is { } earlier && Moved() is { Count: > 0 } moved && !_curves.Knows(moved) && PluginState.Places(earlier, _known!) is { } turned)
+                // From the oldest on: it may have been read again just before the click, with nothing new.
+                if ((_open?.Known ?? _earlier) is { } earlier && Moved() is { Count: > 0 } moved && !_curves.Knows(moved) && PluginState.Places(earlier, _known!) is { } turned)
                     itself = [.. itself.Union(turned)];
                 if (Own(places, itself)) { Settle(now); return; }
                 // It reports values, and they may be what is another: asked again when it has shown more of them.
